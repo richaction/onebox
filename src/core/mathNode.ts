@@ -1,6 +1,7 @@
 import { InputRule, Node } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { MathfieldElement } from 'mathlive'
+import { isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
 import { bindMathPointer } from './mathPointer'
 import { mathSource } from './mathMarkdown'
 import { paintPreview } from './previewPaint'
@@ -56,7 +57,7 @@ export const MarkdownMath = Node.create({
       const preview = document.createElement('button')
       preview.type = 'button'
       preview.dataset.activateOnRelease = ''
-      preview.title = '编辑公式'
+      preview.title = '单击微调，双击编辑 LaTeX'
       preview.setAttribute('aria-label', '编辑公式')
       preview.textContent = mathSource(node.attrs.latex, node.attrs.display)
       dom.append(preview)
@@ -64,7 +65,11 @@ export const MarkdownMath = Node.create({
       let rendering = false
       let field: MathfieldElement | undefined
       let readValue: string | undefined
-      let active: MathfieldElement | HTMLTextAreaElement | undefined
+      let active: MathfieldElement | HTMLDialogElement | undefined
+      let sourceLayout: ResizeObserver | undefined
+      let previewTap: MouseEvent | undefined
+      let secondPress: PointerEvent | undefined
+      let lastRelease: { event: PointerEvent; received: number } | undefined
 
       const canRenderVisually = () => node.attrs.latex.length < 4_000 && !richCommands.test(node.attrs.latex)
 
@@ -124,6 +129,12 @@ export const MarkdownMath = Node.create({
         const content = field?.shadowRoot?.querySelector('[part="content"]')
         if (content) preview.scrollLeft = content.scrollLeft
         active = undefined
+        sourceLayout?.disconnect()
+        sourceLayout = undefined
+        previewTap = undefined
+        secondPress = undefined
+        lastRelease = undefined
+        if (input instanceof HTMLDialogElement && input.open) input.close()
         input?.remove()
         field = undefined
         delete dom.dataset.mathEdit
@@ -150,25 +161,76 @@ export const MarkdownMath = Node.create({
         if (direction) view.focus()
       }
 
+      const visualLatex = () => field && field.value !== readValue ? field.value : node.attrs.latex
+
       function editSource() {
+        if (active instanceof HTMLDialogElement || !pinFormula()) return
+        const latex = visualLatex()
+        stopEditing()
+        const dialog = document.createElement('dialog')
+        dialog.className = 'math-source-editor'
+        dialog.setAttribute('aria-label', '编辑公式源码')
+        const label = document.createElement('label')
+        label.textContent = 'LaTeX 源码'
         const input = document.createElement('textarea')
-        input.rows = node.attrs.display ? 3 : 1
+        input.rows = node.attrs.display ? 8 : 4
+        input.spellcheck = false
+        input.wrap = 'off'
         input.setAttribute('aria-label', 'LaTeX 源码')
-        input.value = node.attrs.latex
-        active = input
+        // Display formulas can have blank lines next to their Markdown fences.
+        const start = node.attrs.display ? (latex.match(/^(?:[^\S\n]*\n)+/u)?.[0].length ?? 0) : 0
+        const closingLine = node.attrs.display ? latex.indexOf('\n', Math.max(start, latex.trimEnd().length)) : -1
+        const end = closingLine === -1 ? latex.length : closingLine
+        input.value = latex.slice(start, end)
+        const initialValue = input.value
+        const editedLatex = () => input.value === initialValue ? latex : latex.slice(0, start) + input.value + latex.slice(end)
+        label.append(input)
+        const footer = document.createElement('footer')
+        const cancel = document.createElement('button')
+        cancel.type = 'button'
+        cancel.textContent = '取消'
+        cancel.dataset.activateOnRelease = ''
+        cancel.onclick = () => finish(false, input.value, 'forward')
+        const done = document.createElement('button')
+        done.type = 'button'
+        done.className = 'math-source-done'
+        done.textContent = '完成'
+        done.dataset.activateOnRelease = ''
+        done.onclick = () => finish(true, editedLatex(), 'forward')
+        footer.append(cancel, done)
+        dialog.append(label, footer)
+        active = dialog
         dom.dataset.mathEdit = 'source'
-        dom.append(input)
-        const overflow = input.getBoundingClientRect().right - document.documentElement.clientWidth + 12
-        if (overflow > 0) input.style.insetInlineStart = `-${Math.ceil(overflow)}px`
-        input.onblur = () => { if (active === input) finish(true, input.value) }
+        dom.append(dialog)
+        dialog.oncancel = (event) => {
+          event.preventDefault()
+          cancel.click()
+        }
         input.onkeydown = (event) => {
           if (event.isComposing) return
-          if (event.key === 'Escape' || (event.key === 'Enter' && (!node.attrs.display || event.metaKey || event.ctrlKey))) {
+          if (event.key === 'Escape' || (event.key === 'Enter' &&
+            (event.metaKey || event.ctrlKey || (!node.attrs.display && !event.shiftKey)))) {
             event.preventDefault()
             event.stopPropagation()
-            finish(event.key === 'Enter', input.value, 'forward')
+            finish(event.key === 'Enter', editedLatex(), 'forward')
           }
         }
+        const area = dom.closest('.editor-scroll')
+        if (area) {
+          const position = () => {
+            const { left, top, right, bottom, width, height } = area.getBoundingClientRect()
+            if (width <= 0 || height <= 0) return
+            const page = document.documentElement
+            dialog.style.inset = `${top}px ${page.clientWidth - right}px ${page.clientHeight - bottom}px ${left}px`
+            dialog.style.setProperty('--math-area-width', `${width}px`)
+            dialog.style.setProperty('--math-area-height', `${height}px`)
+          }
+          position()
+          sourceLayout = new ResizeObserver(position)
+          sourceLayout.observe(area)
+          sourceLayout.observe(document.documentElement)
+        }
+        dialog.showModal()
         input.focus({ preventScroll: true })
         input.setSelectionRange(input.value.length, input.value.length)
       }
@@ -189,13 +251,11 @@ export const MarkdownMath = Node.create({
         // scroll the document as a side effect of editing.
         input.onScrollIntoView = () => {}
 
-        const currentLatex = () => input.value === readValue ? node.attrs.latex : input.value
         const activate = (source: boolean) => {
           if (active && active !== input) return false
           if (!editor.isEditable) return false
           if (source) {
-            if (active === input) finish(true, currentLatex())
-            if (!disposed && pinFormula()) editSource()
+            editSource()
             return false
           }
           if (active === input) return true
@@ -208,7 +268,7 @@ export const MarkdownMath = Node.create({
         }
 
         bindMathPointer(input, activate)
-        input.addEventListener('blur', () => { if (active === input) finish(true, currentLatex()) })
+        input.addEventListener('blur', () => { if (active === input) finish(true, visualLatex()) })
         input.addEventListener('keydown', (event) => {
           if (event.isComposing) return
           if (active !== input) {
@@ -221,13 +281,13 @@ export const MarkdownMath = Node.create({
           if (event.key !== 'Escape' && event.key !== 'Enter') return
           event.preventDefault()
           event.stopPropagation()
-          finish(event.key === 'Enter', currentLatex(), 'forward')
+          finish(event.key === 'Enter', visualLatex(), 'forward')
         }, true)
         input.addEventListener('move-out', (event) => {
           const { direction } = event.detail
           if (active !== input || (direction !== 'forward' && direction !== 'backward')) return
           event.preventDefault()
-          finish(true, currentLatex(), direction)
+          finish(true, visualLatex(), direction)
         })
 
         const latex: string = node.attrs.latex
@@ -253,6 +313,46 @@ export const MarkdownMath = Node.create({
       preview.onmousedown = (event) => {
         if (event.button === 0 && editor.isEditable) event.preventDefault()
       }
+      const openSourceOnDoubleClick = (event: MouseEvent, completedSecondPress = false) => {
+        if (event.button !== 0 || event.altKey || event.shiftKey || event.metaKey || event.ctrlKey ||
+          active instanceof HTMLDialogElement || !editor.isEditable) return
+        const inPreview = event.composedPath().includes(preview)
+        const inField = field && event.composedPath().includes(field)
+        if (!inPreview && !inField && event.target !== dom) return
+        // The first click may swap the preview button for the visual editor.
+        // WebKit can restart the click count at that boundary.
+        const elapsed = previewTap ? event.timeStamp - previewTap.timeStamp : Infinity
+        const crossesIntoField = inField && previewTap && elapsed >= 30 && elapsed <= 400 &&
+          Math.hypot(event.clientX - previewTap.clientX, event.clientY - previewTap.clientY) <= 5
+        if (completedSecondPress || event.type === 'dblclick' || event.detail === 2 || (event.detail === 1 && crossesIntoField)) {
+          event.preventDefault()
+          event.stopPropagation()
+          editSource()
+        } else if (event.detail === 1) {
+          previewTap = inPreview ? event : undefined
+        }
+      }
+      // WKWebView may skip click after the preview swaps and can deliver release before press.
+      dom.addEventListener('pointerdown', (event) => {
+        secondPress = undefined
+        if (event.detail !== 2 || event.button !== 0 || event.pointerType !== 'mouse') return
+        if (lastRelease && isReorderedPointerRelease(event, lastRelease.event, performance.now() - lastRelease.received)) {
+          openSourceOnDoubleClick(event, true)
+        } else secondPress = event
+      }, true)
+      dom.addEventListener('pointerup', (event) => {
+        if (event.button !== 0 || event.pointerType !== 'mouse') return
+        const down = secondPress
+        secondPress = undefined
+        lastRelease = { event, received: performance.now() }
+        if (down && down.pointerId === event.pointerId && event.timeStamp >= down.timeStamp &&
+          !reachesDragThreshold(event.clientX - down.clientX, event.clientY - down.clientY)) {
+          openSourceOnDoubleClick(event, true)
+        }
+      }, true)
+      dom.addEventListener('pointercancel', () => { secondPress = undefined; lastRelease = undefined })
+      dom.addEventListener('click', openSourceOnDoubleClick, true)
+      dom.addEventListener('dblclick', openSourceOnDoubleClick, true)
       preview.onclick = async (event) => {
         if (active || !pinFormula()) return
         if (event.altKey || !canRenderVisually()) { editSource(); return }
@@ -294,6 +394,7 @@ export const MarkdownMath = Node.create({
         },
         destroy() {
           disposed = true
+          sourceLayout?.disconnect()
           observer?.disconnect()
         },
       }

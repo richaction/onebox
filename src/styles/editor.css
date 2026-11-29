@@ -584,10 +584,9 @@ body {
   color: light-dark(#a52b27, #ff9c94);
 }
 
-.workspace-trash-dialog {
+.workspace-trash-dialog,
+.math-source-editor {
   box-sizing: border-box;
-  width: min(400px, calc(100vw - 24px));
-  max-height: min(480px, calc(100dvh - 24px));
   padding: 0;
   border: 1px solid var(--ob-border);
   border-radius: 12px;
@@ -596,12 +595,19 @@ body {
   box-shadow: var(--ob-shadow-menu);
 }
 
-.workspace-trash-dialog::backdrop {
+.workspace-trash-dialog {
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(480px, calc(100dvh - 24px));
+}
+
+.workspace-trash-dialog::backdrop,
+.math-source-editor::backdrop {
   background: rgb(0 0 0 / 28%);
 }
 
 .workspace-trash-dialog header,
-.workspace-trash-dialog footer {
+.workspace-trash-dialog footer,
+.math-source-editor footer {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -613,7 +619,8 @@ body {
   font-size: 14px;
 }
 
-.workspace-trash-dialog footer {
+.workspace-trash-dialog footer,
+.math-source-editor footer {
   justify-content: flex-end;
   border-block-start: 1px solid var(--ob-table-border);
 }
@@ -1792,17 +1799,14 @@ body {
 }
 
 .code-language-menu {
-  position: fixed;
+  --onebox-popup-height: 312px;
+
   z-index: 805;
-  box-sizing: border-box;
+  inline-size: 226px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding: 5px;
-  border: 1px solid var(--ob-border);
-  border-radius: 8px;
-  background: var(--ob-bg-overlay);
-  box-shadow: var(--ob-shadow-menu);
   font: 13px/1.4 var(--ob-font-sans);
 }
 
@@ -2738,10 +2742,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   vertical-align: middle;
 }
 
-.ProseMirror p[data-display-math] > .markdown-math[data-math-edit='source'] {
-  position: static;
-}
-
 .markdown-math[data-display] > button .katex-display {
   margin-block: 0;
 }
@@ -2775,19 +2775,63 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   visibility: hidden;
 }
 
-.markdown-math > textarea {
-  appearance: none;
-  border: 0;
-  outline: none;
-  border-radius: 4px;
-  padding: 2px 4px;
+.math-source-editor {
+  position: fixed;
+  inset: 0;
+  inline-size: min(680px, calc(var(--math-area-width, 100vw) - 24px));
+  max-block-size: calc(var(--math-area-height, 100dvh) - 24px);
+  margin: auto;
+  text-align: start;
+  font: 14px/1.5 var(--ob-font-sans);
+}
+
+.math-source-editor label {
+  display: grid;
+  padding: 12px;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.math-source-editor textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-block-size: max(4em, calc(var(--math-area-height, 100dvh) - 120px));
+  padding: 8px 10px;
+  border: 1px solid var(--ob-border);
+  border-radius: 6px;
+  background: var(--ob-bg-code);
   color: inherit;
-  background: var(--ob-bg-hover);
+  font: 14px/1.5 var(--ob-font-mono);
+  resize: vertical;
+}
+
+.math-source-editor textarea:focus-visible {
+  outline: none;
+  border-color: var(--ob-focus);
+}
+
+.math-source-editor button {
+  min-inline-size: 52px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
   font: inherit;
-  field-sizing: content;
-  min-width: 8ch;
-  max-width: 100%;
-  min-height: 1.4em;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.math-source-editor button:hover { background: var(--ob-bg-hover); }
+
+.math-source-editor .math-source-done {
+  background: var(--ob-accent);
+  color: white;
+  font-weight: 650;
+}
+
+.math-source-editor .math-source-done:hover {
+  background: color-mix(in srgb, var(--ob-accent), black 10%);
 }
 
 .markdown-math > math-field {
@@ -2810,17 +2854,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   --selection-color: var(--ob-text);
   --selection-background-color: var(--ob-selection);
   --contains-highlight-background-color: transparent;
-}
-
-.markdown-math[data-math-edit='source'] > textarea {
-  position: absolute;
-  z-index: 2;
-  inset-block-start: 100%;
-  inset-inline-start: 0;
-  box-sizing: border-box;
-  inline-size: min(32ch, 70vw);
-  max-inline-size: none;
-  background: var(--ob-bg);
 }
 
 .markdown-math > math-field::part(container) {

@@ -26,6 +26,7 @@
     "@tiptap/extension-table": "3.33.1",
     "@tiptap/pm": "3.33.1",
     "@tiptap/starter-kit": "3.33.1",
+    "@ui-sdk/core": "0.1.0-beta.18",
     "diff": "8.0.4",
     "dompurify": "3.4.18",
     "echarts": "6.1.0",

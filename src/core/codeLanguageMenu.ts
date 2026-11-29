@@ -1,3 +1,4 @@
+import { position } from '@ui-sdk/core'
 import { trackMenuPress } from './menuPress'
 
 type Language = { id: string; label: string }
@@ -38,7 +39,7 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
   function open() {
     if (trigger.disabled || popup) return
     const menu = document.createElement('div')
-    menu.className = 'code-language-menu'
+    menu.className = 'onebox-popup code-language-menu'
     menu.dataset.activateOnRelease = ''
     const search = document.createElement('input')
     search.type = 'search'
@@ -54,21 +55,6 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
       if (event.button === 0 && (event.target as Element).closest('button')) event.preventDefault()
     }
     menu.append(search, list)
-    const bounds = trigger.getBoundingClientRect()
-    const viewport = document.documentElement
-    const viewportWidth = viewport.clientWidth || document.defaultView?.innerWidth || 242
-    const viewportHeight = viewport.clientHeight || document.defaultView?.innerHeight || 400
-    const width = Math.min(226, Math.max(0, viewportWidth - 16))
-    const below = viewportHeight - bounds.bottom - 9
-    const above = bounds.top - 9
-    const openUp = below < 210 && above > below
-    Object.assign(menu.style, {
-      inlineSize: `${width}px`,
-      left: `${Math.max(8, Math.min(bounds.right - width, viewportWidth - width - 8))}px`,
-      top: openUp ? '' : `${bounds.bottom + 4}px`,
-      bottom: openUp ? `${viewportHeight - bounds.top + 4}px` : '',
-      maxHeight: `${Math.max(100, Math.min(312, openUp ? above : below))}px`,
-    })
     const render = () => {
       const query = search.value.trim().toLowerCase()
       const orderedLanguages = [current, ...languages.filter((language) => language.id !== current.id)]
@@ -124,12 +110,6 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
     document.addEventListener('pointerdown', press, true)
     document.addEventListener('scroll', scrolled, true)
     document.defaultView?.addEventListener('blur', away)
-    closeListeners = () => {
-      document.removeEventListener('pointerdown', press, true)
-      document.removeEventListener('scroll', scrolled, true)
-      document.defaultView?.removeEventListener('blur', away)
-      pointer.destroy()
-    }
     popup = menu
     renderOptions = () => {
       if (document.activeElement === search && !pointer.active(menu)) render()
@@ -137,6 +117,14 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
     trigger.setAttribute('aria-expanded', 'true')
     render()
     document.body.append(menu)
+    const stopPositioning = position(trigger, menu, { side: 'bottom', align: 'end', sideOffset: 6 }, away)
+    closeListeners = () => {
+      stopPositioning()
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('scroll', scrolled, true)
+      document.defaultView?.removeEventListener('blur', away)
+      pointer.destroy()
+    }
     search.focus({ preventScroll: true })
   }
 

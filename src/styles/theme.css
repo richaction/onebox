@@ -36,6 +36,17 @@ button img:not([draggable='true']) { -webkit-user-drag: none; }
   outline-offset: 1px;
 }
 
+.onebox-popup {
+  position: fixed;
+  box-sizing: border-box;
+  max-inline-size: calc(100dvw - 16px);
+  max-block-size: min(var(--onebox-popup-height), var(--available-height, 100dvh));
+  border: 1px solid var(--ob-border);
+  border-radius: 9px;
+  background: var(--ob-bg-overlay);
+  box-shadow: var(--ob-shadow-menu);
+}
+
 @media (max-width: 600px) {
   :root {
     --ob-page-padding-block: 20px;

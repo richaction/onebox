@@ -1474,6 +1474,72 @@ describe('createEditor', () => {
     }
   })
 
+  it('opens a formula source editor on double-click with explicit Done and Cancel actions', () => {
+    const { handle, element } = mount()
+    handle.loadMarkdown('$$a+b$$')
+    const formula = element.querySelector('.markdown-math')!
+    const preview = formula.querySelector('button')!
+    const open = () => afterUiEvent(() => preview.dispatchEvent(new MouseEvent('dblclick', {
+      bubbles: true, cancelable: true, button: 0, detail: 2,
+    })))
+    open()
+    const input = formula.querySelector('textarea')!
+    expect(formula.querySelector('dialog')?.open).toBe(true)
+    expect(input.value).toBe('a+b')
+    input.value = 'a+c'
+    expect(handle.toMarkdown()).toContain('a+b')
+    const done = formula.querySelector<HTMLButtonElement>('.math-source-done')!
+    expect(done.textContent).toBe('完成')
+    afterUiEvent(() => done.click())
+    expect(handle.toMarkdown()).toContain('a+c')
+    expect(formula.querySelector('dialog')).toBeNull()
+    expect(formula.querySelector('button')).toBe(preview)
+
+    open()
+    const draft = formula.querySelector('textarea')!
+    draft.value = 'a+d'
+    const cancel = formula.querySelector<HTMLButtonElement>('dialog footer button')!
+    expect(cancel.textContent).toBe('取消')
+    afterUiEvent(() => cancel.click())
+    expect(formula.querySelector('dialog')).toBeNull()
+    expect(handle.toMarkdown()).toContain('a+c')
+
+    open()
+    const reopened = formula.querySelector('textarea')!
+    expect(reopened.value.trim()).toBe('a+c')
+    afterUiEvent(() => reopened.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    })))
+    expect(formula.querySelector('dialog')).toBeNull()
+    expect(handle.toMarkdown()).toContain('a+c')
+  })
+
+  it('omits the display formula fence line breaks in the source editor and preserves them when saving', () => {
+    const { handle, element, onUpdate } = mount()
+    const latex = ['\\begin{aligned}', '  a &= b \\\\', '  c &= d', '\\end{aligned}'].join('\n')
+    const markdown = `$$\n${latex}\n$$`
+    handle.loadMarkdown(markdown)
+    const open = () => {
+      afterUiEvent(() => element.querySelector('.markdown-math > button')!.dispatchEvent(new MouseEvent('dblclick', {
+        bubbles: true, cancelable: true, detail: 2,
+      })))
+      return element.querySelector('textarea')!
+    }
+    const done = () => afterUiEvent(() => element.querySelector<HTMLButtonElement>('.math-source-done')!.click())
+
+    const input = open()
+    expect(input.value).toBe(latex)
+    expect(input.selectionStart).toBe(latex.length)
+    done()
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(handle.toMarkdown()).toBe(markdown)
+
+    const draft = open()
+    draft.value = latex.replace('c &= d', 'c &= e')
+    afterUiEvent(() => draft.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true })))
+    expect(handle.toMarkdown()).toBe(markdown.replace('c &= d', 'c &= e'))
+  })
+
   it('opens the line below a code block and reuses a following paragraph across viewport groups', () => {
     const { handle, element, onUpdate } = mount()
     handle.loadBlocks([{ type: 'codeBlock', content: [{ type: 'text', text: 'code' }] }], true)

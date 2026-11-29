@@ -410,7 +410,7 @@ export default function EditorShell(props: {
       const { view } = editor
       if (!view.editable || view.composing ||
         (event.type !== 'contextmenu' && event.button !== 2 && !(event.button === 0 && event.ctrlKey)) ||
-        (event.target as Element | null)?.closest?.('input, textarea, select, math-field')) return
+        (event.target as Element | null)?.closest?.('input, textarea, select, math-field, dialog')) return
       // Handle the secondary press before WebKit can select the empty line.
       event.preventDefault()
       event.stopPropagation()

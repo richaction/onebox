@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
+import { position } from '@ui-sdk/core'
 
 export type ConversationListItem = { id: number; title: string; updatedAt?: number }
 
@@ -16,6 +17,8 @@ export default function AiConversationMenu(props: {
   const popupId = createUniqueId()
   const [search, setSearch] = createSignal('')
   let searchField: HTMLInputElement | undefined
+  let trigger!: HTMLButtonElement
+  let popup!: HTMLDivElement
 
   const groups = createMemo(() => {
     if (!props.open) return []
@@ -41,6 +44,7 @@ export default function AiConversationMenu(props: {
   createEffect(() => props.open, (open) => {
     if (!open) { setSearch(''); return }
     queueMicrotask(() => { if (props.open) searchField?.focus({ preventScroll: true }) })
+    return position(trigger, popup, { side: 'bottom', align: 'start', sideOffset: 6 })
   })
 
   return (
@@ -66,12 +70,12 @@ export default function AiConversationMenu(props: {
       if (next < 0) searchField?.focus()
       else options[next]?.focus()
     }}>
-      <button class="ai-conversation-trigger" type="button" aria-label="会话列表" aria-haspopup="dialog"
+      <button ref={trigger} class="ai-conversation-trigger" type="button" aria-label="会话列表" aria-haspopup="dialog"
         aria-expanded={props.open ? 'true' : 'false'} aria-controls={popupId} disabled={props.disabled} onClick={props.onToggle}>
         <span>{props.current.title}</span><i aria-hidden="true" />
       </button>
       <Show when={props.open}>
-        <div class="ai-conversation-popup" id={popupId} role="dialog" aria-label="选择会话">
+        <div ref={popup} class="onebox-popup ai-conversation-popup" id={popupId} role="dialog" aria-label="选择会话">
           <label class="ai-conversation-search">
             <span aria-hidden="true" />
             <input ref={searchField} type="search" aria-label="搜索会话" placeholder="搜索会话"

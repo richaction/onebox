@@ -180,7 +180,8 @@ it('opens composer menus while a document loads', () => {
     afterUiEvent(() => usageMenu.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' })))
     expect(host.querySelector('.ai-usage-popup')).toBeNull()
     afterUiEvent(() => usage.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
-    const popup = host.querySelector('.ai-usage-popup')!
+    const popup = host.querySelector<HTMLElement>('.ai-usage-popup')!
+    expect(popup.style.position).toBe('fixed')
     expect(usage.getAttribute('aria-expanded')).toBe('true')
     const canceledPress = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse' })
     canceledPress.preventDefault()
