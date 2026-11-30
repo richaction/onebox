@@ -1,7 +1,7 @@
 import { Editor, Extension, type JSONContent } from '@tiptap/core'
 import { Fragment, Mark } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
-import { EditorState, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorProps, EditorView } from '@tiptap/pm/view'
 import { isRelativeResource } from './attachmentLinks'
@@ -13,11 +13,12 @@ import { createBlockPresentation, keepTableCaretVisible } from './blockPresentat
 import { editorImage, type ImageDimensions } from './editorImage'
 import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
-import { caretAtEditorPoint, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress, nearestCaret, placeCaretInGutter, taskCaretAtPoint } from './editorCaret'
+import { caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress, nearestCaret, placeCaretInGutter, taskCaretAtPoint } from './editorCaret'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
 import { MarkdownImage } from './markdownNodes'
 import { previewSelectedObject } from './previewActivation'
+import { richLanguage } from './richBlock'
 import { extensions, schema } from './schema'
 import { listSelectionPlugin } from './listSelection'
 import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
@@ -87,7 +88,7 @@ export function createEditor(opts: {
 }): EditorHandle {
   const heights = new HeightCache()
   const highlight = createCodeHighlight(opts.scrollRoot)
-  const presentation = createBlockPresentation(highlight)
+  const presentation = createBlockPresentation(highlight, heights)
   const viewportMetrics = import.meta.env.DEV
     ? { created: 0, destroyed: 0, transactions: 0, lastTransactionMs: 0, maxTransactionMs: 0 }
     : undefined
@@ -240,6 +241,36 @@ export function createEditor(opts: {
   let latestEditorPress = -Infinity
   let latestPointerRelease = -Infinity
   const insideEditor = (event: Event) => event.target instanceof globalThis.Node && scrollRoot.contains(event.target)
+  const dismissObjectSelection = (event: MouseEvent) => {
+    const view = editor.view
+    const target = event.target
+    const { selection } = view.state
+    if (!(selection instanceof NodeSelection) || event.defaultPrevented || event.button !== 0 ||
+      event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || view.composing || !(target instanceof Element) ||
+      target.closest('dialog[open]')) return
+    if (view.dom.contains(target) && target.closest('.chart-surface, .editor-image, .markdown-math')) return
+
+    const isChart = (node: Node) => node.type.name === 'codeBlock' && richLanguage(String(node.attrs.language ?? '')) !== undefined
+    if (!isChart(selection.node) && selection.node.type.name !== 'image' && selection.node.type.name !== 'math') return
+    const { scrollTop, scrollLeft } = scrollRoot
+    const active = view.dom.ownerDocument.activeElement
+    if (active instanceof HTMLInputElement && view.dom.contains(active) && active.closest('.editor-image-controls')) active.blur()
+    const current = view.state.selection
+    if (!(current instanceof NodeSelection)) return
+
+    const inEditor = insideEditor(event)
+    const clicked = inEditor && isCaretClick(view, event) ? caretAtEditorPoint(view, event.clientX, event.clientY) : undefined
+    const after = Selection.findFrom(current.$to, 1, true)
+    const before = Selection.findFrom(current.$from, -1, true)
+    const caret = [clicked, after, before].find((candidate) => candidate instanceof TextSelection && !isChart(candidate.$head.parent))
+    if (caret) view.dispatch(view.state.tr.setSelection(caret))
+    else if (!inEditor || !isChart(current.node) || !continueAfterBlock(view, current.from)) {
+      const fallback = after ?? before ?? Selection.findFrom(current.$from, 1, true)
+      if (fallback) view.dispatch(view.state.tr.setSelection(fallback))
+    }
+    if (scrollRoot.scrollTop !== scrollTop) scrollRoot.scrollTop = scrollTop
+    if (scrollRoot.scrollLeft !== scrollLeft) scrollRoot.scrollLeft = scrollLeft
+  }
   const discardStaleMouseEvent = (event: MouseEvent) => {
     if (event.button !== 0 || event.timeStamp >= latestEditorPress || !insideEditor(event)) return false
     // A late release/click from the previous tap must not finish the next drag.
@@ -269,6 +300,7 @@ export function createEditor(opts: {
   const startSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
     if (discardStaleMouseEvent(event)) return
+    dismissObjectSelection(event)
     if (insideEditor(event)) latestEditorPress = event.timeStamp
     const release = earlyRelease
     releasedTapPointer = undefined
@@ -438,6 +470,7 @@ export function createEditor(opts: {
   const load = (doc: Node) => {
     resetMousePress()
     editor.view.updateState(EditorState.create({ doc, plugins: editor.state.plugins }))
+    presentation.clearPreviews()
     opts.scrollRoot.scrollTop = 0
   }
   const decodeNode = (block: JSONContent): Node => {
@@ -493,6 +526,7 @@ export function createEditor(opts: {
       observer?.disconnect()
       observer = null
       editor.destroy()
+      presentation.clearPreviews()
       highlight?.destroy()
     },
   }

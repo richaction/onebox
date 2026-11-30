@@ -1852,6 +1852,20 @@ body {
   padding-inline: 0;
   color: var(--ob-text-secondary);
 }
+
+.code-actions .code-edit {
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  padding-inline: 0;
+  color: var(--ob-text-secondary);
+}
+
+.code-edit > svg { inline-size: 14px; block-size: 14px; pointer-events: none; }
+.ProseMirror[contenteditable='false'] .code-actions .code-edit { display: none; }
+
+.code-frame[data-rich] .code-actions,
+.math-object-toolbar { flex-direction: column; }
 .code-copy::before, .code-copy::after {
   position: absolute;
   inline-size: 8px;
@@ -2131,14 +2145,14 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .ProseMirror-selectednode > .object-toolbar:not(.editor-image-controls),
-.ProseMirror-selectednode > .code-frame[data-rich] > .object-toolbar {
+:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface > .object-toolbar {
   display: flex;
 }
 
-.ProseMirror :is(.editor-image, .markdown-math, .code-frame[data-rich]).ProseMirror-selectednode,
-.ProseMirror .ProseMirror-selectednode > .code-frame[data-rich] {
-  outline: 1px solid var(--ob-text-secondary);
-  outline-offset: -1px;
+.ProseMirror :is(.editor-image, .markdown-math).ProseMirror-selectednode,
+:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface {
+  outline: 1px solid color-mix(in srgb, var(--ob-focus) 85%, var(--ob-bg));
+  outline-offset: 1px;
 }
 
 .ProseMirror-selectednode:has(> .code-frame[data-rich]) { outline: none; }
@@ -2157,7 +2171,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: flex;
 }
 
-.editor-image-resize {
+:is(.editor-image-resize, .editor-chart-resize) {
   position: absolute;
   z-index: 1;
   display: none;
@@ -2175,7 +2189,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .editor-image-resize[data-side='left'] { left: -6px; }
 .editor-image-resize[data-side='right'] { right: -6px; }
-.editor-image-resize::before {
+.editor-chart-resize[data-side='left'] { left: -8px; }
+.editor-chart-resize[data-side='right'] { right: -8px; }
+.editor-chart-resize { inline-size: 20px; }
+:is(.editor-image-resize, .editor-chart-resize)::before {
   content: '';
   inline-size: 5px;
   block-size: 82%;
@@ -2184,9 +2201,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: rgb(0 0 0 / 0.64);
 }
 
-.ProseMirror[contenteditable='true'] .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize { display: grid; }
+.ProseMirror[contenteditable='true'] .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize,
+.ProseMirror[contenteditable='true'] :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .editor-chart-resize,
+.ProseMirror[contenteditable='true'] .chart-surface[data-resizing] > .editor-chart-resize { display: grid; }
 
-.editor-image-controls input {
+.editor-image-controls :is(input, .editor-image-width-display) {
   box-sizing: content-box;
   padding: 0;
   border: 0;
@@ -2197,9 +2216,17 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   text-align: end;
 }
 
+.editor-image-width-display {
+  cursor: text;
+  user-select: none;
+}
+
 .editor-image-controls input:focus { outline: none; }
+.editor-mount .ProseMirror .editor-image-controls input::selection {
+  background-color: transparent;
+}
 .editor-image-controls:focus-within {
-  outline: 1px solid var(--ob-accent);
+  outline: 1px solid var(--ob-focus);
   outline-offset: -1px;
 }
 
@@ -2398,32 +2425,110 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .code-frame[data-rich] {
   position: relative;
+  margin-block: var(--chart-start-margin, 0.6em) var(--chart-end-margin, 0.6em);
   border-color: transparent;
+  border-inline: 0;
   border-radius: 6px;
   background: transparent;
 }
 
-.code-frame[data-rich] > .object-toolbar {
+.chart-surface > .object-toolbar {
+  box-sizing: border-box;
+  inline-size: 28px;
+  max-inline-size: none;
+  inset-block-start: 0;
+  inset-inline: calc(100% + 11px) auto;
   margin: 0;
   opacity: 1;
   pointer-events: auto;
 }
 
+.ProseMirror[contenteditable='true'] { --chart-end-margin: 18px; }
+
+.ProseMirror > .onebox-block[data-chart]:first-child,
+.ProseMirror .viewport-group > .onebox-block[data-chart]:first-child { --chart-start-margin: 0px; }
+
+:is(.onebox-block[data-chart='mermaid'], .code-frame[data-rich='mermaid'], .rich-preview[data-engine='mermaid']) {
+  --chart-height: clamp(164px, 38dvh, 330px);
+}
+
+:is(.onebox-block[data-chart='echarts'], .code-frame[data-rich='echarts'], .rich-preview[data-engine='echarts']) {
+  --chart-height: clamp(232px, 48dvh, 420px);
+}
+
+.onebox-block[data-chart][data-visible='false'] {
+  contain: layout paint;
+  padding: 1px 0;
+}
+
+.onebox-block[data-chart='mermaid'][data-visible='false']:not([data-diagram-size]),
+.code-frame[data-rich='mermaid'] > .chart-viewport:not([data-diagram-size]) {
+  --chart-placeholder-height: 104px;
+  --chart-aspect: 3.5;
+}
+
+.chart-viewport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.chart-surface,
+.onebox-block[data-chart][data-visible='false']::before {
+  --chart-ratio: var(--chart-aspect, 1.85);
+  --chart-fit-width: min(100%, calc(var(--chart-placeholder-height, var(--chart-height)) * var(--chart-ratio)), var(--chart-natural-width, 100%));
+  /* At scale 1 use the fitted size. At scale 2 reach the full text column. */
+  inline-size: calc(var(--chart-fit-width) * min(1, var(--chart-scale, 1))
+    + (100% - var(--chart-fit-width)) * max(0, var(--chart-scale, 1) - 1));
+  aspect-ratio: var(--chart-ratio);
+}
+
+/* The compact page gutter is narrower than the toolbar. Reserve its row
+   before selection so revealing the actions never moves the next paragraph. */
+@media (max-width: 600px) {
+  .ProseMirror,
+  .ProseMirror[contenteditable='true'] { --chart-end-margin: 34px; }
+  .ProseMirror[contenteditable='true'] .code-frame[data-rich] { margin-block-end: var(--chart-end-margin); }
+  .chart-surface > .object-toolbar {
+    inline-size: max-content;
+    inset-block-start: calc(100% + 4px);
+    inset-inline: auto 0;
+  }
+  .code-frame[data-rich] .chart-surface .code-actions { flex-direction: row; }
+}
+
+.onebox-block[data-chart][data-visible='false']::before {
+  display: block;
+  margin: var(--chart-start-margin, 0.6em) auto var(--chart-end-margin, 0.6em);
+  content: '';
+}
+
+.chart-surface {
+  position: relative;
+  border-radius: 4px;
+}
+
+.chart-surface > .rich-preview {
+  position: absolute;
+  inset: 0;
+  block-size: auto;
+  border-radius: inherit;
+}
+
+.chart-surface > .rich-preview[data-engine='mermaid'] { padding: 0; }
+
 .rich-preview {
   box-sizing: border-box;
+  block-size: var(--chart-height);
   padding: 4px 6px 6px;
   overflow: auto;
   overflow-wrap: anywhere;
-  min-height: 180px;
-}
-
-.rich-preview[data-engine='echarts'] {
-  height: clamp(220px, 45vh, 400px);
 }
 
 .rich-preview[data-engine='mermaid'] {
   display: block;
   inline-size: 100%;
+  overflow: clip;
   appearance: none;
   border: 0;
   background: var(--ob-bg);
@@ -2431,25 +2536,29 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font: inherit;
 }
 
-.rich-preview[data-engine='mermaid']:has(> svg) {
-  padding: 2px 0 4px;
+.rich-preview:has(> .rich-preview-loading) {
+  display: grid;
+  place-items: center;
+  background: var(--ob-bg-sidebar);
 }
 
+.rich-preview-loading { color: var(--ob-text-secondary); }
+.rich-preview-loading > .preview-spinner { flex: none; }
 .rich-preview { cursor: default; user-select: none; }
 .rich-preview canvas { cursor: inherit; }
-.rich-preview:focus-visible { outline: 2px solid var(--ob-scrollbar); outline-offset: -2px; }
-
-.rich-preview[data-engine='mermaid']:has(> svg) {
-  min-block-size: 0;
-}
+.inline-echarts-canvas { inline-size: 100%; block-size: 100%; }
+.rich-preview:focus-visible { outline: 2px solid var(--ob-focus); outline-offset: -2px; }
 
 .rich-preview[data-engine='mermaid'] > svg {
   display: block;
   margin-inline: auto;
-  width: 90%;
-  max-width: 100% !important; /* Mermaid generates an inline maximum based on the diagram's intrinsic width. */
-  height: auto;
-  max-height: min(145dvh, 64rem);
+  inline-size: 94%;
+  block-size: 100%;
+}
+
+.chart-surface .rich-preview[data-engine='mermaid'] > svg {
+  inline-size: 100%;
+  max-inline-size: none !important;
 }
 
 .rich-preview-dialog {
@@ -2601,7 +2710,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview-dialog-viewport[data-navigable] {
   overflow: clip;
   scrollbar-gutter: auto;
-  cursor: grab;
+  cursor: default;
   touch-action: none;
 }
 
@@ -2655,6 +2764,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   vertical-align: middle;
 }
 
+.markdown-math[data-display] > .math-preview { padding-inline: 0.5em; }
+
 .markdown-math[data-display] > .math-preview .katex-display {
   margin-block: 0;
 }
@@ -2680,9 +2791,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .markdown-math > .math-preview { -webkit-user-select: none; user-select: none; }
 
 .editor-image.ProseMirror-selectednode > img,
-.markdown-math.ProseMirror-selectednode > .math-preview,
-.code-frame[data-rich].ProseMirror-selectednode > .rich-preview,
-.ProseMirror-selectednode > .code-frame[data-rich] > .rich-preview { cursor: zoom-in; }
+:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface > .rich-preview { cursor: zoom-in; }
 
 .markdown-math > .math-object-toolbar {
   inset-block: auto calc(100% + 2px);
@@ -2695,17 +2804,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   inset-block: 50% auto;
   inset-inline: calc(100% + var(--math-copy-gap)) auto;
   transform: translateY(-50%);
-}
-
-.rich-preview-dialog-content[data-zoomable] > .rich-preview-formula {
-  display: block;
-  inline-size: max-content;
-  margin-inline: auto;
-  padding: 0.3em;
-  font-size: 1.6rem;
-  white-space: nowrap;
-  transform-origin: top left;
-  pointer-events: none;
 }
 
 .math-source-editor {

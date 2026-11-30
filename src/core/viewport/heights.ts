@@ -1,4 +1,5 @@
 import type { Node } from '@tiptap/pm/model'
+import { chartFenceSizing, type DiagramSize } from '../chartSizing'
 
 const LINE_HEIGHT = 24
 const CHARS_PER_LINE = 80
@@ -12,10 +13,11 @@ export function estimateHeight(block: Node, viewportHeight = 760): number {
     return height
   }
   if (block.type.name === 'codeBlock') {
-    const language = String(block.attrs.language ?? '').trim().split(/\s/u, 1)[0].toLowerCase()
-    // Match the chart preview's CSS height, plus its toolbar, frame and margins.
-    if (language === 'echarts') return Math.min(400, Math.max(220, viewportHeight * 0.45)) + 58
-    if (language === 'mermaid') return 238
+    const info = String(block.attrs.language ?? '').trim()
+    const language = info.split(/\s/u, 1)[0].toLowerCase()
+    // Group placeholders include each chart's viewport-fit height and frame margins.
+    if (language === 'echarts') return Math.min(420, Math.max(232, viewportHeight * 0.48)) * chartFenceSizing(info).scale / 100 + 30
+    if (language === 'mermaid') return 104 * chartFenceSizing(info).scale / 100 + 30
   }
   const formula = block.firstChild
   if (block.type.name === 'paragraph' && block.childCount === 1 && formula?.type.name === 'math' && formula.attrs.display) {
@@ -42,6 +44,7 @@ export function estimateHeight(block: Node, viewportHeight = 760): number {
 // 被编辑的块产生新对象（自然失效）。因此不需要块 ID，也不会污染 Markdown。
 export class HeightCache {
   private map = new WeakMap<Node, number>()
+  private diagrams = new WeakMap<Node, DiagramSize>()
 
   get(block: Node): number | undefined {
     return this.map.get(block)
@@ -49,5 +52,13 @@ export class HeightCache {
 
   set(block: Node, height: number): void {
     this.map.set(block, height)
+  }
+
+  getDiagram(block: Node): DiagramSize | undefined {
+    return this.diagrams.get(block)
+  }
+
+  setDiagram(block: Node, size: DiagramSize): void {
+    this.diagrams.set(block, size)
   }
 }

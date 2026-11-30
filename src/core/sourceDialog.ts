@@ -55,13 +55,36 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   }
   dialog.oncancel = (event) => { event.preventDefault(); cancel.click() }
   dialog.onclose = destroy
-  const close = (value?: string) => {
-    destroy()
-    if (anchor.isConnected) anchor.focus({ preventScroll: true })
-    finish(value)
+  const keepScrollPosition = (update: () => void) => {
+    const scroller = anchor.closest('.editor-scroll')
+    const top = scroller?.scrollTop
+    const left = scroller?.scrollLeft
+    try { update() }
+    finally {
+      if (scroller && top !== undefined && left !== undefined) {
+        if (scroller.scrollTop !== top) scroller.scrollTop = top
+        if (scroller.scrollLeft !== left) scroller.scrollLeft = left
+      }
+    }
   }
+  const close = (value?: string) => keepScrollPosition(() => {
+    destroy()
+    finish(value)
+  })
   cancel.onclick = () => close()
   done.onclick = () => close(input.value)
+  const openedAt = performance.now()
+  let backdropPressed = false
+  const onBackdrop = (event: MouseEvent) => {
+    if (event.target !== dialog || event.button !== 0 || event.timeStamp < openedAt) return false
+    const { left, right, top, bottom } = dialog.getBoundingClientRect()
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+  }
+  dialog.onpointerdown = (event) => { backdropPressed = onBackdrop(event) }
+  dialog.onclick = (event) => {
+    if (backdropPressed && onBackdrop(event)) close()
+    backdropPressed = false
+  }
   input.onkeydown = (event) => {
     if (event.isComposing) return
     if (event.key === 'Escape') {
@@ -75,9 +98,26 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
     }
   }
   const host = anchor.closest('.app') ?? document.body
-  host.append(dialog)
-  dialog.showModal()
-  input.focus({ preventScroll: true })
-  input.setSelectionRange(input.value.length, input.value.length)
+  keepScrollPosition(() => {
+    host.append(dialog)
+    dialog.showModal()
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(input.value.length, input.value.length)
+  })
   return { dialog, destroy }
+}
+
+export function sourceEditButton(document: Document, label: string, edit: () => void) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'code-edit'
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.dataset.activateOnRelease = ''
+  button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+    stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m3 10.5-.5 3 3-.5 8-8-2.5-2.5Z M9.5 4l2.5 2.5"/>
+  </svg>`
+  button.onclick = edit
+  return button
 }

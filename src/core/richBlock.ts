@@ -1,4 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core'
+import type { Fragment } from '@tiptap/pm/model'
+import { darkChartTheme, type CanvasPreview, type RichPreviewCache } from './richPreviewCache'
 import { unwrapMermaidFence } from './mermaidFence'
 import { paintPreview } from './previewPaint'
 import { showExpandedPreview } from './expandedPreview'
@@ -49,6 +51,8 @@ let nextDiagram = 0
 let mermaidQueue = Promise.resolve()
 let mermaidDark: boolean | undefined
 const diagramCache = new Map<string, { svg: string; id: string }>()
+const diagramCacheLimit = 2_000_000
+let diagramCacheSize = 0
 // Keep ordinary flowchart and state nodes in the same palette as Redux sequence participants.
 const reduxPalette = [
   ['#E879F9', '#FDF4FF'], ['#2DD4BF', '#F0FDFA'], ['#FB923C', '#FFF7ED'], ['#22D3EE', '#ECFEFF'],
@@ -66,11 +70,14 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
   if (/%%\s*\{/u.test(source)) throw new Error('请用代码块开头的 YAML 指定 Mermaid 标题或布局')
   if (/@import|url\s*\(/iu.test(source)) throw new Error('Mermaid 预览只支持本地绘制')
   const id = `onebox-diagram-${++nextDiagram}`
-  const theme = document.documentElement.dataset.theme
-  const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+  const dark = darkChartTheme()
   const key = `${dark ? 'dark' : 'light'}:${source}`
   const cached = diagramCache.get(key)
-  if (cached) return cached.svg.replaceAll(cached.id, id)
+  if (cached) {
+    diagramCache.delete(key)
+    diagramCache.set(key, cached)
+    return cached.svg.replaceAll(cached.id, id)
+  }
   const { mermaid, DOMPurify } = await (mermaidEngine ??= loadMermaid())
   const prepared = /^---[ \t]*(?:\r?\n|$)/u.test(source)
     ? (await import('./mermaidSource')).prepareMermaidSource(source) : source
@@ -118,9 +125,15 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
       FORBID_TAGS: ['foreignObject', 'image', 'a'],
       FORBID_ATTR: ['href', 'xlink:href'],
     })
-    if (safe.length < 500_000) {
-      if (diagramCache.size >= 12) diagramCache.delete(diagramCache.keys().next().value!)
+    if (safe.length < 500_000 && !diagramCache.has(key)) {
+      const size = key.length + safe.length
+      while (diagramCache.size >= 64 || diagramCacheSize + size > diagramCacheLimit) {
+        const [oldKey, entry] = diagramCache.entries().next().value!
+        diagramCacheSize -= oldKey.length + entry.svg.length
+        diagramCache.delete(oldKey)
+      }
       diagramCache.set(key, { svg: safe, id })
+      diagramCacheSize += size
     }
     return safe
   } finally {
@@ -131,18 +144,28 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
 export function watchRichBlock(target: HTMLElement, language: RichLanguage, initial: string, actions: {
   restoreSelection: () => void
   report: (message: string) => void
-}) {
+  diagramSize?: (width: number, height: number) => void
+}, cache: RichPreviewCache, content: () => Fragment) {
   let source = initial
   let visible = false
   let revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
-  let disposeChart: (() => void) | undefined
+  let chart: CanvasPreview | undefined
+  let finished: { source: string; dark: boolean } | undefined
   let lastDiagram: string | undefined
   let renderedSource: string | undefined
   let drawExpanded: Parameters<typeof showExpandedPreview>[2] | undefined
   let closeExpanded: (() => void) | undefined
   let diagramImage: ReturnType<typeof prepareDiagramImage>
   let prepareTimer: ReturnType<typeof setTimeout> | undefined
+  const loading = target.ownerDocument.createElement('span')
+  loading.className = 'preview-status-loading rich-preview-loading'
+  loading.setAttribute('role', 'status')
+  const spinner = target.ownerDocument.createElement('span')
+  spinner.className = 'preview-spinner'
+  spinner.setAttribute('aria-hidden', 'true')
+  loading.append(spinner, '正在渲染图表…')
+  const showLoading = () => { if (!drawExpanded && loading.parentElement !== target) target.replaceChildren(loading) }
   const discardDiagramImage = () => {
     clearTimeout(prepareTimer)
     diagramImage?.destroy()
@@ -168,18 +191,25 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   }
   const clear = () => {
     discardDiagramImage()
-    disposeChart?.()
-    disposeChart = undefined
+    chart?.renderer.dispose()
+    chart = undefined
+    finished = undefined
     drawExpanded = undefined
     target.replaceChildren()
   }
-  const showDiagram = (svg?: string) => {
+  const showDiagram = (svg?: string, cached?: SVGSVGElement) => {
     if (!svg) {
       target.textContent = '暂无预览'
     } else if (svg !== lastDiagram || !target.firstElementChild) {
       discardDiagramImage()
       const { scrollTop, scrollLeft } = target
-      target.innerHTML = svg
+      if (cached) target.replaceChildren(cached)
+      else target.innerHTML = svg
+      const viewBox = target.firstElementChild?.getAttribute('viewBox')
+      if (viewBox && actions.diagramSize) {
+        const [, , width, height] = viewBox.trim().split(/[\s,]+/u).map(Number)
+        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) actions.diagramSize(width, height)
+      }
       target.scrollTop = scrollTop
       target.scrollLeft = scrollLeft
     }
@@ -195,6 +225,15 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       discardDiagramImage()
       content.innerHTML = svg.replaceAll(id, `${id}-expanded`)
     } : undefined
+  }
+  const showChart = (preview: CanvasPreview) => {
+    chart = preview
+    drawExpanded = (content) => {
+      const element = content.ownerDocument.createElement('div')
+      element.className = 'rich-preview-chart'
+      content.append(element)
+      return preview.draw(element, preview.option, `${target.id}-expanded`).dispose
+    }
   }
   const render = async (expected: number) => {
     const input = source
@@ -213,11 +252,15 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
     }
     try {
       if (language === 'mermaid') {
+        const dark = darkChartTheme()
         const svg = await diagram(unwrapMermaidFence(input) ?? value, isCurrent, target)
-        if (svg && isCurrent()) {
+        if (!svg || !isCurrent()) return
+        await paintPreview(() => {
+          if (!isCurrent()) return
           showDiagram(svg)
+          finished = { source: input, dark }
           actions.report('')
-        }
+        }, target)
       } else {
         if (value.length > 4_000_000) throw new Error('ECharts 数据超过 4 MB')
         const [option, { drawChart }] = await Promise.all([parseChart(value), import('./echartsEngine')])
@@ -225,13 +268,11 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
           if (!isCurrent()) return
           clear()
           // Reuse the name for this chart's inline GeoJSON between edits.
-          disposeChart = drawChart(target, option, target.id)
-          drawExpanded = (content) => {
-            const chart = content.ownerDocument.createElement('div')
-            chart.className = 'rich-preview-chart'
-            content.append(chart)
-            return drawChart(chart, option, `${target.id}-expanded`)
-          }
+          const element = target.ownerDocument.createElement('div')
+          element.className = 'inline-echarts-canvas'
+          target.append(element)
+          showChart({ kind: 'echarts', element, renderer: drawChart(element, option, target.id), option, draw: drawChart })
+          finished = { source: input, dark: darkChartTheme() }
         }, target)
       }
     } catch (error) {
@@ -251,6 +292,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   const schedule = (delay: number) => {
     stop()
     if (visible && source !== renderedSource) {
+      if (source.trim()) showLoading()
       const expected = revision
       const input = source
       timer = setTimeout(() => {
@@ -260,6 +302,18 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       }, delay)
     }
   }
+  const cached = cache.take(content(), language)
+  if (cached) {
+    if (cached.kind === 'mermaid') showDiagram(cached.svg, cached.element)
+    else {
+      target.replaceChildren(cached.element)
+      cached.renderer.resume()
+      showChart(cached)
+    }
+    renderedSource = source
+    finished = { source, dark: darkChartTheme() }
+  } else if (source.trim()) showLoading()
+  else showDiagram()
   const observer = new IntersectionObserver(([entry]) => {
     if (visible === entry.isIntersecting) return
     visible = entry.isIntersecting
@@ -280,6 +334,16 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       observer.disconnect()
       stop()
       closeExpanded?.()
+      if (finished?.source === source) {
+        const svg = target.firstElementChild
+        if (chart) {
+          chart.renderer.suspend()
+          cache.put(content(), chart, finished.dark)
+          chart = undefined
+        } else if (lastDiagram && svg instanceof SVGSVGElement) {
+          cache.put(content(), { kind: 'mermaid', element: svg, svg: lastDiagram }, finished.dark)
+        }
+      }
       clear()
     },
   }

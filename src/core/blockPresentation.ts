@@ -2,14 +2,18 @@ import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import { codeLanguage, codeLanguageIds } from './codeLanguages'
 import { codeLanguageMenu } from './codeLanguageMenu'
+import { applyDiagramSize, chartFenceSizing, defaultChartScale, maxChartScale, minChartScale } from './chartSizing'
 import type { createCodeHighlight } from './codeHighlight'
 import { richLanguage, watchRichBlock } from './richBlock'
+import { RichPreviewCache } from './richPreviewCache'
 import { continueAfterBlock, isDisplayMath } from './editorCaret'
 import { unwrapMermaidFence } from './mermaidFence'
-import { openSourceDialog } from './sourceDialog'
+import { openSourceDialog, sourceEditButton } from './sourceDialog'
 import { bindSourceCopy } from './sourceCopy'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
+import { bindResizeHandles } from './resizeHandles'
 import type { PresentBlock } from './viewport/blockNodeView'
+import type { HeightCache } from './viewport/heights'
 
 const selectableLanguages = [...codeLanguageIds, 'html', 'c']
   .map((id) => ({ id, label: codeLanguage(id).label }))
@@ -44,7 +48,8 @@ export function keepTableCaretVisible(view: EditorView) {
   }
 }
 
-export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>) {
+export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache) {
+  const previewCache = new RichPreviewCache()
   const languageMenus = new Set<ReturnType<typeof codeLanguageMenu>>()
   const present: PresentBlock = (node, rendered, view, getPos) => {
     const { dom, contentDOM } = rendered
@@ -178,22 +183,79 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     let richPreview: ReturnType<typeof watchRichBlock> | undefined
     let sourceEditor: ReturnType<typeof openSourceDialog> | undefined
     let disposeActivation: (() => void) | undefined
+    let updateChartScale: (() => void) | undefined
     if (rich) {
       frame.dataset.rich = rich
       toolbar.classList.add('object-toolbar')
       const name = rich === 'mermaid' ? 'Mermaid' : 'ECharts'
+      const chartViewport = document.createElement('div')
+      chartViewport.className = 'chart-viewport'
+      chartViewport.contentEditable = 'false'
+      const surface = document.createElement('div')
+      surface.className = 'chart-surface'
+      chartViewport.append(surface)
       const preview = document.createElement('div')
       preview.className = 'rich-preview'
       preview.dataset.engine = rich
       preview.id = `onebox-chart-${++nextRichBlock}`
       preview.contentEditable = 'false'
-      preview.textContent = '正在载入预览…'
-      preview.title = '单击选中，再单击预览，双击编辑源码'
+      preview.title = '单击选中，再单击预览'
       preview.tabIndex = 0
       preview.setAttribute('role', 'button')
       preview.setAttribute('aria-label', `选中 ${name}`)
       dom.hidden = true
-      frame.append(preview)
+      surface.append(preview, toolbar)
+      frame.append(chartViewport)
+
+      const sizing = () => chartFenceSizing(String(current.attrs.language ?? '').trim())
+      const paintScale = (scale: number) => {
+        frame.style.setProperty('--chart-scale', String(scale / 100))
+        paintHandles(scale)
+      }
+      const paintHandles = bindResizeHandles(surface, {
+        className: 'editor-chart-resize',
+        label: name + ' 图表',
+        min: minChartScale,
+        max: maxChartScale,
+        editable: () => view.editable,
+        acceptsTap: (event) => !view.composing && event.button === 0 &&
+          !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey,
+        width: () => sizing().scale,
+        measureDrag: () => {
+          const start = surface.getBoundingClientRect().width
+          if (!start) return
+          const column = chartViewport.getBoundingClientRect().width
+          const scale = sizing().scale
+          let fit = start * defaultChartScale / scale
+          if (scale > defaultChartScale) {
+            // Read the responsive baseline once, before the first drag frame.
+            surface.style.setProperty('--chart-scale', '1')
+            fit = surface.getBoundingClientRect().width
+            surface.style.removeProperty('--chart-scale')
+          }
+          return (delta) => {
+            const width = start + 2 * delta
+            if (width <= fit) return defaultChartScale * width / fit
+            if (column <= fit) return maxChartScale
+            return defaultChartScale + (maxChartScale - defaultChartScale) * (width - fit) / (column - fit)
+          }
+        },
+        paint: paintScale,
+        restore: () => paintScale(sizing().scale),
+        commit: (width) => {
+          const { language, scale } = sizing()
+          const next = width ?? defaultChartScale
+          const pos = getPos()
+          if (!view.editable || pos === undefined || view.state.doc.nodeAt(pos) !== current || next === scale) {
+            paintScale(scale)
+            return
+          }
+          const info = next === defaultChartScale ? language : `${language} onebox-scale=${next}`
+          view.dispatch(closeHistory(view.state.tr.setNodeAttribute(pos, 'language', info)))
+        },
+      })
+      updateChartScale = () => paintScale(sizing().scale)
+      updateChartScale()
 
       const select = () => selectPreviewObject(view, getPos)
       const showPreview = () => { if (select()) richPreview?.openExpanded() }
@@ -222,19 +284,34 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
           if (frame.isConnected) view.focus()
         })
       }
+      actions.append(sourceEditButton(document, `编辑 ${name} 源码`, editSource))
       const diagnostic = document.createElement('div')
       diagnostic.className = 'mermaid-diagnostic'
       diagnostic.setAttribute('role', 'status')
       diagnostic.contentEditable = 'false'
       diagnostic.hidden = true
       if (rich === 'mermaid') frame.append(diagnostic)
+      let appliedSize = heights.getDiagram(current)
+      if (appliedSize) applyDiagramSize(chartViewport, appliedSize)
       richPreview = watchRichBlock(preview, rich, node.textContent, {
         restoreSelection: select,
+        diagramSize: (width, height) => {
+          const size = { width, height }
+          heights.setDiagram(current, size)
+          if (appliedSize?.width === width && appliedSize.height === height) return
+          appliedSize = size
+          const scroller = frame.closest('.editor-scroll')
+          const bottom = scroller ? frame.getBoundingClientRect().bottom : undefined
+          applyDiagramSize(chartViewport, size)
+          if (scroller && bottom !== undefined && bottom <= scroller.getBoundingClientRect().top) {
+            scroller.scrollTop += frame.getBoundingClientRect().bottom - bottom
+          }
+        },
         report: (message) => {
           diagnostic.textContent = message
           diagnostic.hidden = !message
         },
-      })
+      }, previewCache, () => current.content)
       disposeActivation = bindPreviewActivation(preview, {
         view: () => view,
         getPos,
@@ -257,12 +334,14 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       dom: frame,
       contentDOM,
       updateContent(next) {
+        const changedScale = current.attrs.language !== next.attrs.language
         current = next
+        if (changedScale) updateChartScale?.()
         syntax?.update(next)
         richPreview?.update(next.textContent)
       },
       stopEvent: (event) => event.target === continueButton || toolbar.contains(event.target as Node | null)
-        || (event.target as Element)?.closest?.('.rich-preview, .mermaid-diagnostic') != null,
+        || (event.target as Element)?.closest?.('.chart-viewport, .mermaid-diagnostic') != null,
       destroy() {
         if (menu) {
           menu.close()
@@ -278,6 +357,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
   }
   return {
     present,
+    clearPreviews: () => previewCache.clear(),
     setEditable(editable: boolean) {
       for (const menu of languageMenus) {
         menu.trigger.disabled = !editable

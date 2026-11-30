@@ -53,8 +53,11 @@ describe('estimateHeight', () => {
 
   it('reserves the chart frame height before a preview is drawn', () => {
     const chart = schema.node('codeBlock', { language: 'ECharts' }, [schema.text('{}')])
-    expect(estimateHeight(chart, 760)).toBe(400)
-    expect(estimateHeight(chart, 400)).toBe(278)
+    expect(estimateHeight(chart, 760)).toBeCloseTo(394.8)
+    expect(estimateHeight(chart, 400)).toBe(262)
+    const diagram = schema.node('codeBlock', { language: 'mermaid' }, [schema.text('flowchart LR\nA --> B')])
+    expect(estimateHeight(diagram, 1_000)).toBe(134)
+    expect(estimateHeight(diagram, 400)).toBe(134)
   })
 
   it('reserves extra height for a displayed fraction', () => {

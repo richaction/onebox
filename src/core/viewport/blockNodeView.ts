@@ -1,6 +1,8 @@
 import type { Node } from '@tiptap/pm/model'
 import { DOMSerializer } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
+import { applyDiagramSize, chartFenceSizing } from '../chartSizing'
+import { richLanguage } from '../richBlock'
 import { TOP_LEVEL_BLOCK_TYPES } from '../schema'
 import { estimateHeight, type HeightCache } from './heights'
 import { isBlockVisible } from './visibility'
@@ -45,6 +47,15 @@ export function createBlockNodeView(
 ): NodeView {
   let current = node
   const pos = getPos()
+  const chart = node.type.name === 'codeBlock' ? richLanguage(String(node.attrs.language ?? '')) : undefined
+  const hasSamePresentation = (next: Node) => next.sameMarkup(current) || (!!chart &&
+    next.hasMarkup(current.type, { ...current.attrs, language: next.attrs.language }, current.marks) &&
+    chartFenceSizing(String(next.attrs.language ?? '')).language === chartFenceSizing(String(current.attrs.language ?? '')).language)
+  const preserveDiagramSize = (next: Node) => {
+    if (chart !== 'mermaid' || next === current || !current.content.eq(next.content)) return
+    const size = heights.getDiagram(current)
+    if (size) heights.setDiagram(next, size)
+  }
 
   // PM 的 nodeViews 按【类型名】注册，对所有深度生效：listItem / blockquote 里的
   // 段落同样会进这个工厂。它们的 pos 不是顶层位置，isBlockVisible 必然 false，
@@ -61,7 +72,8 @@ export function createBlockNodeView(
         return mutation.type !== 'selection' && (!nested.contentDOM || !nested.contentDOM.contains(mutation.target))
       },
       update(next) {
-        if (!next.sameMarkup(current)) return false
+        if (!hasSamePresentation(next)) return false
+        preserveDiagramSize(next)
         current = next
         nested.updateContent?.(next)
         return true
@@ -74,6 +86,7 @@ export function createBlockNodeView(
   const dom = document.createElement('div')
   dom.className = 'onebox-block'
   dom.dataset.visible = visible ? 'true' : 'false'
+  if (chart) dom.dataset.chart = chart
 
   let rendered: BlockContent | undefined
   let resizeObserver: ResizeObserver | undefined
@@ -82,23 +95,37 @@ export function createBlockNodeView(
     const cached = heights.get(block)
     return cached && cached > 0 ? cached : estimateHeight(block, dom.ownerDocument.defaultView?.innerHeight)
   }
+  const sizePlaceholder = () => {
+    if (!chart) {
+      dom.style.height = `${placeholderHeight(current)}px`
+      return
+    }
+    dom.style.setProperty('--chart-scale', String(chartFenceSizing(String(current.attrs.language ?? '')).scale / 100))
+    const size = heights.getDiagram(current)
+    if (size) applyDiagramSize(dom, size)
+    else {
+      delete dom.dataset.diagramSize
+      dom.style.removeProperty('--chart-aspect')
+      dom.style.removeProperty('--chart-natural-width')
+    }
+  }
 
   if (visible) {
     // Read the semantic DOM from the schema before adding any editor chrome.
     rendered = renderContent(node, view, getPos, present)
     rendered.dom.classList.add('onebox-block-content')
     dom.appendChild(rendered.dom)
-    resizeObserver = new ResizeObserver(() => {
-      // 外壳必须是 BFC（Task 9 的 display: flow-root）：否则子元素的 margin 折叠到
-      // 外壳之外，offsetHeight 小于实际占据高度，每个占位块都系统性偏矮。
-      const h = dom.offsetHeight
-      // 挂载在 display:none 祖先下时 offsetHeight 为 0，缓存 0 会让占位塌成 0px
-      if (h > 0) heights.set(current, h)
-    })
-    resizeObserver.observe(dom)
-  } else {
-    dom.style.height = `${placeholderHeight(current)}px`
-  }
+    if (!chart) {
+      resizeObserver = new ResizeObserver(() => {
+        // 外壳必须是 BFC（Task 9 的 display: flow-root）：否则子元素的 margin 折叠到
+        // 外壳之外，offsetHeight 小于实际占据高度，每个占位块都系统性偏矮。
+        const h = dom.offsetHeight
+        // 挂载在 display:none 祖先下时 offsetHeight 为 0，缓存 0 会让占位塌成 0px
+        if (h > 0) heights.set(current, h)
+      })
+      resizeObserver.observe(dom)
+    }
+  } else sizePlaceholder()
 
   getObserver()?.observe(dom)
   const contentDOM = rendered?.contentDOM
@@ -113,7 +140,8 @@ export function createBlockNodeView(
       if (nextVisible !== visible) return false
       // toDOM 的产物带 attrs（h2 的级别、code 的 language-*）。PM 不会重新应用
       // toDOM，markup 变了必须返回 false 让它重建，否则级别 2→3 仍留在 <h2>。
-      if (!nextNode.sameMarkup(current)) return false
+      if (!hasSamePresentation(nextNode)) return false
+      preserveDiagramSize(nextNode)
       if (visible && current !== nextNode) {
         const height = heights.get(current)
         if (height !== undefined) heights.set(nextNode, height)
@@ -121,7 +149,7 @@ export function createBlockNodeView(
       current = nextNode
       rendered?.updateContent?.(nextNode)
       // 隐藏块的内容也会被 transaction 改到（撤销、跨块替换），占位高度须跟着重算
-      if (!visible) dom.style.height = `${placeholderHeight(current)}px`
+      if (!visible) sizePlaceholder()
       return true
     },
     destroy() {

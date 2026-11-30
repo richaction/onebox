@@ -1,3 +1,5 @@
+import { reachesDragThreshold } from './buttonClickTolerance'
+
 type PreviewMedia = HTMLElement | SVGSVGElement
 type Point = { x: number; y: number }
 
@@ -189,20 +191,29 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     event.preventDefault()
   }
 
-  let drag: { id: number; mouse: boolean; time: number; x: number; y: number } | undefined
+  const readyAt = performance.now()
+  let drag: { id: number; pointerType: string; time: number; x: number; y: number; active: boolean } | undefined
   viewport.onpointerdown = (event) => {
-    if (event.defaultPrevented || event.button !== 0 || !event.isPrimary) return
-    drag = { id: event.pointerId, mouse: event.pointerType === 'mouse', time: event.timeStamp,
-      x: event.clientX, y: event.clientY }
-    viewport.setPointerCapture(event.pointerId)
-    viewport.dataset.panning = ''
+    // A trackpad press can arrive after its release opened the modal in WKWebView.
+    if (event.defaultPrevented || event.button !== 0 || !event.isPrimary || event.timeStamp < readyAt) return
+    try { viewport.setPointerCapture(event.pointerId) }
+    catch { return } // The native pointer may already have been released.
+    drag = { id: event.pointerId, pointerType: event.pointerType, time: event.timeStamp,
+      x: event.clientX, y: event.clientY, active: false }
     event.preventDefault()
   }
   const dragTo = (event: MouseEvent) => {
     if (!drag || event.timeStamp < drag.time) return
     drag.time = event.timeStamp
-    if (drag.x === event.clientX && drag.y === event.clientY) return
-    moveOffset(event.clientX - drag.x, event.clientY - drag.y)
+    const dx = event.clientX - drag.x
+    const dy = event.clientY - drag.y
+    if (!drag.active) {
+      if (!reachesDragThreshold(dx, dy, drag.pointerType)) return
+      drag.active = true
+      viewport.dataset.panning = ''
+    }
+    if (!dx && !dy) return
+    moveOffset(dx, dy)
     drag.x = event.clientX
     drag.y = event.clientY
     // Publish the latest position before the browser's next paint, even if
@@ -219,11 +230,11 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   }
   // WKWebView can deliver a mouse drag through either event stream.
   viewport.onmousemove = (event) => {
-    if (drag?.mouse && (event.buttons & 1)) dragTo(event)
+    if (drag?.pointerType === 'mouse' && (event.buttons & 1)) dragTo(event)
   }
   viewport.onpointerup = (event) => {
     if (drag?.id !== event.pointerId) return
-    dragTo(event)
+    if (drag.active) dragTo(event)
     endDrag(event)
   }
   viewport.onpointercancel = viewport.onlostpointercapture = endDrag

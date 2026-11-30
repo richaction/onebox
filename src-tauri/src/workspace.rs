@@ -168,6 +168,7 @@ fn seed_demo_workspace(path: &Path) -> io::Result<()> {
     for (version, directory, names) in [
         ("demo-excel-v1", "04 文件预览", &["Excel 冻结窗格与两万行.xlsx"][..]),
         ("demo-charts-v1", "01 编辑器", &["图表数字与公式.md"][..]),
+        ("demo-chart-types-v1", "01 编辑器", &["图表全类型样张.md"][..]),
         (
             "demo-mermaid-v1",
             "01 编辑器",
@@ -2040,6 +2041,24 @@ mod tests {
         assert_eq!(source.len(), 2);
         assert_eq!(source[0].name, "assets");
         assert_eq!(source[1].name, "Note.md");
+    }
+
+    #[test]
+    fn adds_the_chart_type_sample_to_existing_demo_workspaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Onebox 调试样例");
+        let editor = root.join("01 编辑器");
+        fs::create_dir_all(&editor).unwrap();
+        fs::write(temp.path().join("demo-charts-v1"), "").unwrap();
+        let sample = editor.join("图表全类型样张.md");
+
+        seed_demo_workspace(&root).unwrap();
+        assert!(fs::read_to_string(&sample).unwrap().starts_with("# 图表全类型样张"));
+
+        fs::write(&sample, "my chart notes").unwrap();
+        fs::remove_file(temp.path().join("demo-chart-types-v1")).unwrap();
+        seed_demo_workspace(&root).unwrap();
+        assert_eq!(fs::read_to_string(&sample).unwrap(), "my chart notes");
     }
 
     #[test]

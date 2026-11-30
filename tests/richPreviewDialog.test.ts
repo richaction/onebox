@@ -51,7 +51,8 @@ it('zooms around the pointer and allows dragging at and below the default scale'
     const viewport = document.querySelector<HTMLElement>('.rich-preview-dialog-viewport')!
     const image = viewport.querySelector('img')!
     const reset = document.querySelector<HTMLButtonElement>('[aria-label="恢复默认缩放"]')!
-    Object.defineProperty(viewport, 'setPointerCapture', { value: vi.fn() })
+    const capture = vi.fn()
+    Object.defineProperty(viewport, 'setPointerCapture', { value: capture })
     const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     const pointer = (type: string, x: number, y: number) => viewport.dispatchEvent(new PointerEvent(type, {
       pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: x, clientY: y,
@@ -63,10 +64,27 @@ it('zooms around the pointer and allows dragging at and below the default scale'
     }
     const translation = () => image.parentElement!.style.transform.match(/translate3d\(([^p]+)px, ([^p]+)px/)!.slice(1).map(Number)
 
+    const openingPress = new PointerEvent('pointerdown', {
+      pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX: 200, clientY: 150,
+    })
+    Object.defineProperty(openingPress, 'timeStamp', { value: 0 })
+    viewport.dispatchEvent(openingPress)
+    pointer('pointermove', 240, 175)
+    expect(capture).not.toHaveBeenCalled()
+    expect(viewport.hasAttribute('data-panning')).toBe(false)
+    expect(image.parentElement!.style.transform).toBe('')
+
+    pointer('pointerdown', 200, 150)
+    pointer('pointermove', 203, 153)
+    expect(viewport.hasAttribute('data-panning')).toBe(false)
+    pointer('pointerup', 204, 153)
+    expect(image.parentElement!.style.transform).toBe('')
+
     pointer('pointerdown', 200, 150)
     const delayed = new PointerEvent('pointermove', { pointerId: 1, clientX: 210, clientY: 152 })
     Object.defineProperty(delayed, 'timeStamp', { value: 0 })
     viewport.dispatchEvent(new MouseEvent('mousemove', { buttons: 1, clientX: 240, clientY: 175 }))
+    expect(viewport.hasAttribute('data-panning')).toBe(true)
     expect(translation()).toEqual([40, 25])
     viewport.dispatchEvent(delayed)
     expect(translation()).toEqual([40, 25])

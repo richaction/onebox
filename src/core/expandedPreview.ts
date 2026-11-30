@@ -1,11 +1,11 @@
 import { enableExpandedPreviewZoom } from './expandedPreviewZoom'
 
 export function showExpandedPreview(
-  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image' | 'math',
+  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image',
   draw: (target: HTMLElement) => (() => void) | void, onClose: () => void,
 ) {
   const document = trigger.ownerDocument
-  const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表', math: '公式预览' }[kind]
+  const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表' }[kind]
   const dialog = document.createElement('dialog')
   dialog.className = 'rich-preview-dialog'
   dialog.setAttribute('aria-label', label)

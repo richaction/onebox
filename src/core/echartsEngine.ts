@@ -11,6 +11,7 @@ import {
   TooltipComponent, TransformComponent, VisualMapComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { darkChartTheme } from './richPreviewCache'
 
 use([
   BarChart, BoxplotChart, CandlestickChart, EffectScatterChart, FunnelChart, GaugeChart, GraphChart,
@@ -78,8 +79,7 @@ export function chartConfiguration(option: EChartsCoreOption, mapName: string, d
 }
 
 export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapName: string) {
-  const preferred = document.documentElement.dataset.theme
-  const dark = preferred === 'dark' || (preferred !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+  const dark = darkChartTheme()
   const configuration = chartConfiguration(option, mapName, dark)
   const canvas = init(target, dark ? 'dark' : undefined, {
     renderer: 'canvas', devicePixelRatio: Math.min(devicePixelRatio, 2),
@@ -104,8 +104,18 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
     }
   })
   size.observe(target)
-  return () => {
-    size.disconnect()
-    dispose()
+  return {
+    suspend() {
+      size.disconnect()
+      canvas.getZr().animation.stop()
+    },
+    resume() {
+      size.observe(target)
+      canvas.getZr().wakeUp()
+    },
+    dispose() {
+      size.disconnect()
+      dispose()
+    },
   }
 }

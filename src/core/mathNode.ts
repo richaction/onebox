@@ -1,8 +1,7 @@
 import { InputRule, Node } from '@tiptap/core'
 import { mathSource } from './mathMarkdown'
 import { paintPreview } from './previewPaint'
-import { openSourceDialog } from './sourceDialog'
-import { showExpandedPreview } from './expandedPreview'
+import { openSourceDialog, sourceEditButton } from './sourceDialog'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
 import { bindSourceCopy } from './sourceCopy'
 
@@ -48,7 +47,7 @@ export const MarkdownMath = Node.create({
       const preview = document.createElement('button')
       preview.className = 'math-preview'
       preview.type = 'button'
-      preview.title = '单击选中公式，再单击预览，双击编辑 LaTeX'
+      preview.title = '单击选中公式'
       preview.setAttribute('aria-label', '选中公式')
       preview.textContent = mathSource(node.attrs.latex, node.attrs.display)
       const copy = document.createElement('button')
@@ -57,12 +56,11 @@ export const MarkdownMath = Node.create({
       toolbar.className = 'object-toolbar math-object-toolbar code-actions'
       toolbar.contentEditable = 'false'
       toolbar.onmousedown = (event) => { if (event.button === 0) event.preventDefault() }
-      toolbar.append(copy)
+      toolbar.append(copy, sourceEditButton(document, '编辑 LaTeX', editSource))
       dom.append(preview, toolbar)
       let disposed = false
       let rendering = false
       let sourceEditor: ReturnType<typeof openSourceDialog> | undefined
-      let closeExpanded: (() => void) | undefined
 
       const canRenderVisually = () => node.attrs.latex.length < 4_000 && !richCommands.test(node.attrs.latex)
 
@@ -121,7 +119,7 @@ export const MarkdownMath = Node.create({
 
       function editSource() {
         const pos = getPos()
-        if (!editor.isEditable || sourceEditor?.dialog.open || closeExpanded || pos === undefined) return
+        if (!editor.isEditable || sourceEditor?.dialog.open || pos === undefined) return
         const { view } = editor
         const original = node
         const { latex, display } = original.attrs as { latex: string; display: boolean }
@@ -146,19 +144,8 @@ export const MarkdownMath = Node.create({
         }, { rows: display ? 8 : 4, enterToSave: !display })
       }
 
-      function openPreview() {
-        if (disposed || sourceEditor?.dialog.open || closeExpanded || !select()) return
-        closeExpanded = showExpandedPreview(preview, 'math', (content) => {
-          const formula = document.createElement('div')
-          formula.className = 'rich-preview-formula'
-          // Reuse the already sanitized static markup and preserve the renderer's display style.
-          formula.append(...Array.from(preview.childNodes, (child) => child.cloneNode(true)))
-          content.append(formula)
-        }, () => { closeExpanded = undefined; select() })
-      }
-
       const disposeActivation = bindPreviewActivation(preview, {
-        view: () => editor.view, getPos, select, preview: openPreview, edit: editSource,
+        view: () => editor.view, getPos, select, edit: editSource,
       })
       return {
         dom,
@@ -180,7 +167,6 @@ export const MarkdownMath = Node.create({
           disposed = true
           disposeActivation()
           sourceEditor?.destroy()
-          closeExpanded?.()
           disposeCopy()
           observer?.disconnect()
         },

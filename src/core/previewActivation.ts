@@ -2,7 +2,6 @@ import { NodeSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import { isClickFromRelease, isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
 
-const doubleClickWindow = 500
 const previews = new WeakMap<HTMLElement, () => void>()
 
 export function selectPreviewObject(view: EditorView, getPos: () => number | undefined) {
@@ -12,8 +11,25 @@ export function selectPreviewObject(view: EditorView, getPos: () => number | und
   const node = state.doc.nodeAt(pos)
   if (!node || !NodeSelection.isSelectable(node)) return false
   const selection = NodeSelection.create(state.doc, pos)
-  if (!selection.eq(state.selection)) view.dispatch(state.tr.setSelection(selection))
+  const scroller = view.dom.closest('.editor-scroll')
+  const scrollTop = scroller?.scrollTop
+  const scrollLeft = scroller?.scrollLeft
+  const changed = !selection.eq(state.selection)
+  const before = scroller && changed ? view.nodeDOM(pos) : null
+  const top = before instanceof HTMLElement && before.isConnected ? before.getBoundingClientRect().top : undefined
+  if (changed) view.dispatch(state.tr.setSelection(selection))
   if (!view.hasFocus()) view.focus()
+  // WebKit can scroll to its native selection when a preview becomes selected.
+  if (scroller && scrollTop !== undefined && scrollLeft !== undefined) {
+    if (scroller.scrollTop !== scrollTop) scroller.scrollTop = scrollTop
+    if (scroller.scrollLeft !== scrollLeft) scroller.scrollLeft = scrollLeft
+    // Virtualizing the previous selection can change the height of blocks above this object.
+    const after = top === undefined ? null : view.nodeDOM(pos)
+    if (after instanceof HTMLElement && after.isConnected && top !== undefined) {
+      const shift = after.getBoundingClientRect().top - top
+      if (Math.abs(shift) >= 1) scroller.scrollTop += shift
+    }
+  }
   return true
 }
 
@@ -21,7 +37,7 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   view: () => EditorView
   getPos: () => number | undefined
   select: () => void
-  preview: () => void
+  preview?: () => void
   edit?: () => void
 }, keyboardTarget = surface) {
   const primary = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
@@ -30,32 +46,18 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
     const { selection } = view.state
     return !view.isDestroyed && selection instanceof NodeSelection && selection.from === actions.getPos()
   }
-  let pendingPreview: ReturnType<typeof setTimeout> | undefined
-  const cancelPreview = () => clearTimeout(pendingPreview)
-  const preview = () => {
-    cancelPreview()
-    actions.preview()
-  }
-  const doubleClick = () => {
-    cancelPreview()
+  const editOrPreview = () => {
     if (actions.edit && actions.view().editable) actions.edit()
-    else preview()
+    else actions.preview?.()
   }
+  const opensOnDoubleClick = !!actions.preview && !actions.edit
   const click = (count: number) => {
     if (actions.view().composing) return
-    if (count === 2) doubleClick()
-    else if (!isSelected() || count === 0) actions.select()
-    else if (!actions.edit || !actions.view().editable) preview()
-    else {
-      // A selected object's next click can still be the start of a double-click to edit.
-      cancelPreview()
-      pendingPreview = setTimeout(() => {
-        if (surface.isConnected && isSelected() && actions.view().hasFocus()) preview()
-      }, doubleClickWindow)
-    }
+    if (actions.preview && ((count === 2 && opensOnDoubleClick) || (count !== 0 && isSelected()))) actions.preview()
+    else actions.select()
   }
   surface.dataset.objectPreviewSurface = ''
-  previews.set(surface, preview)
+  if (actions.preview) previews.set(surface, actions.preview)
   // A click on a focusable formula or chart should keep the editing selection active.
   surface.onmousedown = (event) => { if (primary(event) && !actions.view().composing) event.preventDefault() }
 
@@ -73,7 +75,6 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   surface.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || !primary(event)) return
     handledRelease = undefined
-    if (event.detail === 2) cancelPreview()
     const release = earlyRelease
     earlyRelease = undefined
     press = undefined
@@ -97,21 +98,20 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
       event.timeStamp >= handledRelease.timeStamp && event.timeStamp - handledRelease.timeStamp < 100))) return
     click(event.detail)
   }
-  surface.ondblclick = (event) => {
+  if (opensOnDoubleClick) surface.ondblclick = (event) => {
     if (event.defaultPrevented || !primary(event) || actions.view().composing) return
     event.preventDefault()
-    doubleClick()
+    actions.preview?.()
   }
   keyboardTarget.onkeydown = (event) => {
     if (event.isComposing || event.target !== keyboardTarget || event.metaKey || event.ctrlKey || event.altKey) return
     if (event.key !== 'Enter' && event.key !== ' ') return
     event.preventDefault()
-    if (event.key === ' ') preview()
-    else if (event.shiftKey) doubleClick()
+    if (event.key === 'Enter' && event.shiftKey) editOrPreview()
+    else if (event.key === ' ' && actions.preview) actions.preview()
     else actions.select()
   }
   return () => {
-    cancelPreview()
     previews.delete(surface)
   }
 }
@@ -120,7 +120,7 @@ export function previewSelectedObject(view: EditorView, event: KeyboardEvent) {
   const { selection } = view.state
   if (view.composing || event.isComposing || event.key !== ' ' || event.altKey || event.ctrlKey ||
     event.metaKey || event.shiftKey || !(selection instanceof NodeSelection) ||
-    !['math', 'image', 'codeBlock'].includes(selection.node.type.name)) return false
+    !['image', 'codeBlock'].includes(selection.node.type.name)) return false
   const dom = view.nodeDOM(selection.from)
   const surface = dom instanceof HTMLElement && dom.querySelector<HTMLElement>('[data-object-preview-surface]')
   const preview = surface && previews.get(surface)
