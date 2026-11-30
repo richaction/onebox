@@ -22,8 +22,17 @@ use([
   TooltipComponent, TransformComponent, VisualMapComponent, CanvasRenderer,
 ])
 
-export function chartConfiguration(option: EChartsCoreOption, mapName: string) {
+const inkPalettes = {
+  light: ['#3d7cf7', '#257d99', '#6255bd', '#268278', '#ac633f', '#77568b'],
+  dark: ['#73a1ff', '#62bdde', '#a899ff', '#5cc6b1', '#efaa79', '#d7a3e4'],
+}
+
+export function chartConfiguration(option: EChartsCoreOption, mapName: string, dark = false): EChartsCoreOption {
   const { geoJSON, tooltip, ...configuration } = option
+  const palette = dark ? inkPalettes.dark : inkPalettes.light
+  const usesDefaultColors = configuration.color == null
+  configuration.color ??= palette
+  configuration.backgroundColor ??= dark ? '#172841' : '#f1f5ff'
   if (geoJSON) {
     if (typeof geoJSON !== 'object' || !('type' in geoJSON) || geoJSON.type !== 'FeatureCollection') {
       throw new Error('地图需要内嵌的 GeoJSON FeatureCollection')
@@ -39,6 +48,27 @@ export function chartConfiguration(option: EChartsCoreOption, mapName: string) {
   }
   if (tooltip) configuration.tooltip = (Array.isArray(tooltip) ? tooltip : [tooltip])
     .map((entry) => ({ ...entry, renderMode: 'richText' }))
+  if (usesDefaultColors && configuration.series) {
+    const styleBar = (series: unknown, index: number) => {
+      if (!series || typeof series !== 'object' || !('type' in series) || series.type !== 'bar') return series
+      const { color, colorBy, itemStyle } = series as Record<string, unknown>
+      const style = itemStyle && typeof itemStyle === 'object' ? itemStyle as Record<string, unknown> : undefined
+      if (color || colorBy === 'data' || style?.color != null) return series
+      return {
+        ...series,
+        itemStyle: {
+          borderRadius: 4,
+          ...style,
+          color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [
+            { offset: 0, color: palette[index % palette.length] },
+            { offset: 1, color: dark ? '#223d88' : '#183f92' },
+          ] },
+        },
+      }
+    }
+    configuration.series = Array.isArray(configuration.series)
+      ? configuration.series.map(styleBar) : styleBar(configuration.series, 0)
+  }
   if (configuration.grid == null && configuration.xAxis && configuration.yAxis
     && !configuration.title && !configuration.legend && !configuration.dataZoom && !configuration.visualMap) {
     // Let ECharts fit the axis labels inside the canvas with its default overflow prevention.
@@ -47,10 +77,10 @@ export function chartConfiguration(option: EChartsCoreOption, mapName: string) {
   return { ...configuration, animation: false }
 }
 
-export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapName: string, onClick?: () => void) {
-  const configuration = chartConfiguration(option, mapName)
+export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapName: string) {
   const preferred = document.documentElement.dataset.theme
   const dark = preferred === 'dark' || (preferred !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+  const configuration = chartConfiguration(option, mapName, dark)
   const canvas = init(target, dark ? 'dark' : undefined, {
     renderer: 'canvas', devicePixelRatio: Math.min(devicePixelRatio, 2),
   })
@@ -61,7 +91,6 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
   }
   try {
     canvas.setOption(configuration)
-    if (onClick) canvas.getZr().on('click', onClick)
   } catch (error) {
     dispose()
     throw error

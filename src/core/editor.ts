@@ -17,6 +17,7 @@ import { caretAtEditorPoint, documentWithoutEmptyContinuation, emptyContinuation
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
 import { MarkdownImage } from './markdownNodes'
+import { previewSelectedObject } from './previewActivation'
 import { extensions, schema } from './schema'
 import { listSelectionPlugin } from './listSelection'
 import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
@@ -160,6 +161,7 @@ export function createEditor(opts: {
         serializeMarkdown(view.state.schema.topNodeType.create(null, slice.content)),
       handleKeyDown(view, event) {
         if (opts.handleKeyDown?.(view, event)) return true
+        if (previewSelectedObject(view, event)) return true
         if (!view.editable || view.composing || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
           event.shiftKey || (event.key !== 'Escape' && event.key !== 'Enter')) return false
         const { selection } = view.state

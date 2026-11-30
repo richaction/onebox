@@ -1,10 +1,14 @@
 import type { EditorView } from '@tiptap/pm/view'
+import { closeHistory } from '@tiptap/pm/history'
 import { codeLanguage, codeLanguageIds } from './codeLanguages'
 import { codeLanguageMenu } from './codeLanguageMenu'
 import type { createCodeHighlight } from './codeHighlight'
 import { richLanguage, watchRichBlock } from './richBlock'
 import { continueAfterBlock, isDisplayMath } from './editorCaret'
-import { mountMermaidEditor } from './mermaidEditor'
+import { unwrapMermaidFence } from './mermaidFence'
+import { openSourceDialog } from './sourceDialog'
+import { bindSourceCopy } from './sourceCopy'
+import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
 import type { PresentBlock } from './viewport/blockNodeView'
 
 const selectableLanguages = [...codeLanguageIds, 'html', 'c']
@@ -42,7 +46,6 @@ export function keepTableCaretVisible(view: EditorView) {
 
 export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>) {
   const languageMenus = new Set<ReturnType<typeof codeLanguageMenu>>()
-  const mermaidEditors = new Set<ReturnType<typeof mountMermaidEditor>>()
   const present: PresentBlock = (node, rendered, view, getPos) => {
     const { dom, contentDOM } = rendered
     const document = dom.ownerDocument
@@ -130,12 +133,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     toolbar.contentEditable = 'false'
     toolbar.dataset.activateOnRelease = ''
     let menu: ReturnType<typeof codeLanguageMenu> | undefined
-    if (rich) {
-      const badge = document.createElement('span')
-      badge.className = 'code-language-label'
-      badge.textContent = rich === 'mermaid' ? 'Mermaid' : 'ECharts'
-      toolbar.append(badge)
-    } else {
+    if (!rich) {
       const picker = document.createElement('div')
       picker.className = 'code-language-picker'
       const lowerName = language.name.toLowerCase()
@@ -160,11 +158,8 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     const actions = document.createElement('div')
     actions.className = 'code-actions'
     const copy = document.createElement('button')
-    copy.type = 'button'
-    copy.className = 'code-copy'
-    copy.title = '复制代码'
-    copy.setAttribute('aria-label', copy.title)
-    copy.hidden = !document.defaultView?.navigator.clipboard?.writeText
+    let current = node
+    const disposeCopy = bindSourceCopy(copy, () => current.textContent)
     actions.append(copy)
     toolbar.append(actions)
     const continueButton = document.createElement('button')
@@ -181,74 +176,77 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     }
     frame.append(toolbar)
     let richPreview: ReturnType<typeof watchRichBlock> | undefined
-    let mermaidEditor: ReturnType<typeof mountMermaidEditor> | undefined
+    let sourceEditor: ReturnType<typeof openSourceDialog> | undefined
+    let disposeActivation: (() => void) | undefined
     if (rich) {
       frame.dataset.rich = rich
-      const preview = document.createElement(rich === 'mermaid' ? 'button' : 'div')
+      toolbar.classList.add('object-toolbar')
+      const name = rich === 'mermaid' ? 'Mermaid' : 'ECharts'
+      const preview = document.createElement('div')
       preview.className = 'rich-preview'
       preview.dataset.engine = rich
       preview.id = `onebox-chart-${++nextRichBlock}`
       preview.contentEditable = 'false'
       preview.textContent = '正在载入预览…'
-      if (preview instanceof HTMLButtonElement) {
-        preview.type = 'button'
-        preview.dataset.activateOnRelease = ''
-        preview.setAttribute('aria-label', '放大Mermaid 图')
-        mermaidEditor = mountMermaidEditor(frame, dom, preview, view, getPos)
-        mermaidEditors.add(mermaidEditor)
-        actions.prepend(mermaidEditor.button)
-        richPreview = watchRichBlock(preview, rich, node.textContent, preview, {
-          visibilityTarget: mermaidEditor.workspace,
-          report: mermaidEditor.report,
+      preview.title = '单击选中，再单击预览，双击编辑源码'
+      preview.tabIndex = 0
+      preview.setAttribute('role', 'button')
+      preview.setAttribute('aria-label', `选中 ${name}`)
+      dom.hidden = true
+      frame.append(preview)
+
+      const select = () => selectPreviewObject(view, getPos)
+      const showPreview = () => { if (select()) richPreview?.openExpanded() }
+
+      const editSource = () => {
+        const pos = getPos()
+        if (!view.editable || sourceEditor?.dialog.open || pos === undefined || view.state.doc.nodeAt(pos) !== current) return
+        const original = current
+        // Keep the block mounted in the virtualized editor while its dialog has focus.
+        if (!select() || !frame.isConnected) return
+        sourceEditor = openSourceDialog(preview, `${name} 源码`, original.textContent, false, (value) => {
+          sourceEditor = undefined
+          const { state } = view
+          const tr = state.tr
+          const start = getPos()
+          if (value !== undefined && start !== undefined && view.editable && state.doc.nodeAt(start) === original) {
+            const next = rich === 'mermaid' ? unwrapMermaidFence(value) ?? value : value
+            if (next !== original.textContent) {
+              closeHistory(tr)
+              const end = start + original.nodeSize - 1
+              if (next) tr.replaceWith(start + 1, end, state.schema.text(next))
+              else tr.delete(start + 1, end)
+            }
+          }
+          if (tr.docChanged) view.dispatch(tr)
+          if (frame.isConnected) view.focus()
         })
-      } else {
-        preview.setAttribute('aria-label', 'ECharts 图表')
-        const expand = document.createElement('button')
-        expand.type = 'button'
-        expand.className = 'code-expand'
-        expand.textContent = '⤢'
-        expand.title = '放大ECharts 图表'
-        expand.setAttribute('aria-label', expand.title)
-        actions.prepend(expand)
-        frame.append(preview)
-        richPreview = watchRichBlock(preview, rich, node.textContent, expand)
-        const source = document.createElement('button')
-        source.type = 'button'
-        source.textContent = '源码'
-        source.setAttribute('aria-expanded', 'false')
-        dom.hidden = true
-        source.onclick = () => {
-          dom.hidden = !dom.hidden
-          source.setAttribute('aria-expanded', String(!dom.hidden))
-        }
-        actions.prepend(source)
       }
+      const diagnostic = document.createElement('div')
+      diagnostic.className = 'mermaid-diagnostic'
+      diagnostic.setAttribute('role', 'status')
+      diagnostic.contentEditable = 'false'
+      diagnostic.hidden = true
+      if (rich === 'mermaid') frame.append(diagnostic)
+      richPreview = watchRichBlock(preview, rich, node.textContent, {
+        restoreSelection: select,
+        report: (message) => {
+          diagnostic.textContent = message
+          diagnostic.hidden = !message
+        },
+      })
+      disposeActivation = bindPreviewActivation(preview, {
+        view: () => view,
+        getPos,
+        select: () => { if (select()) richPreview?.preparePreview() },
+        preview: showPreview,
+        edit: editSource,
+      })
     }
-    if (!mermaidEditor) frame.append(dom)
+    frame.append(dom)
     frame.append(continueButton)
 
-    let current = node
-    let copyStatus: ReturnType<typeof setTimeout> | undefined
-    let disposed = false
     actions.onmousedown = (event) => event.preventDefault()
-    copy.onclick = async () => {
-      let status = '已复制'
-      try {
-        await document.defaultView!.navigator.clipboard.writeText(current.textContent)
-      } catch {
-        status = '复制失败'
-      }
-      if (disposed) return
-      clearTimeout(copyStatus)
-      copy.dataset.result = status === '已复制' ? 'success' : 'error'
-      copy.title = status
-      copy.setAttribute('aria-label', status)
-      copyStatus = setTimeout(() => {
-        delete copy.dataset.result
-        copy.title = '复制代码'
-        copy.setAttribute('aria-label', copy.title)
-      }, 1_200)
-    }
 
     const syntax = rich ? undefined : highlight?.watch(frame, contentDOM, node, (detected) => {
       if (!language.automatic) return
@@ -264,15 +262,15 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         richPreview?.update(next.textContent)
       },
       stopEvent: (event) => event.target === continueButton || toolbar.contains(event.target as Node | null)
-        || (event.target as Element)?.closest?.('.rich-preview') != null || mermaidEditor?.stopEvent(event) === true,
+        || (event.target as Element)?.closest?.('.rich-preview, .mermaid-diagnostic') != null,
       destroy() {
-        disposed = true
         if (menu) {
           menu.close()
           languageMenus.delete(menu)
         }
-        if (mermaidEditor) mermaidEditors.delete(mermaidEditor)
-        clearTimeout(copyStatus)
+        sourceEditor?.destroy()
+        disposeActivation?.()
+        disposeCopy()
         syntax?.destroy()
         richPreview?.destroy()
       },
@@ -285,7 +283,6 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         menu.trigger.disabled = !editable
         if (!editable) menu.close()
       }
-      for (const editor of mermaidEditors) editor.refreshButton()
     },
   }
 }

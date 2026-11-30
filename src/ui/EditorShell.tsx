@@ -14,6 +14,7 @@ import { createEditor, type EditorHandle } from '../core/editor'
 import { caretAtEditorPoint, nearestCaret } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
+import { openSourceDialog } from '../core/sourceDialog'
 import BlockMenu from './BlockMenu'
 import InlineAiEditor from './InlineAiEditor'
 import SelectionToolbar, { inlineFormatMarks, selectionToolbarFormat, selectionToolbarHeight, selectionToolbarWidth } from './SelectionToolbar'
@@ -77,6 +78,7 @@ export default function EditorShell(props: {
   let selectionRects: { selection: Selection; rects: DOMRect[] } | undefined
   let selectionFrame = 0
   let menuPress: ReturnType<typeof trackMenuPress>
+  let sourceInsert: ReturnType<typeof openSourceDialog> | undefined
 
   const [popup, setPopup] = createSignal<Popup>()
   // ProseMirror can dispatch several transactions before Solid commits a render.
@@ -284,13 +286,27 @@ export default function EditorShell(props: {
       props.onInsertAttachment?.(item.attachment, current.trigger ?? { from, to })
       return
     }
-    let chain = editor.chain().focus().command(({ tr }) => {
-      closeHistory(tr)
-      tr.setSelection(current.selection)
-      return true
-    })
-    if (current.trigger) chain = chain.deleteRange(current.trigger)
-    item.run(chain).run()
+    const insert = (source?: string) => {
+      if (!editor.isEditable || editor.state.doc !== current.selection.$from.doc) return
+      let chain = editor.chain().focus().command(({ tr }) => {
+        closeHistory(tr)
+        tr.setSelection(current.selection)
+        return true
+      })
+      if (current.trigger) chain = chain.deleteRange(current.trigger)
+      item.run(chain, source).run()
+    }
+    if (item.source) requestSource(item.source.label, item.source.initial, insert)
+    else insert()
+  }
+
+  function requestSource(label: string, initial: string, insert: (source: string) => void) {
+    if (sourceInsert?.dialog.open) return
+    sourceInsert = openSourceDialog(scrollRoot, label, initial, false, (value) => {
+      sourceInsert = undefined
+      if (value?.trim()) insert(value)
+      handle?.editor.view.focus()
+    }, label === 'LaTeX 源码' ? { rows: 8 } : undefined)
   }
 
   onSettled(() => {
@@ -522,6 +538,7 @@ export default function EditorShell(props: {
     }
   })
   onCleanup(() => {
+    sourceInsert?.destroy()
     if (!handle) return
     props.onDispose?.(handle)
     handle?.destroy()
@@ -557,6 +574,20 @@ export default function EditorShell(props: {
           <Portal>
             <SelectionToolbar {...current()} editor={handle!.editor} onClose={closeSelectionMenu}
               ref={(element) => { selectionElement = element }}
+              onInsertMath={(draft, display) => {
+                const { selection } = current()
+                const editor = handle!.editor
+                closeSelectionMenu()
+                requestSource('LaTeX 源码', draft, (value) => {
+                  if (!editor.isEditable || editor.state.doc !== selection.$from.doc) return
+                  const formula = { type: 'math', attrs: { latex: value.trim(), display } }
+                  editor.chain().command(({ tr }) => {
+                    closeHistory(tr)
+                    tr.setSelection(selection)
+                    return true
+                  }).insertContent(display ? { type: 'paragraph', content: [formula] } : formula).run()
+                })
+              }}
               onAiEdit={props.inlineAi ? () => {
                 const { from, to } = current().selection
                 return startInlineEdit({ from, to })

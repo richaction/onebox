@@ -541,9 +541,52 @@ it('keeps the slash menu open while browsing and selecting a chart', () => {
     expect(menu()).toBeNull()
     press('ArrowRight')
     press('Enter')
+    const draft = document.querySelector<HTMLDialogElement>('dialog.rich-source-editor')!
+    expect(draft.open).toBe(true)
+    expect(draft.querySelector('textarea')?.value).toContain('"type": "line"')
+    expect(mounted.toMarkdown()).toContain('/折线图')
+    afterUiEvent(() => draft.querySelector<HTMLButtonElement>('.math-source-done')!.click())
     expect(mounted.toMarkdown()).toContain('echarts')
     expect(mounted.toMarkdown()).not.toContain('/折线图')
     expect(parent.isConnected).toBe(false)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+it.each([
+  ['mermaid', 'Mermaid 源码', 'flowchart LR\nA --> B', '```mermaid\nflowchart LR\nA --> B\n```'],
+  ['公式', 'LaTeX 源码', 'x^2 + y^2', '$$x^2 + y^2$$'],
+])('inserts %s from its source dialog and leaves the document alone on cancel', (query, label, source, result) => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '', onReady: (value) => { mounted = value }, onUpdate: vi.fn(),
+  }), host)
+  try {
+    const { view } = mounted.editor
+    view.focus()
+    vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
+    const open = () => {
+      afterUiEvent(() => view.someProp('handleTextInput', (input) =>
+        input(view, 1, 1, '/', () => view.state.tr.insertText('/'))))
+      afterUiEvent(() => view.dispatch(view.state.tr.insertText(query)))
+      afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+      return document.querySelector<HTMLDialogElement>('dialog.math-source-editor[open]')!
+    }
+    const cancel = open()
+    expect(cancel.getAttribute('aria-label')).toBe(label)
+    cancel.querySelector('textarea')!.value = source
+    afterUiEvent(() => cancel.querySelector<HTMLButtonElement>('footer button')!.click())
+    expect(mounted.toMarkdown()).toBe(`/${query}`)
+    afterUiEvent(() => view.dispatch(view.state.tr.delete(1, query.length + 2)))
+
+    const dialog = open()
+    dialog.querySelector('textarea')!.value = source
+    afterUiEvent(() => dialog.querySelector<HTMLButtonElement>('.math-source-done')!.click())
+    expect(mounted.toMarkdown()).toBe(result)
   } finally {
     dispose()
     host.remove()
@@ -731,21 +774,16 @@ it('opens the explicit context menu without selecting the block or showing a dra
 })
 
 describe('createEditor', () => {
-  it('selects the image on a lightweight tap without selecting it when the pointer enters', () => {
+  it('selects the entire image on a single click and keeps its Markdown intact', () => {
     const { handle, element, onUpdate } = mount()
     handle.loadMarkdown('![山雾](assets/mountain.jpg)')
     const image = element.querySelector('.editor-image img')!
-    const send = (type: string, time: number) => {
-      const event = new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0 })
-      Object.defineProperty(event, 'timeStamp', { value: time })
-      afterUiEvent(() => image.dispatchEvent(event))
-    }
-    send('pointerover', 50)
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })))
     expect(handle.editor.state.selection).not.toBeInstanceOf(NodeSelection)
-    send('pointerup', 102)
-    send('pointerdown', 101)
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
     expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
     expect(element.querySelector('.editor-image')?.classList.contains('ProseMirror-selectednode')).toBe(true)
+    expect(document.querySelector('dialog')).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
@@ -787,13 +825,13 @@ describe('createEditor', () => {
       bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', isPrimary: true,
       button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX,
     }))
-    image.click()
+    image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(view.state.selection).toBeInstanceOf(NodeSelection)
     pointer('pointerdown', 200)
     expect(image.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))).toBe(false)
     pointer('pointermove', 250)
     expect(picture.hasAttribute('data-resizing')).toBe(false)
-    expect(picture.querySelector('.editor-image-ratio')?.textContent).toBe('90%')
+    expect(picture.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('90')
     pointer('pointerup', 250)
     expect(capture).not.toHaveBeenCalled()
     expect(view.state.selection).toBeInstanceOf(NodeSelection)
@@ -807,26 +845,87 @@ describe('createEditor', () => {
     handle.loadMarkdown(markdown)
     const wrapper = element.querySelector<HTMLElement>('.editor-image')!
     const image = wrapper.querySelector('img')!
-    const expand = wrapper.querySelector<HTMLButtonElement>('.editor-image-expand')!
     Object.defineProperties(image, { naturalWidth: { value: 1200 }, naturalHeight: { value: 680 } })
+    image.src = 'http://localhost/assets/mountain.jpg'
     image.dispatchEvent(new Event('load'))
 
-    afterUiEvent(() => expand.click())
-    expect(document.querySelector('dialog')).toBeNull()
-    afterUiEvent(() => image.click())
+    expect(afterUiEvent(() => image.dispatchEvent(new MouseEvent('mousedown', {
+      bubbles: true, cancelable: true, button: 0,
+    })))).toBe(false)
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
     expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
-    expect(document.querySelector('dialog')).toBeNull()
-    afterUiEvent(() => expand.click())
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
     const preview = document.querySelector('dialog')!
     expect(preview.querySelector('img')?.alt).toBe('山雾')
     expect(preview.open).toBe(true)
     preview.querySelector<HTMLButtonElement>('[aria-label="关闭放大预览"]')!.click()
 
     expect(document.querySelector('dialog')).toBeNull()
-    expect(document.activeElement).toBe(expand)
+    expect(document.activeElement).toBe(handle.editor.view.dom)
+    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
+    expect(wrapper.classList.contains('ProseMirror-selectednode')).toBe(true)
     expect(wrapper.style.getPropertyValue('--editor-image-width')).toBe('90%')
     expect(handle.toMarkdown()).toBe(markdown)
     expect(onUpdate).not.toHaveBeenCalled()
+  })
+
+  it('accepts a precise image width and keeps resizing, undo, and reopening in sync', () => {
+    const { handle, element, onUpdate } = mount()
+    const original = '![山雾](assets/mountain.jpg)<!--onebox-image-width:47-->'
+    handle.loadMarkdown(original)
+    const wrapper = element.querySelector<HTMLElement>('.editor-image')!
+    afterUiEvent(() => wrapper.querySelector('img')!.click())
+    const input = wrapper.querySelector<HTMLInputElement>('input[aria-label="图片宽度百分比"]')!
+    const key = (key: string) => afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    expect(input.value).toBe('47')
+    expect(input.style.inlineSize).toBe('2ch')
+    const focus = vi.spyOn(input, 'focus')
+    afterUiEvent(() => input.nextElementSibling!.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })))
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(document.activeElement).toBe(input)
+    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
+    expect(input.style.inlineSize).toBe('2ch')
+    input.value = '52.75%'
+    key('Delete')
+    expect(handle.toMarkdown()).toBe(original)
+    key('Enter')
+    expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:52.75-->')
+    expect(wrapper.style.getPropertyValue('--editor-image-width')).toBe('52.75%')
+    expect(input.style.inlineSize).toBe('5ch')
+    expect(wrapper.querySelector('[data-side="right"]')?.getAttribute('aria-valuenow')).toBe('52.75')
+    expect(document.activeElement).toBe(handle.editor.view.dom)
+    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
+    expect(onUpdate).toHaveBeenCalledOnce()
+
+    input.focus()
+    input.value = '30'
+    key('Escape')
+    expect(input.value).toBe('52.75')
+    input.focus()
+    input.value = '101'
+    input.blur()
+    expect(input.value).toBe('52.75')
+    expect(onUpdate).toHaveBeenCalledOnce()
+
+    expect(handle.editor.commands.undo()).toBe(true)
+    expect(input.value).toBe('47')
+    expect(handle.editor.commands.redo()).toBe(true)
+    handle.loadMarkdown(handle.toMarkdown())
+    expect(element.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('52.75')
+  })
+
+  it('keeps an inline image in its paragraph when changing or resetting its width', () => {
+    const { handle, element } = mount()
+    const original = '前 ![图](assets/mountain.jpg) 后'
+    handle.loadMarkdown(original)
+    const image = element.querySelector('.editor-image img')!
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
+    const grip = element.querySelector<HTMLButtonElement>('.editor-image-resize[data-side="right"]')!
+    afterUiEvent(() => grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
+    expect(handle.toMarkdown()).toBe('前 ![图](assets/mountain.jpg)<!--onebox-image-width:100--> 后')
+    afterUiEvent(() => grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 })))
+    expect(handle.toMarkdown()).toBe(original)
   })
 
   it('resizes a standalone image from its edges and stores one undoable width change', () => {
@@ -834,6 +933,7 @@ describe('createEditor', () => {
     handle.loadMarkdown('![山雾](assets/mountain.jpg)')
     const paragraph = element.querySelector('p[data-standalone-image]')!
     const image = paragraph.querySelector<HTMLElement>('.editor-image')!
+    afterUiEvent(() => image.querySelector<HTMLImageElement>('img')!.click())
     const grip = image.querySelector<HTMLButtonElement>('[data-side="right"]')!
     vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 200))
     Object.defineProperty(grip, 'setPointerCapture', { value: vi.fn() })
@@ -844,7 +944,7 @@ describe('createEditor', () => {
     drag('pointerdown', 475)
     drag('pointermove', 425)
     expect(image.style.getPropertyValue('--editor-image-width')).toBe('70%')
-    expect(image.querySelector('.editor-image-ratio')?.textContent).toBe('70%')
+    expect(image.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('70')
     expect(onUpdate).not.toHaveBeenCalled()
     drag('pointerup', 425)
     expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:70-->')
@@ -1449,29 +1549,19 @@ describe('createEditor', () => {
     expect(paragraph.hasAttribute('data-display-math')).toBe(true)
   })
 
-  it('keeps the inline formula preview mounted while editing its LaTeX and committing a change', () => {
-    const disableClickTolerance = enableButtonClickTolerance(document)
+  it('keeps the inline formula node mounted while editing and saving its LaTeX', () => {
     const { handle, element } = mount()
-    try {
-      handle.loadMarkdown('before $r^2$ after')
-      const formula = element.querySelector<HTMLElement>('.markdown-math')!
-      const preview = formula.querySelector('button')!
-      Object.defineProperty(preview, 'setPointerCapture', { value: vi.fn() })
-      for (const type of ['pointerdown', 'pointerup']) {
-        preview.dispatchEvent(new PointerEvent(type, { altKey: true, bubbles: true, cancelable: true,
-          pointerType: 'mouse', isPrimary: true, pointerId: 1, buttons: type === 'pointerdown' ? 1 : 0 }))
-      }
-      const source = formula.querySelector('textarea')!
-      expect(formula.dataset.mathEdit).toBe('source')
-      expect(preview.hidden).toBe(false)
-      source.value = 'r^3'
-      afterUiEvent(() => source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
-      expect(element.querySelector('.markdown-math > button')).toBe(preview)
-      expect(formula.dataset.mathEdit).toBeUndefined()
-      expect(handle.toMarkdown()).toBe('before $r^3$ after')
-    } finally {
-      disableClickTolerance()
-    }
+    handle.loadMarkdown('before $r^2$ after')
+    const formula = element.querySelector<HTMLElement>('.markdown-math')!
+    const preview = formula.querySelector('.math-preview')!
+    afterUiEvent(() => preview.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 })))
+    const source = document.querySelector<HTMLTextAreaElement>('dialog.math-source-editor textarea')!
+    expect(formula.dataset.mathEdit).toBe('source')
+    source.value = 'r^3'
+    afterUiEvent(() => source.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(element.querySelector('.markdown-math > button')).toBe(preview)
+    expect(formula.dataset.mathEdit).toBeUndefined()
+    expect(handle.toMarkdown()).toBe('before $r^3$ after')
   })
 
   it('opens a formula source editor on double-click with explicit Done and Cancel actions', () => {
@@ -1483,35 +1573,126 @@ describe('createEditor', () => {
       bubbles: true, cancelable: true, button: 0, detail: 2,
     })))
     open()
-    const input = formula.querySelector('textarea')!
-    expect(formula.querySelector('dialog')?.open).toBe(true)
+    const input = document.querySelector<HTMLTextAreaElement>('dialog.math-source-editor textarea')!
+    expect(document.querySelector<HTMLDialogElement>('dialog.math-source-editor')?.open).toBe(true)
     expect(input.value).toBe('a+b')
     input.value = 'a+c'
     expect(handle.toMarkdown()).toContain('a+b')
-    const done = formula.querySelector<HTMLButtonElement>('.math-source-done')!
+    const done = document.querySelector<HTMLButtonElement>('.math-source-done')!
     expect(done.textContent).toBe('完成')
     afterUiEvent(() => done.click())
     expect(handle.toMarkdown()).toContain('a+c')
-    expect(formula.querySelector('dialog')).toBeNull()
+    expect(document.querySelector('dialog.math-source-editor')).toBeNull()
     expect(formula.querySelector('button')).toBe(preview)
 
     open()
-    const draft = formula.querySelector('textarea')!
+    const draft = document.querySelector<HTMLTextAreaElement>('dialog.math-source-editor textarea')!
     draft.value = 'a+d'
-    const cancel = formula.querySelector<HTMLButtonElement>('dialog footer button')!
+    const cancel = document.querySelector<HTMLButtonElement>('dialog.math-source-editor footer button')!
     expect(cancel.textContent).toBe('取消')
     afterUiEvent(() => cancel.click())
-    expect(formula.querySelector('dialog')).toBeNull()
+    expect(document.querySelector('dialog.math-source-editor')).toBeNull()
     expect(handle.toMarkdown()).toContain('a+c')
 
     open()
-    const reopened = formula.querySelector('textarea')!
+    const reopened = document.querySelector<HTMLTextAreaElement>('dialog.math-source-editor textarea')!
     expect(reopened.value.trim()).toBe('a+c')
     afterUiEvent(() => reopened.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Escape', bubbles: true, cancelable: true,
     })))
-    expect(formula.querySelector('dialog')).toBeNull()
+    expect(document.querySelector('dialog.math-source-editor')).toBeNull()
     expect(handle.toMarkdown()).toContain('a+c')
+  })
+
+  it.each([
+    ['公式', '$$a+b$$', '.math-preview', 'math'],
+    ['图片', '![山雾](assets/mountain.jpg)', '.editor-image img', 'image'],
+    ['Mermaid', '```mermaid\nflowchart LR\nA --> B\n```', '[data-engine="mermaid"]', 'codeBlock'],
+    ['ECharts', '```echarts\n{"series":[]}\n```', '[data-engine="echarts"]', 'codeBlock'],
+  ])('selects %s on the first click and lets Delete remove only that object', (_label, source, selector, type) => {
+    const { handle, element, onUpdate } = mount()
+    const markdown = `前一段\n\n${source}\n\n后一段`
+    handle.loadMarkdown(markdown)
+    const { view } = handle.editor
+    const visible = new Set<number>()
+    view.state.doc.forEach((_, offset) => visible.add(offset))
+    view.dispatch(view.state.tr.setMeta(visibilityKey, { visible }))
+    afterUiEvent(() => element.querySelector(selector)!.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1,
+    })))
+    const selection = view.state.selection
+    expect(selection).toBeInstanceOf(NodeSelection)
+    expect((selection as NodeSelection).node.type.name).toBe(type)
+    expect(element.querySelector('.ProseMirror-selectednode [data-object-preview-surface]')).not.toBeNull()
+    expect(element.querySelector('button[aria-label="预览"]')).toBeNull()
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    expect(handle.toMarkdown()).toBe(markdown)
+    expect(onUpdate).not.toHaveBeenCalled()
+    afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })))
+    expect(handle.toMarkdown()).toBe('前一段\n\n后一段')
+  })
+
+  it('previews a selected formula with Space or a separate click and keeps it selected after closing', () => {
+    const { handle, element } = mount()
+    handle.loadMarkdown('$$a+b$$')
+    const { view } = handle.editor
+    const surface = element.querySelector<HTMLButtonElement>('.math-preview')!
+    afterUiEvent(() => surface.click())
+    const selection = view.state.selection
+    const confirmPreview = () => {
+      const dialog = document.querySelector<HTMLDialogElement>('.rich-preview-dialog')!
+      expect(dialog.open).toBe(true)
+      afterUiEvent(() => dialog.close())
+      expect(dialog.isConnected).toBe(false)
+      expect(view.state.selection.eq(selection)).toBe(true)
+      expect(document.activeElement).toBe(view.dom)
+    }
+    afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })))
+    confirmPreview()
+    vi.useFakeTimers()
+    try {
+      afterUiEvent(() => surface.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
+      expect(document.querySelector('dialog[open]')).toBeNull()
+      afterUiEvent(() => vi.advanceTimersByTime(500))
+      confirmPreview()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('opens the source on a double-click whose second release arrives before the press', () => {
+    const { handle, element } = mount()
+    handle.loadMarkdown('$$a+b$$')
+    const surface = element.querySelector<HTMLButtonElement>('.math-preview')!
+    const tapEvent = (type: string, detail: number, timestamp: number) => {
+      const event = new PointerEvent(type, {
+        bubbles: true, cancelable: true, isPrimary: true, pointerType: 'mouse', pointerId: 1, detail,
+      })
+      Object.defineProperty(event, 'timeStamp', { value: timestamp })
+      afterUiEvent(() => surface.dispatchEvent(event))
+    }
+
+    vi.useFakeTimers()
+    try {
+      tapEvent('pointerdown', 1, 100)
+      tapEvent('pointerup', 1, 120)
+      tapEvent('click', 1, 120)
+      expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
+      afterUiEvent(() => vi.advanceTimersByTime(500))
+      expect(document.querySelector('dialog[open]')).toBeNull()
+
+      tapEvent('pointerdown', 1, 700)
+      tapEvent('pointerup', 1, 720)
+      tapEvent('pointerup', 0, 820)
+      tapEvent('pointerdown', 2, 800)
+      const dialog = document.querySelector<HTMLDialogElement>('dialog.math-source-editor[open]')!
+      expect(dialog).not.toBeNull()
+      afterUiEvent(() => dialog.close())
+      afterUiEvent(() => vi.advanceTimersByTime(500))
+      expect(document.querySelector('dialog[open]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('omits the display formula fence line breaks in the source editor and preserves them when saving', () => {
@@ -1523,9 +1704,9 @@ describe('createEditor', () => {
       afterUiEvent(() => element.querySelector('.markdown-math > button')!.dispatchEvent(new MouseEvent('dblclick', {
         bubbles: true, cancelable: true, detail: 2,
       })))
-      return element.querySelector('textarea')!
+      return document.querySelector<HTMLTextAreaElement>('dialog.math-source-editor textarea')!
     }
-    const done = () => afterUiEvent(() => element.querySelector<HTMLButtonElement>('.math-source-done')!.click())
+    const done = () => afterUiEvent(() => document.querySelector<HTMLButtonElement>('.math-source-done')!.click())
 
     const input = open()
     expect(input.value).toBe(latex)
@@ -1658,103 +1839,60 @@ describe('createEditor', () => {
     expect(handle.editor.getHTML()).not.toContain('table-scroll')
   })
 
-  it('edits Mermaid in its existing Markdown fence and remembers the caret when switching panes', () => {
+  it.each([
+    ['mermaid', 'Mermaid', 'flowchart LR\nA --> B', 'flowchart TD\n  B --> C'],
+    ['echarts', 'ECharts', '{"series":[]}', '{"series":[{"type":"bar","data":[1,2]}]}'],
+  ])('opens %s source on double-click and writes it only when confirmed', (kind, label, original, updated) => {
     const { handle, element, onUpdate } = mount()
-    handle.loadMarkdown('# Other\n\n```mermaid\nflowchart LR\nA --> B\n```')
+    const fence = (source: string) => '```' + kind + '\n' + source + '\n```'
+    const markdown = '# Other\n\n' + fence(original)
+    handle.loadMarkdown(markdown)
     const { editor } = handle
     editor.view.dispatch(editor.state.tr.setMeta(visibilityKey, {
       visible: new Set([0, editor.state.doc.firstChild!.nodeSize]),
     }))
-    const frame = element.querySelector<HTMLElement>('[data-rich="mermaid"]')!
-    const edit = frame.querySelector<HTMLButtonElement>('.code-toolbar .code-actions button[aria-expanded]')!
-    const source = frame.querySelector<HTMLPreElement>('pre')!
+    const frame = element.querySelector<HTMLElement>(`[data-rich="${kind}"]`)!
     const preview = frame.querySelector('.rich-preview')!
-    const [sourceTab, previewTab] = frame.querySelectorAll<HTMLButtonElement>('.mermaid-tabs button')
-    expect(frame.querySelector('.code-toolbar :is(.code-expand, .code-next)')).toBeNull()
-    expect(frame.querySelector('.code-language')).toBeNull()
-    expect(preview.getAttribute('aria-label')).toBe('放大Mermaid 图')
-    expect(edit.textContent).toBe('编辑')
+    const source = frame.querySelector<HTMLPreElement>('pre')!
+    expect([...frame.querySelectorAll('.code-toolbar button')].map(button => button.getAttribute('aria-label'))).toEqual(['复制代码'])
+    const dialog = () => document.querySelector<HTMLDialogElement>('dialog.rich-source-editor')!
+    const input = () => dialog().querySelector<HTMLTextAreaElement>('textarea')!
+    const click = (type: string, detail: number) => afterUiEvent(() => preview.dispatchEvent(new MouseEvent(type, {
+      bubbles: true, cancelable: true, detail,
+    })))
+    const doubleClick = () => { click('click', 1); click('click', 2); click('dblclick', 2) }
+
     expect(source.hidden).toBe(true)
-
-    afterUiEvent(() => edit.click())
-    expect(edit.textContent).toBe('完成')
-    expect(source.hidden).toBe(false)
-    expect(handle.editor.state.selection.$head.parent.type.name).toBe('codeBlock')
-    expect(handle.editor.state.selection.$head.parentOffset).toBe(0)
-    expect(preview.parentElement).toBe(source.parentElement)
-
-    editor.commands.setTextSelection(editor.state.selection.head + 'flowchart LR\nA --> B'.length)
-    afterUiEvent(() => previewTab.click())
-    expect(previewTab.getAttribute('aria-pressed')).toBe('true')
-    editor.commands.setTextSelection(1)
-    afterUiEvent(() => sourceTab.click())
-    expect(editor.state.selection.$head.parentOffset).toBe('flowchart LR\nA --> B'.length)
+    expect(frame.querySelector('.code-language')).toBeNull()
+    doubleClick()
+    expect(dialog().open).toBe(true)
+    expect(dialog().getAttribute('aria-label')).toBe(label + ' 源码')
+    expect(input().value).toBe(original)
+    expect(document.activeElement).toBe(input())
+    expect(source.hidden).toBe(true)
+    input().value = updated
+    expect(handle.toMarkdown()).toBe(markdown)
+    afterUiEvent(() => dialog().querySelector<HTMLButtonElement>('footer button')!.click())
+    expect(dialog()).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
 
-    editor.view.dispatch(editor.state.tr.insertText('[Ready]'))
-    afterUiEvent(() => edit.click())
+    doubleClick()
+    input().value = kind === 'mermaid' ? fence(updated) : updated
+    afterUiEvent(() => input().dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', metaKey: true, bubbles: true, cancelable: true,
+    })))
+    expect(dialog()).toBeNull()
     expect(frame.querySelector('.rich-preview')).toBe(preview)
     expect(source.hidden).toBe(true)
-    expect(handle.toMarkdown()).toBe('# Other\n\n```mermaid\nflowchart LR\nA --> B[Ready]\n```')
+    expect(handle.toMarkdown()).toBe('# Other\n\n' + fence(updated))
     expect(onUpdate).toHaveBeenCalledOnce()
-  })
+    expect(editor.commands.undo()).toBe(true)
+    expect(handle.toMarkdown()).toBe(markdown)
 
-  it('pastes a fenced Mermaid snippet as source inside the existing code block', () => {
-    const { handle, element, onUpdate } = mount()
-    const body = 'flowchart LR\n  A --> B'
-    handle.loadMarkdown('```mermaid\n' + body + '\n```')
-    const { editor } = handle
-    const frame = element.querySelector<HTMLElement>('[data-rich="mermaid"]')!
-    afterUiEvent(() => frame.querySelector<HTMLButtonElement>('.code-actions button[aria-expanded]')!.click())
-    editor.commands.setTextSelection({ from: 1, to: body.length + 1 })
-    const updated = 'flowchart TD\n  B --> C'
-    const paste = new Event('paste', { bubbles: true, cancelable: true })
-    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => '```mermaid\n' + updated + '\n```', files: [] } })
-    expect(afterUiEvent(() => frame.querySelector('pre code')!.dispatchEvent(paste))).toBe(false)
-    expect(handle.toMarkdown()).toBe('```mermaid\n' + updated + '\n```')
-    expect(onUpdate).toHaveBeenCalledOnce()
-  })
+    editor.setEditable(false, false)
+    click('dblclick', 2)
+    expect(dialog()).toBeNull()
 
-  it('closes an edited Mermaid block on trackpad release without toggling it twice', () => {
-    const disableClickTolerance = enableButtonClickTolerance(document)
-    const { handle, element, onUpdate } = mount()
-    const source = 'flowchart LR\nA --> B'
-    handle.loadMarkdown('```mermaid\n' + source + '\n```')
-    const { editor } = handle
-    const button = element.querySelector<HTMLButtonElement>('[data-rich="mermaid"] .code-actions button[aria-expanded]')!
-    const pre = element.querySelector('pre')!
-    Object.defineProperty(button, 'setPointerCapture', { value: vi.fn() })
-    const tap = (time: number, releaseFirst: boolean) => {
-      for (const type of releaseFirst ? ['pointerup', 'pointerdown'] : ['pointerdown', 'pointerup']) {
-        const release = type === 'pointerup'
-        const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse',
-          isPrimary: true, pointerId: 1, button: 0, buttons: release ? 0 : 1, clientX: release ? 43 : 40 })
-        Object.defineProperty(event, 'timeStamp', { value: time + Number(release) })
-        afterUiEvent(() => button.dispatchEvent(event))
-      }
-    }
-    const time = performance.now() - 1_000
-    try {
-      for (const [index, reversed] of [false, true, false, true].entries()) {
-        const started = time + index * 200
-        afterUiEvent(() => button.click())
-        expect(button.textContent).toBe('完成')
-        editor.commands.setTextSelection(source.length + index + 1)
-        editor.view.dispatch(editor.state.tr.insertText(' '))
-        expect(editor.view.hasFocus()).toBe(true)
-        tap(started, reversed)
-        expect(pre.hidden).toBe(true)
-        expect(button.textContent).toBe('编辑')
-        const lateClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 43 })
-        Object.defineProperty(lateClick, 'timeStamp', { value: started + 1 })
-        expect(afterUiEvent(() => button.dispatchEvent(lateClick))).toBe(false)
-        expect(pre.hidden).toBe(true)
-      }
-      expect(onUpdate).toHaveBeenCalledTimes(4)
-      expect(handle.toMarkdown()).toBe('```mermaid\n' + source + '    \n```')
-    } finally {
-      disableClickTolerance()
-    }
   })
 
   it('changes the fence language through the dropdown and preserves its contents and metadata', () => {
@@ -1862,7 +2000,7 @@ describe('createEditor', () => {
     expect(line.run(editor.chain()).run()).toBe(true)
     editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph' })
     editor.commands.setTextSelection(editor.state.doc.content.size - 1)
-    expect(formula.run(editor.chain()).run()).toBe(true)
+    expect(formula.run(editor.chain(), String.raw`\displaystyle \sum_{k=1}^{n} k`).run()).toBe(true)
     expect(handle.toMarkdown()).toContain('```echarts')
     expect(handle.toMarkdown()).toContain(String.raw`$$\displaystyle \sum_{k=1}^{n} k`)
     expect(editor.state.doc.firstChild?.attrs.language).toBe('echarts')

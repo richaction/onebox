@@ -2,6 +2,7 @@ import { Extension, InputRule, isNodeActive, type ChainedCommands } from '@tipta
 import { NodeSelection, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
 import { chartTemplates } from './chartTemplates'
+import { unwrapMermaidFence } from './mermaidFence'
 
 export interface MenuItem {
   label: string
@@ -12,7 +13,8 @@ export interface MenuItem {
 }
 
 export interface CommandItem extends MenuItem {
-  run: (chain: ChainedCommands) => ChainedCommands
+  source?: { label: string; initial: string }
+  run: (chain: ChainedCommands, source?: string) => ChainedCommands
 }
 
 export const blockCommands: readonly CommandItem[] = [
@@ -58,19 +60,23 @@ function insertFence(chain: ChainedCommands, language: string, source: string) {
 
 export const chartCommands: readonly CommandItem[] = chartTemplates.map(({ label, key, option }) => ({
   label, search: `图表 chart echarts ${key}`, icon: key,
-  run: (chain) => insertFence(chain, 'echarts', JSON.stringify(option, null, 2)),
+  source: { label: `ECharts ${label}源码`, initial: JSON.stringify(option, null, 2) },
+  run: (chain, source = JSON.stringify(option, null, 2)) => insertFence(chain, 'echarts', source),
 }))
 
+const mermaidExample = 'flowchart LR\n  A[开始] --> B[处理] --> C[完成]'
 export const mermaidCommand: CommandItem = {
   label: 'Mermaid 图', search: '流程图 时序 甘特 思维导图 diagram', icon: 'flowchart',
-  run: (chain) => insertFence(chain, 'mermaid', 'flowchart LR\n  A[开始] --> B[处理] --> C[完成]'),
+  source: { label: 'Mermaid 源码', initial: mermaidExample },
+  run: (chain, source = mermaidExample) => insertFence(chain, 'mermaid', unwrapMermaidFence(source) ?? source),
 }
 
 export const insertCommands: readonly CommandItem[] = [
   {
     label: '公式', search: '公式 math latex katex', icon: '∑', shortcut: '$$',
-    run: (chain) => chain.insertContent({
-      type: 'math', attrs: { display: true, latex: '\\displaystyle \\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}' },
+    source: { label: 'LaTeX 源码', initial: '' },
+    run: (chain, source = '') => chain.insertContent({
+      type: 'math', attrs: { display: true, latex: source.trim() },
     }),
   },
   {

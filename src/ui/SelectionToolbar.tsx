@@ -54,6 +54,7 @@ export default function SelectionToolbar(props: {
   ref: (element: HTMLDivElement) => void
   onClose: () => void
   onAiEdit?: () => boolean
+  onInsertMath?: (source: string, display: boolean) => void
 }) {
   const [panel, setPanel] = createSignal<Panel>('main')
   const [linkError, setLinkError] = createSignal(false)
@@ -92,9 +93,7 @@ export default function SelectionToolbar(props: {
 
   const math = (display: boolean) => {
     const source = latex()
-    if (!source) return
-    const formula = { type: 'math', attrs: { latex: source, display } }
-    run((chain) => chain.insertContent(display ? { type: 'paragraph', content: [formula] } : formula))
+    if (source && valid()) props.onInsertMath?.(source, display)
   }
 
   const quote = (chain: ChainedCommands, variant: 'note' | null) => inQuote

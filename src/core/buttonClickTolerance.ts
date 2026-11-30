@@ -33,7 +33,7 @@ export function enableButtonClickTolerance(document: Document) {
   function buttonAt(event: Event) {
     const target = event.target
     const button = target instanceof Element ? target.closest('button') : null
-    return button?.isConnected && !button.matches(':disabled, [aria-disabled="true"]') ? button : null
+    return button?.isConnected && !button.matches(':disabled, [aria-disabled="true"], [data-object-preview-surface]') ? button : null
   }
 
   function dragHandleAt(event: Event) {

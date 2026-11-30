@@ -1,10 +1,29 @@
-type PreviewMedia = HTMLImageElement | SVGSVGElement
+type PreviewMedia = HTMLElement | SVGSVGElement
 type Point = { x: number; y: number }
 
 const minScale = 0.25
 const maxScale = 5
 const zoomStep = 1.25
 const visibleEdge = 48
+
+export function prepareDiagramImage(original: SVGSVGElement) {
+  const { width, height } = original.viewBox.baseVal
+  if (width <= 0 || height <= 0) return
+  const svg = original.cloneNode(true) as SVGSVGElement
+  svg.setAttribute('width', String(width))
+  svg.setAttribute('height', String(height))
+  svg.style.removeProperty('max-width')
+  const image = original.ownerDocument.createElement('img')
+  image.alt = original.querySelector('title')?.textContent || 'Mermaid 图'
+  const description = original.querySelector('desc')?.textContent
+  if (description) image.setAttribute('aria-description', description)
+  image.draggable = false
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }))
+  image.src = url
+  let ready = false
+  const decoded = image.decode().then(() => { ready = true; return true }, () => false)
+  return { image, decoded, get ready() { return ready }, destroy: () => URL.revokeObjectURL(url) }
+}
 
 function clampOffset(offset: number, start: number, size: number, viewportSize: number) {
   const visible = Math.min(visibleEdge, size, viewportSize / 2)
@@ -39,14 +58,13 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     schedule()
   })
   const zoomIn = button('放大', '+', () => zoom(scale * zoomStep))
-  content.dataset.zoomable = ''
-  viewport.dataset.navigable = ''
   viewport.dataset.pointerDragHandle = ''
   viewport.setAttribute('aria-description', '用方向键移动图面')
 
   function useNaturalSize() {
-    const width = media instanceof HTMLImageElement ? media.naturalWidth : media.viewBox.baseVal.width
-    const height = media instanceof HTMLImageElement ? media.naturalHeight : media.viewBox.baseVal.height
+    if (!(media instanceof HTMLImageElement || media instanceof SVGSVGElement)) return
+    const width = media instanceof HTMLImageElement ? media.naturalWidth || Number(media.getAttribute('width')) : media.viewBox.baseVal.width
+    const height = media instanceof HTMLImageElement ? media.naturalHeight || Number(media.getAttribute('height')) : media.viewBox.baseVal.height
     if (width > 0) content.style.setProperty('--preview-media-base', `${width}px`)
     if (width > 0 && height > 0) content.style.setProperty('--preview-media-ratio', String(width / height))
   }
@@ -127,48 +145,34 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   resize.observe(viewport)
 
   // Keep the inline diagram visible until WebKit can composite it as one SVG image.
-  let diagramUrl: string | undefined
-  function releaseDiagramUrl() {
-    if (diagramUrl) URL.revokeObjectURL(diagramUrl)
-    diagramUrl = undefined
-  }
+  let diagram: ReturnType<typeof prepareDiagramImage>
   if (media instanceof SVGSVGElement) {
     const original = media
-    const { width, height } = original.viewBox.baseVal
-    if (width > 0 && height > 0) {
-      const svg = original.cloneNode(true) as SVGSVGElement
-      svg.setAttribute('width', String(width))
-      svg.setAttribute('height', String(height))
-      svg.style.removeProperty('max-width')
-      const image = viewport.ownerDocument.createElement('img')
-      image.alt = original.querySelector('title')?.textContent || 'Mermaid 图'
-      const description = original.querySelector('desc')?.textContent
-      if (description) image.setAttribute('aria-description', description)
-      image.draggable = false
-      diagramUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: 'image/svg+xml' }))
-      image.src = diagramUrl
-      void image.decode().then(() => {
-        if (!diagramUrl || !original.isConnected) return
-        image.style.transform = original.style.transform
-        resize.unobserve(original)
-        original.replaceWith(image)
-        media = image
-        resize.observe(image)
-      }, releaseDiagramUrl)
-    }
+    diagram = prepareDiagramImage(original)
+    void diagram?.decoded.then((decoded) => {
+      if (!diagram || !original.isConnected) return
+      if (!decoded) { diagram.destroy(); diagram = undefined; return }
+      const { image } = diagram
+      image.style.transform = original.style.transform
+      resize.unobserve(original)
+      original.replaceWith(image)
+      media = image
+      resize.observe(image)
+    })
   }
 
   viewport.addEventListener('wheel', (event) => {
     const { deltaMode, deltaX, deltaY } = event
     if (!geometry || (!deltaX && !deltaY) || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return
     event.preventDefault()
+    if (content.dataset.kind === 'echarts') event.stopPropagation()
     const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? geometry.viewport.height : 1
     if (Math.abs(deltaX) > Math.abs(deltaY)) pan(-deltaX * unit, -deltaY * unit)
     else {
       const delta = Math.max(-180, Math.min(180, deltaY * unit))
       zoom(scale * Math.exp(-delta * 0.002), { x: event.clientX, y: event.clientY })
     }
-  }, { passive: false })
+  }, { passive: false, capture: content.dataset.kind === 'echarts' })
 
   viewport.onkeydown = (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -229,7 +233,8 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     destroy() {
       cancelAnimationFrame(frame)
       resize.disconnect()
-      releaseDiagramUrl()
+      diagram?.destroy()
+      diagram = undefined
       media.removeEventListener('load', useNaturalSize)
     },
   }

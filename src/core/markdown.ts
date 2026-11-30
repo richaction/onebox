@@ -32,13 +32,13 @@ type Token = ReturnType<typeof tokenizer.parse>[number]
 const inlineFormatNames: Readonly<Record<string, string>> = { '<u>': 'underline', '<mark>': 'highlight' }
 const inlineFormatTag = /^<(\/?)(u|mark)>/u
 // Keep the image link standard and store editor-only sizing in the adjacent comment.
-const imageWidthComment = /^<!--onebox-image-width:([0-9]{2,3})-->/u
+const imageWidthComment = /^<!--onebox-image-width:([0-9]{2,3}(?:\.[0-9]{1,2})?)-->/u
 
 tokenizer.inline.ruler.before('html_inline', 'onebox_image_width', (state, silent) => {
   if (state.src[state.pos] !== '<' || state.pending) return false
   const image = state.tokens.at(-1)
   if (image?.type !== 'image' || image.meta?.widthPercent !== undefined) return false
-  const match = imageWidthComment.exec(state.src.slice(state.pos, state.pos + '<!--onebox-image-width:100-->'.length))
+  const match = imageWidthComment.exec(state.src.slice(state.pos, state.pos + '<!--onebox-image-width:100.00-->'.length))
   const widthPercent = imageWidthPercent(Number(match?.[1]))
   if (!match || widthPercent === null || state.pos + match[0].length > state.posMax) return false
   if (!silent) image.meta = { ...image.meta, widthPercent }

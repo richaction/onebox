@@ -1,11 +1,11 @@
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
-import { NodeSelection } from '@tiptap/pm/state'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
 import { isRelativeResource } from './attachmentLinks'
 import { isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
 import { defaultImageWidth, imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
 import { showExpandedPreview } from './expandedPreview'
+import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
 
 export type ImageDimensions = { context: string | null | undefined; width: number; height: number }
 
@@ -25,16 +25,11 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   if (title) image.title = title
   image.decoding = 'async'
   dom.append(image)
-  const controls = document.createElement('span')
-  controls.className = 'editor-image-controls'
-  const expand = document.createElement('button')
-  expand.type = 'button'
-  expand.className = 'editor-image-expand'
-  expand.title = '放大图片'
-  expand.setAttribute('aria-label', expand.title)
-  expand.dataset.activateOnRelease = ''
-  expand.hidden = true
-  controls.append(expand)
+  const controls = document.createElement('label')
+  controls.className = 'object-toolbar editor-image-controls'
+  dom.tabIndex = 0
+  dom.title = '单击选中图片，再单击预览'
+  dom.setAttribute('aria-haspopup', 'dialog')
   dom.append(controls)
 
   const standaloneParagraph = () => dom.closest('p[data-standalone-image]')
@@ -58,9 +53,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     const dimensions = { context: previousContext, width: image.naturalWidth, height: image.naturalHeight }
     assets.dimensions.set(current, dimensions)
     setDimensions(dimensions)
-    expand.hidden = false
   }
-  image.onerror = () => { expand.hidden = true }
   const refresh = () => {
     const context = assets.context?.()
     if (request > 0 && previousContext === context) return
@@ -71,7 +64,6 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     if (objectUrl) {
       closeExpanded?.()
       closeExpanded = undefined
-      expand.hidden = true
       image.removeAttribute('src')
       URL.revokeObjectURL(objectUrl)
       objectUrl = undefined
@@ -90,72 +82,69 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     image.src = src
   }
 
-  let imagePress: PointerEvent | undefined
-  let imageRelease: { event: PointerEvent; received: number } | undefined
   const now = () => document.defaultView!.performance.now()
   const isImageTap = (event: MouseEvent) => !view.composing && event.button === 0
     && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
   const selectImage = () => {
-    const pos = getPos()
-    if (pos === undefined || view.state.doc.nodeAt(pos) !== current) return
-    const selection = NodeSelection.create(view.state.doc, pos)
-    if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection))
-    if (!view.hasFocus()) view.focus()
+    if (document.activeElement === widthInput) widthInput.blur()
+    const selected = selectPreviewObject(view, getPos)
+    if (selected && !dom.hasAttribute('data-resizing')) paint(savedWidth())
+    return selected
   }
-  image.addEventListener('click', (event) => {
-    if (isImageTap(event)) selectImage()
-  })
-  image.addEventListener('pointerdown', (event) => {
-    if (!isImageTap(event) || event.pointerType !== 'mouse' || event.defaultPrevented) return
-    const release = imageRelease
-    imageRelease = undefined
-    imagePress = undefined
-    if (release && isReorderedPointerRelease(event, release.event, now() - release.received)) {
-      event.preventDefault()
-      selectImage()
-    } else imagePress = event
-  })
-  image.addEventListener('pointerup', (event) => {
-    if (!isImageTap(event) || event.pointerType !== 'mouse') return
-    const down = imagePress
-    imagePress = undefined
-    if (!down) imageRelease = { event, received: now() }
-    else if (down.pointerId === event.pointerId && down.timeStamp <= event.timeStamp &&
-      !reachesDragThreshold(event.clientX - down.clientX, event.clientY - down.clientY)) selectImage()
-  })
-  const cancelImageTap = () => {
-    imagePress = undefined
-    imageRelease = undefined
-  }
-  image.addEventListener('pointercancel', cancelImageTap)
-  expand.onclick = () => {
-    if (closeExpanded || expand.hidden || !standaloneParagraph() || !dom.classList.contains('ProseMirror-selectednode')) return
-    closeExpanded = showExpandedPreview(expand, 'image', (content) => {
+  function openPreview() {
+    if (closeExpanded || !image.naturalWidth || !(image.currentSrc || image.src)) return
+    if (!selectImage()) return
+    closeExpanded = showExpandedPreview(dom, 'image', (content) => {
       const copy = document.createElement('img')
       copy.alt = image.alt
+      copy.width = image.naturalWidth
+      copy.height = image.naturalHeight
       copy.src = image.currentSrc || image.src
       copy.draggable = false
       content.append(copy)
-    }, () => { closeExpanded = undefined })
+    }, () => { closeExpanded = undefined; selectImage() })
   }
+  const disposeActivation = bindPreviewActivation(image, {
+    view: () => view,
+    getPos,
+    select: selectImage,
+    preview: openPreview,
+  }, dom)
   dom.addEventListener('dragstart', (event) => {
-    cancelImageTap()
     if (standaloneParagraph()) event.preventDefault()
   })
 
-  const savedWidth = () => imageWidthPercent(current.attrs.widthPercent) ?? defaultImageWidth
+  const savedWidth = () => imageWidthPercent(current.attrs.widthPercent)
   const clamp = (width: number) => Math.min(maxImageWidth, Math.max(minImageWidth, Math.round(width)))
-  const ratio = document.createElement('span')
-  ratio.className = 'editor-image-ratio'
-  ratio.setAttribute('aria-hidden', 'true')
-  controls.prepend(ratio)
+  const availableWidth = () => dom.parentElement?.getBoundingClientRect().width ?? 0
+  const layoutWidth = () => {
+    if (standaloneParagraph()) return defaultImageWidth
+    const available = availableWidth()
+    return available > 0 ? clamp(dom.getBoundingClientRect().width * 100 / available) : defaultImageWidth
+  }
+  const widthInput = document.createElement('input')
+  widthInput.type = 'text'
+  widthInput.inputMode = 'decimal'
+  widthInput.setAttribute('aria-label', '图片宽度百分比')
+  widthInput.title = `图片宽度，${minImageWidth}% 到 ${maxImageWidth}%`
+  const unit = document.createElement('span')
+  unit.textContent = '%'
+  unit.setAttribute('aria-hidden', 'true')
+  controls.append(widthInput, unit)
+  const fitWidthInput = () => { widthInput.style.inlineSize = `${Math.min(5, Math.max(2, widthInput.value.length))}ch` }
+  widthInput.oninput = fitWidthInput
+  controls.onmousedown = (event) => {
+    if (!isImageTap(event) || (event.target === widthInput && document.activeElement === widthInput)) return
+    event.preventDefault()
+    widthInput.focus({ preventScroll: true })
+  }
   const handles = [-1, 1].map((side) => {
     const grip = document.createElement('button')
     grip.type = 'button'
     grip.className = 'editor-image-resize'
     grip.dataset.side = side < 0 ? 'left' : 'right'
     grip.dataset.pointerDragHandle = ''
-    grip.title = `拖动调整宽度，双击恢复 ${defaultImageWidth}%`
+    grip.title = '拖动调整宽度，双击恢复默认宽度'
     grip.setAttribute('role', 'slider')
     grip.setAttribute('aria-label', side < 0 ? '从左侧调整图片宽度' : '从右侧调整图片宽度')
     grip.setAttribute('aria-valuemin', String(minImageWidth))
@@ -163,22 +152,44 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     dom.append(grip)
     return grip
   })
-  const paint = (width: number) => {
-    const percentage = width + '%'
-    dom.style.setProperty('--editor-image-width', percentage)
-    ratio.textContent = percentage
+  const paint = (width: number | null) => {
+    if (width === null && !standaloneParagraph()) dom.style.removeProperty('--editor-image-width')
+    else dom.style.setProperty('--editor-image-width', `${width ?? defaultImageWidth}%`)
+    const value = width ?? layoutWidth()
+    const percentage = value + '%'
+    widthInput.value = String(value)
+    fitWidthInput()
     for (const grip of handles) {
-      grip.setAttribute('aria-valuenow', String(width))
+      grip.setAttribute('aria-valuenow', String(value))
       grip.setAttribute('aria-valuetext', percentage)
     }
   }
-  const commit = (width: number) => {
+  const commit = (width: number | null) => {
     const pos = getPos()
-    if (!view.editable || pos === undefined || view.state.doc.nodeAt(pos) !== current || width === savedWidth()) {
+    const normalized = standaloneParagraph() && width === defaultImageWidth ? null : width
+    if (!view.editable || pos === undefined || view.state.doc.nodeAt(pos) !== current || normalized === savedWidth()) {
       paint(savedWidth())
       return
     }
-    view.dispatch(closeHistory(view.state.tr.setNodeAttribute(pos, 'widthPercent', width === defaultImageWidth ? null : width)))
+    view.dispatch(closeHistory(view.state.tr.setNodeAttribute(pos, 'widthPercent', normalized)))
+  }
+  let initialInput = ''
+  widthInput.onfocus = () => {
+    initialInput = widthInput.value
+    widthInput.select()
+  }
+  widthInput.onblur = () => {
+    if (disposed) return
+    const input = widthInput.value.trim().replace(/[%％]$/u, '').trim().replace(',', '.')
+    const width = /^\d+(?:\.\d{1,2})?$/u.test(input) ? imageWidthPercent(Number(input)) : null
+    if (width === null || width === Number(initialInput)) paint(savedWidth())
+    else commit(width)
+  }
+  widthInput.onkeydown = (event) => {
+    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    event.preventDefault()
+    if (event.key === 'Escape') widthInput.value = initialInput
+    selectImage()
   }
   let lastTap: { grip: HTMLButtonElement; event: PointerEvent } | undefined
   const registerTap = (grip: HTMLButtonElement, event: PointerEvent) => {
@@ -188,7 +199,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     if (previous && lastTap?.grip === grip && previous.pointerId === event.pointerId && elapsed > 0 && elapsed <= 500 &&
       !reachesDragThreshold(event.clientX - previous.clientX, event.clientY - previous.clientY)) {
       lastTap = undefined
-      commit(defaultImageWidth)
+      commit(null)
     } else {
       lastTap = { grip, event }
     }
@@ -208,10 +219,11 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
         return
       }
       if (event.defaultPrevented) return
-      const available = standaloneParagraph()?.getBoundingClientRect().width ?? 0
+      const available = availableWidth()
       if (!available) return
       event.preventDefault()
-      const width = savedWidth()
+      if (document.activeElement === widthInput) selectImage()
+      const width = savedWidth() ?? layoutWidth()
       grip.setPointerCapture(event.pointerId)
       drag = { press: event, available, initial: width, width, moved: false }
       dom.setAttribute('data-resizing', '')
@@ -222,7 +234,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
       if (!drag.moved && !reachesDragThreshold(dx, 0, event.pointerType)) return
       drag.moved = true
       lastTap = undefined
-      const width = clamp(drag.initial + 200 * direction * dx / drag.available)
+      const width = clamp(drag.initial + (standaloneParagraph() ? 200 : 100) * direction * dx / drag.available)
       if (drag.width !== width) {
         drag.width = width
         paint(width)
@@ -256,10 +268,10 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     grip.ondblclick = (event) => {
       event.preventDefault()
       lastTap = undefined
-      commit(defaultImageWidth)
+      commit(null)
     }
     grip.onkeydown = (event) => {
-      const width = savedWidth()
+      const width = savedWidth() ?? layoutWidth()
       const next = event.key === 'Home' ? minImageWidth : event.key === 'End' ? maxImageWidth
         : event.key === 'ArrowLeft' ? width - 5 : event.key === 'ArrowRight' ? width + 5 : undefined
       if (next === undefined) return
@@ -271,8 +283,9 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
 
   return {
     dom,
-    stopEvent: (event) => event.target === expand
-      || (event.target instanceof Element && !!event.target.closest('.editor-image-resize')),
+    stopEvent: (event) => (event.target === image && event.type === 'mousedown' && isImageTap(event as MouseEvent))
+      || (event.target === dom && event.type === 'keydown')
+      || (event.target instanceof Element && !!event.target.closest('.editor-image-resize, .editor-image-controls')),
     update(next) {
       if (next.type !== current.type || next.attrs.src !== src || next.attrs.alt !== alt || next.attrs.title !== title) return false
       const dimensions = assets.dimensions.get(current)
@@ -284,6 +297,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     },
     destroy() {
       disposed = true
+      disposeActivation()
       closeExpanded?.()
       assets.refreshers.delete(refresh)
       if (objectUrl) URL.revokeObjectURL(objectUrl)

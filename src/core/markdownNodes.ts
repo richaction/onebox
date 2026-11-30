@@ -51,7 +51,8 @@ export const minImageWidth = 20
 export const maxImageWidth = 100
 
 export function imageWidthPercent(value: unknown): number | null {
-  return typeof value === 'number' && Number.isInteger(value) && value >= minImageWidth && value <= maxImageWidth ? value : null
+  return typeof value === 'number' && value >= minImageWidth && value <= maxImageWidth &&
+    Math.round(value * 100) / 100 === value ? value : null
 }
 
 export const MarkdownListItem = ListItem.extend({

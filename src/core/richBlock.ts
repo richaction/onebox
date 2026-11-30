@@ -2,6 +2,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { unwrapMermaidFence } from './mermaidFence'
 import { paintPreview } from './previewPaint'
 import { showExpandedPreview } from './expandedPreview'
+import { prepareDiagramImage } from './expandedPreviewZoom'
 
 type RichLanguage = 'echarts' | 'mermaid'
 
@@ -127,8 +128,8 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
   }
 }
 
-export function watchRichBlock(target: HTMLElement, language: RichLanguage, initial: string, previewTrigger: HTMLButtonElement, mermaid?: {
-  visibilityTarget: HTMLElement
+export function watchRichBlock(target: HTMLElement, language: RichLanguage, initial: string, actions: {
+  restoreSelection: () => void
   report: (message: string) => void
 }) {
   let source = initial
@@ -140,31 +141,43 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   let renderedSource: string | undefined
   let drawExpanded: Parameters<typeof showExpandedPreview>[2] | undefined
   let closeExpanded: (() => void) | undefined
-  const setExpandedDrawing = (draw?: typeof drawExpanded) => {
-    drawExpanded = draw
-    previewTrigger.disabled = !draw
-    target.toggleAttribute('data-expandable', !!draw)
+  let diagramImage: ReturnType<typeof prepareDiagramImage>
+  let prepareTimer: ReturnType<typeof setTimeout> | undefined
+  const discardDiagramImage = () => {
+    clearTimeout(prepareTimer)
+    diagramImage?.destroy()
+    diagramImage = undefined
   }
   const openExpanded = () => {
     if (!drawExpanded || closeExpanded) return
-    closeExpanded = showExpandedPreview(previewTrigger, language, drawExpanded, () => { closeExpanded = undefined })
+    closeExpanded = showExpandedPreview(target, language, drawExpanded, () => {
+      closeExpanded = undefined
+      actions.restoreSelection()
+    })
   }
-  setExpandedDrawing()
-  previewTrigger.onclick = openExpanded
+  const preparePreview = () => {
+    if (language !== 'mermaid' || !drawExpanded || diagramImage) return
+    clearTimeout(prepareTimer)
+    prepareTimer = setTimeout(() => {
+      if (target.firstElementChild instanceof SVGSVGElement) diagramImage = prepareDiagramImage(target.firstElementChild)
+    }, 0)
+  }
   const stop = () => {
     revision++
     clearTimeout(timer)
   }
   const clear = () => {
+    discardDiagramImage()
     disposeChart?.()
     disposeChart = undefined
-    setExpandedDrawing()
+    drawExpanded = undefined
     target.replaceChildren()
   }
   const showDiagram = (svg?: string) => {
     if (!svg) {
       target.textContent = '暂无预览'
     } else if (svg !== lastDiagram || !target.firstElementChild) {
+      discardDiagramImage()
       const { scrollTop, scrollLeft } = target
       target.innerHTML = svg
       target.scrollTop = scrollTop
@@ -172,21 +185,30 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
     }
     lastDiagram = svg
     const id = target.firstElementChild?.id
-    setExpandedDrawing(svg && id ? (content) => { content.innerHTML = svg.replaceAll(id, `${id}-expanded`) } : undefined)
+    drawExpanded = svg && id ? (content) => {
+      if (diagramImage?.ready) {
+        const prepared = diagramImage
+        diagramImage = undefined
+        content.append(prepared.image)
+        return prepared.destroy
+      }
+      discardDiagramImage()
+      content.innerHTML = svg.replaceAll(id, `${id}-expanded`)
+    } : undefined
   }
   const render = async (expected: number) => {
     const input = source
     const value = input.trim()
     const isCurrent = () => expected === revision
     if (!value) {
-      if (mermaid && lastDiagram) {
+      if (language === 'mermaid' && lastDiagram) {
         showDiagram(lastDiagram)
-        mermaid.report('请输入 Mermaid 源码 · 保留上次预览')
+        actions.report('请输入 Mermaid 源码 · 保留上次预览')
         return
       }
       clear()
       showDiagram()
-      mermaid?.report('')
+      actions.report('')
       return
     }
     try {
@@ -194,7 +216,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
         const svg = await diagram(unwrapMermaidFence(input) ?? value, isCurrent, target)
         if (svg && isCurrent()) {
           showDiagram(svg)
-          mermaid?.report('')
+          actions.report('')
         }
       } else {
         if (value.length > 4_000_000) throw new Error('ECharts 数据超过 4 MB')
@@ -203,18 +225,23 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
           if (!isCurrent()) return
           clear()
           // Reuse the name for this chart's inline GeoJSON between edits.
-          disposeChart = drawChart(target, option, target.id, openExpanded)
-          setExpandedDrawing((content) => drawChart(content, option, `${target.id}-expanded`))
+          disposeChart = drawChart(target, option, target.id)
+          drawExpanded = (content) => {
+            const chart = content.ownerDocument.createElement('div')
+            chart.className = 'rich-preview-chart'
+            content.append(chart)
+            return drawChart(chart, option, `${target.id}-expanded`)
+          }
         }, target)
       }
     } catch (error) {
       if (!isCurrent()) return
-      if (mermaid) {
+      if (language === 'mermaid') {
         const { mermaidErrorMessage } = await import('./mermaidSource')
         if (!isCurrent()) return
         showDiagram(lastDiagram)
         const message = mermaidErrorMessage(error, input)
-        mermaid.report(lastDiagram ? `${message} · 保留上次预览` : message)
+        actions.report(lastDiagram ? `${message} · 保留上次预览` : message)
         return
       }
       clear()
@@ -240,12 +267,14 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
     // when it leaves the viewport of a large document or the document closes.
     schedule(0)
   }, { rootMargin: '160px' })
-  observer.observe(mermaid?.visibilityTarget ?? target)
+  observer.observe(target)
   return {
+    openExpanded,
+    preparePreview,
     update(next: string) {
       if (source === next) return
       source = next
-      schedule(mermaid ? 300 : 350)
+      schedule(language === 'mermaid' ? 300 : 350)
     },
     destroy() {
       observer.disconnect()

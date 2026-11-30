@@ -1,11 +1,11 @@
 import { enableExpandedPreviewZoom } from './expandedPreviewZoom'
 
 export function showExpandedPreview(
-  trigger: HTMLButtonElement, kind: 'mermaid' | 'echarts' | 'image',
+  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image' | 'math',
   draw: (target: HTMLElement) => (() => void) | void, onClose: () => void,
 ) {
   const document = trigger.ownerDocument
-  const label = kind === 'image' ? '图片预览' : kind === 'mermaid' ? 'Mermaid 图' : 'ECharts 图表'
+  const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表', math: '公式预览' }[kind]
   const dialog = document.createElement('dialog')
   dialog.className = 'rich-preview-dialog'
   dialog.setAttribute('aria-label', label)
@@ -32,6 +32,9 @@ export function showExpandedPreview(
   const content = document.createElement('div')
   content.className = 'rich-preview-dialog-content'
   content.dataset.kind = kind
+  // Size the preview surface before chart initialization measures its canvas.
+  content.dataset.zoomable = ''
+  viewport.dataset.navigable = ''
   viewport.append(content)
   dialog.append(bar, viewport)
 
@@ -48,8 +51,8 @@ export function showExpandedPreview(
   dialog.addEventListener('close', () => {
     if (!dialog.isConnected) return
     destroy()
-    onClose()
     if (trigger.isConnected) trigger.focus({ preventScroll: true })
+    onClose()
   })
   let pressedBackdrop = false
   dialog.addEventListener('pointerdown', (event) => { pressedBackdrop = event.target === dialog })
@@ -64,12 +67,16 @@ export function showExpandedPreview(
   try {
     dispose = draw(content)
     const media = content.firstElementChild
-    if (media instanceof SVGSVGElement || media instanceof HTMLImageElement) {
+    if (media instanceof SVGSVGElement || media instanceof HTMLElement) {
       navigation = enableExpandedPreviewZoom(viewport, content, media)
       bar.insertBefore(navigation.toolbar, close)
     }
   } catch (error) {
     content.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
+  }
+  if (!navigation) {
+    delete content.dataset.zoomable
+    delete viewport.dataset.navigable
   }
   return destroy
 }

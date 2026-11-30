@@ -1284,6 +1284,14 @@ body {
   background: var(--ob-selection);
 }
 
+/* WebKit paints a native range across the wrapper and its contents for a node selection. */
+.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich]).ProseMirror-selectednode,
+    .ProseMirror-selectednode > .code-frame[data-rich])::selection,
+.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich]).ProseMirror-selectednode,
+    .ProseMirror-selectednode > .code-frame[data-rich]) :where(:not(input, textarea))::selection {
+  background-color: transparent;
+}
+
 .editor-selection-menu {
   position: fixed;
   z-index: 800;
@@ -1792,12 +1800,6 @@ body {
   cursor: default;
 }
 
-.code-language-label {
-  padding-inline: 0.35rem;
-  color: var(--code-accent);
-  font: 600 0.6875rem/1.4 var(--ob-font-sans);
-}
-
 .code-language-menu {
   --onebox-popup-height: 312px;
 
@@ -1844,14 +1846,12 @@ body {
   cursor: pointer;
 }
 
-.code-actions :is(.code-copy, .code-expand) {
+.code-actions .code-copy {
   position: relative;
   inline-size: 22px;
   padding-inline: 0;
   color: var(--ob-text-secondary);
 }
-.code-actions .code-expand { font-size: .8rem; }
-.code-expand:disabled { display: none; }
 .code-copy::before, .code-copy::after {
   position: absolute;
   inline-size: 8px;
@@ -1874,7 +1874,7 @@ body {
 .code-language:focus-visible,
 .code-actions button:focus-visible,
 .table-scroll:focus-visible,
-.markdown-math > button:focus-visible {
+.markdown-math > .math-preview:focus-visible {
   outline: none;
   background: var(--ob-bg-active);
 }
@@ -2074,10 +2074,20 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .editor-image {
   position: relative;
   display: inline-block;
+  inline-size: var(--editor-image-width, auto);
   max-inline-size: 100%;
+  border-radius: var(--ob-image-radius);
   vertical-align: bottom;
   cursor: default;
 }
+
+.editor-image img {
+  /* Select the image as a node, including when WebKit recognizes text in it. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.editor-image[style*='--editor-image-width'] img { inline-size: 100%; }
 
 .ProseMirror p[data-standalone-image] {
   /* Keep the editor's invisible caret separators from adding lines around the image. */
@@ -2104,58 +2114,47 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: none;
 }
 
-.editor-image-controls {
-  position: absolute;
-  z-index: 1;
-  inset-block-start: 8px;
-  inset-inline-end: 8px;
+.object-toolbar {
   display: none;
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
+  padding: 1px 2px;
+  border: 1px solid var(--ob-border);
   border-radius: 6px;
-  background: rgb(0 0 0 / 62%);
-  color: white;
+  background: var(--ob-bg-overlay);
+  color: var(--ob-text);
+  line-height: 1;
 }
 
-.ProseMirror p[data-standalone-image] .editor-image.ProseMirror-selectednode .editor-image-controls {
+.ProseMirror-selectednode > .object-toolbar:not(.editor-image-controls),
+.ProseMirror-selectednode > .code-frame[data-rich] > .object-toolbar {
   display: flex;
 }
 
-.editor-image-expand {
-  position: relative;
-  inline-size: 30px;
-  block-size: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  cursor: zoom-in;
+.ProseMirror :is(.editor-image, .markdown-math, .code-frame[data-rich]).ProseMirror-selectednode,
+.ProseMirror .ProseMirror-selectednode > .code-frame[data-rich] {
+  outline: 1px solid var(--ob-text-secondary);
+  outline-offset: -1px;
 }
 
-.editor-image-expand:is(:hover, :focus-visible) { background: rgb(255 255 255 / 16%); }
-.editor-image-expand:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.ProseMirror-selectednode:has(> .code-frame[data-rich]) { outline: none; }
 
-.editor-image-expand::before {
-  content: '';
-  position: absolute;
-  inset: 7px auto auto 7px;
-  inline-size: 11px;
-  block-size: 11px;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
+.editor-image-controls {
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  gap: 1px;
+  padding: 2px 5px;
+  font: 500 12px/1.4 var(--ob-font-sans);
+  font-variant-numeric: tabular-nums;
+  cursor: text;
 }
 
-.editor-image-expand::after {
-  content: '';
-  position: absolute;
-  inset: 17px auto auto 18px;
-  inline-size: 6px;
-  block-size: 1.5px;
-  border-radius: 1px;
-  background: currentColor;
-  transform: rotate(45deg);
-  transform-origin: left center;
+.ProseMirror[contenteditable='true'] p[data-standalone-image] > .editor-image.ProseMirror-selectednode > .editor-image-controls {
+  display: flex;
 }
 
 .editor-image-resize {
@@ -2185,24 +2184,23 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: rgb(0 0 0 / 0.64);
 }
 
-.ProseMirror[contenteditable='true'] p[data-standalone-image]
-  .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize { display: grid; }
+.ProseMirror[contenteditable='true'] .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize { display: grid; }
 
-.editor-image-ratio {
-  display: none;
-  padding: 3px 7px;
-  font: 500 12px/1.4 var(--ob-font-sans);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
+.editor-image-controls input {
+  box-sizing: content-box;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  text-align: end;
 }
 
-.ProseMirror[contenteditable='true'] p[data-standalone-image] .editor-image-ratio { display: block; }
-
-.ProseMirror p[data-standalone-image] > .editor-image.ProseMirror-selectednode { outline: none; }
-
-.editor-mount .ProseMirror p[data-standalone-image]:has(> .editor-image.ProseMirror-selectednode)::selection,
-.editor-mount .ProseMirror p[data-standalone-image]:has(> .editor-image.ProseMirror-selectednode) *::selection {
-  background: transparent;
+.editor-image-controls input:focus { outline: none; }
+.editor-image-controls:focus-within {
+  outline: 1px solid var(--ob-accent);
+  outline-offset: -1px;
 }
 
 /* 脚注：Notion 无原生脚注，此处沿用正文色系做弱化处理 */
@@ -2394,19 +2392,21 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .code-frame[data-rich] > pre[hidden],
-.mermaid-panes > pre[hidden],
 .mermaid-diagnostic[hidden] {
   display: none;
 }
 
 .code-frame[data-rich] {
+  position: relative;
   border-color: transparent;
   border-radius: 6px;
   background: transparent;
 }
 
-.code-frame[data-rich]:is(:hover, :focus-within, :has(> .code-toolbar .code-actions button[aria-expanded='true'])) {
-  border-color: var(--ob-border);
+.code-frame[data-rich] > .object-toolbar {
+  margin: 0;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .rich-preview {
@@ -2435,10 +2435,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   padding: 2px 0 4px;
 }
 
-.rich-preview[data-expandable], .rich-preview[data-expandable] canvas { cursor: zoom-in; }
+.rich-preview { cursor: default; user-select: none; }
+.rich-preview canvas { cursor: inherit; }
 .rich-preview:focus-visible { outline: 2px solid var(--ob-scrollbar); outline-offset: -2px; }
 
-.mermaid-workspace:not([data-editing]) .rich-preview[data-engine='mermaid']:has(> svg) {
+.rich-preview[data-engine='mermaid']:has(> svg) {
   min-block-size: 0;
 }
 
@@ -2451,13 +2452,12 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   max-height: min(145dvh, 64rem);
 }
 
-.mermaid-workspace[data-editing] .rich-preview > svg { max-height: none; }
-
 .rich-preview-dialog {
   --preview-inset: 12px;
   --preview-bar-size: 56px;
-  --preview-control-bg: light-dark(rgb(255 255 255 / 62%), rgb(73 77 85 / 52%));
-  --preview-control-hover: light-dark(rgb(255 255 255 / 88%), rgb(110 116 126 / 58%));
+  --preview-bg: light-dark(#f5f6f8, #121418);
+  --preview-control-bg: light-dark(#fff, #292d36);
+  --preview-control-hover: light-dark(#eef0f4, #383d48);
   position: fixed;
   inset: 0;
   box-sizing: border-box;
@@ -2469,13 +2469,13 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   padding: var(--preview-titlebar-inset, 0px) 0 0;
   overflow: hidden;
   border: 0;
-  background: transparent;
+  background: var(--preview-bg);
   color: var(--ob-text);
 }
 
 .rich-preview-dialog[open] { display: flex; flex-direction: column; }
 .rich-preview-dialog::backdrop {
-  background: light-dark(rgb(245 246 248 / 90%), rgb(18 20 24 / 90%));
+  background: var(--preview-bg);
 }
 
 .rich-preview-dialog-bar {
@@ -2576,7 +2576,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   overflow-wrap: anywhere;
 }
 
-.rich-preview-dialog-content > :is(svg, img) {
+.rich-preview-dialog-content > :is(svg, img, .rich-preview-chart) {
   display: block;
   margin-inline: auto;
   block-size: auto;
@@ -2587,7 +2587,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .rich-preview-dialog-content[data-zoomable] { will-change: transform; }
 
-.rich-preview-dialog-content[data-zoomable] > :is(svg, img) {
+.rich-preview-dialog-content[data-zoomable] > :is(svg, img, .rich-preview-chart) {
   --fit-height: max(0px, calc(100dvh - var(--preview-titlebar-inset, 0px) - var(--preview-bar-size) - 2 * var(--preview-inset)));
   inline-size: min(100%, var(--preview-media-base, 100%), calc(var(--fit-height) * var(--preview-media-ratio, 1)));
   max-inline-size: none !important;
@@ -2607,73 +2607,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .rich-preview-dialog-viewport[data-panning] { cursor: grabbing; }
 
-.rich-preview-dialog-content[data-kind='echarts'] {
-  flex: 1;
-  min-block-size: 0;
-  margin-block: 0;
-}
-
-.mermaid-workspace {
-  --mermaid-columns: minmax(0, 1fr) minmax(0, 1fr);
-  container-type: inline-size;
-  overflow: clip;
-}
-
-.mermaid-pane-labels,
-.mermaid-tabs {
-  display: none;
-  margin-block-start: 4px;
-  border-block: 1px solid var(--ob-table-border);
-}
-
-.mermaid-workspace[data-editing] .mermaid-pane-labels {
-  display: grid;
-  grid-template-columns: var(--mermaid-columns);
-  background: var(--ob-bg-sidebar);
-  color: var(--ob-text-secondary);
-  font: 600 0.6875rem/1.4 var(--ob-font-sans);
-}
-
-.mermaid-pane-labels > span {
-  padding: 0.32rem 0.65rem;
-}
-
-.mermaid-pane-labels > span + span {
-  border-inline-start: 1px solid var(--ob-border);
-}
-
-.mermaid-tabs {
-  gap: 4px;
-  padding: 2px 6px;
-  border-block-end: 1px solid var(--ob-table-border);
-}
-
-.mermaid-tabs button[aria-pressed='true'] {
-  background: var(--ob-bg-active);
-}
-
-.mermaid-workspace[data-editing] .mermaid-panes {
-  display: grid;
-  grid-template: minmax(0, 1fr) / var(--mermaid-columns);
-  block-size: clamp(16rem, 44dvh, 30rem);
-}
-
-.ProseMirror .mermaid-panes > pre {
-  grid-area: 1 / 1;
-  min-inline-size: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 0.65rem;
-  border-radius: 0;
-  background: var(--ob-bg-code);
-}
-
-.mermaid-workspace[data-editing] .rich-preview {
-  grid-area: 1 / 2;
-  min-inline-size: 0;
-  min-block-size: 0;
-  border-inline-start: 1px solid var(--ob-border);
-  overscroll-behavior: contain;
+.rich-preview-dialog-content[data-zoomable] > .rich-preview-chart {
+  --preview-media-base: 1080px;
+  --preview-media-ratio: 1.65;
+  aspect-ratio: var(--preview-media-ratio);
+  pointer-events: auto;
 }
 
 .mermaid-diagnostic {
@@ -2683,43 +2621,16 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font: 500 0.75rem/1.4 var(--ob-font-sans);
 }
 
-@container (width < 28rem) {
-  .mermaid-workspace[data-editing] .mermaid-pane-labels {
-    display: none;
-  }
-
-  .mermaid-workspace[data-editing] .mermaid-tabs {
-    display: flex;
-  }
-
-  .mermaid-workspace[data-editing] .mermaid-panes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .mermaid-workspace[data-editing] .rich-preview {
-    grid-area: 1 / 1;
-    border-inline-start: 0;
-  }
-
-  .mermaid-workspace[data-editing][data-pane='source'] .rich-preview,
-  .mermaid-workspace[data-editing][data-pane='preview'] pre {
-    visibility: hidden;
-  }
-}
-
 .markdown-math {
+  --math-copy-gap: 6px;
+  --math-copy-width: 28px;
   --ob-math-font-scale: 1.21;
   --ob-math-ink-inset: 0.2em;
   position: relative;
   display: inline-block;
   max-width: 100%;
   vertical-align: baseline;
-}
-
-.ProseMirror[contenteditable='true'] .markdown-math:is(:hover, :focus-within, [data-math-edit]) {
   border-radius: 4px;
-  outline: 1px solid var(--ob-border);
-  outline-offset: 2px;
 }
 
 .markdown-math[data-display] {
@@ -2738,20 +2649,22 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 /* Keep ProseMirror's caret helpers on the same line as a standalone formula. */
 .ProseMirror p[data-display-math] > .markdown-math[data-display] {
   display: inline-block;
+  /* Reserve equal space on both sides for the copy button to keep long formulas centered. */
+  max-inline-size: calc(100% - 2 * (var(--math-copy-width) + var(--math-copy-gap)));
   padding-block: 0;
   vertical-align: middle;
 }
 
-.markdown-math[data-display] > button .katex-display {
+.markdown-math[data-display] > .math-preview .katex-display {
   margin-block: 0;
 }
 
-.markdown-math > button > .ML__latex {
+.markdown-math > .math-preview > .ML__latex {
   font-size: calc(1em * var(--ob-math-font-scale));
   vertical-align: middle;
 }
 
-.markdown-math > button {
+.markdown-math > .math-preview {
   appearance: none;
   border: 0;
   background: transparent;
@@ -2761,18 +2674,38 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   overflow-x: auto;
   /* The ink can extend past the line box at the top and bottom. */
   padding: var(--ob-math-ink-inset) 2px;
-  cursor: text;
+  cursor: default;
 }
 
-.markdown-math > button,
-.markdown-math > math-field::part(content) {
-  -webkit-user-select: none;
-  user-select: none;
+.markdown-math > .math-preview { -webkit-user-select: none; user-select: none; }
+
+.editor-image.ProseMirror-selectednode > img,
+.markdown-math.ProseMirror-selectednode > .math-preview,
+.code-frame[data-rich].ProseMirror-selectednode > .rich-preview,
+.ProseMirror-selectednode > .code-frame[data-rich] > .rich-preview { cursor: zoom-in; }
+
+.markdown-math > .math-object-toolbar {
+  inset-block: auto calc(100% + 2px);
+  inset-inline-end: 0;
 }
 
-/* Keep the preview's box in the line while the editor is active. */
-.markdown-math[data-math-edit='visual'] > button {
-  visibility: hidden;
+.ProseMirror p[data-display-math] > .markdown-math[data-display] > .math-object-toolbar {
+  box-sizing: border-box;
+  inline-size: var(--math-copy-width);
+  inset-block: 50% auto;
+  inset-inline: calc(100% + var(--math-copy-gap)) auto;
+  transform: translateY(-50%);
+}
+
+.rich-preview-dialog-content[data-zoomable] > .rich-preview-formula {
+  display: block;
+  inline-size: max-content;
+  margin-inline: auto;
+  padding: 0.3em;
+  font-size: 1.6rem;
+  white-space: nowrap;
+  transform-origin: top left;
+  pointer-events: none;
 }
 
 .math-source-editor {
@@ -2783,6 +2716,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   margin: auto;
   text-align: start;
   font: 14px/1.5 var(--ob-font-sans);
+}
+
+.rich-source-editor {
+  inline-size: min(920px, calc(var(--math-area-width, 100vw) - 24px));
 }
 
 .math-source-editor label {
@@ -2832,49 +2769,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .math-source-editor .math-source-done:hover {
   background: color-mix(in srgb, var(--ob-accent), black 10%);
-}
-
-.markdown-math > math-field {
-  position: absolute;
-  inset: 0;
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  box-sizing: border-box;
-  max-inline-size: 100%;
-  overflow: hidden;
-  border: 0;
-  outline: 0;
-  padding: 0;
-  color: inherit;
-  background: transparent;
-  font-size: calc(1em * var(--ob-math-font-scale));
-  cursor: text;
-  --caret-color: var(--ob-text);
-  --selection-color: var(--ob-text);
-  --selection-background-color: var(--ob-selection);
-  --contains-highlight-background-color: transparent;
-}
-
-.markdown-math > math-field::part(container) {
-  position: absolute;
-  inset: 0 2px;
-  display: flex;
-  inline-size: auto;
-  block-size: 100%;
-  min-block-size: 0;
-  padding: 0;
-}
-
-.markdown-math > math-field::part(content) {
-  box-sizing: border-box;
-  min-inline-size: 0;
-  padding: calc(var(--ob-math-ink-inset) / var(--ob-math-font-scale)) 0;
-}
-
-.markdown-math > math-field::part(menu-toggle),
-.markdown-math > math-field::part(virtual-keyboard-toggle) {
-  display: none;
 }
 
 .editor-ai-source { background: var(--ob-bg-active); }

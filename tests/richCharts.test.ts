@@ -11,6 +11,17 @@ const examples = readFileSync(new URL('../examples/manual-testing/01 编辑器/�
 const chartExamples = [...examples.matchAll(/^## (.+)\n\n```echarts\n([\s\S]*?)\n```/gmu)]
   .map(([, label, source]) => [label, source] as const)
 
+it('defaults to ink-blue gradients while retaining authored chart colors', () => {
+  const base = { series: [{ type: 'bar', data: [1] }, { type: 'line', data: [2] }] }
+  const light = chartConfiguration(base, 'light')
+  const dark = chartConfiguration(base, 'dark', true)
+  expect(light.series).toMatchObject([{ itemStyle: { color: { type: 'linear' } } }, { type: 'line' }])
+  expect(light.backgroundColor).not.toBe(dark.backgroundColor)
+  expect(chartConfiguration({ ...base, color: ['#cc3300'] }, 'custom').series).toEqual(base.series)
+  const customBar = { type: 'bar', itemStyle: { color: '#cc3300' }, data: [2] }
+  expect(chartConfiguration({ series: customBar }, 'custom-bar').series).toEqual(customBar)
+})
+
 it.each(chartExamples)('renders %s to SVG', (_label, source) => {
   const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 640, height: 320 })
   try {
