@@ -85,7 +85,6 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   const isImageTap = (event: MouseEvent) => !view.composing && event.button === 0
     && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
   const selectImage = () => {
-    if (document.activeElement === widthInput) widthInput.blur()
     const selected = selectPreviewObject(view, getPos)
     if (selected && !dom.hasAttribute('data-resizing')) paint(savedWidth())
     return selected
@@ -121,42 +120,13 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     const available = availableWidth()
     return available > 0 ? clamp(dom.getBoundingClientRect().width * 100 / available) : defaultImageWidth
   }
-  const widthInput = document.createElement('input')
-  widthInput.type = 'text'
-  widthInput.inputMode = 'decimal'
-  widthInput.readOnly = true
-  widthInput.hidden = true
-  widthInput.setAttribute('aria-label', '图片宽度百分比')
-  widthInput.title = `图片宽度，${minImageWidth}% 到 ${maxImageWidth}%`
-  const widthDisplay = document.createElement('button')
-  widthDisplay.type = 'button'
-  widthDisplay.className = 'editor-image-width-display'
-  widthDisplay.dataset.activateOnRelease = ''
-  const unit = document.createElement('span')
-  unit.textContent = '%'
-  unit.setAttribute('aria-hidden', 'true')
-  controls.append(widthDisplay, widthInput, unit)
-  const fitWidthInput = () => { widthInput.style.inlineSize = `${Math.min(5, Math.max(2, widthInput.value.length))}ch` }
-  widthInput.oninput = fitWidthInput
-  controls.onmousedown = (event) => {
-    if (!isImageTap(event) || (event.target === widthInput && document.activeElement === widthInput)) return
-    event.preventDefault()
-  }
-  controls.onclick = (event) => {
-    if (!isImageTap(event) || !view.editable || !widthInput.hidden) return
-    widthDisplay.hidden = true
-    widthInput.hidden = false
-    widthInput.focus({ preventScroll: true })
-  }
   const paint = (width: number | null) => {
     if (width === null && !standaloneParagraph()) dom.style.removeProperty('--editor-image-width')
     else dom.style.setProperty('--editor-image-width', `${width ?? defaultImageWidth}%`)
     const value = Math.round(width ?? layoutWidth())
-    widthInput.value = String(value)
-    widthDisplay.textContent = String(value)
-    widthDisplay.setAttribute('aria-label', `编辑图片宽度，${value}%`)
-    fitWidthInput()
-    paintHandles(value)
+    controls.textContent = value + '%'
+    controls.setAttribute('aria-label', `图片宽度 ${value}%`)
+    resizeHandles.paint(value)
   }
   const commit = (width: number | null) => {
     const pos = getPos()
@@ -167,30 +137,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     }
     view.dispatch(closeHistory(view.state.tr.setNodeAttribute(pos, 'widthPercent', normalized)))
   }
-  let initialInput = ''
-  widthInput.onfocus = () => {
-    if (!view.editable) return
-    initialInput = widthInput.value
-    widthInput.readOnly = false
-    widthInput.setSelectionRange(initialInput.length, initialInput.length)
-  }
-  widthInput.onblur = () => {
-    if (disposed || widthInput.readOnly) return
-    widthInput.readOnly = true
-    widthInput.hidden = true
-    widthDisplay.hidden = false
-    const input = widthInput.value.trim().replace(/[%％]$/u, '').trim().replace(',', '.')
-    const width = /^\d+(?:\.\d{1,2})?$/u.test(input) ? imageWidthPercent(Number(input)) : null
-    if (width === null || Math.round(width) === Number(initialInput)) paint(savedWidth())
-    else commit(Math.round(width))
-  }
-  widthInput.onkeydown = (event) => {
-    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
-    event.preventDefault()
-    if (event.key === 'Escape') widthInput.value = initialInput
-    selectImage()
-  }
-  const paintHandles = bindResizeHandles(dom, {
+  const resizeHandles = bindResizeHandles(dom, {
     className: 'editor-image-resize',
     label: '图片',
     min: minImageWidth,
@@ -205,7 +152,6 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
       const sensitivity = standaloneParagraph() ? 200 : 100
       return (delta) => start + sensitivity * delta / available
     },
-    beforeResize: () => { if (document.activeElement === widthInput) selectImage() },
     paint,
     restore: () => paint(savedWidth()),
     commit,
@@ -228,6 +174,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     },
     destroy() {
       disposed = true
+      resizeHandles.destroy()
       disposeActivation()
       closeExpanded?.()
       assets.refreshers.delete(refresh)

@@ -183,6 +183,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     let richPreview: ReturnType<typeof watchRichBlock> | undefined
     let sourceEditor: ReturnType<typeof openSourceDialog> | undefined
     let disposeActivation: (() => void) | undefined
+    let chartHandles: ReturnType<typeof bindResizeHandles> | undefined
     let updateChartScale: (() => void) | undefined
     if (rich) {
       frame.dataset.rich = rich
@@ -199,7 +200,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       preview.dataset.engine = rich
       preview.id = `onebox-chart-${++nextRichBlock}`
       preview.contentEditable = 'false'
-      preview.title = '单击选中，再单击预览'
+      if (rich === 'mermaid') preview.title = '单击选中，再单击预览'
       preview.tabIndex = 0
       preview.setAttribute('role', 'button')
       preview.setAttribute('aria-label', `选中 ${name}`)
@@ -210,9 +211,9 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       const sizing = () => chartFenceSizing(String(current.attrs.language ?? '').trim())
       const paintScale = (scale: number) => {
         frame.style.setProperty('--chart-scale', String(scale / 100))
-        paintHandles(scale)
+        chartHandles?.paint(scale)
       }
-      const paintHandles = bindResizeHandles(surface, {
+      chartHandles = bindResizeHandles(surface, {
         className: 'editor-chart-resize',
         label: name + ' 图表',
         min: minChartScale,
@@ -259,6 +260,17 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
 
       const select = () => selectPreviewObject(view, getPos)
       const showPreview = () => { if (select()) richPreview?.openExpanded() }
+
+      if (rich === 'echarts') {
+        const expand = document.createElement('button')
+        expand.type = 'button'
+        expand.dataset.activateOnRelease = ''
+        expand.title = '展开 ECharts 图表'
+        expand.setAttribute('aria-label', expand.title)
+        expand.textContent = '⛶'
+        expand.onclick = showPreview
+        actions.append(expand)
+      }
 
       const editSource = () => {
         const pos = getPos()
@@ -316,7 +328,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         view: () => view,
         getPos,
         select: () => { if (select()) richPreview?.preparePreview() },
-        preview: showPreview,
+        preview: rich === 'mermaid' ? showPreview : undefined,
         edit: editSource,
       })
     }
@@ -351,6 +363,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         disposeActivation?.()
         disposeCopy()
         syntax?.destroy()
+        chartHandles?.destroy()
         richPreview?.destroy()
       },
     }

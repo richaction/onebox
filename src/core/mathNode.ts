@@ -1,4 +1,5 @@
 import { InputRule, Node } from '@tiptap/core'
+import { NodeSelection } from '@tiptap/pm/state'
 import { mathSource } from './mathMarkdown'
 import { paintPreview } from './previewPaint'
 import { openSourceDialog, sourceEditButton } from './sourceDialog'
@@ -127,9 +128,14 @@ export const MarkdownMath = Node.create({
         const closingLine = display ? latex.indexOf('\n', Math.max(start, latex.trimEnd().length)) : -1
         const end = closingLine === -1 ? latex.length : closingLine
         const initial = latex.slice(start, end)
-        if (!select() || disposed) return
+        // The pencil belongs to the selected formula. Avoid focusing the
+        // contenteditable again immediately before focusing the source field.
+        if (view.state.doc.nodeAt(pos) !== original) return
+        const { selection } = view.state
+        if (!(selection instanceof NodeSelection && selection.from === pos) && !select()) return
+        if (disposed) return
         dom.dataset.mathEdit = 'source'
-        sourceEditor = openSourceDialog(preview, 'LaTeX 源码', initial, false, (value) => {
+        sourceEditor = openSourceDialog(preview, 'LaTeX 源码', initial, false, (value, restoreFocus) => {
           sourceEditor = undefined
           delete dom.dataset.mathEdit
           const at = getPos()
@@ -140,8 +146,8 @@ export const MarkdownMath = Node.create({
             else tr.delete(at, at + original.nodeSize)
             view.dispatch(tr)
           }
-          if (!disposed) view.focus()
-        }, { rows: display ? 8 : 4, enterToSave: !display })
+          if (!disposed && restoreFocus) view.focus()
+        }, { rows: display ? 8 : 4, enterToSave: !display, nonModal: true })
       }
 
       const disposeActivation = bindPreviewActivation(preview, {

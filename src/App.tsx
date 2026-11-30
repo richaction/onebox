@@ -106,6 +106,13 @@ export default function App() {
   const [titleDraft, setTitleDraft] = createSignal<{ entry: WorkspaceEntry; stem: string; error?: string }>()
   const [workspaceRename, setWorkspaceRename] = createSignal<{ source: string; destination: string; name: string }>()
   const activeFile = () => preview()?.path ?? (emptyAfterDeletion() ? null : path())
+  const [linkHistory, setLinkHistory] = createSignal<{
+    source: string; target: string; scrollTop: number; selection: ReturnType<Selection['toJSON']>
+  }[]>([])
+  const returnLink = () => {
+    const last = linkHistory().at(-1)
+    return last?.target === activeFile() ? last : undefined
+  }
   const selectionPreview = () => {
     const selection = workspaceSelection()
     return selection?.showOverview() ? selection : undefined
@@ -113,6 +120,12 @@ export default function App() {
   const openingEntry = () => {
     const entry = pendingOpen()?.entry ?? pickedDocument()
     return entry?.path === activeFile() ? undefined : entry
+  }
+  const fileBackAction = (file?: string | null) => {
+    const link = returnLink()
+    if (link && link.target === file && !openingEntry() && !loading() && !selectionPreview()) {
+      return { name: nameOf(link.source), activate: returnToLink }
+    }
   }
   const loadingStatus = createLoadingHint(() => !!openingEntry() || loading())
   createEffect(() => [titleDraft(), activeFile()] as const, ([draft, active]) => {
@@ -298,6 +311,74 @@ export default function App() {
     }
   }
 
+  const revealLinkedFile = (file: string) => {
+    const root = workspace()?.root
+    if (root && inWorkspace(file, root)) {
+      setSidebarVisible(true)
+      workspaceSelection()?.selectOnly(file)
+      setWorkspaceReveal(file)
+    } else {
+      setWorkspaceReveal(undefined)
+      setSelectionReset((version) => version + 1)
+    }
+  }
+
+  const followLink = (href: string) => {
+    if (/^https?:\/\//i.test(href)) {
+      void desktopAttachments.openWeb(href).catch(() => setFailure('打开失败'))
+      return
+    }
+    const source = path()
+    if (!source || source !== activeFile()) return
+    void runFileAction(async (editor) => {
+      const view = editor.editor.view
+      const scrollTop = view.dom.closest('.editor-scroll')?.scrollTop ?? 0
+      const selection = view.state.selection.toJSON()
+      const target = await desktopAttachments.open(source, href)
+      if (!target || disposed || pendingOpen()) return true
+      if (source !== target) {
+        const entry = fileEntry(target)
+        if (entry.markdown) {
+          setPickedDocument(entry)
+          try {
+            if (!await readDocument(editor, target)) return false
+          } finally { setPickedDocument(undefined) }
+        } else {
+          const root = workspace()?.root
+          setPreview({ ...entry, workspaceRoot: root && inWorkspace(target, root) ? root : undefined })
+        }
+        setLinkHistory((stack) => [...(stack.at(-1)?.target === source ? stack : []),
+          { source, target, scrollTop, selection }])
+      }
+      revealLinkedFile(target)
+      setFailure(undefined)
+      return true
+    }, '打开失败')
+  }
+
+  const returnToLink = async () => {
+    if ((titleDraft() || titleWrite) && !await saveTitle()) return
+    const last = returnLink()
+    if (!last) return
+    void runFileAction(async (editor) => {
+      if (path() !== last.source && !await readDocument(editor, last.source)) return false
+      setPreview(undefined)
+      setLinkHistory((stack) => stack.slice(0, -1))
+      revealLinkedFile(last.source)
+      flushSolid()
+      const view = editor.editor.view
+      try {
+        const selection = Selection.fromJSON(view.state.doc, last.selection)
+        view.dispatch(view.state.tr.setSelection(selection))
+      } catch { /* The source may have changed on disk since following the link. */ }
+      view.focus()
+      const scroller = view.dom.closest('.editor-scroll')
+      if (scroller) scroller.scrollTop = last.scrollTop
+      setFailure(undefined)
+      return true
+    }, '打开失败')
+  }
+
   const openFile = async (folder?: string) => {
     let openedPath: string | undefined
     await runFileAction(async (editor) => {
@@ -441,6 +522,7 @@ export default function App() {
   const openWorkspaceEntry = (entry: WorkspaceEntry) => {
     const current = workspace()
     if (!current) return
+    if (entry.path !== activeFile()) setLinkHistory([])
     if (workspaceReveal() !== entry.path) setWorkspaceReveal(undefined)
     setPendingOpen({ entry, root: current.root })
     if (openingPath && openingPath !== entry.path) cancelLoad = true
@@ -497,6 +579,9 @@ export default function App() {
       if (destination !== entry.path) {
         const relocate = (path: string) => (path === entry.path || (entry.directory && inWorkspace(path, entry.path)))
           ? destination + path.slice(entry.path.length) : path
+        setLinkHistory((history) => history.map((link) => ({
+          ...link, source: relocate(link.source), target: relocate(link.target),
+        })))
         if (root) setWorkspaceRename({ source: entry.path, destination, name: nameOf(destination) })
         setTitleDraft((draft) => {
           if (!draft) return draft
@@ -883,7 +968,8 @@ export default function App() {
       return
     }
     if (event.key === 'Escape' && preview() && !document.querySelector('dialog[open], .workspace-context-menu, [role="menu"]:popover-open')) {
-      setPreview(undefined)
+      if (returnLink()) returnToLink()
+      else setPreview(undefined)
       return
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
@@ -1166,7 +1252,7 @@ export default function App() {
               <div class="editor-document-main">
                 <Show when={path()}>
                   <header class="file-preview-toolbar">
-                    <FileName name={nameOf(path() ?? '')} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
+                    <FileName name={nameOf(path() ?? '')} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
                       <AiSidebarToggle open={aiOpen()} onOpen={() => openAi()} onClose={closeAi}
@@ -1188,10 +1274,7 @@ export default function App() {
                     const document = path()
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)
                   } : undefined}
-                  openResource={desktop ? (href) => {
-                    const document = path()
-                    if (document) void desktopAttachments.open(document, href).catch(() => setFailure('附件操作失败'))
-                  } : undefined}
+                  openResource={desktop ? followLink : undefined}
                 />
               </div>
               <Show when={desktop && path()} keyed>
@@ -1202,7 +1285,7 @@ export default function App() {
               </Show>
             </div>
             <Show when={!openingEntry() && preview()}>
-              <FilePreview root={preview()?.workspaceRoot} entry={preview()}
+              <FilePreview root={preview()?.workspaceRoot} entry={preview()} back={fileBackAction(preview()?.path)}
                 titleEdit={preview() && preview()?.accessible !== false ? titleEdit(preview()!) : undefined}
                 onOpenExternal={(application) => {
                   const entry = preview()

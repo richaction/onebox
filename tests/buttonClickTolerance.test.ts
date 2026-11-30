@@ -50,6 +50,21 @@ it('keeps the pressed button captured through slight motion and releases it for 
   })
 })
 
+it('accepts the native click and the next tap after WebKit loses the pointer before capture', () => {
+  withButton(({ button, pointer, capture }) => {
+    button.dataset.activateOnRelease = ''
+    capture.mockImplementationOnce(() => { throw new DOMException('Pointer has ended', 'NotFoundError') })
+    const activate = vi.fn()
+    button.addEventListener('click', activate)
+    pointer('pointerdown', 20, 100)
+    nativeClick(button, 101, 20)
+    pointer('pointerdown', 20, 200)
+    pointer('pointerup', 20, 201)
+    nativeClick(button, 201, 20)
+    expect(activate).toHaveBeenCalledTimes(2)
+  })
+})
+
 it('executes a WebKit tap with reversed pointer events before the next selection', () => {
   withButton(({ button, pointer, capture }) => {
     button.dataset.activateOnRelease = ''
@@ -247,6 +262,30 @@ it('recovers a missing ordered click and cancels the fallback when native click 
       vi.runOnlyPendingTimers()
       expect(run).toHaveBeenCalledTimes(2)
       expect(run.mock.calls[1][0].detail).toBe(2)
+    })
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps rapid file row clicks in release order when the first native click is missing', () => {
+  vi.useFakeTimers()
+  try {
+    withButton(({ button, pointer }) => {
+      const second = document.createElement('button')
+      document.body.append(second)
+      const opened: string[] = []
+      button.onclick = () => { opened.push('first') }
+      second.onclick = () => { opened.push('second') }
+      try {
+        pointer('pointerdown', 20, 100)
+        pointer('pointerup', 20, 101)
+        button.releasePointerCapture(1)
+        pointer('pointerdown', 20, 110, second)
+        pointer('pointerup', 20, 111, second)
+        nativeClick(second, 111, 20)
+        nativeClick(button, 101, 20)
+        vi.runOnlyPendingTimers()
+        expect(opened).toEqual(['first', 'second'])
+      } finally { second.remove() }
     })
   } finally { vi.useRealTimers() }
 })

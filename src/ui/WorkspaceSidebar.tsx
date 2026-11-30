@@ -62,6 +62,7 @@ interface ClipboardNotice {
 }
 
 export interface WorkspaceSelection {
+  selectOnly: (path: string) => void
   entries: () => WorkspaceEntry[]
   showOverview: () => boolean
   remove: (path: string) => void
@@ -307,8 +308,9 @@ export default function WorkspaceSidebar(props: {
   createEffect(() => {
     const file = props.reveal
     if (!props.visible || !root || !file || !childOf(file, root)) return
-    const folder = ancestors(root, file).at(-1) ?? root
-    if (directories[folder]?.entries?.some((entry) => entry.path === file)) return file
+    const chain = [root, ...ancestors(root, file), file]
+    if (chain.slice(1).every((path, index) =>
+      directories[chain[index]]?.entries?.some((entry) => entry.path === path))) return file
   }, (file) => {
     if (!file) return
     const frame = requestAnimationFrame(() => {
@@ -600,6 +602,11 @@ export default function WorkspaceSidebar(props: {
   }
   onSettled(() => {
     props.onSelectionReady?.({
+      selectOnly: (path) => {
+        selectionAnchor = path
+        setKeepOverview(false)
+        setSelection(new Set([path]))
+      },
       entries: overviewEntries,
       showOverview,
       remove: removeFromOverview,
@@ -928,6 +935,7 @@ export default function WorkspaceSidebar(props: {
                 <button
                   type="button"
                   class="workspace-row-button"
+                  data-activate-on-release="counted"
                   title={props.displayName?.(entry) ?? entry.name}
                   disabled={entry.accessible === false}
                   aria-expanded={entry.directory ? (expanded().has(entry.path) ? 'true' : 'false') : undefined}

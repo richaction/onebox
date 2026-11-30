@@ -54,6 +54,7 @@
   --ob-selection: light-dark(rgb(35 131 226 / 0.28), rgb(35 131 226 / 0.4));
   --ob-accent: #2383e2;
   --ob-checkbox: light-dark(rgb(55 53 47 / 0.5), rgb(255 255 255 / 0.5));
+  --ob-dialog-scrim: rgb(0 0 0 / 28%);
   --ob-shadow-menu: 0 2px 6px light-dark(rgb(15 15 15 / 0.08), rgb(0 0 0 / 0.22)),
     0 9px 24px light-dark(rgb(15 15 15 / 0.14), rgb(0 0 0 / 0.35));
 }
@@ -118,7 +119,7 @@ body {
 }
 
 .app:has(> .window-bar-mac) {
-  --preview-titlebar-inset: var(--mac-window-bar-height);
+  --preview-bar-size: var(--mac-window-bar-height);
 }
 
 .window-drag-region {
@@ -602,7 +603,12 @@ body {
 
 .workspace-trash-dialog::backdrop,
 .math-source-editor::backdrop {
-  background: rgb(0 0 0 / 28%);
+  background: var(--ob-dialog-scrim);
+}
+
+.math-source-editor[open]:not(:modal) {
+  /* Dim the page without intercepting the outside click that dismisses the draft. */
+  box-shadow: var(--ob-shadow-menu), 0 0 0 150vmax var(--ob-dialog-scrim);
 }
 
 .workspace-trash-dialog header,
@@ -924,10 +930,12 @@ body {
 .file-preview-toolbar .file-preview-close {
   display: grid;
   place-items: center;
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 26px;
+  block-size: 26px;
   padding: 0;
   border: 0;
+  border-radius: 5px;
+  background: transparent;
   color: var(--ob-text-secondary);
   cursor: pointer;
 }
@@ -979,11 +987,11 @@ body {
 }
 
 .file-preview-toolbar .file-preview-image-tools button {
-  min-inline-size: 26px;
-  block-size: 28px;
+  min-inline-size: 24px;
+  block-size: 26px;
   padding: 0 4px;
   border: 0;
-  font-size: 16px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -1006,6 +1014,21 @@ body {
   flex: 1;
   min-width: 0;
 }
+
+.filename-title:has(> .file-back) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-preview-toolbar .file-back {
+  flex: none;
+  color: var(--ob-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.file-back > span { font-size: 1.2em; line-height: 1; }
 
 .filename-title > strong,
 .filename-inline {
@@ -1465,6 +1488,9 @@ body {
   text-underline-offset: 2px;
 }
 
+.ProseMirror[contenteditable='true'] a[href] { cursor: text; }
+[data-follow-link] .ProseMirror a[href] { cursor: pointer; }
+
 .ProseMirror a:hover {
   text-decoration-color: currentColor;
 }
@@ -1741,18 +1767,24 @@ body {
 }
 
 .code-frame:not([data-rich]) {
+  --code-first-line-inset: 0.4rem;
+  display: flow-root;
   border-color: transparent;
 }
 
 .code-frame:not([data-rich]) > .code-toolbar {
   --code-control-height: 20px;
 
-  margin-block-start: 1px;
+  float: right;
+  max-inline-size: 50%;
+  margin: var(--code-first-line-inset) 4px 0 8px;
   padding-block: 0;
 }
 
 .ProseMirror .code-frame:not([data-rich]) > pre {
-  padding-block: 0 0.8rem;
+  /* Let only the lines beside the toolbar wrap around its float. */
+  overflow: visible;
+  padding-block: var(--code-first-line-inset) 0.8rem;
 }
 
 .code-language-picker {
@@ -2164,7 +2196,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   padding: 2px 5px;
   font: 500 12px/1.4 var(--ob-font-sans);
   font-variant-numeric: tabular-nums;
-  cursor: text;
+  cursor: default;
+  user-select: none;
 }
 
 .ProseMirror[contenteditable='true'] p[data-standalone-image] > .editor-image.ProseMirror-selectednode > .editor-image-controls {
@@ -2178,8 +2211,9 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   place-items: center;
   inset-block-start: 50%;
   block-size: min(64px, 80%);
-  inline-size: 30px;
-  padding: 0;
+  box-sizing: border-box;
+  inline-size: min(20px, var(--ob-page-padding-inline));
+  padding: 0 3px;
   border: 0;
   transform: translateY(-50%);
   background: transparent;
@@ -2187,11 +2221,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   touch-action: none;
 }
 
-.editor-image-resize[data-side='left'] { left: -6px; }
-.editor-image-resize[data-side='right'] { right: -6px; }
-.editor-chart-resize[data-side='left'] { left: -8px; }
-.editor-chart-resize[data-side='right'] { right: -8px; }
-.editor-chart-resize { inline-size: 20px; }
+:is(.editor-image-resize, .editor-chart-resize)[data-side='left'] { right: 100%; justify-items: right; }
+:is(.editor-image-resize, .editor-chart-resize)[data-side='right'] { left: 100%; justify-items: left; }
 :is(.editor-image-resize, .editor-chart-resize)::before {
   content: '';
   inline-size: 5px;
@@ -2204,31 +2235,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .ProseMirror[contenteditable='true'] .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize,
 .ProseMirror[contenteditable='true'] :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .editor-chart-resize,
 .ProseMirror[contenteditable='true'] .chart-surface[data-resizing] > .editor-chart-resize { display: grid; }
-
-.editor-image-controls :is(input, .editor-image-width-display) {
-  box-sizing: content-box;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-variant-numeric: inherit;
-  text-align: end;
-}
-
-.editor-image-width-display {
-  cursor: text;
-  user-select: none;
-}
-
-.editor-image-controls input:focus { outline: none; }
-.editor-mount .ProseMirror .editor-image-controls input::selection {
-  background-color: transparent;
-}
-.editor-image-controls:focus-within {
-  outline: 1px solid var(--ob-focus);
-  outline-offset: -1px;
-}
 
 /* 脚注：Notion 无原生脚注，此处沿用正文色系做弱化处理 */
 .footnote-reference {
@@ -2563,9 +2569,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .rich-preview-dialog {
   --preview-inset: 12px;
-  --preview-bar-size: 56px;
   --preview-bg: light-dark(#f5f6f8, #121418);
-  --preview-control-bg: light-dark(#fff, #292d36);
   --preview-control-hover: light-dark(#eef0f4, #383d48);
   position: fixed;
   inset: 0;
@@ -2575,7 +2579,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   max-inline-size: none;
   max-block-size: none;
   margin: 0;
-  padding: var(--preview-titlebar-inset, 0px) 0 0;
+  padding: 0;
   overflow: hidden;
   border: 0;
   background: var(--preview-bg);
@@ -2583,46 +2587,41 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .rich-preview-dialog[open] { display: flex; flex-direction: column; }
+.rich-preview-dialog:has([data-kind='image']) {
+  --preview-inset: 6px;
+}
+
+.rich-preview-dialog-content[data-kind='image'] { margin-block-start: 0; }
+
 .rich-preview-dialog::backdrop {
   background: var(--preview-bg);
 }
 
 .rich-preview-dialog-bar {
   box-sizing: border-box;
-  block-size: var(--preview-bar-size);
+  block-size: var(--preview-bar-size, 34px);
   display: flex;
   flex: none;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 4px;
   padding-inline: var(--preview-inset);
-  font: 600 0.8125rem/1.4 var(--ob-font-sans);
+  font: 600 0.75rem/1.4 var(--ob-font-sans);
 }
 
-.rich-preview-dialog-bar > span {
-  min-inline-size: 0;
-  margin-inline-end: auto;
-  padding: 6px 10px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--preview-control-bg);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.rich-preview-dialog-bar > span:focus { outline: none; }
+.rich-preview-dialog-bar:focus { outline: none; }
 
 .rich-preview-close {
   display: grid;
   flex: none;
   place-items: center;
-  inline-size: 44px;
-  block-size: 44px;
+  inline-size: 26px;
+  block-size: 26px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--preview-control-bg);
-  color: var(--ob-text);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ob-text-secondary);
   cursor: pointer;
 }
 
@@ -2639,16 +2638,14 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: flex;
   align-items: center;
   flex: none;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--preview-control-bg);
+  gap: 1px;
+  padding: 1px;
 }
 
 .rich-preview-zoom-tools button {
-  min-inline-size: 30px;
-  min-block-size: 30px;
-  padding: 0 6px;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2661,7 +2658,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview-zoom-tools button:enabled:hover { background: var(--preview-control-hover); }
 .rich-preview-zoom-tools button:disabled { opacity: 0.45; cursor: default; }
 .rich-preview-zoom-tools button:focus-visible { outline: 2px solid var(--ob-text-secondary); outline-offset: -2px; }
-.rich-preview-zoom-tools button:nth-child(2) { min-inline-size: 48px; }
+.rich-preview-zoom-tools button:nth-child(2) { min-inline-size: 40px; }
 
 .rich-preview-dialog-viewport {
   display: flex;
@@ -2697,7 +2694,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview-dialog-content[data-zoomable] { will-change: transform; }
 
 .rich-preview-dialog-content[data-zoomable] > :is(svg, img, .rich-preview-chart) {
-  --fit-height: max(0px, calc(100dvh - var(--preview-titlebar-inset, 0px) - var(--preview-bar-size) - 2 * var(--preview-inset)));
+  --fit-height: max(0px, calc(100dvh - var(--preview-bar-size, 34px) - 2 * var(--preview-inset)));
   inline-size: min(100%, var(--preview-media-base, 100%), calc(var(--fit-height) * var(--preview-media-ratio, 1)));
   max-inline-size: none !important;
   transform-box: border-box;
@@ -2791,23 +2788,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .markdown-math > .math-preview { -webkit-user-select: none; user-select: none; }
 
 .editor-image.ProseMirror-selectednode > img,
-:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface > .rich-preview { cursor: zoom-in; }
+:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface > .rich-preview[data-engine='mermaid'] { cursor: zoom-in; }
 
 .markdown-math > .math-object-toolbar {
-  inset-block: auto calc(100% + 2px);
-  inset-inline-end: 0;
-}
-
-.ProseMirror p[data-display-math] > .markdown-math[data-display] > .math-object-toolbar {
   box-sizing: border-box;
   inline-size: var(--math-copy-width);
-  inset-block: 50% auto;
+  inset-block: 0 auto;
   inset-inline: calc(100% + var(--math-copy-gap)) auto;
-  transform: translateY(-50%);
 }
 
 .math-source-editor {
   position: fixed;
+  z-index: 805;
   inset: 0;
   inline-size: min(680px, calc(var(--math-area-width, 100vw) - 24px));
   max-block-size: calc(var(--math-area-height, 100dvh) - 24px);

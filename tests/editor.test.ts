@@ -17,12 +17,12 @@ const SAMPLE = '# 标题\n\n段落 **粗体**\n\n- 甲\n- 乙\n'
 let scrollRoot: HTMLElement | undefined
 let handle: EditorHandle | undefined
 
-function mount(onUpdate = vi.fn()) {
+function mount(onUpdate = vi.fn(), openResource?: (href: string) => void) {
   scrollRoot = document.createElement('div')
   const element = document.createElement('div')
   scrollRoot.appendChild(element)
   document.body.appendChild(scrollRoot)
-  handle = createEditor({ element, scrollRoot, markdown: SAMPLE, onUpdate })
+  handle = createEditor({ element, scrollRoot, markdown: SAMPLE, onUpdate, openResource })
   return { handle, element, onUpdate }
 }
 
@@ -35,6 +35,52 @@ function clickEditorGutter(clientX: number, clientY: number) {
 afterEach(() => {
   handle?.destroy()
   scrollRoot?.remove()
+})
+
+it('follows web and document links on Command-click while ordinary clicks edit text', () => {
+  const openResource = vi.fn()
+  const { handle, element } = mount(vi.fn(), openResource)
+  handle.loadMarkdown('[清单](../00%20开始测试.md) · [PDF](assets/test.pdf) · [网页](https://example.org/)')
+  const links = Array.from(element.querySelectorAll('a'))
+  expect(links).toHaveLength(3)
+  for (const link of links) {
+    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true }))
+    expect(scrollRoot!.hasAttribute('data-follow-link')).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Meta' }))
+    expect(scrollRoot!.hasAttribute('data-follow-link')).toBe(false)
+    const click = (metaKey: boolean) => afterUiEvent(() => link.dispatchEvent(new MouseEvent('click',
+      { button: 0, bubbles: true, cancelable: true, metaKey })))
+    click(false)
+    expect(openResource).not.toHaveBeenCalled()
+    click(true)
+    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'))
+    openResource.mockClear()
+  }
+})
+
+it.each([false, true])('follows a Command tap once even without click (reordered=%s)', (reordered) => {
+  const openResource = vi.fn()
+  const { handle, element } = mount(vi.fn(), openResource)
+  handle.loadMarkdown('[打开 PDF 预览样例](../files/demo.pdf) · [返回人工测试清单](../guide.md)')
+  const links = [...element.querySelectorAll('a')]
+  for (const [index, link] of links.entries()) {
+    const pointer = (type: string, time: number) => {
+      const event = new PointerEvent(type, { pointerType: 'mouse', pointerId: 1, isPrimary: true,
+        button: 0, metaKey: true, clientX: 40, bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'timeStamp', { value: time + index * 100 })
+      afterUiEvent(() => link.dispatchEvent(event))
+    }
+    if (reordered) pointer('pointerup', 75)
+    pointer('pointerdown', 50)
+    if (!reordered) pointer('pointerup', 75)
+    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'))
+    afterUiEvent(() => link.dispatchEvent(new MouseEvent('click', {
+      bubbles: true, cancelable: true, detail: 1, metaKey: true, clientX: 40,
+    })))
+    expect(openResource).toHaveBeenCalledOnce()
+    openResource.mockClear()
+  }
 })
 
 it('opens the in-document AI editor on first click and applies only after approval', async () => {
@@ -831,7 +877,7 @@ describe('createEditor', () => {
     expect(image.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))).toBe(false)
     pointer('pointermove', 250)
     expect(picture.hasAttribute('data-resizing')).toBe(false)
-    expect(picture.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('90')
+    expect(picture.querySelector('.editor-image-controls')?.textContent).toBe('90%')
     pointer('pointerup', 250)
     expect(capture).not.toHaveBeenCalled()
     expect(view.state.selection).toBeInstanceOf(NodeSelection)
@@ -870,74 +916,19 @@ describe('createEditor', () => {
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
-  it('keeps image width editing idle until clicked and stores whole percentages', () => {
-    const { handle, element, onUpdate } = mount()
-    const original = '![山雾](assets/mountain.jpg)<!--onebox-image-width:47-->'
-    handle.loadMarkdown(original)
+  it('displays a read-only image width that follows handle adjustments', () => {
+    const { handle, element } = mount()
+    handle.loadMarkdown('![山雾](assets/mountain.jpg)<!--onebox-image-width:47-->')
     const wrapper = element.querySelector<HTMLElement>('.editor-image')!
     afterUiEvent(() => wrapper.querySelector('img')!.click())
-    const input = wrapper.querySelector<HTMLInputElement>('input[aria-label="图片宽度百分比"]')!
-    const display = wrapper.querySelector<HTMLButtonElement>('.editor-image-width-display')!
-    const clickWidth = () => afterUiEvent(() => display.click())
-    const key = (key: string) => afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
-    expect(input.value).toBe('47')
-    expect(document.activeElement).not.toBe(input)
-    expect(input.readOnly).toBe(true)
-    expect(input.hidden).toBe(true)
-    expect(display.textContent).toBe('47')
-    expect(input.style.inlineSize).toBe('2ch')
-    const focus = vi.spyOn(input, 'focus')
-    clickWidth()
-    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
-    expect(document.activeElement).toBe(input)
-    expect(input.readOnly).toBe(false)
-    expect(display.hidden).toBe(true)
-    expect(input.selectionStart).toBe(2)
-    expect(input.selectionEnd).toBe(2)
-    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
-    expect(input.style.inlineSize).toBe('2ch')
-    input.value = '52.75%'
-    key('Delete')
-    expect(handle.toMarkdown()).toBe(original)
-    key('Enter')
-    expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:53-->')
-    expect(wrapper.style.getPropertyValue('--editor-image-width')).toBe('53%')
-    expect(input.style.inlineSize).toBe('2ch')
-    expect(wrapper.querySelector('[data-side="right"]')?.getAttribute('aria-valuenow')).toBe('53')
-    expect(document.activeElement).toBe(handle.editor.view.dom)
-    expect(input.readOnly).toBe(true)
-    expect(display.hidden).toBe(false)
-    expect(display.textContent).toBe('53')
-    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
-    expect(onUpdate).toHaveBeenCalledOnce()
-
-    clickWidth()
-    input.value = '30'
-    key('Escape')
-    expect(input.value).toBe('53')
-    clickWidth()
-    input.value = '101'
-    input.blur()
-    expect(input.value).toBe('53')
-    expect(onUpdate).toHaveBeenCalledOnce()
-
-    expect(handle.editor.commands.undo()).toBe(true)
-    expect(input.value).toBe('47')
-    expect(handle.editor.commands.redo()).toBe(true)
-    handle.loadMarkdown(handle.toMarkdown())
-    expect(element.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('53')
-
-    afterUiEvent(() => element.querySelector<HTMLImageElement>('.editor-image img')!.click())
-    const reopened = element.querySelector<HTMLInputElement>('.editor-image-controls input')!
-    afterUiEvent(() => element.querySelector<HTMLButtonElement>('.editor-image-width-display')!.click())
-    const outside = document.body.appendChild(document.createElement('button'))
-    try {
-      afterUiEvent(() => outside.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, isPrimary: true, pointerType: 'mouse', button: 0,
-      })))
-      expect(reopened.hidden).toBe(true)
-      expect(handle.editor.state.selection).not.toBeInstanceOf(NodeSelection)
-    } finally { outside.remove() }
+    const badge = wrapper.querySelector<HTMLElement>('.editor-image-controls')!
+    expect(badge.textContent).toBe('47%')
+    afterUiEvent(() => badge.click())
+    expect(badge.querySelector('input, button')).toBeNull()
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    afterUiEvent(() => wrapper.querySelector('[data-side="right"]')!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+    expect(badge.textContent).toBe('52%')
   })
 
   it.each([
@@ -958,14 +949,13 @@ describe('createEditor', () => {
     const left = surface.querySelector<HTMLButtonElement>('[data-side="left"]')!
     vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200))
     Object.defineProperty(right, 'setPointerCapture', { value: vi.fn() })
-    const drag = (type: string, x: number) => afterUiEvent(() => right.dispatchEvent(new PointerEvent(type, {
-      pointerId: 1, button: 0, clientX: x, bubbles: true, cancelable: true,
-    })))
-    drag('pointerdown', 400)
-    drag('pointermove', 360)
+    afterUiEvent(() => right.dispatchEvent(new MouseEvent('mousemove', { clientX: 400, bubbles: true })))
+    afterUiEvent(() => right.dispatchEvent(new MouseEvent('mousemove', { clientX: 394, buttons: 1, bubbles: true })))
+    expect(frame.style.getPropertyValue('--chart-scale')).toBe('0.97')
+    afterUiEvent(() => window.dispatchEvent(new MouseEvent('mousemove', { clientX: 360, buttons: 1 })))
     expect(frame.style.getPropertyValue('--chart-scale')).toBe('0.8')
     expect(onUpdate).not.toHaveBeenCalled()
-    drag('pointerup', 360)
+    afterUiEvent(() => window.dispatchEvent(new MouseEvent('mouseup', { clientX: 360 })))
     expect(handle.toMarkdown()).toContain(`${kind} onebox-scale=80`)
     expect(onUpdate).toHaveBeenCalledOnce()
     expect(element.querySelector('.chart-surface')).toBe(surface)
@@ -1011,7 +1001,7 @@ describe('createEditor', () => {
     drag('pointerdown', 475)
     drag('pointermove', 425)
     expect(image.style.getPropertyValue('--editor-image-width')).toBe('70%')
-    expect(image.querySelector<HTMLInputElement>('.editor-image-controls input')?.value).toBe('70')
+    expect(image.querySelector('.editor-image-controls')?.textContent).toBe('70%')
     expect(onUpdate).not.toHaveBeenCalled()
     drag('pointerup', 425)
     expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:70-->')
@@ -1063,6 +1053,36 @@ describe('createEditor', () => {
     } finally {
       disableClickTolerance()
     }
+  })
+
+  it.each(['missing capture', 'mouse events', 'held move after reversed tap'])('resizes outside the left grip with %s', (gesture) => {
+    const { handle, element, onUpdate } = mount()
+    handle.loadMarkdown('![图](image.png)<!--onebox-image-width:50-->')
+    const image = element.querySelector<HTMLElement>('.editor-image')!
+    const grip = image.querySelector<HTMLButtonElement>('[data-side="left"]')!
+    vi.spyOn(image.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 200))
+    Object.defineProperty(grip, 'setPointerCapture', { value: () => { throw new DOMException('', 'NotFoundError') } })
+    const send = (target: EventTarget, type: string, x: number, time: number, buttons: number) => {
+      const init = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: x, bubbles: true, cancelable: true }
+      const event = type.startsWith('pointer') ? new PointerEvent(type, init) : new MouseEvent(type, init)
+      Object.defineProperty(event, 'timeStamp', { value: time })
+      afterUiEvent(() => target.dispatchEvent(event))
+    }
+    if (gesture === 'held move after reversed tap') {
+      send(grip, 'pointerup', 125, 101, 0)
+      send(grip, 'pointerdown', 125, 100, 1)
+      send(grip, 'pointermove', 125, 150, 0)
+      expect(image.hasAttribute('data-resizing')).toBe(false)
+      send(grip, 'pointermove', 125, 200, 1)
+    } else {
+      send(grip, gesture === 'mouse events' ? 'mousedown' : 'pointerdown', 125, 200, 1)
+    }
+    send(document.body, 'mousemove', 105, 210, 1)
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('58%')
+    send(document.body, 'mouseup', 100, 220, 0)
+    expect(handle.toMarkdown()).toContain('onebox-image-width:60')
+    expect(onUpdate).toHaveBeenCalledOnce()
+    expect(image.hasAttribute('data-resizing')).toBe(false)
   })
 
   it('renders existing fold markup expanded and preserves it when saving', () => {
@@ -1736,16 +1756,26 @@ describe('createEditor', () => {
   it('lets an outside click cancel formula source editing after the opening click', () => {
     const { handle, element, onUpdate } = mount()
     handle.loadMarkdown('$$a+b$$')
-    afterUiEvent(() => element.querySelector<HTMLButtonElement>('.math-object-toolbar .code-edit')!.click())
+    afterUiEvent(() => element.querySelector<HTMLButtonElement>('.math-preview')!.click())
+    const modal = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+    try {
+      afterUiEvent(() => element.querySelector<HTMLButtonElement>('.math-object-toolbar .code-edit')!.click())
+      expect(modal).not.toHaveBeenCalled()
+    } finally { modal.mockRestore() }
     const dialog = document.querySelector<HTMLDialogElement>('.math-source-editor')!
     const input = dialog.querySelector('textarea')!
     expect(document.activeElement).toBe(input)
     input.value = 'draft'
-    const outsideClick = () => afterUiEvent(() => dialog.dispatchEvent(new MouseEvent('click', { clientX: -10 })))
-    outsideClick()
+    afterUiEvent(() => input.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
     expect(dialog.open).toBe(true)
-    afterUiEvent(() => dialog.dispatchEvent(new PointerEvent('pointerdown', { clientX: -10, pointerType: 'mouse' })))
-    outsideClick()
+    const outside = scrollRoot!.appendChild(document.createElement('button'))
+    const clicked = vi.fn()
+    outside.onclick = clicked
+    afterUiEvent(() => outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })))
+    outside.focus()
+    outside.click()
+    expect(document.activeElement).toBe(outside)
+    expect(clicked).toHaveBeenCalledOnce()
     expect(document.querySelector('dialog[open]')).toBeNull()
     expect(handle.toMarkdown()).toBe('$$a+b$$')
     expect(onUpdate).not.toHaveBeenCalled()
@@ -1947,7 +1977,7 @@ describe('createEditor', () => {
     const source = frame.querySelector<HTMLPreElement>('pre')!
     const edit = frame.querySelector<HTMLButtonElement>('.code-edit')!
     expect([...frame.querySelectorAll('.code-toolbar button')].map(button => button.getAttribute('aria-label')))
-      .toEqual(['复制代码', `编辑 ${label} 源码`])
+      .toEqual(label === 'ECharts' ? ['复制代码', '展开 ECharts 图表', '编辑 ECharts 源码'] : ['复制代码', `编辑 ${label} 源码`])
     expect(preview.querySelector('[role="status"]')?.textContent).toBe('正在渲染图表…')
     const dialog = () => document.querySelector<HTMLDialogElement>('dialog.rich-source-editor')!
     const input = () => dialog().querySelector<HTMLTextAreaElement>('textarea')!

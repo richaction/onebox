@@ -102,6 +102,15 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
             return `.nodes > ${flowchartNode}${slot} > .label-container,
               .nodes > ${stateNode}${slot} rect:is(.basic, .title-state) { fill: ${fill}; stroke: ${stroke}; }`
           }).join('\n') + `
+            line.actor-line { stroke: ${dark ? '#748091' : '#9aa4b1'}; stroke-width: 1px; stroke-dasharray: 5 4; }
+            line.loopLine { stroke: ${dark ? '#8993a1' : '#8993a0'}; stroke-width: 1px; stroke-dasharray: 2 3; }
+            text.messageText, text.loopText, text.loopText > tspan {
+              paint-order: stroke fill;
+              stroke: ${dark ? '#191919' : '#fff'};
+              stroke-width: 4px;
+              stroke-linejoin: round;
+            }
+            :is(svg[aria-roledescription^="flowchart"] .cluster-label) > g { translate: 0 10px; }
             .nodes > ${flowchartNode} > rect.label-container:is(:not([rx]), [rx="0"]) { rx: 5px; ry: 5px; }
             .root:has(> .edgePaths .flowchart-link) > .edgeLabels .edgeLabel rect.background {
               fill: ${dark ? '#27252e' : '#fffdfa'};

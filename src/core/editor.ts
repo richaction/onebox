@@ -72,6 +72,11 @@ function nativeRangeChanged(view: EditorView, before: Range | undefined) {
     range.endContainer !== before.endContainer || range.endOffset !== before.endOffset)
 }
 
+function navigableLink(target: EventTarget | null) {
+  const href = target instanceof Element ? target.closest('a[href]')?.getAttribute('href') : undefined
+  return href && (isRelativeResource(href) || /^https?:\/\//i.test(href)) ? href : undefined
+}
+
 export function createEditor(opts: {
   element: HTMLElement
   scrollRoot: HTMLElement
@@ -97,6 +102,9 @@ export function createEditor(opts: {
   const finishesDrag = (view: EditorView) => !!mousePress &&
     (mousePress.dragged || nativeRangeChanged(view, mousePress.nativeRange) ||
       (!view.state.selection.empty && !view.state.selection.eq(mousePress.selection)))
+  const commandLink = (event: MouseEvent) => opts.openResource && event.button === 0 &&
+    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? navigableLink(event.target) : undefined
+  let handledLink: { href: string; time: number } | undefined
   const localImages = new Set<() => void>()
   const imageDimensions = new WeakMap<Node, ImageDimensions>()
   const viewport = Extension.create({
@@ -189,15 +197,30 @@ export function createEditor(opts: {
         return false
       },
       handleDOMEvents: {
+        mousedown(_view, event) {
+          if (!commandLink(event)) return false
+          // Keep ProseMirror's modifier-click node selection from retargeting this link.
+          event.preventDefault()
+          return true
+        },
         click(view, event) {
           const moved = !!mousePress?.dragged
           const dragged = event.detail > 0 && finishesDrag(view)
           mousePress = undefined
           const target = event.target as Element | null
           const anchor = target?.closest?.('a[href]')
-          const href = anchor?.getAttribute('href')
-          if (href && opts.openResource && (event.metaKey || event.ctrlKey || !view.editable) && isRelativeResource(href)) {
+          const href = navigableLink(target)
+          if (anchor && view.editable) event.preventDefault()
+          if (href && handledLink?.href === href && event.detail > 0 &&
+            performance.now() - handledLink.time < 500) {
             event.preventDefault()
+            handledLink = undefined
+            return true
+          }
+          if (href && opts.openResource && event.button === 0 && !event.altKey && !event.shiftKey && !moved &&
+            (event.metaKey || event.ctrlKey || !view.editable)) {
+            event.preventDefault()
+            earlyRelease = undefined
             opts.openResource(href)
             return true
           }
@@ -253,8 +276,6 @@ export function createEditor(opts: {
     const isChart = (node: Node) => node.type.name === 'codeBlock' && richLanguage(String(node.attrs.language ?? '')) !== undefined
     if (!isChart(selection.node) && selection.node.type.name !== 'image' && selection.node.type.name !== 'math') return
     const { scrollTop, scrollLeft } = scrollRoot
-    const active = view.dom.ownerDocument.activeElement
-    if (active instanceof HTMLInputElement && view.dom.contains(active) && active.closest('.editor-image-controls')) active.blur()
     const current = view.state.selection
     if (!(current instanceof NodeSelection)) return
 
@@ -297,9 +318,22 @@ export function createEditor(opts: {
     }
     return collapseClickedSelection(view, caretAtEditorPoint(view, release.clientX, release.clientY))
   }
+  const finishLinkTap = (down: PointerEvent, up: PointerEvent) => {
+    const href = commandLink(down)
+    if (!href || !insideEditor(down) || !insideEditor(up) || href !== navigableLink(up.target) ||
+      up.altKey || up.shiftKey || mousePress?.dragged ||
+      reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return
+    handledLink = { href, time: performance.now() }
+    opts.openResource!(href)
+    return true
+  }
   const startSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
     if (discardStaleMouseEvent(event)) return
+    handledLink = undefined
+    if (commandLink(event) && insideEditor(event)) {
+      mousePress = { x: event.clientX, y: event.clientY, selection: editor.state.selection, dragged: false }
+    }
     dismissObjectSelection(event)
     if (insideEditor(event)) latestEditorPress = event.timeStamp
     const release = earlyRelease
@@ -316,7 +350,8 @@ export function createEditor(opts: {
       // WKWebView can deliver pointerup before pointerdown. The gesture has already ended.
       pointerDown = undefined
       releasedTapPointer = event.pointerId
-      if (press && press.selection.eq(release.selection) && collapseTap(press, release.event)) event.preventDefault()
+      if (finishLinkTap(event, release.event) ||
+        (press && press.selection.eq(release.selection) && collapseTap(press, release.event))) event.preventDefault()
       return
     }
     pointerDown = { event, press }
@@ -343,7 +378,12 @@ export function createEditor(opts: {
       extendTextDrag(completed.anchor, event)
       return
     }
-    const release = selectionPress(event)
+    if (down && finishLinkTap(down.event, event)) {
+      earlyRelease = undefined
+      return
+    }
+    const release = selectionPress(event) ?? (insideEditor(event) && commandLink(event)
+      ? { event, selection: editor.state.selection } : undefined)
     earlyRelease = !completed && release ? { ...release, event, received: performance.now() } : undefined
     if (release && down?.press) collapseTap(down.press, event)
   }
@@ -404,7 +444,10 @@ export function createEditor(opts: {
     const down = pointerDown
     if (!down || event.pointerId !== down.event.pointerId || event.timeStamp < down.event.timeStamp) return
     // A primary pointerdown is itself a press, even before a compatibility mousedown.
-    if (down.mouseHeld !== false) moveTextDrag(down, event)
+    if (down.mouseHeld !== false) {
+      updateMousePress(event)
+      moveTextDrag(down, event)
+    }
   }
   const moveMousePress = (event: MouseEvent) => {
     updateMousePress(event)
@@ -430,6 +473,7 @@ export function createEditor(opts: {
   }
   const resetMousePress = () => {
     mousePress = undefined
+    handledLink = undefined
     latestEditorPress = -Infinity
     latestPointerRelease = -Infinity
     cancelSelectionTap()
@@ -456,6 +500,31 @@ export function createEditor(opts: {
     if (!pointerDown || (event.pointerId === pointerDown.event.pointerId && event.timeStamp >= pointerDown.event.timeStamp)) {
       cancelSelectionTap()
     }
+  }
+  const linkEvents = new AbortController()
+  if (opts.openResource) {
+    let overLink = false
+    const syncCursor = (event: KeyboardEvent | MouseEvent) => {
+      const follow = overLink && !event.altKey && !event.shiftKey && (event.metaKey || event.ctrlKey || !editor.view.editable)
+      scrollRoot.toggleAttribute('data-follow-link', follow)
+    }
+    const track = (event: MouseEvent) => {
+      overLink = !!navigableLink(event.target)
+      syncCursor(event)
+    }
+    const clear = () => {
+      overLink = false
+      scrollRoot.removeAttribute('data-follow-link')
+    }
+    const listen = { capture: true, signal: linkEvents.signal }
+    editor.view.dom.addEventListener('mouseover', track, listen)
+    editor.view.dom.addEventListener('mousemove', track, listen)
+    editor.view.dom.addEventListener('mouseleave', clear, listen)
+    window.addEventListener('keydown', syncCursor, listen)
+    window.addEventListener('keyup', syncCursor, listen)
+    window.addEventListener('blur', (event) => {
+      if (event.target === window) scrollRoot.removeAttribute('data-follow-link')
+    }, listen)
   }
   scrollRoot.addEventListener('mousedown', recordMousePress, true)
   scrollRoot.addEventListener('click', discardStaleClick, true)
@@ -514,6 +583,8 @@ export function createEditor(opts: {
     },
     toMarkdown: () => serializeMarkdown(documentWithoutEmptyContinuation(editor.state)),
     destroy() {
+      linkEvents.abort()
+      scrollRoot.removeAttribute('data-follow-link')
       scrollRoot.removeEventListener('mousedown', recordMousePress, true)
       scrollRoot.removeEventListener('click', discardStaleClick, true)
       window.removeEventListener('pointerdown', startSelectionTap, true)

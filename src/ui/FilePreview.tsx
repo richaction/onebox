@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type FileApplications, type WorkspaceEntry } from '../io/tauri'
 import ViewerFrame from './ViewerFrame'
-import FileName, { type TitleEdit } from './FileName'
+import FileName, { type FileBackAction, type TitleEdit } from './FileName'
 import { isImagePreview, type ImagePreviewAction, type ImagePreviewState } from './previewImage'
 
 const previewRequest = (entry: WorkspaceEntry, root?: string) => ({
@@ -25,6 +25,7 @@ interface FilePreviewProps {
   onSaveHint: () => void
   saveHint: string
   onClose: () => void
+  back?: FileBackAction
   titleEdit?: TitleEdit
 }
 
@@ -158,7 +159,7 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
   return (
     <section class="file-preview" aria-label="文件预览">
       <header class="file-preview-toolbar" data-activate-on-release>
-        <FileName name={props.entry?.name ?? ''} edit={props.titleEdit} />
+        <FileName name={props.entry?.name ?? ''} edit={props.titleEdit} back={props.back} />
         <div class="file-save-hint" role="status">{props.saveHint}</div>
         <div class="file-preview-actions">
           <Show when={imagePreview()}>

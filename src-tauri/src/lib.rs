@@ -124,6 +124,7 @@ pub fn run() {
             attachments::import_inline_attachment,
             attachments::read_image,
             attachments::open_relative_attachment,
+            attachments::open_web_link,
             attachments::plan_document_transfer,
             attachments::transfer_document,
             workspace::select_workspace_root,

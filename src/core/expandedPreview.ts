@@ -11,10 +11,8 @@ export function showExpandedPreview(
   dialog.setAttribute('aria-label', label)
   const bar = document.createElement('header')
   bar.className = 'rich-preview-dialog-bar'
-  const title = document.createElement('span')
-  title.textContent = label
-  title.tabIndex = -1
-  title.autofocus = true
+  bar.tabIndex = -1
+  bar.autofocus = true
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'rich-preview-close'
@@ -22,7 +20,7 @@ export function showExpandedPreview(
   close.setAttribute('aria-label', '关闭放大预览')
   close.title = '关闭（Esc）'
   close.onclick = () => dialog.close()
-  bar.append(title, close)
+  bar.append(close)
 
   const viewport = document.createElement('div')
   viewport.className = 'rich-preview-dialog-viewport'

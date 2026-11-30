@@ -45,8 +45,19 @@ export function enableButtonClickTolerance(document: Document) {
     handled.push({ button, event, received: window.performance.now() })
   }
 
+  function completeEarlierReleases(event: PointerEvent) {
+    for (const [release, timer] of pending) {
+      if (release.event.timeStamp >= event.timeStamp) continue
+      window.clearTimeout(timer)
+      pending.delete(release)
+      activate(release.button, release.event)
+    }
+  }
+
   function matchDown(event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0) return
+    // A missing click on A must finish before the next tap on B can open it.
+    completeEarlierReleases(event)
     const earlier = earlyRelease
     const dragRelease = earlyDragRelease
     earlyRelease = undefined
@@ -94,7 +105,14 @@ export function enableButtonClickTolerance(document: Document) {
     if (!button || button.hasPointerCapture(event.pointerId) || event.target.hasPointerCapture(event.pointerId)) return
     const activateOnRelease = event.pointerType === 'mouse' && !!button.closest('[data-activate-on-release]')
     // Capture keeps the native click on the pressed button through small edge crossings.
-    button.setPointerCapture(event.pointerId)
+    try {
+      button.setPointerCapture(event.pointerId)
+    } catch (error) {
+      // A delayed WebKit press may arrive after this pointer has ended.
+      if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+      primaryDown = undefined
+      return
+    }
     press = { button, pointer: event.pointerId, x: event.clientX, y: event.clientY,
       activateOnRelease }
   }
@@ -117,8 +135,10 @@ export function enableButtonClickTolerance(document: Document) {
       return
     }
     if (event.pointerType !== 'mouse' || outsideTolerance(event, current.x, current.y)) return
-    if (current.activateOnRelease) activate(current.button, event)
-    else {
+    // File rows need the native click count to distinguish opening from renaming.
+    if (current.activateOnRelease && (event.detail > 0 || current.button.dataset.activateOnRelease !== 'counted')) {
+      activate(current.button, event)
+    } else {
       // Keep the normal native click (including its click count and default action).
       // Only recover ordered releases for which WKWebView does not deliver click.
       const release = { button: current.button, event, received: window.performance.now() }
@@ -144,6 +164,7 @@ export function enableButtonClickTolerance(document: Document) {
 
   function finishNativeButton(event: PointerEvent) {
     if (event.isPrimary && event.button === 0) {
+      if (primaryDown !== event.pointerId) completeEarlierReleases(event)
       const button = buttonAt(event)
       const dragHandle = dragHandleAt(event)
       earlyRelease = primaryDown !== event.pointerId && event.pointerType === 'mouse' && button

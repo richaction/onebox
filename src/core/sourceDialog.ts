@@ -17,8 +17,8 @@ export function centerSourceDialog(dialog: HTMLDialogElement, anchor: HTMLElemen
 }
 
 export function openSourceDialog(anchor: HTMLElement, label: string, source: string, readOnly: boolean,
-  finish: (value?: string) => void,
-  options?: { rows: number; enterToSave?: boolean },
+  finish: (value?: string, restoreFocus?: boolean) => void,
+  options?: { rows: number; enterToSave?: boolean; nonModal?: boolean },
 ) {
   const document = anchor.ownerDocument
   const dialog = document.createElement('dialog')
@@ -29,6 +29,7 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   const input = document.createElement('textarea')
   input.rows = options?.rows ?? 14
   input.spellcheck = false
+  input.autofocus = true
   input.wrap = 'off'
   input.setAttribute('aria-label', label)
   input.readOnly = readOnly
@@ -49,6 +50,7 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   dialog.append(field, footer)
   const layout = centerSourceDialog(dialog, anchor)
   const destroy = () => {
+    document.removeEventListener('pointerdown', dismissOutside, true)
     layout?.disconnect()
     if (dialog.open) dialog.close()
     dialog.remove()
@@ -67,13 +69,19 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
       }
     }
   }
-  const close = (value?: string) => keepScrollPosition(() => {
+  const close = (value?: string, restoreFocus = true) => keepScrollPosition(() => {
+    if (!dialog.open) return
     destroy()
-    finish(value)
+    finish(value, restoreFocus)
   })
   cancel.onclick = () => close()
   done.onclick = () => close(input.value)
   const openedAt = performance.now()
+  function dismissOutside(event: PointerEvent) {
+    if (event.button === 0 && event.timeStamp >= openedAt && !event.composedPath().includes(dialog)) {
+      close(undefined, false)
+    }
+  }
   let backdropPressed = false
   const onBackdrop = (event: MouseEvent) => {
     if (event.target !== dialog || event.button !== 0 || event.timeStamp < openedAt) return false
@@ -85,13 +93,13 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
     if (backdropPressed && onBackdrop(event)) close()
     backdropPressed = false
   }
-  input.onkeydown = (event) => {
+  dialog.onkeydown = (event) => {
     if (event.isComposing) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
       cancel.click()
-    } else if (!readOnly && event.key === 'Enter' &&
+    } else if (event.target === input && !readOnly && event.key === 'Enter' &&
       (event.metaKey || event.ctrlKey || (options?.enterToSave && !event.shiftKey))) {
       event.preventDefault()
       done.click()
@@ -100,8 +108,11 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   const host = anchor.closest('.app') ?? document.body
   keepScrollPosition(() => {
     host.append(dialog)
-    dialog.showModal()
-    input.focus({ preventScroll: true })
+    if (options?.nonModal) {
+      dialog.show()
+      document.addEventListener('pointerdown', dismissOutside, true)
+    } else dialog.showModal()
+    if (document.activeElement !== input) input.focus({ preventScroll: true })
     input.setSelectionRange(input.value.length, input.value.length)
   })
   return { dialog, destroy }
@@ -113,7 +124,6 @@ export function sourceEditButton(document: Document, label: string, edit: () => 
   button.className = 'code-edit'
   button.title = label
   button.setAttribute('aria-label', label)
-  button.dataset.activateOnRelease = ''
   button.innerHTML = `<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor"
     stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
     <path d="m3 10.5-.5 3 3-.5 8-8-2.5-2.5Z M9.5 4l2.5 2.5"/>

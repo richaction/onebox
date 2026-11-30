@@ -136,7 +136,12 @@ export interface TitleEdit {
   onCancel: () => void
 }
 
-export default function FileName(props: { name: string; edit?: TitleEdit }) {
+export interface FileBackAction {
+  name: string
+  activate: () => void
+}
+
+export default function FileName(props: { name: string; edit?: TitleEdit; back?: FileBackAction }) {
   const stem = () => props.edit?.stem ?? splitName(props.name).stem
   const InlineTitleInput = () => {
     let input!: HTMLInputElement
@@ -159,6 +164,12 @@ export default function FileName(props: { name: string; edit?: TitleEdit }) {
   }
   return (
     <div class="filename-title">
+      <Show when={props.back}>{(back) =>
+        <button type="button" class="file-back" data-activate-on-release aria-label="返回原文"
+          title={`返回《${back().name}》`} onClick={() => back().activate()}>
+          <span aria-hidden="true">‹</span> 返回原文
+        </button>
+      }</Show>
       <Show when={props.edit} fallback={<strong title={props.name}>{props.name}</strong>}>
         <label class="filename-inline" title={props.name}>
           <span class="filename-inline-stem">

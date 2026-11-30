@@ -46,7 +46,7 @@ it('cuts and copies from the multiselection preview on release', () => {
   const stop = enableButtonClickTolerance(document)
   const copy = vi.fn()
   const dispose = render(() => createComponent(WorkspaceSelectionPreview, {
-    selection: { entries: () => [], showOverview: () => true, canCopy: () => true, cutPaths: () => new Set(),
+    selection: { selectOnly: vi.fn(), entries: () => [], showOverview: () => true, canCopy: () => true, cutPaths: () => new Set(),
       copy, remove: vi.fn(), message: () => undefined, onKeyDown: vi.fn() },
     onFilePreviewOpenChange: vi.fn(), onOpenExternal: vi.fn(), onSaveHint: vi.fn(), saveHint: '',
   }), host)

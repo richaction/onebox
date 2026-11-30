@@ -9,7 +9,6 @@ export function bindResizeHandles(dom: HTMLElement, options: {
   acceptsTap: (event: MouseEvent) => boolean
   width: () => number
   measureDrag: () => ((outwardPixels: number) => number) | undefined
-  beforeResize?: () => void
   paint: (width: number) => void
   restore: () => void
   commit: (width: number | null) => void
@@ -43,68 +42,121 @@ export function bindResizeHandles(dom: HTMLElement, options: {
       lastTap = { grip, event }
     }
   }
+  let stopDrag: (() => void) | undefined
   for (const [index, grip] of handles.entries()) {
     const direction = index === 0 ? -1 : 1
-    let drag: { press: PointerEvent; widthAt: (delta: number) => number; width: number; moved: boolean } | undefined
     let earlyRelease: { event: PointerEvent; received: number } | undefined
+    let completedRelease = -Infinity
+    let recoverPointer: number | undefined
+    let hover: MouseEvent | undefined
+    const startDrag = (press: MouseEvent, startX = press.clientX, recovered = false) => {
+      if (stopDrag || !options.editable() || press.defaultPrevented) return
+      const widthAt = options.measureDrag()
+      if (!widthAt) return
+      press.preventDefault()
+      hover = undefined
+      let width = options.width()
+      let moved = false
+      const pointer = press instanceof PointerEvent ? press : undefined
+      const window = document.defaultView!
+      const listeners = new AbortController()
+      const listen = { capture: true, signal: listeners.signal }
+      const matches = (event: MouseEvent) => event.timeStamp >= press.timeStamp &&
+        (!(event instanceof PointerEvent) || (pointer ? event.pointerId === pointer.pointerId : event.pointerType === 'mouse'))
+      const move = (event: MouseEvent) => {
+        if (!matches(event)) return
+        const dx = event.clientX - startX
+        if (!moved && Math.abs(dx) < (pointer?.pointerType === 'touch' ? 10 : 3)) return
+        moved = true
+        lastTap = undefined
+        const next = clamp(widthAt(direction * dx))
+        if (next !== width) {
+          width = next
+          options.paint(width)
+        }
+      }
+      const stop = () => {
+        listeners.abort()
+        stopDrag = undefined
+        dom.removeAttribute('data-resizing')
+        if (pointer && grip.hasPointerCapture?.(pointer.pointerId)) grip.releasePointerCapture(pointer.pointerId)
+      }
+      const cancel = () => { stop(); options.restore() }
+      const end = (event: MouseEvent) => {
+        if (event.button !== 0 || !matches(event)) return
+        move(event)
+        stop()
+        completedRelease = event.timeStamp
+        if (moved) options.commit(width)
+        else if (event instanceof PointerEvent && !reachesDragThreshold(
+          event.clientX - press.clientX, event.clientY - press.clientY, event.pointerType,
+        )) registerTap(grip, event)
+      }
+      stopDrag = stop
+      dom.setAttribute('data-resizing', '')
+      window.addEventListener('pointermove', move, listen)
+      window.addEventListener('pointerup', end, listen)
+      window.addEventListener('pointerdown', (event) => {
+        if (matches(event) && !(recovered && event.composedPath().includes(grip))) cancel()
+      }, listen)
+      window.addEventListener('pointercancel', (event) => { if (matches(event)) cancel() }, listen)
+      window.addEventListener('blur', (event) => { if (event.target === window) cancel() }, listen)
+      if (!pointer || pointer.pointerType === 'mouse') {
+        window.addEventListener('mousemove', move, listen)
+        window.addEventListener('mouseup', end, listen)
+      }
+      // WebKit can reject capture on a delayed press. Window listeners still
+      // track the gesture when it leaves this narrow handle.
+      if (pointer) {
+        try { grip.setPointerCapture(pointer.pointerId) } catch { /* use window tracking */ }
+      }
+      if (recovered) move(press)
+    }
     grip.addEventListener('pointerdown', (event) => {
-      if (!options.editable() || !options.acceptsTap(event) || drag) return
+      recoverPointer = undefined
+      if (!options.acceptsTap(event)) return
       const release = earlyRelease
       earlyRelease = undefined
       if (release && isReorderedPointerRelease(event, release.event, performance.now() - release.received)) {
-        // A delayed press can finish a handle tap without a native double-click.
         event.preventDefault()
+        completedRelease = release.event.timeStamp
+        recoverPointer = event.pointerId
         registerTap(grip, release.event)
-        return
-      }
-      if (event.defaultPrevented) return
-      const widthAt = options.measureDrag()
-      if (!widthAt) return
-      event.preventDefault()
-      options.beforeResize?.()
-      const width = options.width()
-      try { grip.setPointerCapture(event.pointerId) }
-      catch { return }
-      drag = { press: event, widthAt, width, moved: false }
-      dom.setAttribute('data-resizing', '')
-    })
-    grip.addEventListener('pointermove', (event) => {
-      if (!drag || event.pointerId !== drag.press.pointerId || event.timeStamp < drag.press.timeStamp) return
-      const dx = event.clientX - drag.press.clientX
-      if (!drag.moved && !reachesDragThreshold(dx, 0, event.pointerType)) return
-      drag.moved = true
-      lastTap = undefined
-      const width = clamp(drag.widthAt(direction * dx))
-      if (drag.width !== width) {
-        drag.width = width
-        options.paint(width)
-      }
+      } else startDrag(event)
     })
     grip.addEventListener('pointerup', (event) => {
-      if (!options.acceptsTap(event)) return
-      if (!drag) {
-        if (event.pointerType === 'mouse') earlyRelease = { event, received: performance.now() }
+      if (event.pointerType === 'mouse' && options.acceptsTap(event) && event.timeStamp > completedRelease) {
+        earlyRelease = { event, received: performance.now() }
+      }
+    })
+    grip.addEventListener('mousedown', (event) => {
+      if (event.timeStamp > completedRelease && options.acceptsTap(event)) startDrag(event)
+    })
+    // The selection tap happens on the chart, not the newly revealed grip.
+    // WebKit can then report the first three-finger drag as a held move.
+    const trackGrip = (event: MouseEvent) => {
+      if (event instanceof PointerEvent && event.pointerType !== 'mouse') return
+      if (stopDrag) return
+      if (event.buttons === 0) {
+        hover = event
         return
       }
-      if (event.pointerId !== drag.press.pointerId || event.timeStamp < drag.press.timeStamp) return
-      const { width, moved, press } = drag
-      drag = undefined
-      dom.removeAttribute('data-resizing')
-      if (moved) options.commit(width)
-      else if (!reachesDragThreshold(event.clientX - press.clientX, event.clientY - press.clientY, event.pointerType)) {
-        registerTap(grip, event)
-      } else lastTap = undefined
-    })
-    const cancel = (event: PointerEvent) => {
-      if (event.pointerId === earlyRelease?.event.pointerId) earlyRelease = undefined
-      if (!drag || event.pointerId !== drag.press.pointerId) return
-      drag = undefined
-      lastTap = undefined
-      dom.removeAttribute('data-resizing')
-      options.restore()
+      if ((!hover && !(event instanceof PointerEvent && recoverPointer === event.pointerId)) ||
+        event.buttons !== 1 || event.timeStamp <= completedRelease ||
+        event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+      const startX = hover?.clientX ?? event.clientX
+      hover = undefined
+      recoverPointer = undefined
+      startDrag(event, startX, true)
     }
-    grip.addEventListener('pointercancel', cancel)
-    grip.addEventListener('lostpointercapture', cancel)
+    grip.addEventListener('pointerenter', trackGrip)
+    grip.addEventListener('pointermove', trackGrip)
+    grip.addEventListener('mousemove', trackGrip)
+    grip.addEventListener('pointerleave', (event) => {
+      if (event.buttons === 1) trackGrip(event)
+      hover = undefined
+      recoverPointer = undefined
+    })
     grip.ondblclick = (event) => {
       event.preventDefault()
       lastTap = undefined
@@ -119,10 +171,13 @@ export function bindResizeHandles(dom: HTMLElement, options: {
       options.commit(clamp(next))
     }
   }
-  return (width: number) => {
-    for (const grip of handles) {
-      grip.setAttribute('aria-valuenow', String(width))
-      grip.setAttribute('aria-valuetext', width + '%')
-    }
+  return {
+    paint(width: number) {
+      for (const grip of handles) {
+        grip.setAttribute('aria-valuenow', String(width))
+        grip.setAttribute('aria-valuetext', width + '%')
+      }
+    },
+    destroy: () => stopDrag?.(),
   }
 }

@@ -29,7 +29,7 @@ const inkPalettes = {
 }
 
 export function chartConfiguration(option: EChartsCoreOption, mapName: string, dark = false): EChartsCoreOption {
-  const { geoJSON, tooltip, ...configuration } = option
+  const { geoJSON, tooltip = { trigger: 'item' }, ...configuration } = option
   const palette = dark ? inkPalettes.dark : inkPalettes.light
   const usesDefaultColors = configuration.color == null
   configuration.color ??= palette
@@ -95,6 +95,38 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
     dispose()
     throw error
   }
+  // ZRender listens for mousemove in WebKit. A pointer move after a selection
+  // click can arrive without its compatibility mouse event.
+  const zr = canvas.getZr()
+  const viewport = zr.painter.getViewportRoot()
+  let pendingHover: PointerEvent | undefined
+  let hoverFrame = 0
+  const cancelHover = () => {
+    if (hoverFrame) cancelAnimationFrame(hoverFrame)
+    hoverFrame = 0
+    pendingHover = undefined
+  }
+  const trackHover = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || event.buttons !== 0) return
+    pendingHover = event
+    if (hoverFrame) return
+    hoverFrame = requestAnimationFrame(() => {
+      const move = pendingHover
+      hoverFrame = 0
+      pendingHover = undefined
+      if (move) viewport.dispatchEvent(new MouseEvent('mousemove', {
+        clientX: move.clientX, clientY: move.clientY,
+        altKey: move.altKey, ctrlKey: move.ctrlKey, metaKey: move.metaKey, shiftKey: move.shiftKey,
+      }))
+    })
+  }
+  const listeners = new AbortController()
+  const listen = { capture: true, signal: listeners.signal }
+  viewport.addEventListener('pointermove', trackHover, listen)
+  viewport.addEventListener('pointerleave', cancelHover, listen)
+  viewport.addEventListener('pointerdown', cancelHover, listen)
+  viewport.addEventListener('pointercancel', cancelHover, listen)
+  zr.on('mousemove', cancelHover)
   const size = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect
     const nextWidth = Math.floor(width)
@@ -106,6 +138,7 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
   size.observe(target)
   return {
     suspend() {
+      cancelHover()
       size.disconnect()
       canvas.getZr().animation.stop()
     },
@@ -114,6 +147,9 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
       canvas.getZr().wakeUp()
     },
     dispose() {
+      cancelHover()
+      listeners.abort()
+      zr.off('mousemove', cancelHover)
       size.disconnect()
       dispose()
     },

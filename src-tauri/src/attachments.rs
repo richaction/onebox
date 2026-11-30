@@ -243,11 +243,22 @@ pub(crate) async fn read_image(
 }
 
 #[tauri::command]
+pub(crate) async fn open_web_link(href: String) -> Result<(), String> {
+    let url = tauri::Url::parse(&href).map_err(|err| err.to_string())?;
+    if !matches!(url.scheme(), "https" | "http") || url.host().is_none() {
+        return Err("expected an HTTP or HTTPS link".into());
+    }
+    tokio::task::spawn_blocking(move || open::that(url.as_str()).map_err(|err| err.to_string()))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn open_relative_attachment(
     app: AppHandle,
     document: String,
     href: String,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let document = selected_path(&app, document)?;
     tokio::task::spawn_blocking(move || {
         let (relative, _) = relative_href(&href).ok_or("expected a relative path")?;
@@ -255,7 +266,11 @@ pub(crate) async fn open_relative_attachment(
         if !actual.is_file() && !actual.is_dir() {
             return Err("expected a regular file or directory".into());
         }
-        open::that(actual).map_err(|err| err.to_string())
+        if actual.is_file() && app.fs_scope().is_allowed(&actual) {
+            return Ok(Some(actual));
+        }
+        open::that(actual).map_err(|err| err.to_string())?;
+        Ok(None)
     })
     .await
     .map_err(|err| err.to_string())?
