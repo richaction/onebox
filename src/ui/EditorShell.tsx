@@ -4,11 +4,10 @@ import { videoInsertion } from './videoInsertion'
 import type { Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as DocumentNode } from '@tiptap/pm/model'
-import { Selection, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
-import { isBlockSelection } from '../core/blockSelection'
 import {
   blockCommands, chartCommands, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   type CommandItem, type MenuItem,
@@ -30,8 +29,9 @@ interface Popup {
   y: number
   above: number
   trigger?: NonNullable<ReturnType<typeof slashTrigger>>
+  searchHint?: { x: number; y: number }
   inTable: boolean
-  aiRange?: Range
+  contextMenu?: { range?: Range; kind?: 'selection' | 'block' }
   selection: Selection
 }
 
@@ -39,13 +39,16 @@ interface Popup {
 type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | (MenuItem & { children: true })
 
-const quoteAction: Action = { label: '引用到侧栏', search: 'AI 引用 侧栏', icon: 'ai-quote', ai: 'quote' }
+const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Action = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: true }
-const matchesQuery = (item: MenuItem, query: string) =>
-  `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase().includes(query)
+const matchesQuery = (item: MenuItem, query: string) => {
+  const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
+  return query.split(' ').every((word) => keys.includes(word))
+}
+const commandQuery = (trigger?: Popup['trigger']) => trigger?.query.trim().toLowerCase().replace(/\s+/gu, ' ') ?? ''
 const typedSlash = 'onebox-typed-slash'
 const contextMenuFormat = 'onebox:context-menu-format'
 
@@ -75,7 +78,7 @@ export default function EditorShell(props: {
   onUpdate: (doc: DocumentNode) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onInsertFiles?: (files: File[], range?: Range) => void
-  onQuoteSelection?: (range?: Range) => void
+  onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
   showSelectionToolbar?: boolean
   resolveVideo?: (href: string) => Promise<string>
@@ -113,7 +116,7 @@ export default function EditorShell(props: {
   const [chartChoice, setChartChoice] = createSignal<number>()
   const [keyboardHighlight, setKeyboardHighlight] = createSignal(true)
   const menuId = createUniqueId()
-  const query = () => popup()?.trigger?.query.toLowerCase() ?? ''
+  const query = () => commandQuery(popup()?.trigger)
   const getCharts = (search: string) => matchesQuery(chartsAction, search)
     ? chartCommands : chartCommands.filter((item) => matchesQuery(item, search))
   const charts = createMemo(() => getCharts(query()))
@@ -127,18 +130,15 @@ export default function EditorShell(props: {
         ['插入', [...commonInserts, ...(props.onInsertAttachment ? commonAttachments : [])]],
         ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
-    if (current.aiRange) {
-      const { selection } = current
-      const hasSelection = current.aiRange.from !== current.aiRange.to
-      if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
-        sections.unshift(['行内格式', formatActions, 'inline'])
-      }
-      const actions = []
-      if (hasSelection && props.onQuoteSelection) actions.push(quoteAction)
-      if (props.inlineAi && !inlineEdit()) actions.push(editAction)
-      if (actions.length) sections.unshift(['AI', actions])
+    const { selection, contextMenu } = current
+    if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
+      sections.unshift(['行内格式', formatActions, 'inline'])
     }
-    const search = current.trigger?.query.toLowerCase() ?? ''
+    const actions = []
+    if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
+    if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
+    if (actions.length) sections.unshift(['AI', actions])
+    const search = commandQuery(current.trigger)
     const hasCharts = getCharts(search).length > 0
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
@@ -163,6 +163,13 @@ export default function EditorShell(props: {
     updatePopup(undefined)
   }
 
+  const confirmLiteralSlash = (from: number, to: number) => {
+    const trigger = currentPopup?.trigger
+    if (trigger?.query !== '' || from !== trigger.to || to !== trigger.to) return false
+    closeMenu()
+    return true
+  }
+
   const closeSelectionMenu = () => {
     if (menuPress?.active(selectionElement)) menuPress.clear()
     setSelectionMenu(undefined)
@@ -178,13 +185,13 @@ export default function EditorShell(props: {
     setInlineEdit(undefined)
   }
 
-  const startInlineEdit = (range: Range) => {
+  const startInlineEdit = (range: Range, kind: 'selection' | 'block' = 'selection') => {
     const editor = handle?.editor
     if (!props.inlineAi || !editor?.isEditable || inlineEdit()) return false
-    const reference = captureAiReference(editor, range.from === range.to ? 'empty-line' : 'selection', '', range)
+    const reference = captureAiReference(editor, kind, '', range)
     if (!reference || reference.anchor === undefined) return false
     closeSelectionMenu()
-    if (!reference.emptyLine) highlightAiSource(editor, reference.anchor)
+    highlightAiSource(editor, reference.anchor)
     setInlineEdit({ ...reference, anchor: reference.anchor })
     return true
   }
@@ -248,7 +255,7 @@ export default function EditorShell(props: {
     })
   }
 
-  const showMenu = (next: Omit<Popup, 'selection' | 'aiRange'>) => {
+  const showMenu = (next: Omit<Popup, 'selection'>) => {
     const editor = handle?.editor
     if (!editor) return
     closeSelectionMenu()
@@ -257,14 +264,7 @@ export default function EditorShell(props: {
       setKeyboardHighlight(true)
       setHighlighted(0)
     }
-    const { selection, schema } = editor.state
-    const { $from } = selection
-    const trigger = next.trigger
-    const emptyLine = selection.empty && $from.parent.type === schema.nodes.paragraph &&
-      (trigger ? trigger.from === $from.start() && trigger.to === $from.end() : !$from.parent.content.size)
-    const aiRange = emptyLine || (!selection.empty && !isBlockSelection(selection))
-      ? { from: trigger?.from ?? selection.from, to: trigger?.from ?? selection.to } : undefined
-    const current = { ...next, selection, aiRange }
+    const current = { ...next, selection: editor.state.selection }
     updatePopup(current)
     if (!next.trigger) {
       const heading = getGroups(current).flatMap((group) => group.items).find((option) => option.current)
@@ -276,7 +276,7 @@ export default function EditorShell(props: {
     const current = currentPopup
     const item = submenu ? charts()[index] : items()[index]?.item
     const editor = handle?.editor
-    if (!current || !item || !editor?.isEditable || current.selection.$from.doc !== editor.state.doc) return
+    if (!current || !item || !editor?.isEditable || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
     if ('children' in item) {
       setHighlighted(index)
       setChartChoice((choice) => choice === undefined ? 0 : undefined)
@@ -293,11 +293,10 @@ export default function EditorShell(props: {
     }
     closeMenu()
     if ('ai' in item) {
-      if (item.ai === 'quote') props.onQuoteSelection?.(current.aiRange)
-      else if (current.aiRange) {
-        if (current.trigger) editor.commands.deleteRange(current.trigger)
-        startInlineEdit(current.aiRange)
-      }
+      const { range, kind } = current.contextMenu ?? {}
+      if (item.ai === 'quote') {
+        props.onQuoteSelection?.(range, kind)
+      } else if (range) startInlineEdit(range, kind)
       return
     }
     if ('attachment' in item) {
@@ -389,8 +388,13 @@ export default function EditorShell(props: {
         props.onInsertFiles(files)
         return true
       },
-      handleTextInput(view, from, _to, text, insert) {
+      handleTextInput(view, from, to, text, insert) {
         if (text !== '/' || view.composing) return false
+        if (confirmLiteralSlash(from, to)) {
+          // Text-input-only paths can update the DOM before ProseMirror sees the slash.
+          view.dispatch(view.state.tr.setSelection(view.state.selection).setMeta('addToHistory', false))
+          return true
+        }
         view.dispatch(insert().setMeta(typedSlash, from))
         return true
       },
@@ -408,6 +412,8 @@ export default function EditorShell(props: {
           })
           return true
         }
+        if (event.key === '/' && !event.altKey &&
+          confirmLiteralSlash(view.state.selection.from, view.state.selection.to)) return true
         if (!currentPopup) return false
         const chart = chartChoice()
         if (chart !== undefined) {
@@ -475,23 +481,27 @@ export default function EditorShell(props: {
       event.preventDefault()
       event.stopPropagation()
       const { clientX: x, clientY: y } = event
-      if (currentPopup && !currentPopup.trigger && currentPopup.x === x && currentPopup.y === y) return
+      if (currentPopup?.contextMenu && currentPopup.x === x && currentPopup.y === y) return
 
       const { selection, doc, schema } = view.state
       const paragraph = (event.target as Element | null)?.closest?.('p')
       const hit = paragraph && view.dom.contains(paragraph) ? doc.resolve(view.posAtDOM(paragraph, 0)) : undefined
-      if (hit?.parent.type === schema.nodes.paragraph && !hit.parent.content.size) {
-        const caret = new TextSelection(hit)
-        if (!caret.eq(selection)) view.dispatch(view.state.tr.setSelection(caret))
+      const blank = hit?.parent.type === schema.nodes.paragraph && !hit.parent.content.size ? hit : undefined
+      const point = blank ? { pos: blank.pos } : view.posAtCoords({ left: x, top: y })
+      const selectedNode = selection instanceof NodeSelection ? view.nodeDOM(selection.from) : null
+      const insideSelection = !selection.empty && (selectedNode?.contains(event.target as Node) ||
+        (point && point.pos >= selection.from && point.pos <= selection.to))
+      const contextMenu: NonNullable<Popup['contextMenu']> = {}
+      if (insideSelection) {
+        contextMenu.range = { from: selection.from, to: selection.to }
+        contextMenu.kind = selection instanceof TextSelection ? 'selection' : 'block'
       } else {
-        const point = view.posAtCoords({ left: x, top: y })
-        if (!point || selection.empty || isBlockSelection(selection) || point.pos < selection.from || point.pos > selection.to) {
-          const caret = point ? nearestCaret(view, point.pos, y) : caretAtEditorPoint(view, x, y)
-          if (caret instanceof TextSelection && !caret.eq(selection)) view.dispatch(view.state.tr.setSelection(caret))
-        }
+        const caret = blank ? new TextSelection(blank)
+          : point ? nearestCaret(view, point.pos, y) : caretAtEditorPoint(view, x, y)
+        if (caret instanceof TextSelection && !caret.eq(selection)) view.dispatch(view.state.tr.setSelection(caret))
       }
       if (!view.hasFocus()) view.focus()
-      showMenu({ x, y, above: y, inTable: editor.isActive('table') })
+      showMenu({ x, y, above: y, contextMenu, inTable: editor.isActive('table') })
     }
     editor.on('transaction', ({ transaction }) => {
       const current = currentPopup
@@ -522,17 +532,23 @@ export default function EditorShell(props: {
       }
       const typedAt = transaction.getMeta(typedSlash)
       if (!current && typedAt === undefined) return
-      const trigger = editor.isEditable && editor.isFocused && !editor.view.composing ? slashTrigger(editor.state) : null
       const previous = current?.trigger && transaction.mapping.mapResult(current.trigger.from, 1)
-      const continues = previous && !previous.deleted && trigger?.from === previous.pos &&
-        (transaction.docChanged || current?.selection.eq(selection))
+      const activeFrom = previous && !previous.deleted && (transaction.docChanged || current?.selection.eq(selection))
+        ? previous.pos : undefined
+      const trigger = editor.isEditable && editor.isFocused ? slashTrigger(editor.state, activeFrom) : null
+      const continues = activeFrom !== undefined && trigger?.from === activeFrom
       if (!trigger || (trigger.from !== typedAt && !continues)) {
         closeMenu()
         return
       }
       const { left, bottom, top } = editor.view.coordsAtPos(trigger.from)
-      showMenu({ x: left, y: bottom + 4, above: top - 4, trigger, inTable: editor.isActive('table') })
+      const { $from } = editor.state.selection
+      const caret = !trigger.query && $from.parentOffset === $from.parent.content.size
+        ? editor.view.coordsAtPos(trigger.to) : undefined
+      const searchHint = caret ? { x: caret.right, y: (caret.top + caret.bottom) / 2 } : undefined
+      showMenu({ x: left, y: bottom + 4, above: top - 4, trigger, searchHint, inTable: editor.isActive('table') })
     })
+    editor.on('blur', () => { if (currentPopup?.trigger) closeMenu() })
 
     const closeOutside = (event: PointerEvent) => {
       if (event.defaultPrevented) return
@@ -591,9 +607,25 @@ export default function EditorShell(props: {
   })
 
   createEffect(() => [props.imageContext?.(), props.inlineAi] as const, () => {
+    closeMenu()
     closeInlineEdit(false)
     resetSelectionMenu()
   }, { defer: true })
+
+  createEffect(() => popup()?.trigger, (trigger) => {
+    const view = handle?.editor.view
+    if (!trigger || !view || view.composing || !globalThis.CSS?.highlights || !globalThis.Highlight) return
+    const start = view.domAtPos(trigger.from, 1)
+    const end = view.domAtPos(trigger.to, -1)
+    const range = view.dom.ownerDocument.createRange()
+    range.setStart(start.node, start.offset)
+    range.setEnd(end.node, end.offset)
+    const highlight = new Highlight(range)
+    CSS.highlights.set('onebox-slash-query', highlight)
+    return () => {
+      if (CSS.highlights.get('onebox-slash-query') === highlight) CSS.highlights.delete('onebox-slash-query')
+    }
+  })
 
   createEffect(() => {
     const index = highlighted()
@@ -606,6 +638,8 @@ export default function EditorShell(props: {
     if (chart !== undefined) dom.setAttribute('aria-activedescendant', `${menuId}-charts-${chart}`)
     else if (active) dom.setAttribute('aria-activedescendant', `${menuId}-${index}`)
     else dom.removeAttribute('aria-activedescendant')
+    if (current?.searchHint) dom.setAttribute('aria-describedby', `${menuId}-search-hint`)
+    else dom.removeAttribute('aria-describedby')
   })
 
   return (
@@ -635,10 +669,7 @@ export default function EditorShell(props: {
                   }).insertContent(display ? { type: 'paragraph', content: [formula] } : formula).run()
                 })
               }}
-              onAiEdit={props.inlineAi ? () => {
-                const { from, to } = current().selection
-                return startInlineEdit({ from, to })
-              } : undefined} />
+            />
           </Portal>
         )}
       </Show>
@@ -646,12 +677,16 @@ export default function EditorShell(props: {
         {(edit) => <Portal><InlineAiEditor editor={handle!.editor} reference={edit}
           scrollRoot={scrollRoot} close={closeInlineEdit} /></Portal>}
       </Show>
+      <Show when={popup()?.searchHint}>
+        {(point) => <Portal><span class="editor-slash-search-hint" id={`${menuId}-search-hint`}
+          style={{ '--slash-hint-x': `${point().x}px`, top: `${point().y}px` }}>输入以搜索</span></Portal>}
+      </Show>
       <Show when={popup()}>
         {(current) => (
           <Portal><BlockMenu
             id={menuId}
             anchor={current()}
-            query={current().trigger?.query}
+            query={current().trigger ? commandQuery(current().trigger) : undefined}
             groups={groups()}
             active={highlighted()}
             submenu={chartChoice() === undefined ? undefined : { items: charts(), active: chartChoice()! }}
@@ -659,6 +694,7 @@ export default function EditorShell(props: {
             isPressing={() => menuPress.active(popupElement)}
             onHighlight={(index) => { setKeyboardHighlight(false); setHighlighted(index) }}
             onChoose={(index) => runItem(index)}
+            onDismiss={closeMenu}
             onChooseSubmenu={(index) => runItem(index, true)}
             onHighlightSubmenu={setChartChoice}
             ref={(el) => { popupElement = el }}

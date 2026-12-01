@@ -1,7 +1,27 @@
 import { expect, it, vi } from 'vitest'
+import { createEditor } from '../src/core/editor'
 import { schema } from '../src/core/schema'
 import { watchRichBlock } from '../src/core/richBlock'
 import { darkChartTheme, RichPreviewCache, type CanvasPreview } from '../src/core/richPreviewCache'
+
+vi.mock('../src/core/echartsEngine', () => ({
+  drawChart: vi.fn(() => ({ suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn() })),
+}))
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: vi.fn(),
+    render: vi.fn(async (id: string) => ({ svg: `<svg id="${id}" xmlns="http://www.w3.org/2000/svg"></svg>` })),
+  },
+}))
+vi.mock('dompurify', () => ({
+  default: {
+    sanitize: (svg: string) => {
+      const template = document.createElement('template')
+      template.innerHTML = svg
+      return template.content
+    },
+  },
+}))
 
 const block = (source: string) => schema.node('codeBlock', null, [schema.text(source)])
 const actions = { report: () => {}, restoreSelection: () => {} }
@@ -49,4 +69,71 @@ it('restores the rendered SVG and misses after a source or theme change', () => 
   cache.put(node.content, canvas, !darkChartTheme())
   expect(cache.take(node.content, 'echarts')).toBeUndefined()
   expect(canvas.renderer.dispose).toHaveBeenCalledOnce()
+})
+
+it('reuses chart source results across Markdown file switches, including in-flight parsing', async () => {
+  const requests: { id: number; source: string }[] = []
+  let reply!: (data: { id: number; option: object }) => void
+  class ChartWorker {
+    onmessage?: (event: { data: { id: number; option: object } }) => void
+    postMessage(request: (typeof requests)[number]) {
+      requests.push(request)
+      reply = (data) => this.onmessage?.({ data })
+    }
+  }
+  class VisibleObserver {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.callback([{ isIntersecting: true }]) }
+    disconnect() {}
+  }
+  vi.stubGlobal('Worker', ChartWorker)
+  vi.stubGlobal('IntersectionObserver', VisibleObserver)
+  const scrollRoot = document.createElement('div')
+  const element = scrollRoot.appendChild(document.createElement('div'))
+  document.body.append(scrollRoot)
+  const editor = createEditor({ element, scrollRoot, markdown: '# Another file', onUpdate: vi.fn() })
+  const { default: mermaid } = await import('mermaid')
+  const chart = (source: string) => ['```echarts', source, '```'].join('\n')
+  const firstSource = '{"series":[]}'
+  const diagram = '```mermaid\nflowchart LR\nA --> B\n```'
+  const documentWithCharts = [chart(firstSource), diagram].join('\n\n')
+  const chartView = () => element.querySelector('.inline-echarts-canvas')
+  const diagramView = () => element.querySelector('svg[id^="onebox-diagram-"]')
+  try {
+    editor.loadMarkdown(documentWithCharts)
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    editor.loadMarkdown('# Another file')
+    editor.loadMarkdown(documentWithCharts)
+    reply({ id: requests[0].id, option: { series: [] } })
+    await vi.waitFor(() => {
+      expect(chartView()).toBeTruthy()
+      expect(diagramView(), element.querySelector('.mermaid-diagnostic')?.textContent ?? '').toBeTruthy()
+    })
+    const firstChart = chartView()
+    const firstDiagramId = diagramView()!.id
+
+    editor.loadMarkdown('# Another file')
+    editor.loadMarkdown(documentWithCharts)
+    await vi.waitFor(() => {
+      expect(chartView()).toBeTruthy()
+      expect(diagramView()).toBeTruthy()
+    })
+    expect(chartView()).not.toBe(firstChart)
+    expect(diagramView()!.id).not.toBe(firstDiagramId)
+    expect(requests).toHaveLength(1)
+    expect(mermaid.render).toHaveBeenCalledOnce()
+
+    const changedSource = '{"series":[{"type":"bar","data":[2]}]}'
+    editor.loadMarkdown([chart(changedSource), diagram.replace('A --> B', 'A --> C')].join('\n\n'))
+    await vi.waitFor(() => {
+      expect(requests.map(({ source }) => source)).toEqual([firstSource, changedSource])
+      expect(mermaid.render).toHaveBeenCalledTimes(2)
+    })
+    reply({ id: requests[1].id, option: { series: [{ type: 'bar', data: [2] }] } })
+    await vi.waitFor(() => expect(chartView()).toBeTruthy())
+  } finally {
+    editor.destroy()
+    scrollRoot.remove()
+    vi.unstubAllGlobals()
+  }
 })

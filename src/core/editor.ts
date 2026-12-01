@@ -8,7 +8,7 @@ import { isRelativeResource } from './attachmentLinks'
 import { isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { isBlockSelection } from './blockSelection'
-import { MarkdownTaskInput, ViewportGroupEditing } from './blockCommands'
+import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, type LinkPreviewOptions } from './footnoteNavigation'
 import { editorImage, type ImageDimensions } from './editorImage'
@@ -18,7 +18,7 @@ import { caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuatio
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
 import { MarkdownImage } from './markdownNodes'
-import { previewSelectedObject } from './previewActivation'
+import { mediaGutterSelectionPlugin, previewSelectedObject } from './previewActivation'
 import { richLanguage } from './richBlock'
 import { extensions, schema } from './schema'
 import { listSelectionPlugin } from './listSelection'
@@ -45,7 +45,7 @@ const BLOCKS_PER_GROUP = 64
 function isCaretClick(view: EditorView, event: MouseEvent) {
   return view.editable && !view.composing && event.button === 0 &&
     !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey &&
-    !(event.target as Element | null)?.closest?.('button, input, [contenteditable="false"]')
+    !(event.target as Element | null)?.closest?.('button, input, [contenteditable="false"], p[data-standalone-image]')
 }
 
 function canCollapseSelection(view: EditorView, event: MouseEvent) {
@@ -149,6 +149,8 @@ export function createEditor(opts: {
         createVisibilityPlugin(),
         emptyContinuationPlugin(),
         linkNavigationPlugin(opts),
+        mediaGutterSelectionPlugin(),
+        slashHintPlugin(),
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
         listSelectionPlugin(opts.scrollRoot),

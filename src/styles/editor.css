@@ -1307,7 +1307,7 @@ body {
   scrollbar-color: var(--ob-scrollbar) transparent;
 }
 
-.editor-scroll:has(.ProseMirror[contenteditable='true']) {
+.editor-scroll .ProseMirror[contenteditable='true'] {
   cursor: text;
 }
 
@@ -1348,9 +1348,9 @@ body {
 }
 
 /* WebKit paints a native range across the wrapper and its contents for a node selection. */
-.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
+.editor-mount .ProseMirror:has([data-media-gutter-selected], :is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
     .ProseMirror-selectednode > :is(.code-frame[data-rich], .document-video))::selection,
-.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
+.editor-mount .ProseMirror:has([data-media-gutter-selected], :is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
     .ProseMirror-selectednode > :is(.code-frame[data-rich], .document-video)) :where(:not(input, textarea))::selection {
   background-color: transparent;
 }
@@ -1438,14 +1438,6 @@ body {
 .selection-toolbar-icon[data-action='删除线'] { text-decoration: line-through; }
 .selection-toolbar-icon[data-action='行内代码'] { font: 13px var(--ob-font-mono); }
 .selection-toolbar-options { display: grid; gap: 1px; }
-.editor-selection-menu .selection-toolbar-ai {
-  margin: -3px -5px -5px;
-  min-block-size: 36px;
-  padding: 6px 11px 8px;
-  border-block-start: 1px solid var(--ob-border);
-  border-radius: 0;
-  background: var(--ob-bg-overlay);
-}
 .selection-toolbar-link { display: flex; gap: 3px; padding: 2px; }
 .selection-toolbar-link input { flex: 1; min-inline-size: 0; border: 0; border-radius: 5px; padding: 5px; background: var(--ob-bg-hover); color: inherit; font: inherit; }
 .selection-toolbar-link button { flex: 0 0 24px; }
@@ -1478,6 +1470,42 @@ body {
 .ProseMirror p {
   margin: var(--ob-block-margin) 0;
   padding: var(--ob-block-padding) 0;
+}
+
+.editor-shell .ProseMirror-focused[contenteditable='true'] :is(p[data-slash-hint], [data-slash-hint] > p) {
+  position: relative;
+}
+
+.editor-shell .ProseMirror-focused[contenteditable='true'] :is(p[data-slash-hint], [data-slash-hint] > p)::before {
+  content: '按 / 插入区块';
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--ob-text-faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+.ProseMirror ::highlight(onebox-slash-query) {
+  background-color: var(--ob-bg-hover);
+}
+
+.editor-slash-search-hint {
+  position: fixed;
+  z-index: 799;
+  left: var(--slash-hint-x);
+  max-inline-size: max(0px, calc(100dvw - var(--slash-hint-x) - 8px));
+  padding-inline: 2px 4px;
+  overflow: hidden;
+  transform: translateY(-50%);
+  border-radius: 0 4px 4px 0;
+  background: var(--ob-bg-hover);
+  color: var(--ob-text-faint);
+  font-size: var(--ob-font-size);
+  line-height: var(--ob-line-height);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
 }
 
 .ProseMirror :where(.onebox-block, .viewport-group, blockquote) > p:where(:not([data-standalone-image], [data-display-math])) {
@@ -2208,6 +2236,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: none;
 }
 
+.ProseMirror [data-media-gutter-selected].ProseMirror-selectednode { outline: none; }
+
+[data-media-gutter-selected] :is(.editor-image, .video-frame)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: var(--ob-selection);
+  pointer-events: none;
+}
+
 .object-toolbar {
   display: none;
   position: absolute;
@@ -2423,26 +2463,9 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font-size: 13px;
 }
 
-.block-menu-searchable { grid-template-rows: auto minmax(0, 1fr); }
-
-.block-menu-query {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 5px 8px;
-  border-block-end: 1px solid var(--ob-table-border);
-  font-weight: 600;
-}
-
-.block-menu-query > span:first-child {
-  color: var(--ob-text-secondary);
-  font: 500 0.85rem var(--ob-font-mono);
-}
-
-.block-menu-hint {
-  color: var(--ob-text-secondary);
-  font-weight: 400;
-}
+.block-menu-with-footer { grid-template-rows: minmax(0, 1fr) auto; }
+.block-menu-footer { padding: 4px; border-block-start: 1px solid var(--ob-table-border); }
+.block-menu-footer .block-menu-item:hover { background: var(--ob-bg-hover); }
 
 .block-menu-results {
   position: relative;
@@ -2517,6 +2540,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   color: var(--ob-accent);
   font-weight: 700;
 }
+.block-menu-item kbd + .block-menu-check { margin-inline-start: 0; }
 
 .block-menu-empty {
   padding: 10px 8px;
@@ -3178,6 +3202,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode) > .video-card {
   background: color-mix(in srgb, var(--ob-focus) 16%, transparent);
   outline-color: color-mix(in srgb, var(--ob-focus) 85%, var(--ob-bg));
+}
+:is([data-media-gutter-selected] > .document-video, .document-video[data-media-gutter-selected]) > .video-card {
+  background: transparent;
+  outline: none;
 }
 .video-frame {
   position: relative;

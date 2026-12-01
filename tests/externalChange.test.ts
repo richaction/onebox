@@ -80,6 +80,45 @@ it('reloads the open document when it changes on disk without local edits', asyn
   expect(write).not.toHaveBeenCalled()
 })
 
+it('clears the native image selection when opening another file and leaves editing unfocused', async () => {
+  const { disk } = setup('v1')
+  const next = { ...doc, path: root + '/next.md', name: 'next.md' }
+  disk.files.push(next)
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: disk.files })
+  const element = mount()
+  vi.mocked(desktopDocuments.open).mockImplementation(async (path) => ({
+    id: 1, total: 1, readonly: false, version: 'v1',
+    blocks: path === doc.path
+      ? [{ type: 'paragraph', content: [{ type: 'image', attrs: { src: 'cover.png' } }] }]
+      : [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: '一级标题' }] }],
+  }))
+  const row = (path: string) => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${path}"] .workspace-row-button`)!
+  await vi.waitFor(() => expect(row(doc.path)).toBeTruthy())
+  afterUiEvent(() => row(doc.path).click())
+  const image = await vi.waitFor(() => {
+    const image = element.querySelector('.editor-image img')
+    expect(image).toBeTruthy()
+    return image!
+  })
+  const view = (image.closest('.ProseMirror') as HTMLElement & { editor: Editor }).editor.view
+  afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
+
+  const openNext = vi.mocked(desktopDocuments.open).getMockImplementation()!
+  vi.mocked(desktopDocuments.open).mockImplementationOnce((path) => {
+    const native = document.getSelection()!
+    const range = document.createRange()
+    range.selectNode(image)
+    native.removeAllRanges()
+    native.addRange(range)
+    return openNext(path)
+  })
+  afterUiEvent(() => row(next.path).click())
+  await vi.waitFor(() => expect(view.dom.querySelector('h1')?.textContent).toBe('一级标题'))
+  expect(view.dom.contains(document.getSelection()?.anchorNode ?? null)).toBe(false)
+  expect(view.hasFocus()).toBe(false)
+  expect(view.state.selection.$from.parent.type.name).toBe('heading')
+})
+
 it('keeps unsaved edits and asks before overwriting an external change', async () => {
   const { disk, editExternally, write } = setup('第一版')
   const element = mount()

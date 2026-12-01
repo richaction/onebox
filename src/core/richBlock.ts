@@ -17,8 +17,10 @@ export function richLanguage(info: string): RichLanguage | undefined {
 let worker: Worker | undefined
 let nextRequest = 0
 const pending = new Map<number, { resolve: (option: EChartsCoreOption) => void; reject: (error: Error) => void }>()
+// Source results live for the session. RichPreviewCache separately owns the disposable views.
+const chartOptions = new Map<string, Promise<EChartsCoreOption>>()
 
-function parseChart(source: string) {
+async function parseChart(source: string) {
   if (!worker) {
     worker = new Worker(new URL('./chartData.worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = ({ data }) => {
@@ -47,41 +49,46 @@ function parseChart(source: string) {
   })
 }
 
+function getChartOption(source: string) {
+  let option = chartOptions.get(source)
+  if (!option) {
+    option = parseChart(source).catch((error: unknown) => {
+      chartOptions.delete(source)
+      throw error
+    })
+    chartOptions.set(source, option)
+  }
+  return option
+}
+
 let mermaidEngine: ReturnType<typeof loadMermaid> | undefined
 let nextDiagram = 0
 let mermaidQueue = Promise.resolve()
 let mermaidDark: boolean | undefined
 const diagramCache = new Map<string, { svg: string; id: string }>()
-const diagramCacheLimit = 2_000_000
-let diagramCacheSize = 0
 async function loadMermaid() {
   const [{ default: mermaid }, { default: DOMPurify }] = await Promise.all([import('mermaid'), import('dompurify')])
   return { mermaid, DOMPurify }
 }
 
 async function diagram(source: string, isCurrent: () => boolean, target: HTMLElement) {
-  if (source.length > 32_000) throw new Error('Mermaid 源码超过 32 KB')
-  if (/%%\s*\{/u.test(source)) throw new Error('请用代码块开头的 YAML 指定 Mermaid 标题或布局')
-  if (/@import|url\s*\(/iu.test(source)) throw new Error('Mermaid 预览只支持本地绘制')
   const id = `onebox-diagram-${++nextDiagram}`
   const dark = darkChartTheme()
   const key = `${dark ? 'dark' : 'light'}:${source}`
   const cached = diagramCache.get(key)
-  if (cached) {
-    diagramCache.delete(key)
-    diagramCache.set(key, cached)
-    return cached.svg.replaceAll(cached.id, id)
-  }
-  const { mermaid, DOMPurify } = await (mermaidEngine ??= loadMermaid())
-  const prepared = /^---[ \t]*(?:\r?\n|$)/u.test(source)
-    ? (await import('./mermaidSource')).prepareMermaidSource(source) : source
-  if (!isCurrent()) return
-  // Pass an attached scratch container so Mermaid removes its error output with the container.
-  const scratch = document.createElement('div')
-  scratch.style.cssText = 'position:fixed;inset-inline-start:-10000px;visibility:hidden'
-  document.body.append(scratch)
-  try {
-    const task = mermaidQueue.then(() => {
+  if (cached) return cached.svg.replaceAll(cached.id, id)
+  if (source.length > 32_000) throw new Error('Mermaid 源码超过 32 KB')
+  if (/%%\s*\{/u.test(source)) throw new Error('请用代码块开头的 YAML 指定 Mermaid 标题或布局')
+  if (/@import|url\s*\(/iu.test(source)) throw new Error('Mermaid 预览只支持本地绘制')
+  const task = mermaidQueue.then(async () => {
+    if (!isCurrent()) return
+    const existing = diagramCache.get(key)
+    if (existing) return existing.svg.replaceAll(existing.id, id)
+    const { mermaid, DOMPurify } = await (mermaidEngine ??= loadMermaid())
+    const prepared = /^---[ \t]*(?:\r?\n|$)/u.test(source)
+      ? (await import('./mermaidSource')).prepareMermaidSource(source) : source
+    if (!isCurrent()) return
+    return paintPreview(async () => {
       if (!isCurrent()) return
       if (mermaidDark !== dark) {
         mermaid.initialize({
@@ -93,36 +100,31 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
         })
         mermaidDark = dark
       }
-      return paintPreview(() => isCurrent() ? mermaid.render(id, prepared, scratch) : undefined, target)
-    })
-    mermaidQueue = task.then(() => {}, () => {})
-    const result = await task
-    if (!result || !isCurrent()) return
-    const { svg } = result
-    const fragment = DOMPurify.sanitize(svg, {
-      RETURN_DOM_FRAGMENT: true,
-      USE_PROFILES: { svg: true, svgFilters: true },
-      FORBID_TAGS: ['foreignObject', 'image', 'a'],
-      FORBID_ATTR: ['href', 'xlink:href'],
-    })
-    const diagramElement = fragment.querySelector('svg')
-    if (!diagramElement) throw new Error('Mermaid 图表缺少 SVG')
-    styleMermaidDefaults(diagramElement, dark)
-    const safe = diagramElement.outerHTML
-    if (safe.length < 500_000 && !diagramCache.has(key)) {
-      const size = key.length + safe.length
-      while (diagramCache.size >= 64 || diagramCacheSize + size > diagramCacheLimit) {
-        const [oldKey, entry] = diagramCache.entries().next().value!
-        diagramCacheSize -= oldKey.length + entry.svg.length
-        diagramCache.delete(oldKey)
+      // Remove any Mermaid error output with the scratch container.
+      const scratch = document.createElement('div')
+      scratch.style.cssText = 'position:fixed;inset-inline-start:-10000px;visibility:hidden'
+      document.body.append(scratch)
+      try {
+        const { svg } = await mermaid.render(id, prepared, scratch)
+        const fragment = DOMPurify.sanitize(svg, {
+          RETURN_DOM_FRAGMENT: true,
+          USE_PROFILES: { svg: true, svgFilters: true },
+          FORBID_TAGS: ['foreignObject', 'image', 'a'],
+          FORBID_ATTR: ['href', 'xlink:href'],
+        })
+        const diagramElement = fragment.querySelector('svg')
+        if (!diagramElement) throw new Error('Mermaid 图表缺少 SVG')
+        styleMermaidDefaults(diagramElement, dark)
+        const safe = diagramElement.outerHTML
+        diagramCache.set(key, { svg: safe, id })
+        return safe
+      } finally {
+        scratch.remove()
       }
-      diagramCache.set(key, { svg: safe, id })
-      diagramCacheSize += size
-    }
-    return safe
-  } finally {
-    scratch.remove()
-  }
+    }, target)
+  })
+  mermaidQueue = task.then(() => {}, () => {})
+  return task
 }
 
 export function watchRichBlock(target: HTMLElement, language: RichLanguage, initial: string, actions: {
@@ -247,7 +249,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
         }, target)
       } else {
         if (value.length > 4_000_000) throw new Error('ECharts 数据超过 4 MB')
-        const [option, { drawChart }] = await Promise.all([parseChart(value), import('./echartsEngine')])
+        const [option, { drawChart }] = await Promise.all([getChartOption(value), import('./echartsEngine')])
         await paintPreview(() => {
           if (!isCurrent()) return
           clear()

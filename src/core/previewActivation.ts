@@ -1,10 +1,34 @@
-import { NodeSelection } from '@tiptap/pm/state'
-import type { EditorView } from '@tiptap/pm/view'
+import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { isClickFromRelease, isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
 
 const previews = new WeakMap<HTMLElement, () => void>()
+const mediaGutter = new PluginKey<boolean>('mediaGutter')
 
-export function selectPreviewObject(view: EditorView, getPos: () => number | undefined) {
+export function mediaGutterSelectionPlugin() {
+  return new Plugin<boolean>({
+    key: mediaGutter,
+    state: {
+      init: () => false,
+      apply(tr, selected, previous) {
+        if (tr.selectionSet) return tr.getMeta(mediaGutter) === true
+        return selected && tr.selection instanceof NodeSelection && previous.selection instanceof NodeSelection &&
+          tr.selection.node === previous.selection.node
+      },
+    },
+    props: {
+      decorations(state) {
+        const { selection } = state
+        if (!mediaGutter.getState(state) || !(selection instanceof NodeSelection)) return null
+        return DecorationSet.create(state.doc, [
+          Decoration.node(selection.from, selection.to, { 'data-media-gutter-selected': '' }),
+        ])
+      },
+    },
+  })
+}
+
+export function selectPreviewObject(view: EditorView, getPos: () => number | undefined, fromGutter = false) {
   const pos = getPos()
   if (view.isDestroyed || pos === undefined) return false
   const { state } = view
@@ -14,10 +38,10 @@ export function selectPreviewObject(view: EditorView, getPos: () => number | und
   const scroller = view.dom.closest('.editor-scroll')
   const scrollTop = scroller?.scrollTop
   const scrollLeft = scroller?.scrollLeft
-  const changed = !selection.eq(state.selection)
+  const changed = !selection.eq(state.selection) || fromGutter !== !!mediaGutter.getState(state)
   const before = scroller && changed ? view.nodeDOM(pos) : null
   const top = before instanceof HTMLElement && before.isConnected ? before.getBoundingClientRect().top : undefined
-  if (changed) view.dispatch(state.tr.setSelection(selection))
+  if (changed) view.dispatch(state.tr.setSelection(selection).setMeta(mediaGutter, fromGutter))
   if (!view.hasFocus()) view.focus()
   // WebKit can scroll to its native selection when a preview becomes selected.
   if (scroller && scrollTop !== undefined && scrollLeft !== undefined) {

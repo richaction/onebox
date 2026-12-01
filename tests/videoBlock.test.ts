@@ -37,6 +37,7 @@ it('selects the video on the first Backspace from the next line and deletes it o
   caretAt(blockStart(2) + 1)
   expect(press('Backspace')).toBe(true)
   expect(selectedVideo()).toBe(true)
+  expect(mount!.querySelector('[data-media-gutter-selected]')).toBeNull()
   expect(markdown()).toBe(`前文\n\n${VIDEO}\n\n后文`)
   press('Backspace')
   expect(markdown()).toBe('前文\n\n后文')
@@ -90,6 +91,7 @@ it.each(['.document-video', '.video-card'])('selects the video from %s and delet
   selectionArea.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
   expect(selectedVideo()).toBe(true)
   expect(figure.closest('.ProseMirror-selectednode')).toBeTruthy()
+  expect(figure.closest('[data-media-gutter-selected]')).toBeTruthy()
 
   expect(figure.querySelector('.video-tools')).toBeNull()
   press('Backspace')

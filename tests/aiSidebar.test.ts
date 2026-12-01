@@ -2,7 +2,7 @@ import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterUiEvent } from './uiEvents'
 import { expect, it, vi } from 'vitest'
-import { captureAiReference } from '../src/core/aiDocument'
+import { captureAiReference, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -92,6 +92,42 @@ it.each([
     host.remove()
     page.remove()
     for (const mock of [...mocks, start]) mock.mockRestore()
+  }
+})
+
+it('replaces and clears the sidebar draft reference without changing its prompt', async () => {
+  const events = vi.spyOn(ai, 'events').mockResolvedValue(() => {})
+  const account = vi.spyOn(ai, 'account').mockResolvedValue(null)
+  const [quote, setQuote] = createSignal<AiReference | null>()
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(AiSidebar, {
+    open: true, loading: false, title: '样例.md', editor: () => undefined,
+    history: { active: 0, next: 0, conversations: [{ id: 0, draft: '保留草稿', messages: [],
+      references: [{ label: '旧选区', text: '旧内容' }] }] },
+    get quote() { return quote() },
+    pickReference: async () => ({ label: '附件', text: '文件内容', external: true }),
+    onClose() {}, onQuoteConsumed() {},
+  }), host)
+  const references = () => [...host.querySelectorAll('.ai-reference-link')].map(item => item.textContent)
+  try {
+    expect(references()).toEqual(['旧选区旧内容'])
+    afterUiEvent(() => setQuote({ label: '选中文字', text: '新内容' }))
+    expect(references()).toEqual(['选中文字新内容'])
+    afterUiEvent(() => setQuote(null))
+    expect(references()).toEqual([])
+
+    afterUiEvent(() => setQuote({ label: '当前区块', text: '整块内容' }))
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('[aria-label="添加引用"]')!.click())
+    const picker = [...host.querySelectorAll<HTMLButtonElement>('.ai-popup-option')]
+      .find(button => button.textContent === '选取 Markdown 文件…')!
+    afterUiEvent(() => picker.click())
+    await vi.waitFor(() => expect(references()).toEqual(['附件文件内容']))
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('保留草稿')
+  } finally {
+    dispose()
+    host.remove()
+    events.mockRestore()
+    account.mockRestore()
   }
 })
 

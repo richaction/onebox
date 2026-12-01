@@ -27,6 +27,7 @@ export default function BlockMenu(props: {
   isPressing: () => boolean
   onHighlight: (index: number) => void
   onChoose: (index: number) => void
+  onDismiss: () => void
   onChooseSubmenu: (index: number) => void
   onHighlightSubmenu: (index: number) => void
   ref: (element: HTMLDivElement) => void
@@ -100,13 +101,7 @@ export default function BlockMenu(props: {
       onMouseDown={(event) => { if (event.button === 0) event.preventDefault() }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div class={['block-menu', { 'block-menu-searchable': props.query !== undefined }]}>
-        <Show when={props.query !== undefined}>
-          <div class="block-menu-query" aria-hidden="true">
-            <span>/</span>
-            <span class={{ 'block-menu-hint': !props.query }}>{props.query || '输入以搜索'}</span>
-          </div>
-        </Show>
+      <div class="block-menu block-menu-with-footer">
         <div
           class="block-menu-results"
           ref={results}
@@ -114,10 +109,13 @@ export default function BlockMenu(props: {
           role="listbox"
           aria-label={props.query === undefined ? '编辑器菜单' : '区块命令'}
         >
+          <Show when={props.query && props.groups.length}>
+            <div class="block-menu-section">筛选结果</div>
+          </Show>
           <For each={props.groups} fallback={<div class="block-menu-empty" role="status">没有匹配的命令</div>}>
             {(group) => (
               <div role="group" aria-label={group.label}>
-                <div class="block-menu-section" aria-hidden="true">{group.label}</div>
+                <Show when={!props.query}><div class="block-menu-section" aria-hidden="true">{group.label}</div></Show>
                 <div role="presentation" class={{ 'block-menu-inline': group.layout === 'inline' }}>
                   <For each={group.items}>{({ item, index, applied, current }) => (
                     <button
@@ -144,7 +142,7 @@ export default function BlockMenu(props: {
                           <BlockMenuIcon name={item.icon} />
                           <span>{item.label}</span>
                           <Show when={'children' in item}><span class="block-menu-arrow" aria-hidden="true">›</span></Show>
-                          <Show when={!item.headingLevel && item.shortcut}><kbd>{item.shortcut}</kbd></Show>
+                          <Show when={item.shortcut}><kbd>{item.shortcut}</kbd></Show>
                           <Show when={current}><span class="block-menu-check" aria-hidden="true">✓</span></Show>
                         </>
                       }><span aria-hidden="true">{item.icon}</span></Show>
@@ -154,6 +152,11 @@ export default function BlockMenu(props: {
               </div>
             )}
           </For>
+        </div>
+        <div class="block-menu-footer">
+          <button type="button" class="block-menu-item" data-activate-on-release onClick={props.onDismiss}>
+            关闭菜单 <kbd>Esc</kbd>
+          </button>
         </div>
       </div>
       <Show when={props.submenu}>

@@ -3,7 +3,6 @@ import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { decodeAiAnswer } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort } from '../core/aiReasoning'
 import { aiReferenceRange, applyAiRevision, clearAiSource, previewInlineAiRevision, type AiReference, type AiRevision } from '../core/aiDocument'
-import { closeEmptyContinuation } from '../core/editorCaret'
 import { ai, type AiEvent } from '../io/ai'
 import { isClickFromRelease } from '../core/buttonClickTolerance'
 type EditJob = { thread?: string; turn?: string; chunks: Map<string, string>; final?: string; released?: true }
@@ -180,9 +179,7 @@ export default function InlineAiEditor(props: {
       current.thread = await ai.newThread()
       if (job !== current) { releaseJob(current); return }
       const inputText = JSON.stringify({
-        request: `${props.reference.emptyLine
-          ? '引用 [1] 是空白行。根据要求为该行生成内容，在 revision.markdown 中返回要填入的 Markdown。'
-          : '根据以下要求只修改引用 [1]。在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构。'}将 revision.reference 设为 1。请在 answer 中用一句纯文本简述改动。要求：${request}`,
+        request: `根据以下要求只修改引用 [1]。在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构。将 revision.reference 设为 1。请在 answer 中用一句纯文本简述改动。要求：${request}`,
         references: [{ number: 1, markdown: props.reference.text }],
       })
       const turn = await ai.start(current.thread, inputText, model.model, effort)
@@ -213,8 +210,8 @@ export default function InlineAiEditor(props: {
     const root = props.scrollRoot
     const viewport = root.getBoundingClientRect()
     const content = props.editor.view.dom.getBoundingClientRect()
-    const start = props.editor.view.coordsAtPos(props.reference.emptyLine ? range.from + 1 : range.from, 1)
-    const end = props.reference.emptyLine ? start : props.editor.view.coordsAtPos(range.to, -1)
+    const start = props.editor.view.coordsAtPos(range.from, 1)
+    const end = props.editor.view.coordsAtPos(range.to, -1)
     const left = Math.max(viewport.left, content.left)
     const width = Math.max(0, Math.min(viewport.right, content.right) - left)
     const height = panel.offsetHeight || 31
@@ -222,9 +219,7 @@ export default function InlineAiEditor(props: {
     const above = start.top - height - 6
     const review = suggestion() && props.editor.view.dom.querySelector('.editor-ai-review-anchor')
     const preferAbove = above >= viewport.top + 6 && below + height > viewport.bottom
-    const targetTop = review ? review.getBoundingClientRect().top
-      : props.reference.emptyLine ? (start.top + start.bottom - height) / 2
-      : preferAbove ? above : below
+    const targetTop = review ? review.getBoundingClientRect().top : preferAbove ? above : below
     const top = Math.max(viewport.top + 6, Math.min(targetTop, viewport.bottom - height - 6))
     setLayout({ left, top, width })
   }
@@ -302,10 +297,6 @@ export default function InlineAiEditor(props: {
     if (login) void ai.cancelLogin(login).catch(() => {})
     if (job?.turn) releaseJob(job, true)
     job = undefined
-    if (props.reference.emptyLine && !props.editor.isDestroyed && !props.editor.view.hasFocus()) {
-      const range = aiReferenceRange(props.editor, props.reference)
-      if (range) closeEmptyContinuation(props.editor.view, range.from)
-    }
     clearAiSource(props.editor, props.reference.anchor)
   })
 

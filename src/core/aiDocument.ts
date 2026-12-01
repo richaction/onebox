@@ -233,7 +233,6 @@ export type AiReference = {
   label: string
   text: string
   anchor?: number
-  emptyLine?: true
   page?: true
   external?: true
   shortened?: true
@@ -285,19 +284,12 @@ function listSliceParent(doc: DocumentNode, from: number, to: number, slice: Sli
     slice.content.firstChild?.type.name === 'listItem') return parent
 }
 
-export function captureAiReference(editor: Editor, kind: 'selection' | 'empty-line' | 'block' | 'page', title: string,
+export function captureAiReference(editor: Editor, kind: 'selection' | 'block' | 'page', title: string,
   range?: { from: number; to: number },
 ): AiReference | undefined {
   const { doc, selection, tr } = editor.state
   const { $from } = selection
-  if (kind === 'empty-line') {
-    const line = range ? doc.resolve(range.from) : $from
-    if (line.parent.type !== editor.schema.nodes.paragraph || line.parent.content.size) return
-    const anchor = track(tr, line.before(), line.after())
-    editor.view.dispatch(tr.setMeta('addToHistory', false))
-    return { label: '空白行', text: '', anchor, emptyLine: true }
-  }
-  let { from, to } = kind === 'selection' && range ? range : selection
+  let { from, to } = range ?? selection
   if (kind === 'page') {
     const text = referenceText(doc, 0, doc.content.size)
     if (!text.trim()) return
@@ -306,7 +298,7 @@ export function captureAiReference(editor: Editor, kind: 'selection' | 'empty-li
     if (anchor !== undefined) editor.view.dispatch(tr.setMeta('addToHistory', false))
     return { label: title, page: true, text: text.slice(0, REFERENCE_LIMIT), anchor, shortened: shortened ? true : undefined }
   }
-  if (kind === 'block') {
+  if (kind === 'block' && !range) {
     const level = blockDepth($from)
     if (!level) return
     from = $from.before(level)

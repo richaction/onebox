@@ -63,7 +63,8 @@ it.each([
   const end = view.state.selection.from
   afterUiEvent(() => view.someProp('handleTextInput', (input) => input(view, end, end, '/', () => view.state.tr.insertText('/'))))
   afterUiEvent(() => view.dispatch(view.state.tr.insertText(command.slice(1))))
-  expect(document.querySelector('.block-menu-query')?.textContent).toBe(command)
+  expect(view.state.doc.textContent.endsWith(command)).toBe(true)
+  expect(document.querySelector('.block-menu-section')?.textContent).toBe('筛选结果')
   afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
 
   expect(mounted.toMarkdown().trim()).toBe('前文')

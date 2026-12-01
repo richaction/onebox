@@ -75,7 +75,14 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     if (node.type.name === 'paragraph') {
       const asset = resolveVideo && markedVideo(node)
       if (asset && resolveVideo) {
-        return videoPreview(document, asset, resolveVideo, () => selectPreviewObject(view, getPos))
+        return videoPreview(document, asset, resolveVideo, () => selectPreviewObject(view, getPos, true))
+      }
+      dom.onmousedown = (event) => {
+        if (!dom.hasAttribute('data-standalone-image') || view.composing || event.defaultPrevented ||
+          event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+          (event.target instanceof Element && event.target.closest('.editor-image'))) return
+        event.preventDefault()
+        selectPreviewObject(view, getPos, true)
       }
       const updateContent = (paragraph: typeof node) => {
         dom.toggleAttribute('data-display-math', isDisplayMath(paragraph))

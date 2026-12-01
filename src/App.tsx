@@ -5,7 +5,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
-import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
 import { relativeReferences, rewriteAttachmentLinks } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
@@ -51,6 +51,17 @@ function setEditable(handle: EditorHandle, editable: boolean) {
   if (!editable) closeEmptyContinuation(handle.editor.view)
   handle.editor.setEditable(editable, false)
   handle.editor.view.dom.setAttribute('aria-readonly', String(!editable))
+}
+
+function releaseDocumentFocus(editor: HTMLElement) {
+  const document = editor.ownerDocument
+  const focused = document.activeElement
+  if (focused instanceof HTMLElement && editor.contains(focused)) focused.blur()
+  // WebKit can retain a native range even after the file picker has taken focus.
+  const selection = document.getSelection()
+  if (selection && (editor.contains(selection.anchorNode) || editor.contains(selection.focusNode))) {
+    selection.removeAllRanges()
+  }
 }
 
 export default function App() {
@@ -99,7 +110,7 @@ export default function App() {
   const [sidebarVisible, setSidebarVisible] = createSignal(restored?.sidebarVisible ?? true)
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [aiOpen, setAiOpen] = createSignal(false)
-  const [aiQuote, setAiQuote] = createSignal<{ path: string; reference: AiReference }>()
+  const [aiQuote, setAiQuote] = createSignal<{ path: string; reference: AiReference | null }>()
   const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('workspace'))
   const [resizingSidebar, setResizingSidebar] = createSignal(false)
   const [workspaceRevision, setWorkspaceRevision] = createSignal(0)
@@ -156,14 +167,22 @@ export default function App() {
     setSidebarVisible((visible) => !visible)
   }
 
-  const openAi = (range?: Range) => {
+  const openAi = () => {
+    if (path() && !preview()) setAiOpen(true)
+  }
+
+  const sendToAiSidebar = (range?: Range, kind: 'selection' | 'block' = 'selection') => {
     const document = path()
     if (!document || preview()) return
-    setAiOpen(true)
     const editor = handle?.editor
-    if (!editor || loading()) return
-    const reference = captureAiReference(editor, 'selection', nameOf(document), range)
-    if (reference) setAiQuote({ path: document, reference })
+    const reference = editor && range && !loading()
+      ? captureAiReference(editor, kind, nameOf(document), range) : undefined
+    setAiQuote({ path: document, reference: reference ?? null })
+    openAi()
+  }
+  const consumeAiQuote = () => {
+    const request = untrack(aiQuote)
+    queueMicrotask(() => setAiQuote((current) => current === request ? undefined : current))
   }
   const closeAi = () => {
     if (!aiOpen()) return
@@ -283,6 +302,7 @@ export default function App() {
       const start = await desktopDocuments.open(picked)
       session = start.id
       if (cancelLoad || disposed) return false
+      if (picked !== previousPath || (previousPreview && reveal)) releaseDocumentFocus(view.dom)
       setPath(picked)
       if (reveal) {
         setPreview(undefined)
@@ -454,6 +474,7 @@ export default function App() {
           } finally { setPickedDocument(undefined) }
         } else {
           const root = workspace()?.root
+          releaseDocumentFocus(view.dom)
           setPreview({ ...entry, workspaceRoot: root && inWorkspace(target, root) ? root : undefined })
         }
         setLinkHistory((stack) => [...(stack.at(-1)?.target === source ? stack : []),
@@ -476,11 +497,11 @@ export default function App() {
       revealLinkedFile(last.source)
       flushSolid()
       const view = editor.editor.view
+      releaseDocumentFocus(view.dom)
       try {
         const selection = Selection.fromJSON(view.state.doc, last.selection)
         view.dispatch(view.state.tr.setSelection(selection))
       } catch { /* The source may have changed on disk since following the link. */ }
-      view.focus()
       const scroller = view.dom.closest('.editor-scroll')
       if (scroller) scroller.scrollTop = last.scrollTop
       setFailure(undefined)
@@ -515,6 +536,7 @@ export default function App() {
           setPickedDocument(undefined)
         }
       } else {
+        releaseDocumentFocus(editor.editor.view.dom)
         setPreview({ ...entry, workspaceRoot: root && inWorkspace(picked, root) ? root : undefined })
         setFailure(undefined)
       }
@@ -672,6 +694,7 @@ export default function App() {
       cancelLoad = false
       openingTask = runFileAction(async (editor) => {
         if (path() !== entry.path) return readDocument(editor, entry.path)
+        if (preview()) releaseDocumentFocus(editor.editor.view.dom)
         setPreview(undefined)
         setEmptyAfterDeletion(false)
         setFailure(undefined)
@@ -686,6 +709,7 @@ export default function App() {
       setPendingOpen(undefined)
       const currentPreview = preview()
       if (currentPreview?.path !== entry.path || currentPreview.workspaceRoot !== root) {
+        releaseDocumentFocus(handle.editor.view.dom)
         setPreview({ ...entry, workspaceRoot: root })
       }
       setFailure(undefined)
@@ -1396,7 +1420,7 @@ export default function App() {
                     <FileName name={nameOf(path() ?? '')} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
-                      <AiSidebarToggle open={aiOpen()} onOpen={() => openAi()} onClose={closeAi}
+                      <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
                         ref={(button) => { aiToggle = button }} />
                     </Show>
                   </header>
@@ -1415,7 +1439,7 @@ export default function App() {
                   onReady={onReady}
                   onDispose={onEditorDispose}
                   onUpdate={onUpdate}
-                  onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? openAi : undefined}
+                  onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
                   inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
@@ -1434,7 +1458,7 @@ export default function App() {
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
-                  pickReference={pickAiReference} onQuoteConsumed={() => setAiQuote(undefined)} onClose={closeAi} />}
+                  pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi} />}
               </Show>
             </div>
             <Show when={!openingEntry() && preview()}>

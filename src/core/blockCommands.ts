@@ -1,6 +1,7 @@
 import { Extension, InputRule, isNodeActive, type ChainedCommands } from '@tiptap/core'
-import { NodeSelection, type EditorState, type Selection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { chartTemplates } from './chartTemplates'
 import { unwrapMermaidFence } from './mermaidFence'
 
@@ -150,9 +151,18 @@ export function blockInsertionRange(doc: EditorState['doc'], range: { from: numb
   return spaces ? { from: range.from - spaces, to: range.to } : range
 }
 
-export function slashTrigger(state: EditorState) {
+export function slashTrigger(state: EditorState, activeFrom?: number) {
   const { $from, empty } = state.selection
   if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code) return null
+  if (activeFrom !== undefined) {
+    const length = $from.pos - activeFrom
+    if (length < 1 || length > 33 || activeFrom < $from.start()) return null
+    const text = $from.parent.textBetween(activeFrom - $from.start(), $from.parentOffset, '', '\ufffc')
+    if (!/^\/[^/\ufffc\n]*$/u.test(text)) return null
+    const code = state.schema.marks.code
+    if (code && state.doc.rangeHasMark(activeFrom, $from.pos, code)) return null
+    return { from: activeFrom, to: $from.pos, query: text.slice(1) }
+  }
   // Read only one delimiter, the slash, and the maximum-length query.
   const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 34), $from.parentOffset, '', '\ufffc')
   const trigger = /(?:^|\s)\/([^/\s]{0,32})$/u.exec(before)
@@ -162,6 +172,20 @@ export function slashTrigger(state: EditorState) {
   const code = state.schema.marks.code
   if (code && state.doc.rangeHasMark(from, $from.pos, code)) return null
   return { from, to: $from.pos, query }
+}
+
+export function slashHintPlugin() {
+  return new Plugin({
+    props: {
+      decorations({ doc, selection }) {
+        const { $from, empty } = selection
+        if (!empty || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return null
+        return DecorationSet.create(doc, [
+          Decoration.node($from.before(), $from.after(), { 'data-slash-hint': '' }),
+        ])
+      },
+    },
+  })
 }
 
 export const MarkdownTaskInput = Extension.create({

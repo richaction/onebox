@@ -49,7 +49,7 @@ export default function AiSidebar(props: {
   title: string
   history: AiConversationHistory
   editor: () => Editor | undefined
-  quote: AiReference | undefined
+  quote: AiReference | null | undefined
   pickReference: () => Promise<AiReference | undefined>
   onClose: () => void
   onQuoteConsumed: () => void
@@ -331,23 +331,19 @@ export default function AiSidebar(props: {
     void interrupt(job)
   }
 
-  function addReference(reference?: AiReference) {
-    if (!reference) { setNotice('这里没有可引用的文字。'); return }
-    const existing = references()
-    if (existing.some(({ label, text }) => label === reference.label && text === reference.text)) return
-    const remaining = 27_000 - existing.reduce((size, item) => size + item.text.length, 0)
-    if (remaining < 100 || existing.length >= 6) { setNotice('引用已满，请先移除一条。'); return }
-    const next: AiReference = reference.text.length > remaining
-      ? { ...reference, text: reference.text.slice(0, remaining), shortened: true }
-      : reference
+  function replaceReference(reference: AiReference | null) {
     setNotice('')
-    setReferences([...existing, next])
+    setSourcePreview(undefined)
+    setReferences(reference ? [reference] : [])
     setConversationUpdatedAt(Date.now())
   }
 
   function quote(kind: 'selection' | 'block' | 'page') {
     const editor = props.editor()
-    if (editor) addReference(captureAiReference(editor, kind, props.title))
+    if (!editor) return
+    const reference = captureAiReference(editor, kind, props.title)
+    if (reference) replaceReference(reference)
+    else setNotice('这里没有可引用的文字。')
   }
 
   function jump(reference: AiReference) {
@@ -603,8 +599,9 @@ export default function AiSidebar(props: {
     })
   })
   createEffect(() => props.quote, (reference) => {
-    if (!reference) return
-    untrack(() => addReference(reference))
+    if (reference === undefined) return
+    replaceReference(reference)
+    setMenu(undefined)
     props.onQuoteConsumed()
     queueMicrotask(() => composer?.focus({ preventScroll: true }))
   })
@@ -804,8 +801,12 @@ export default function AiSidebar(props: {
               <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('page'); setMenu(undefined) }}>当前文档</button>
               <button class="ai-popup-option" type="button" onClick={() => {
                 setMenu(undefined)
+                const current = references()
+                const conversation = conversationId()
                 void props.pickReference().then((reference) => {
-                  if (!disposed && reference) addReference(reference)
+                  if (!disposed && reference && conversationId() === conversation && references() === current) {
+                    replaceReference(reference)
+                  }
                 }).catch((error) => { if (!disposed) setNotice(errorText(error)) })
               }}>选取 Markdown 文件…</button>
             </div>
