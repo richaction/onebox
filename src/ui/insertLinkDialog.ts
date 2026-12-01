@@ -1,48 +1,39 @@
 import type { Editor, Range } from '@tiptap/core'
+import { createDialog, dialogButton, dialogField } from './dialogKit'
 
 export function insertLinkDialog(editor: Editor, range: Range, selectedText: string) {
   const original = editor.state.doc
-  const dialog = document.createElement('dialog')
-  dialog.className = 'video-picker'
-  dialog.setAttribute('aria-label', '插入超链接')
+  const { dialog, body, footer } = createDialog({ className: 'link-dialog', title: '插入超链接', onClose: () => dialog.close() })
+  const href = dialogField({ label: '链接地址', icon: 'link', placeholder: 'https://' })
+  const label = dialogField({ label: '显示文字', icon: 'type', placeholder: '可选，留空则显示链接地址' })
+  label.input.value = selectedText
+  const done = dialogButton('插入', undefined, 'primary')
+  done.type = 'submit'
+  done.disabled = true
+  href.input.addEventListener('input', () => { done.disabled = !href.input.value.trim() })
   const form = document.createElement('form')
-  const heading = document.createElement('strong')
-  heading.textContent = '插入超链接'
-  const input = (label: string) => {
-    const field = document.createElement('input')
-    field.placeholder = label
-    field.setAttribute('aria-label', label)
-    return field
-  }
-  const href = input('链接地址')
-  href.required = true
-  href.oninput = () => href.setCustomValidity('')
-  const label = input('显示文字（可选）')
-  label.value = selectedText
-  const cancel = document.createElement('button')
-  cancel.type = 'button'
-  cancel.textContent = '取消'
-  cancel.onclick = () => dialog.close()
-  const done = document.createElement('button')
-  done.textContent = '插入'
+  form.noValidate = true
   form.onsubmit = event => {
     event.preventDefault()
     if (editor.isDestroyed || editor.state.doc !== original || !editor.isEditable) { dialog.close(); return }
-    const url = href.value.trim()
+    const url = href.input.value.trim()
     if (!url || !editor.can().setLink({ href: url })) {
-      href.setCustomValidity('请输入有效的链接')
-      href.reportValidity()
+      href.setError('请输入有效的链接')
+      href.input.focus()
       return
     }
     dialog.close()
-    editor.chain().focus().insertContentAt(range, { type: 'text', text: label.value.trim() || url,
+    editor.chain().focus().insertContentAt(range, { type: 'text', text: label.input.value.trim() || url,
       marks: [{ type: 'link', attrs: { href: url } }] }).run()
   }
-  dialog.onclose = () => dialog.remove()
-  form.append(heading, href, label, cancel, done)
+  footer.append(dialogButton('取消', () => dialog.close()), done)
+  body.append(href.field, label.field)
+  // Wrap body and footer so Enter in either field submits.
+  form.append(body, footer)
   dialog.append(form)
+  dialog.onclose = () => dialog.remove()
   document.body.append(dialog)
   dialog.showModal()
-  href.focus()
+  href.input.focus()
   return dialog
 }

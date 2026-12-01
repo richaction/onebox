@@ -11,6 +11,7 @@ import type { EditorHandle } from './core/editor'
 import { blockInsertionRange } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
+import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
 import { EditorState, Selection } from '@tiptap/pm/state'
 import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
@@ -1263,7 +1264,6 @@ export default function App() {
   }
 
   if (import.meta.hot) {
-    const hot = import.meta.hot
     const capture = () => {
       const state = loadBefore?.state ?? handle?.editor.state
       developmentSession.snapshot = {
@@ -1280,8 +1280,13 @@ export default function App() {
       developmentPreparing = id
       if (handle) setEditable(handle, false)
       try {
-        while (busy && !disposed && developmentPreparing === id) await new Promise((resolve) => setTimeout(resolve, 25))
+        // Give up before the dev bridge's 30 s timeout so the script reports why instead of a bare timeout.
+        const deadline = Date.now() + 20000
+        while (busy && !disposed && developmentPreparing === id && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25))
+        }
         if (disposed) throw new Error('Wait for the current hot update to finish')
+        if (busy) throw new Error('A file operation has not finished after 20 s (busy); restart refused to avoid losing it')
         if (developmentPreparing !== id) throw new Error('Restart cancelled')
         if (!await flush()) throw new Error('保存失败，已保留当前窗口')
         if (developmentPreparing !== id) throw new Error('Restart cancelled')
@@ -1293,10 +1298,10 @@ export default function App() {
           scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
           sidebarVisible: sidebarVisible(),
         }))
-        hot.send('onebox:prepared', { id })
+        sendDevelopment('onebox:prepared', { id })
       } catch (error) {
         resume({ id })
-        hot.send('onebox:prepared', { id, error: String(error) })
+        sendDevelopment('onebox:prepared', { id, error: String(error) })
       }
     }
     const resume = ({ id }: { id?: string }) => {
@@ -1308,18 +1313,9 @@ export default function App() {
       }
     }
     const focus = () => { if (desktop) void invoke('focus_window') }
-    hot.on('vite:beforeUpdate', capture)
-    hot.on('onebox:prepare', prepare)
-    hot.on('onebox:resume', resume)
-    hot.on('onebox:focus', focus)
+    onCleanup(connectDevelopment({ prepare, resume, focus, capture }))
     createEffect(restoringWorkspace, (restoring) => {
-      if (!restoring) hot.send('onebox:ready', { native: desktop })
-    })
-    onCleanup(() => {
-      hot.off('vite:beforeUpdate', capture)
-      hot.off('onebox:prepare', prepare)
-      hot.off('onebox:resume', resume)
-      hot.off('onebox:focus', focus)
+      if (!restoring) sendDevelopment('onebox:ready', { native: desktop })
     })
   }
 

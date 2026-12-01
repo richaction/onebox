@@ -102,7 +102,7 @@ it('replaces the slash command with a local video picked from the dialog', async
 
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)))
   expect(controller.begin(slashTrigger(editor.state)!)).toBe(true)
-  const button = [...document.querySelectorAll<HTMLButtonElement>('dialog.video-picker button')].find((b) => b.textContent === '选择本地文件…')!
+  const button = document.querySelector<HTMLButtonElement>('dialog.video-picker button[aria-label="选择本地文件…"]')!
   button.click()
   await vi.waitFor(() => expect(local).toHaveBeenCalled())
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('onebox-video'))
