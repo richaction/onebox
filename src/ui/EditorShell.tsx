@@ -61,6 +61,12 @@ const attachmentItems: readonly Action[] = [
   },
 ]
 
+const COMMON_LABELS = new Set(['分隔线', '表格', '超链接', '插入视频', '图片'])
+const commonInserts = insertCommands.filter((item) => COMMON_LABELS.has(item.label))
+const otherInserts = insertCommands.filter((item) => !COMMON_LABELS.has(item.label))
+const commonAttachments = attachmentItems.filter((item) => COMMON_LABELS.has(item.label))
+const otherAttachments = attachmentItems.filter((item) => !COMMON_LABELS.has(item.label))
+
 export default function EditorShell(props: {
   markdown: string
   onReady: (handle: EditorHandle) => void
@@ -114,8 +120,9 @@ export default function EditorShell(props: {
       ? [['表格操作', tableCommands]]
       : [
         ['转换区块', blockCommands],
-        ['插入内容', [mermaidCommand, chartsAction, ...insertCommands]],
-        ['媒体与附件', props.onInsertAttachment ? attachmentItems : []],
+        // The everyday inserts first; diagrams, formulas and file attachments below.
+        ['插入', [...commonInserts, ...(props.onInsertAttachment ? commonAttachments : [])]],
+        ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     if (current.aiRange) {
       const { selection } = current

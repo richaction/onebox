@@ -13,8 +13,7 @@ afterEach(() => {
 const resolve = vi.fn(async (href: string) => 'asset://localhost/' + href)
 
 it('plays a document video in a Video.js player and recovers from a load error', async () => {
-  const open = vi.fn()
-  const preview = videoPreview(document, { href: 'assets/clip.mp4', name: '片段', poster: 'assets/cover.png' }, resolve, open)
+  const preview = videoPreview(document, { href: 'assets/clip.mp4', name: '片段', poster: 'assets/cover.png' }, resolve)
   document.body.append(preview.dom)
   cleanup = () => { preview.destroy(); preview.dom.remove() }
 
@@ -45,11 +44,7 @@ it('plays a document video in a Video.js player and recovers from a load error',
   expect(preview.dom.querySelector('video-player')).toBeNull()
   expect(preview.dom.querySelector('.video-status')?.textContent).toBe('视频缺失或当前系统无法播放')
   const retry = preview.dom.querySelector<HTMLButtonElement>('.video-retry')!
-  const external = preview.dom.querySelector<HTMLButtonElement>('.video-open')!
   expect(retry.hidden).toBe(false)
-  expect(external.hidden).toBe(false)
-  external.click()
-  expect(open).toHaveBeenCalledWith('assets/clip.mp4')
 
   retry.click()
   await vi.waitFor(() => expect(preview.dom.querySelector('video-player video')).toBeTruthy())

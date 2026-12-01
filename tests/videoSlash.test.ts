@@ -71,6 +71,25 @@ it.each([
   else expect(onInsertAttachment).toHaveBeenCalledExactlyOnceWith('image', { from: end, to: end })
 })
 
+it('lists the everyday inserts above diagrams, formulas and attachments', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onInsertAttachment: vi.fn(),
+    resolveVideo: async (href: string) => href, imageContext: () => '/vault/doc.md',
+  }), host)
+  cleanup = () => { dispose(); host.remove() }
+  const { view } = mounted.editor
+  view.focus()
+  vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
+  afterUiEvent(() => view.someProp('handleTextInput', (input) => input(view, 1, 1, '/', () => view.state.tr.insertText('/'))))
+  const order = ['分隔线', '表格', '超链接', '插入视频', '图片', 'Mermaid 图', 'ECharts 图表', '公式', '附件']
+  const items = [...document.querySelectorAll('.block-menu-popup [role="option"]')].map((item) => item.textContent ?? '')
+  const positions = order.map((label) => items.findIndex((text) => text.includes(label)))
+  expect(positions.every((position) => position >= 0), items.join(' | ')).toBe(true)
+  expect(positions).toEqual([...positions].sort((a, b) => a - b))
+})
+
 it('replaces the slash command with a local video picked from the dialog', async () => {
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))

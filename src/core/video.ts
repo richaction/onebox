@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
+import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
 import { isRelativeResource } from './attachmentLinks'
 import { OWN_INPUT_ATTRIBUTE } from './buttonClickTolerance'
 
@@ -35,6 +36,55 @@ export function markedVideo(node: Node): VideoAttachment | undefined {
   if (!mark || !isRelativeResource(mark.attrs.href)) return
   if (child.isText) return { href: mark.attrs.href, name: child.textContent }
   if (child.type.name === 'image') return { href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src }
+}
+
+/**
+ * Keeps a video a single block in editing. In the document it is a paragraph holding only its
+ * cover, so without this a caret could enter it and Backspace on the next line would merge that
+ * line's text into it, turning the video back into a plain linked image.
+ */
+export function videoBlockPlugin() {
+  return new Plugin({
+    props: {
+      handleKeyDown(view, event) {
+        if ((event.key !== 'Backspace' && event.key !== 'Delete') || view.composing) return false
+        const { selection } = view.state
+        if (!(selection instanceof TextSelection) || !selection.empty) return false
+        const $pos = selection.$from
+        const block = $pos.parent
+        if (!block.isTextblock || block.type.spec.code || markedVideo(block)) return false
+        const depth = $pos.depth
+        const container = $pos.node(depth - 1)
+        const index = $pos.index(depth - 1)
+        const backward = event.key === 'Backspace'
+        if (backward ? $pos.parentOffset !== 0 : $pos.parentOffset !== block.content.size) return false
+        const neighbor = backward ? (index > 0 ? container.child(index - 1) : null)
+          : (index < container.childCount - 1 ? container.child(index + 1) : null)
+        if (!neighbor || !markedVideo(neighbor)) return false
+        // First press selects the video; the next one deletes it. An empty line is removed on the way.
+        const tr = view.state.tr
+        let videoPos = backward ? $pos.before(depth) - neighbor.nodeSize : $pos.after(depth)
+        if (!block.content.size && container.childCount > 1) {
+          tr.delete($pos.before(depth), $pos.after(depth))
+          if (!backward) videoPos = $pos.before(depth)
+        }
+        view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, videoPos)).scrollIntoView())
+        return true
+      },
+    },
+    appendTransaction(transactions, _previous, state) {
+      const { selection } = state
+      if (!(selection instanceof TextSelection) || !selection.empty || !markedVideo(selection.$from.parent)) return
+      const $pos = selection.$from
+      const start = $pos.before()
+      // After an edit such as inserting the video, continue writing below it; after moving into it, select it.
+      if (transactions.some((tr) => tr.docChanged)) {
+        const after = Selection.findFrom(state.doc.resolve($pos.after()), 1, true)
+        if (after instanceof TextSelection) return state.tr.setSelection(after)
+      }
+      return state.tr.setSelection(NodeSelection.create(state.doc, start))
+    },
+  })
 }
 
 export function sharedVideoLink(text: string, automatic = false): string | undefined {
@@ -85,11 +135,24 @@ const loadPlayer = () => playerModules ??= Promise.all([
   import('@videojs/html/video/skin'),
 ])
 
-export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>, open?: (href: string) => void) {
+export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>,
+  select?: () => void) {
+  // The figure spans the editor column so its side gutters can select the video block.
   const dom = doc.createElement('figure')
   dom.className = 'document-video'
   dom.contentEditable = 'false'
   dom.setAttribute(OWN_INPUT_ATTRIBUTE, '')
+  const card = doc.createElement('div')
+  card.className = 'video-card'
+  card.dataset.videoHref = asset.href
+  dom.onmousedown = (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+      (event.target !== dom && event.target !== card) || !select) return
+    event.preventDefault()
+    select()
+  }
+  const frame = doc.createElement('div')
+  frame.className = 'video-frame'
   // Keeps the layout and shows the cover until the player is ready (or after it fails).
   const cover = doc.createElement('div')
   cover.className = 'video-cover'
@@ -101,13 +164,9 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   retry.className = 'video-retry'
   retry.textContent = '重试'
   retry.hidden = true
-  const external = doc.createElement('button')
-  external.type = 'button'
-  external.className = 'video-open'
-  external.textContent = '打开文件'
-  external.hidden = true
-  external.onclick = () => open?.(asset.href)
-  dom.append(cover, status, retry, external)
+  frame.append(cover, status, retry)
+  card.append(frame)
+  dom.append(card)
 
   let alive = true
   let attempt = 0
@@ -135,11 +194,10 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     setStatus('视频缺失或当前系统无法播放')
     cover.hidden = false
     retry.hidden = false
-    external.hidden = !open
   }
   const mount = async () => {
     const current = ++attempt
-    retry.hidden = external.hidden = true
+    retry.hidden = true
     setStatus()
     slowTimer = setTimeout(() => { status.textContent = '正在加载视频…' }, 400)
     try {
@@ -159,7 +217,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       element.append(skin)
       player = element
       video = media
-      dom.prepend(element)
+      frame.prepend(element)
       trimVideoSkin(skin, () => alive && player === element)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url

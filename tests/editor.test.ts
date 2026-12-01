@@ -37,6 +37,24 @@ afterEach(() => {
   scrollRoot?.remove()
 })
 
+it.each(['Backspace', 'Delete'])('selects a divider on click and removes it with %s', async (key) => {
+  const { handle, element } = mount()
+  handle.loadMarkdown('前文\n\n---\n\n后文')
+  const { view } = handle.editor
+  await vi.waitFor(() => expect(element.querySelector('hr')).toBeTruthy())
+  const divider = element.querySelector('hr')!
+  divider.dispatchEvent(new MouseEvent('click', { button: 0, bubbles: true, cancelable: true }))
+  const { selection } = view.state
+  expect(selection).toBeInstanceOf(NodeSelection)
+  expect((selection as NodeSelection).node.type.name).toBe('horizontalRule')
+  expect(divider.closest('.ProseMirror-selectednode')).toBeTruthy()
+  view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  expect(view.state.doc.childCount).toBe(2)
+  expect(view.state.doc.textContent).toBe('前文后文')
+  expect(handle.editor.commands.undo()).toBe(true)
+  expect(view.state.doc.child(1).type.name).toBe('horizontalRule')
+})
+
 it('follows web and document links on Command-click while ordinary clicks edit text', () => {
   const openResource = vi.fn()
   const { handle, element } = mount(vi.fn(), openResource)

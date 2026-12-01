@@ -24,6 +24,7 @@ import { listSelectionPlugin } from './listSelection'
 import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
 import { HeightCache } from './viewport/heights'
 import { createViewportObserver } from './viewport/observer'
+import { videoBlockPlugin } from './video'
 import { createVisibilityPlugin } from './viewport/visibility'
 
 export interface EditorHandle {
@@ -72,8 +73,12 @@ function nativeRangeChanged(view: EditorView, before: Range | undefined) {
     range.endContainer !== before.endContainer || range.endOffset !== before.endOffset)
 }
 
-function navigableLink(target: EventTarget | null) {
-  const href = target instanceof Element ? target.closest('a[href]')?.getAttribute('href') : undefined
+function linkTarget(target: EventTarget | null) {
+  return target instanceof Element ? target.closest('a[href], .video-card[data-video-href]') : null
+}
+
+function linkHref(link: Element | null) {
+  const href = link?.getAttribute('data-video-href') ?? link?.getAttribute('href')
   return href && (isRelativeResource(href) || /^https?:\/\//i.test(href)) ? href : undefined
 }
 
@@ -94,7 +99,7 @@ export function createEditor(opts: {
 }): EditorHandle {
   const heights = new HeightCache()
   const highlight = createCodeHighlight(opts.scrollRoot)
-  const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo, opts.openResource)
+  const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo)
   const viewportMetrics = import.meta.env.DEV
     ? { created: 0, destroyed: 0, transactions: 0, lastTransactionMs: 0, maxTransactionMs: 0 }
     : undefined
@@ -104,8 +109,25 @@ export function createEditor(opts: {
     (mousePress.dragged || nativeRangeChanged(view, mousePress.nativeRange) ||
       (!view.state.selection.empty && !view.state.selection.eq(mousePress.selection)))
   const commandLink = (event: MouseEvent) => opts.openResource && event.button === 0 &&
-    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? navigableLink(event.target) : undefined
+    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkHref(linkTarget(event.target)) : undefined
   let handledLink: { href: string; time: number } | undefined
+  const followClickedLink = (link: Element, event: MouseEvent, moved: boolean, editable: boolean) => {
+    const href = linkHref(link)
+    const video = link.hasAttribute('data-video-href')
+    if (href && handledLink?.href === href && event.detail > 0 && performance.now() - handledLink.time < 500) {
+      event.preventDefault()
+      handledLink = undefined
+      return true
+    }
+    if (!href || !opts.openResource || event.button !== 0 || event.altKey || event.shiftKey || (moved && !video) ||
+      ((editable || video) && !event.metaKey && !event.ctrlKey)) return false
+    event.preventDefault()
+    if (!moved) {
+      earlyRelease = undefined
+      opts.openResource(href)
+    }
+    return true
+  }
   const localImages = new Set<() => void>()
   const imageDimensions = new WeakMap<Node, ImageDimensions>()
   const viewport = Extension.create({
@@ -149,6 +171,8 @@ export function createEditor(opts: {
       MarkdownTaskInput,
       ViewportGroupEditing,
       viewport,
+      // Runs before the default Backspace and Delete, which would merge text into a video block.
+      Extension.create({ name: 'oneboxVideoBlock', priority: 1000, addProseMirrorPlugins: () => [videoBlockPlugin()] }),
     ],
     content: parseMarkdown(opts.markdown, schema).toJSON(),
     onBeforeCreate: ({ editor }) => {
@@ -210,21 +234,8 @@ export function createEditor(opts: {
           mousePress = undefined
           const target = event.target as Element | null
           const anchor = target?.closest?.('a[href]')
-          const href = navigableLink(target)
           if (anchor && view.editable) event.preventDefault()
-          if (href && handledLink?.href === href && event.detail > 0 &&
-            performance.now() - handledLink.time < 500) {
-            event.preventDefault()
-            handledLink = undefined
-            return true
-          }
-          if (href && opts.openResource && event.button === 0 && !event.altKey && !event.shiftKey && !moved &&
-            (event.metaKey || event.ctrlKey || !view.editable)) {
-            event.preventDefault()
-            earlyRelease = undefined
-            opts.openResource(href)
-            return true
-          }
+          if (anchor && followClickedLink(anchor, event, moved, view.editable)) return true
           const button = target?.closest?.('[data-task-toggle]')
           const item = button?.closest('li')
           if (!item || !view.editable) {
@@ -264,10 +275,10 @@ export function createEditor(opts: {
   let earlyRelease: SelectionPointer | undefined
   let latestEditorPress = -Infinity
   let latestPointerRelease = -Infinity
-  // Embedded players handle their own pointer input. Treat it as outside the editor so the
-  // WebKit event-order recovery below never discards or retargets their presses and clicks.
+  // Keep editor press recovery away from the player's controls. Modifier link taps have their own path.
   const ownsInput = (event: Event) => event.target instanceof Element && !!event.target.closest(`[${OWN_INPUT_ATTRIBUTE}]`)
   const insideEditor = (event: Event) => event.target instanceof globalThis.Node && scrollRoot.contains(event.target) && !ownsInput(event)
+  const insideLinkEditor = (event: Event) => event.target instanceof globalThis.Node && editor.view.dom.contains(event.target)
   const dismissObjectSelection = (event: MouseEvent) => {
     const view = editor.view
     const target = event.target
@@ -324,7 +335,7 @@ export function createEditor(opts: {
   }
   const finishLinkTap = (down: PointerEvent, up: PointerEvent) => {
     const href = commandLink(down)
-    if (!href || !insideEditor(down) || !insideEditor(up) || href !== navigableLink(up.target) ||
+    if (!href || !insideLinkEditor(down) || !insideLinkEditor(up) || linkTarget(down.target) !== linkTarget(up.target) ||
       up.altKey || up.shiftKey || mousePress?.dragged ||
       reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return
     handledLink = { href, time: performance.now() }
@@ -335,7 +346,8 @@ export function createEditor(opts: {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
     if (discardStaleMouseEvent(event)) return
     handledLink = undefined
-    if (commandLink(event) && insideEditor(event)) {
+    const onCommandLink = !!commandLink(event) && insideLinkEditor(event)
+    if (onCommandLink) {
       mousePress = { x: event.clientX, y: event.clientY, selection: editor.state.selection, dragged: false }
     }
     dismissObjectSelection(event)
@@ -350,7 +362,7 @@ export function createEditor(opts: {
       return
     }
     const press = selectionPress(event)
-    if (release && insideEditor(event) && isReorderedPointerRelease(event, release.event, performance.now() - release.received)) {
+    if (release && (insideEditor(event) || onCommandLink) && isReorderedPointerRelease(event, release.event, performance.now() - release.received)) {
       // WKWebView can deliver pointerup before pointerdown. The gesture has already ended.
       pointerDown = undefined
       releasedTapPointer = event.pointerId
@@ -386,7 +398,7 @@ export function createEditor(opts: {
       earlyRelease = undefined
       return
     }
-    const release = selectionPress(event) ?? (insideEditor(event) && commandLink(event)
+    const release = selectionPress(event) ?? (commandLink(event) && insideLinkEditor(event)
       ? { event, selection: editor.state.selection } : undefined)
     earlyRelease = !completed && release ? { ...release, event, received: performance.now() } : undefined
     if (release && down?.press) collapseTap(down.press, event)
@@ -507,20 +519,33 @@ export function createEditor(opts: {
   }
   const linkEvents = new AbortController()
   if (opts.openResource) {
-    let overLink = false
+    let overLink: Element | null = null
     const syncCursor = (event: KeyboardEvent | MouseEvent) => {
-      const follow = overLink && !event.altKey && !event.shiftKey && (event.metaKey || event.ctrlKey || !editor.view.editable)
+      const follow = !!linkHref(overLink) && !event.altKey && !event.shiftKey &&
+        (event.metaKey || event.ctrlKey || (overLink?.localName === 'a' && !editor.view.editable))
       scrollRoot.toggleAttribute('data-follow-link', follow)
     }
     const track = (event: MouseEvent) => {
-      overLink = !!navigableLink(event.target)
+      overLink = linkTarget(event.target)
       syncCursor(event)
     }
     const clear = () => {
-      overLink = false
+      overLink = null
       scrollRoot.removeAttribute('data-follow-link')
     }
     const listen = { capture: true, signal: linkEvents.signal }
+    // Intercept modified video clicks before they reach the player's own playback controls.
+    editor.view.dom.addEventListener('mousedown', (event) => {
+      if (!linkTarget(event.target)?.hasAttribute('data-video-href') || !commandLink(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+    }, listen)
+    editor.view.dom.addEventListener('click', (event) => {
+      const link = linkTarget(event.target)
+      if (!link?.hasAttribute('data-video-href') || !followClickedLink(link, event, !!mousePress?.dragged, editor.view.editable)) return
+      mousePress = undefined
+      event.stopPropagation()
+    }, listen)
     editor.view.dom.addEventListener('mouseover', track, listen)
     editor.view.dom.addEventListener('mousemove', track, listen)
     editor.view.dom.addEventListener('mouseleave', clear, listen)

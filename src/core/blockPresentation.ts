@@ -1,6 +1,7 @@
 import { markedVideo, videoPreview } from './video'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
+import { NodeSelection } from '@tiptap/pm/state'
 import { codeLanguage, codeLanguageIds } from './codeLanguages'
 import { codeLanguageMenu } from './codeLanguageMenu'
 import { applyDiagramSize, chartFenceSizing, defaultChartScale, maxChartScale, minChartScale } from './chartSizing'
@@ -49,16 +50,33 @@ export function keepTableCaretVisible(view: EditorView) {
   }
 }
 
-export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache, resolveVideo?: (href: string) => Promise<string>, open?: (href: string) => void) {
+export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache, resolveVideo?: (href: string) => Promise<string>) {
   const previewCache = new RichPreviewCache()
   const languageMenus = new Set<ReturnType<typeof codeLanguageMenu>>()
   const present: PresentBlock = (node, rendered, view, getPos) => {
     const { dom, contentDOM } = rendered
     const document = dom.ownerDocument
 
+    if (node.type.name === 'horizontalRule') {
+      dom.onclick = (event) => {
+        if (!view.editable || view.composing || event.defaultPrevented || event.button !== 0 ||
+          event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+        const pos = getPos()
+        if (pos === undefined || view.state.doc.nodeAt(pos)?.type !== node.type) return
+        const selection = NodeSelection.create(view.state.doc, pos)
+        if (!selection.eq(view.state.selection)) {
+          view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true))
+        }
+        view.focus()
+      }
+      return rendered
+    }
+
     if (node.type.name === 'paragraph') {
       const asset = resolveVideo && markedVideo(node)
-      if (asset && resolveVideo) return videoPreview(document, asset, resolveVideo, open)
+      if (asset && resolveVideo) {
+        return videoPreview(document, asset, resolveVideo, () => selectPreviewObject(view, getPos))
+      }
       const updateContent = (paragraph: typeof node) => {
         dom.toggleAttribute('data-display-math', isDisplayMath(paragraph))
         dom.toggleAttribute('data-standalone-image', paragraph.childCount === 1 && paragraph.firstChild?.type.name === 'image')
