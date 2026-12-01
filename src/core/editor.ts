@@ -10,6 +10,7 @@ import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { isBlockSelection } from './blockSelection'
 import { MarkdownTaskInput, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
+import { followFootnote, footnoteMarker, linkNavigationPlugin, type LinkPreviewOptions } from './footnoteNavigation'
 import { editorImage, type ImageDimensions } from './editorImage'
 import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
@@ -95,8 +96,7 @@ export function createEditor(opts: {
   resolveVideo?: (href: string) => Promise<string>
   readImage?: (href: string) => Promise<Blob | undefined>
   imageContext?: () => string | null
-  openResource?: (href: string) => void
-}): EditorHandle {
+} & LinkPreviewOptions): EditorHandle {
   const heights = new HeightCache()
   const highlight = createCodeHighlight(opts.scrollRoot)
   const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo)
@@ -108,23 +108,34 @@ export function createEditor(opts: {
   const finishesDrag = (view: EditorView) => !!mousePress &&
     (mousePress.dragged || nativeRangeChanged(view, mousePress.nativeRange) ||
       (!view.state.selection.empty && !view.state.selection.eq(mousePress.selection)))
-  const commandLink = (event: MouseEvent) => opts.openResource && event.button === 0 &&
-    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkHref(linkTarget(event.target)) : undefined
-  let handledLink: { href: string; time: number } | undefined
-  const followClickedLink = (link: Element, event: MouseEvent, moved: boolean, editable: boolean) => {
+  const linkAt = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return null
+    const footnote = target.closest<HTMLElement>(footnoteMarker)
+    if (footnote) return footnote
+    const link = linkTarget(target)
+    return opts.openResource && linkHref(link) ? link : null
+  }
+  const followLink = (view: EditorView, link: Element) => {
+    if (link instanceof HTMLElement && link.matches(footnoteMarker)) return followFootnote(view, link)
     const href = linkHref(link)
+    if (href) opts.openResource?.(href)
+  }
+  const commandLink = (event: MouseEvent) => event.button === 0 &&
+    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkAt(event.target) : null
+  let handledLink: { target: string | Element; time: number } | undefined
+  const followClickedLink = (view: EditorView, link: Element, event: MouseEvent, moved: boolean) => {
     const video = link.hasAttribute('data-video-href')
-    if (href && handledLink?.href === href && event.detail > 0 && performance.now() - handledLink.time < 500) {
+    if (handledLink?.target === (linkHref(link) ?? link) && event.detail > 0 && performance.now() - handledLink.time < 500) {
       event.preventDefault()
       handledLink = undefined
       return true
     }
-    if (!href || !opts.openResource || event.button !== 0 || event.altKey || event.shiftKey || (moved && !video) ||
-      ((editable || video) && !event.metaKey && !event.ctrlKey)) return false
+    if (event.button !== 0 || event.altKey || event.shiftKey || (moved && !video) ||
+      ((view.editable || video) && !event.metaKey && !event.ctrlKey)) return false
     event.preventDefault()
     if (!moved) {
       earlyRelease = undefined
-      opts.openResource(href)
+      followLink(view, link)
     }
     return true
   }
@@ -137,6 +148,7 @@ export function createEditor(opts: {
       return [
         createVisibilityPlugin(),
         emptyContinuationPlugin(),
+        linkNavigationPlugin(opts),
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
         listSelectionPlugin(opts.scrollRoot),
@@ -235,7 +247,8 @@ export function createEditor(opts: {
           const target = event.target as Element | null
           const anchor = target?.closest?.('a[href]')
           if (anchor && view.editable) event.preventDefault()
-          if (anchor && followClickedLink(anchor, event, moved, view.editable)) return true
+          const link = linkAt(event.target)
+          if (link && followClickedLink(view, link, event, moved)) return true
           const button = target?.closest?.('[data-task-toggle]')
           const item = button?.closest('li')
           if (!item || !view.editable) {
@@ -334,12 +347,12 @@ export function createEditor(opts: {
     return collapseClickedSelection(view, caretAtEditorPoint(view, release.clientX, release.clientY))
   }
   const finishLinkTap = (down: PointerEvent, up: PointerEvent) => {
-    const href = commandLink(down)
-    if (!href || !insideLinkEditor(down) || !insideLinkEditor(up) || linkTarget(down.target) !== linkTarget(up.target) ||
+    const link = commandLink(down)
+    if (!link || !insideLinkEditor(down) || !insideLinkEditor(up) || link !== linkAt(up.target) ||
       up.altKey || up.shiftKey || mousePress?.dragged ||
       reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return
-    handledLink = { href, time: performance.now() }
-    opts.openResource!(href)
+    handledLink = { target: linkHref(link) ?? link, time: performance.now() }
+    followLink(editor.view, link)
     return true
   }
   const startSelectionTap = (event: PointerEvent) => {
@@ -518,15 +531,15 @@ export function createEditor(opts: {
     }
   }
   const linkEvents = new AbortController()
-  if (opts.openResource) {
+  {
     let overLink: Element | null = null
     const syncCursor = (event: KeyboardEvent | MouseEvent) => {
-      const follow = !!linkHref(overLink) && !event.altKey && !event.shiftKey &&
-        (event.metaKey || event.ctrlKey || (overLink?.localName === 'a' && !editor.view.editable))
+      const follow = !!overLink && !event.altKey && !event.shiftKey &&
+        (event.metaKey || event.ctrlKey || (!overLink.hasAttribute('data-video-href') && !editor.view.editable))
       scrollRoot.toggleAttribute('data-follow-link', follow)
     }
     const track = (event: MouseEvent) => {
-      overLink = linkTarget(event.target)
+      overLink = linkAt(event.target)
       syncCursor(event)
     }
     const clear = () => {
@@ -541,8 +554,8 @@ export function createEditor(opts: {
       event.stopPropagation()
     }, listen)
     editor.view.dom.addEventListener('click', (event) => {
-      const link = linkTarget(event.target)
-      if (!link?.hasAttribute('data-video-href') || !followClickedLink(link, event, !!mousePress?.dragged, editor.view.editable)) return
+      const link = linkAt(event.target)
+      if (!link?.hasAttribute('data-video-href') || !followClickedLink(editor.view, link, event, !!mousePress?.dragged)) return
       mousePress = undefined
       event.stopPropagation()
     }, listen)

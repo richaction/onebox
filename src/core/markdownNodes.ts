@@ -1,4 +1,4 @@
-import { mergeAttributes, Node } from '@tiptap/core'
+import { InputRule, mergeAttributes, Node } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Plugin } from '@tiptap/pm/state'
@@ -104,6 +104,15 @@ export const FootnoteReference = Node.create({
   renderText({ node }) {
     return `[^${node.attrs.label}]`
   },
+  addInputRules() {
+    return [new InputRule({
+      find: /(?<!\\)\[\^([^\s\[\]\\]+)\]$/u,
+      handler: ({ state, range, match }) => {
+        if (state.storedMarks?.some(mark => mark.type.spec.code)) return null
+        state.tr.replaceWith(range.from, range.to, this.type.create({ label: match[1] }))
+      },
+    })]
+  },
 })
 
 export const FootnoteDefinition = Node.create({
@@ -111,6 +120,19 @@ export const FootnoteDefinition = Node.create({
   group: 'block',
   content: 'block+',
   defining: true,
+  addInputRules() {
+    return [new InputRule({
+      find: /: $/u,
+      handler: ({ state, range, chain }) => {
+        const start = state.doc.resolve(range.from)
+        const ref = start.parent.firstChild
+        if (start.parent.type.name !== 'paragraph' || start.parentOffset !== 1 ||
+          ref?.type.name !== 'footnoteReference' || start.node(-1).type === this.type) return null
+        if (!start.node(-1).canReplaceWith(start.index(-1), start.index(-1) + 1, this.type)) return null
+        chain().deleteRange({ from: start.start(), to: range.to }).wrapIn(this.name, { label: ref.attrs.label }).run()
+      },
+    })]
+  },
   addAttributes() {
     return { label: { default: 'note', rendered: false } }
   },
@@ -124,7 +146,7 @@ export const FootnoteDefinition = Node.create({
   renderHTML({ node }) {
     return [
       'aside', { 'data-footnote-label': node.attrs.label, class: 'footnote-definition' },
-      ['span', { contenteditable: 'false' }, `[${node.attrs.label}]`],
+      ['span', { contenteditable: 'false', 'data-footnote-back': node.attrs.label }, `[${node.attrs.label}]`],
       ['div', { 'data-footnote-content': '' }, 0],
     ]
   },

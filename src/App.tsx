@@ -6,6 +6,7 @@ import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show } from 'solid-js'
+import { render } from '@solidjs/web'
 import { relativeReferences, rewriteAttachmentLinks } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
 import { blockInsertionRange } from './core/blockCommands'
@@ -22,6 +23,7 @@ import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
 import AiSidebarToggle from './ui/AiSidebarToggle'
 import EditorShell, { type AttachmentKind } from './ui/EditorShell'
 import FilePreview from './ui/FilePreview'
+import ViewerFrame from './ui/ViewerFrame'
 import PreviewLoading, { createLoadingHint } from './ui/PreviewLoading'
 import FileName, { splitName, type TitleEdit } from './ui/FileName'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
@@ -529,6 +531,26 @@ export default function App() {
   const fileEntry = (file: string): WorkspaceEntry => ({
     path: file, name: nameOf(file), directory: false, markdown: /\.(md|markdown)$/iu.test(file),
   })
+
+  const mountFilePreview = (href: string, host: HTMLElement, close: () => void) => {
+    const source = path()
+    let disposed = false
+    let unmount: (() => void) | undefined
+    host.textContent = source ? '正在读取文件…' : '请先保存当前文档'
+    if (source) void desktopAttachments.previewTarget(source, href).then(target => {
+      if (disposed || source !== path()) return
+      const entry = fileEntry(target)
+      const root = workspace()?.root
+      const workspaceRoot = root && inWorkspace(target, root) ? root : undefined
+      host.replaceChildren()
+      unmount = render(() => <ViewerFrame entry={entry} root={workspaceRoot} preparedPath={workspaceRoot ? undefined : target}
+        unavailableMessage="预览未能加载，可以点「打开」查看文件。"
+        onClose={close} onSaveHint={showAutoSaveHint} />, host)
+    }).catch(() => {
+      if (!disposed) host.textContent = '无法预览，请检查文件位置或访问权限'
+    })
+    return () => { disposed = true; unmount?.() }
+  }
 
   const refreshWorkspace = () => setWorkspaceRevision((version) => version + 1)
 
@@ -1404,6 +1426,8 @@ export default function App() {
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)
                   } : undefined}
                   openResource={desktop ? followLink : undefined}
+                  mountFilePreview={desktop ? mountFilePreview : undefined}
+                  readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
                 />
               </div>
               <Show when={desktop && path()} keyed>

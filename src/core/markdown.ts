@@ -20,6 +20,15 @@ function createTokenizer(html: boolean) {
   // Preserve definition positions and definitions that happen to have no references.
   md.core.ruler.disable('footnote_tail')
   md.inline.ruler.disable('footnote_inline')
+  // Keep a reference editable across saves while its definition is still unwritten.
+  md.inline.ruler.after('footnote_ref', 'onebox_pending_footnote', (state, silent) => {
+    if (!state.src.startsWith('[^', state.pos)) return false
+    const match = /^\[\^([^\s\[\]\\]+)\]/u.exec(state.src.slice(state.pos, state.posMax))
+    if (!match) return false
+    if (!silent) state.push('footnote_ref', '', 0).meta = { label: match[1] }
+    state.pos += match[0].length
+    return true
+  })
   return md
 }
 

@@ -1,6 +1,8 @@
 @import '../styles/editor.css';
 
 html, body, #viewer { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+/* Contain trackpad momentum inside the file, including at the first and last lines. */
+html, body, .onebox-markdown-preview > .editor-scroll { overscroll-behavior: contain; }
 body { background: var(--ob-bg-sidebar); color: var(--ob-text); font-family: var(--ob-font-sans); }
 
 .onebox-markdown-preview {

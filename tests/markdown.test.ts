@@ -148,6 +148,17 @@ describe('phase two Markdown', () => {
     expect(output).toContain('[^unused]: **Unused** note.')
   })
 
+  it('keeps pending references distinct from links, inline code and escaped references', () => {
+    const { doc } = assertRoundTrip('待补[^来源]，链接 [^link](https://example.org)，代码 `[^code]`，原样 \\[^escaped]。')
+    const labels: string[] = []
+    doc.descendants(node => {
+      if (node.type.name === 'footnoteReference') labels.push(node.attrs.label)
+    })
+    expect(labels).toEqual(['来源'])
+    expect(doc.textContent).toContain('[^escaped]')
+    expect(doc.textContent).toContain('[^code]')
+  })
+
   it.each([
     '![alt](./a.png)',
     '![alt][r]\n\n[r]: ./a.png',

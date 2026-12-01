@@ -77,6 +77,85 @@ it('follows web and document links on Command-click while ordinary clicks edit t
   }
 })
 
+it('turns a typed footnote into a superscript, then lets the author write its definition', () => {
+  const { handle, element } = mount()
+  handle.loadMarkdown('正文')
+  const { view } = handle.editor
+  handle.editor.commands.focus('end')
+  function type(text: string) {
+    for (const char of text) {
+      const { from, to } = view.state.selection
+      const insert = () => view.state.tr.insertText(char, from, to)
+      if (!view.someProp('handleTextInput', input => input(view, from, to, char, insert))) view.dispatch(insert())
+    }
+  }
+  type('[^出处]')
+  expect(element.querySelector('sup')?.textContent).toBe('[出处]')
+  const pending = handle.toMarkdown()
+  handle.loadMarkdown(pending)
+  expect(element.querySelector('sup')?.textContent).toBe('[出处]')
+  handle.editor.commands.focus('end')
+  handle.editor.commands.splitBlock()
+  type('[^出处]: 原文')
+  expect(element.querySelector('[data-footnote-content]')?.textContent).toBe('原文')
+  expect(handle.toMarkdown().trim()).toBe('正文[^出处]\n\n[^出处]: 原文')
+})
+
+it('previews a virtualized footnote on hover without moving the editor selection', async () => {
+  const { handle, element } = mount()
+  handle.loadMarkdown(['正文[^n]', ...Array<string>(80).fill('正文'), '[^n]: 第一段\n\n    第二段'].join('\n\n'))
+  const original = handle.editor.state.selection
+  const ref = element.querySelector('[data-footnote-ref]')!
+  const preview = () => document.querySelector<HTMLElement>('.link-hover-preview')
+  vi.useFakeTimers()
+  try {
+    ref.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(preview()).toBeNull()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(preview()?.querySelector('.link-hover-body')?.textContent).toBe('第一段\n\n第二段')
+    ref.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: preview() }))
+    preview()!.dispatchEvent(new MouseEvent('mouseenter'))
+    preview()!.lastElementChild!.dispatchEvent(new Event('scroll'))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(preview()).toBeTruthy()
+    expect(handle.editor.state.selection.eq(original)).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(preview()).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
+it.each([true, false])('navigates a footnote across virtual groups and returns to the clicked reference (editable=%s)', (editable) => {
+  const { handle, element, onUpdate } = mount()
+  const { view } = handle.editor
+  handle.editor.setEditable(editable)
+  const ref = { type: 'footnoteReference', attrs: { label: 'note' } }
+  const paragraph = { type: 'paragraph', content: [{ type: 'text', text: '中间段落' }] }
+  handle.loadBlocks([
+    { type: 'paragraph', content: [ref, { type: 'text', text: ' 和 ' }, ref] },
+    ...Array.from({ length: 70 }, () => paragraph),
+    { type: 'footnoteDefinition', attrs: { label: 'note' }, content: [paragraph] },
+  ], true)
+  const markdown = handle.toMarkdown()
+  const marker = element.querySelectorAll<HTMLElement>('[data-footnote-ref]')[1]
+  const at = view.posAtDOM(marker, 0)
+  expect(element.querySelector('[data-footnote-back]')).toBeNull()
+  const click = (target: Element, metaKey: boolean) => afterUiEvent(() => target.dispatchEvent(
+    new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, metaKey }),
+  ))
+  if (editable) {
+    click(marker, false)
+    expect(element.querySelector('[data-footnote-back]')).toBeNull()
+  }
+  click(marker, editable)
+  const back = element.querySelector('[data-footnote-back]')!
+  expect(back).toBeTruthy()
+  expect(view.state.selection.$from.node(-1).type.name).toBe('footnoteDefinition')
+  click(back, editable)
+  expect(view.state.selection.from).toBe(at)
+  expect(handle.toMarkdown()).toBe(markdown)
+  expect(onUpdate).not.toHaveBeenCalled()
+})
+
 it.each([false, true])('follows a Command tap once even without click (reordered=%s)', (reordered) => {
   const openResource = vi.fn()
   const { handle, element } = mount(vi.fn(), openResource)

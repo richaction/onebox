@@ -257,6 +257,22 @@ pub(crate) async fn open_web_link(href: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub(crate) async fn resolve_relative_preview(
+    app: AppHandle,
+    document: String,
+    href: String,
+) -> Result<PathBuf, String> {
+    let document = selected_path(&app, document)?;
+    tokio::task::spawn_blocking(move || {
+        let (relative, _) = relative_href(&href).ok_or("expected a relative path")?;
+        let actual = attachment_file(&app, &parent(&document)?, Path::new(&relative))?;
+        crate::workspace::prepare_preview_asset(&app, None, &actual)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn open_relative_attachment(
     app: AppHandle,
     document: String,

@@ -180,8 +180,27 @@ fn parse_document(source: &str) -> (Vec<Node>, bool) {
     let mut images: Vec<(Node, String)> = Vec::new();
     let mut footnotes = HashSet::new();
     let mut readonly = false;
+    let mut pending_reference = 0..0;
 
-    for (event, range) in parser(source).into_offset_iter() {
+    for (mut event, range) in parser(source).into_offset_iter() {
+        if range.start > pending_reference.start && range.end <= pending_reference.end {
+            continue;
+        }
+        // Pulldown emits an undefined reference as separate text tokens. Preserve
+        // the editor's superscript until the author writes the matching definition.
+        if matches!(&event, Event::Text(text) if text.as_ref() == "[")
+            && images.is_empty() && stack.last().is_some_and(|frame| frame.node.kind != "codeBlock")
+        {
+            if let Some(rest) = source[range.start..].strip_prefix("[^") {
+                let end = rest
+                    .find(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '\\'))
+                    .unwrap_or(rest.len());
+                if end > 0 && rest[end..].starts_with(']') {
+                    pending_reference = range.start..range.start + end + 3;
+                    event = Event::FootnoteReference(rest[..end].into());
+                }
+            }
+        }
         if !images.is_empty() {
             match &event {
                 Event::Start(Tag::Image { .. }) | Event::End(TagEnd::Image) => {}
@@ -517,6 +536,17 @@ mod tests {
         assert_eq!(image.attrs["src"], "assets/cover.png");
         assert_eq!(image.marks[0]["attrs"]["href"], "assets/video.mp4");
         assert_eq!(image.marks[0]["attrs"]["title"], "onebox-video");
+    }
+
+    #[test]
+    fn reopens_pending_references_and_preserves_literal_markers() {
+        let (blocks, readonly) = parse_document("正文[^出处][^2]\n\n[^alone]\n\n\\[^literal] `[^code]` [^link](file.md)");
+        assert!(!readonly);
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].content[1].attrs["label"], "出处");
+        assert_eq!(blocks[0].content[2].attrs["label"], "2");
+        assert_eq!(blocks[1].content[0].attrs["label"], "alone");
+        assert!(blocks[2].content.iter().all(|node| node.kind == "text"));
     }
 
     #[test]

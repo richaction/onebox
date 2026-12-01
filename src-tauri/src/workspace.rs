@@ -772,6 +772,18 @@ fn internal_preview_file(root: Option<&Path>, entry: &Path) -> Result<PathBuf, S
     Ok(path)
 }
 
+pub(crate) fn prepare_preview_asset(
+    app: &AppHandle,
+    root: Option<&Path>,
+    entry: &Path,
+) -> Result<PathBuf, String> {
+    let path = internal_preview_file(root, entry)?;
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|err| err.to_string())?;
+    Ok(path)
+}
+
 #[tauri::command]
 pub(crate) async fn reveal_workspace_location(
     app: AppHandle,
@@ -1065,11 +1077,7 @@ pub(crate) async fn workspace_preview(
                 return Err("请先打开此工作区".into());
             }
         }
-        let path = internal_preview_file(root.as_deref(), &entry)?;
-        app.asset_protocol_scope()
-            .allow_file(&path)
-            .map_err(|err| err.to_string())?;
-        Ok(path)
+        prepare_preview_asset(&app, root.as_deref(), &entry)
     })
     .await
     .map_err(|err| err.to_string())?

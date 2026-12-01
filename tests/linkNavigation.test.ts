@@ -2,16 +2,16 @@ import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { expect, it, vi } from 'vitest'
 import App from '../src/App'
+import { createEditor } from '../src/core/editor'
 import { desktopAttachments, desktopDocuments, desktopWorkspace } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/api/core', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/core')>(), isTauri: () => true, invoke: async () => null,
+  convertFileSrc: (path: string) => 'asset://localhost/' + encodeURIComponent(path),
 }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }))
-
-vi.mock('../src/ui/ViewerFrame', () => ({ default: () => null }))
 
 it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return path through a renamed Markdown document and %s attachment', async (name) => {
   const root = '/notes'
@@ -38,6 +38,8 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
   }))
   vi.spyOn(desktopDocuments, 'release').mockResolvedValue(undefined)
   vi.spyOn(desktopAttachments, 'open').mockImplementation(async (file) => file === source.path ? target.path : attachment.path)
+  const previewTarget = vi.spyOn(desktopAttachments, 'previewTarget').mockResolvedValue(attachment.path)
+  const preparePreview = vi.spyOn(desktopWorkspace, 'preparePreview').mockResolvedValue(attachment.path)
   const host = document.body.appendChild(document.createElement('div'))
   const row = (path: string) => host.querySelector<HTMLButtonElement>(`[data-workspace-entry="${path}"] .workspace-row-button`)
   const back = () => host.querySelector<HTMLButtonElement>('[aria-label="返回原文"]')
@@ -70,8 +72,20 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
     const renamedTarget = folder.path + '/renamed.md'
     await renameTitle('.editor-document', 'renamed', renamedTarget)
     expect(back()?.title).toBe('返回《source.md》')
-    afterUiEvent(() => host.querySelector('.ProseMirror a')!.dispatchEvent(
-      new MouseEvent('click', { metaKey: true, bubbles: true, cancelable: true })))
+    const attachmentLink = host.querySelector('.ProseMirror a')!
+    attachmentLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await vi.waitFor(() => {
+      if (name.endsWith('.psd')) {
+        expect(document.querySelector('.file-hover-preview [role="status"]')?.textContent).toContain('点「打开」')
+      } else {
+        expect(preparePreview).toHaveBeenCalledWith(root, attachment.path)
+        expect(document.querySelector('.file-hover-preview iframe')?.getAttribute('title')).toContain(name)
+      }
+    })
+    expect(previewTarget).toHaveBeenCalledWith(renamedTarget, '../' + name)
+    expect(desktopAttachments.open).toHaveBeenCalledTimes(1)
+    expect(row(renamedTarget)?.getAttribute('aria-current')).toBe('page')
+    afterUiEvent(() => document.querySelector<HTMLButtonElement>('.file-hover-preview header button')!.click())
     await vi.waitFor(() => expect(row(attachment.path)?.getAttribute('aria-current')).toBe('page'))
     expect(back()?.closest('.file-preview .filename-title')).toBeTruthy()
     await renameTitle('.file-preview', 'attachment', root + '/attachment' + (name.match(/\.[^.]+$/u)?.[0] ?? ''))
@@ -86,5 +100,40 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
     dispose()
     host.remove()
     vi.restoreAllMocks()
+  }
+})
+
+it('keeps a Markdown hover preview open while crossing into the frame and scrolling', async () => {
+  const pane = document.body.appendChild(document.createElement('div'))
+  const mount = pane.appendChild(document.createElement('div'))
+  const frame = document.createElement('iframe')
+  const editor = createEditor({
+    element: mount, scrollRoot: pane, markdown: '[清单](guide.md)', onUpdate() {}, openResource() {},
+    mountFilePreview(_href, body) {
+      body.append(frame)
+      return () => frame.remove()
+    },
+  })
+  vi.useFakeTimers()
+  try {
+    const link = mount.querySelector('a')!
+    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await vi.advanceTimersByTimeAsync(400)
+    const card = document.querySelector<HTMLElement>('.file-hover-preview')!
+    link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: frame }))
+    card.dispatchEvent(new MouseEvent('mouseenter'))
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(frame)
+    card.dispatchEvent(new MouseEvent('mouseleave', { clientX: 120, clientY: 160 }))
+    pane.dispatchEvent(new Event('scroll'))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(card.isConnected).toBe(true)
+    pane.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await vi.advanceTimersByTimeAsync(250)
+    expect(card.isConnected).toBe(false)
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    editor.destroy()
+    pane.remove()
   }
 })

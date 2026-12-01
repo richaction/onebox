@@ -16,6 +16,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+dom_query = "0.28"
 onebox-video = { path = "../crates/onebox-video" }
 open = "5"
 percent-encoding = "2"

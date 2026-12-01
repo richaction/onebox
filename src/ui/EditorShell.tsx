@@ -14,6 +14,7 @@ import {
   type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
+import type { LinkPreviewOptions } from '../core/footnoteNavigation'
 import { caretAtEditorPoint, nearestCaret } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
@@ -80,7 +81,9 @@ export default function EditorShell(props: {
   resolveVideo?: (href: string) => Promise<string>
   readImage?: (href: string) => Promise<Blob | undefined>
   imageContext?: () => string | null
-  openResource?: (href: string) => void
+  mountFilePreview?: LinkPreviewOptions['mountFilePreview']
+  openResource?: LinkPreviewOptions['openResource']
+  readWebPreview?: LinkPreviewOptions['readWebPreview']
 }) {
   let linkDialog: HTMLDialogElement | undefined
   let videoTray!: HTMLDivElement
@@ -357,6 +360,8 @@ export default function EditorShell(props: {
       readImage: props.readImage,
       imageContext: props.imageContext,
       openResource: props.openResource,
+      mountFilePreview: props.mountFilePreview,
+      readWebPreview: props.readWebPreview,
       handlePaste(view, event) {
         if (!props.onInsertFiles || !view.editable || !event.clipboardData) return false
         const files = Array.from(event.clipboardData.files)

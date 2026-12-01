@@ -2,6 +2,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import type { Fragment } from '@tiptap/pm/model'
 import { darkChartTheme, type CanvasPreview, type RichPreviewCache } from './richPreviewCache'
 import { unwrapMermaidFence } from './mermaidFence'
+import { mermaidAppearance, styleMermaidDefaults } from './mermaidAppearance'
 import { paintPreview } from './previewPaint'
 import { showExpandedPreview } from './expandedPreview'
 import { prepareDiagramImage } from './expandedPreviewZoom'
@@ -53,13 +54,6 @@ let mermaidDark: boolean | undefined
 const diagramCache = new Map<string, { svg: string; id: string }>()
 const diagramCacheLimit = 2_000_000
 let diagramCacheSize = 0
-// Keep ordinary flowchart and state nodes in the same palette as Redux sequence participants.
-const reduxPalette = [
-  ['#E879F9', '#FDF4FF'], ['#2DD4BF', '#F0FDFA'], ['#FB923C', '#FFF7ED'], ['#22D3EE', '#ECFEFF'],
-]
-const flowchartNode = '.node[id*="-flowchart-"][data-look="neo"]'
-const stateNode = '.node.statediagram-state[data-look="neo"]'
-
 async function loadMermaid() {
   const [{ default: mermaid }, { default: DOMPurify }] = await Promise.all([import('mermaid'), import('dompurify')])
   return { mermaid, DOMPurify }
@@ -93,33 +87,9 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
         mermaid.initialize({
           startOnLoad: false, securityLevel: 'strict', htmlLabels: false, suppressErrorRendering: true,
           maxTextSize: 32_000, maxEdges: 400,
-          theme: dark ? 'redux-dark-color' : 'redux-color', look: 'neo',
+          ...mermaidAppearance(dark),
           // Gantt derives its width from the hidden render container by default.
           gantt: { useWidth: 900 },
-          themeCSS: reduxPalette.map(([stroke, lightFill], index) => {
-            const fill = dark ? `color-mix(in srgb, ${stroke} 16%, #111113)` : lightFill
-            const slot = `:nth-of-type(4n+${index + 1})`
-            return `.nodes > ${flowchartNode}${slot} > .label-container,
-              .nodes > ${stateNode}${slot} rect:is(.basic, .title-state) { fill: ${fill}; stroke: ${stroke}; }`
-          }).join('\n') + `
-            line.actor-line { stroke: ${dark ? '#748091' : '#9aa4b1'}; stroke-width: 1px; stroke-dasharray: 5 4; }
-            line.loopLine { stroke: ${dark ? '#8993a1' : '#8993a0'}; stroke-width: 1px; stroke-dasharray: 2 3; }
-            text.messageText, text.loopText, text.loopText > tspan {
-              paint-order: stroke fill;
-              stroke: ${dark ? '#191919' : '#fff'};
-              stroke-width: 4px;
-              stroke-linejoin: round;
-            }
-            :is(svg[aria-roledescription^="flowchart"] .cluster-label) > g { translate: 0 10px; }
-            .nodes > ${flowchartNode} > rect.label-container:is(:not([rx]), [rx="0"]) { rx: 5px; ry: 5px; }
-            .root:has(> .edgePaths .flowchart-link) > .edgeLabels .edgeLabel rect.background {
-              fill: ${dark ? '#27252e' : '#fffdfa'};
-              opacity: 1;
-              rx: 4px;
-            }
-            .grid .tick line { opacity: 0.25; }
-            line.today { stroke: ${dark ? '#a5b4fc' : '#5163a3'}; stroke-width: 1px; stroke-dasharray: 4 3; }
-          `,
         })
         mermaidDark = dark
       }
@@ -129,11 +99,16 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
     const result = await task
     if (!result || !isCurrent()) return
     const { svg } = result
-    const safe = DOMPurify.sanitize(svg, {
+    const fragment = DOMPurify.sanitize(svg, {
+      RETURN_DOM_FRAGMENT: true,
       USE_PROFILES: { svg: true, svgFilters: true },
       FORBID_TAGS: ['foreignObject', 'image', 'a'],
       FORBID_ATTR: ['href', 'xlink:href'],
     })
+    const diagramElement = fragment.querySelector('svg')
+    if (!diagramElement) throw new Error('Mermaid 图表缺少 SVG')
+    styleMermaidDefaults(diagramElement, dark)
+    const safe = diagramElement.outerHTML
     if (safe.length < 500_000 && !diagramCache.has(key)) {
       const size = key.length + safe.length
       while (diagramCache.size >= 64 || diagramCacheSize + size > diagramCacheLimit) {

@@ -2,6 +2,7 @@ import type { VideoAttachment } from '../core/video'
 import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
 import type { JSONContent } from '@tiptap/core'
 import type { RelativeReference } from '../core/attachmentLinks'
+import type { WebLinkPreview } from '../core/footnoteNavigation'
 import type { FileSystem } from './types'
 
 export const tauriFileSystem: FileSystem = {
@@ -162,7 +163,9 @@ export const desktopAttachments = {
     return new Blob([bytes], { type: mime })
   },
   open: (document: string, href: string) => invoke<string | null>('open_relative_attachment', { document, href }),
+  previewTarget: (document: string, href: string) => invoke<string>('resolve_relative_preview', { document, href }),
   openWeb: (href: string) => invoke<void>('open_web_link', { href }),
+  webPreview: (href: string) => invoke<WebLinkPreview>('web_link_preview', { href }),
   plan: (source: string, destination: string, refs: RelativeReference[]) =>
     invoke<TransferPlan>('plan_document_transfer', { source, destination, refs }),
   transfer: (source: string, destination: string, content: string, plan: TransferPlan, moveOriginal: boolean) =>

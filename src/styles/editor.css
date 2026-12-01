@@ -1529,7 +1529,7 @@ body {
 }
 
 .ProseMirror[contenteditable='true'] a[href] { cursor: text; }
-[data-follow-link] .ProseMirror a[href] { cursor: pointer; }
+[data-follow-link] .ProseMirror :is(a[href], [data-footnote-ref], [data-footnote-back]) { cursor: pointer; }
 
 .ProseMirror a:hover {
   text-decoration-color: currentColor;
@@ -2308,6 +2308,100 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   margin: 0;
   padding: 0;
 }
+
+.link-hover-preview {
+  --onebox-popup-height: 340px;
+  z-index: 800;
+  display: flex;
+  flex-direction: column;
+  width: 360px;
+  border-color: var(--ob-table-border);
+  border-radius: 13px;
+  box-shadow: 0 2px 5px rgb(0 0 0 / 5%), 0 10px 28px light-dark(rgb(25 28 32 / 14%), rgb(0 0 0 / 40%));
+  overflow: hidden;
+  color: var(--ob-text);
+  font-size: 14px;
+}
+
+.link-hover-preview > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-bottom: 1px solid var(--ob-table-border);
+  color: var(--ob-text-secondary);
+  font-size: 12px;
+}
+
+.link-hover-preview > header > span:nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.preview-source-icon { display: grid; flex: none; place-items: center; }
+.preview-source-icon img { width: 15px; height: 15px; object-fit: contain; }
+.link-hover-preview > header svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.link-hover-preview > header button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: auto;
+  padding: 5px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ob-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link-hover-preview > header button:hover { background: var(--ob-bg-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  .link-hover-preview { animation: link-preview-appear 100ms ease-out; }
+  @keyframes link-preview-appear { from { opacity: 0; } to { opacity: 1; } }
+}
+.file-hover-preview.link-hover-preview {
+  width: 460px;
+  --onebox-popup-height: 440px;
+}
+.file-hover-preview .link-hover-body {
+  flex: 1;
+  min-height: 0;
+}
+.file-hover-preview .link-hover-body:has(.preview-surface) {
+  display: flex;
+  padding: 0;
+  white-space: normal;
+}
+.link-hover-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.web-hover-preview .link-hover-body { padding: 0; white-space: normal; }
+.web-hover-preview .link-hover-body > img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.91;
+  object-fit: cover;
+  background: var(--ob-bg-code);
+}
+.web-preview-details { display: block; padding: 14px; line-height: 1.45; }
+.web-preview-details strong, strong.web-preview-details { font-weight: 600; }
+.web-preview-details p { margin: 4px 0 0; color: var(--ob-text-secondary); }
 
 /* ------------------------------------------------------------- 块菜单 */
 

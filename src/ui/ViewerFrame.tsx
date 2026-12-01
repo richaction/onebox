@@ -6,21 +6,23 @@ import PreviewLoading from './PreviewLoading'
 import type { ImagePreviewAction, ImagePreviewState } from './previewImage'
 
 const unsupportedPreview = /\.(typ(?:st)?|ai|ait|psd|psb|abr|asl|csh|grd|pat|ase|aco|indd|indt|idml|icml|idms|inx|eps[fi]?|ps|fla|xfl|xd)$/iu
-const unavailableMessage = '无法预览此文件。可以使用「打开方式」。'
 
 export default function ViewerFrame(props: {
   root?: string
+  preparedPath?: string
+  unavailableMessage?: string
   entry: WorkspaceEntry
   onSaveHint: () => void
   onClose: () => void
-  onInteract: () => void
-  onSettled: (ready: boolean) => void
+  onInteract?: () => void
+  onSettled?: (ready: boolean) => void
   imageCommand?: { action: ImagePreviewAction }
-  onImageState: (state?: ImagePreviewState) => void
-  pdfOutlineOpen: boolean
+  onImageState?: (state?: ImagePreviewState) => void
+  pdfOutlineOpen?: boolean
 }) {
   const name = props.entry.name
   const supported = !unsupportedPreview.test(name)
+  const unavailableMessage = props.unavailableMessage ?? '无法预览此文件。可以使用「打开方式」。'
   let frame!: HTMLIFrameElement
   const [loading, setLoading] = createSignal(supported)
   const [visible, setVisible] = createSignal(false)
@@ -41,7 +43,7 @@ export default function ViewerFrame(props: {
 
   onSettled(() => {
     if (!supported) {
-      props.onSettled(false)
+      props.onSettled?.(false)
       return
     }
     const timeout = setTimeout(() => finish('预览未能加载'), 30000)
@@ -50,7 +52,7 @@ export default function ViewerFrame(props: {
       setLoading(false)
       setError(message)
       setVisible(!message)
-      props.onSettled(!message)
+      props.onSettled?.(!message)
     }
     const send = () => {
       if (disposed || !connected || !url || sent) return
@@ -77,7 +79,7 @@ export default function ViewerFrame(props: {
         return
       }
       if (event.data?.type === 'onebox-preview-image-state') {
-        props.onImageState(event.data.state)
+        props.onImageState?.(event.data.state)
         return
       }
       switch (event.data) {
@@ -89,14 +91,14 @@ export default function ViewerFrame(props: {
           finish()
           break
         case 'onebox-preview-error':
-          props.onImageState()
+          props.onImageState?.()
           finish(unavailableMessage)
           break
         case 'onebox-preview-close':
           props.onClose()
           break
         case 'onebox-preview-interact':
-          props.onInteract()
+          props.onInteract?.()
           break
         case 'onebox-preview-save-hint':
           props.onSaveHint()
@@ -104,7 +106,8 @@ export default function ViewerFrame(props: {
       }
     }
     window.addEventListener('message', receive)
-    void desktopWorkspace.preparePreview(props.root, props.entry.path).then((path) => {
+    const source = props.preparedPath ? Promise.resolve(props.preparedPath) : desktopWorkspace.preparePreview(props.root, props.entry.path)
+    void source.then((path) => {
       if (disposed) return
       url = convertFileSrc(path)
       send()

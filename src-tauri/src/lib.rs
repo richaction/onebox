@@ -5,6 +5,7 @@ mod convert;
 mod development;
 mod fs;
 mod markdown;
+mod web_preview;
 mod workspace;
 mod workspace_links;
 
@@ -132,7 +133,9 @@ pub fn run() {
             attachments::import_inline_attachment,
             attachments::read_image,
             attachments::open_relative_attachment,
+            attachments::resolve_relative_preview,
             attachments::open_web_link,
+            web_preview::web_link_preview,
             attachments::plan_document_transfer,
             attachments::transfer_document,
             workspace::select_workspace_root,
