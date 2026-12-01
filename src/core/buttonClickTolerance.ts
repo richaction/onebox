@@ -1,3 +1,25 @@
+/**
+ * Marks an embedded third-party widget (such as the video player) that handles its own input.
+ * The editor leaves its events alone, and the WKWebView recovery below treats its `role="button"`
+ * controls (including those inside its shadow DOM) like native buttons.
+ */
+export const OWN_INPUT_ATTRIBUTE = 'data-own-input'
+
+export function insideOwnInput(event: Event) {
+  return event.composedPath().some((node) => node instanceof Element && node.hasAttribute(OWN_INPUT_ATTRIBUTE))
+}
+
+// Presses WKWebView delivered after their own release. Recorded by enableButtonClickTolerance.
+const latePresses = new WeakSet<Event>()
+
+/**
+ * Whether WKWebView delivered this pointerdown after its matching pointerup. The gesture has already
+ * ended, so a drag must not start from it.
+ */
+export function isLatePress(event: Event) {
+  return latePresses.has(event)
+}
+
 export function reachesDragThreshold(dx: number, dy: number, pointerType = 'mouse') {
   return Math.hypot(dx, dy) >= (pointerType === 'touch' ? 18 : 10)
 }
@@ -15,8 +37,8 @@ export function isReorderedPointerRelease(down: PointerEvent, up: PointerEvent, 
 
 export function enableButtonClickTolerance(document: Document) {
   const window = document.defaultView!
-  type Press = { button: HTMLButtonElement; pointer: number; x: number; y: number; activateOnRelease: boolean }
-  type Release = { button: HTMLButtonElement; event: PointerEvent; received: number }
+  type Press = { button: HTMLElement; pointer: number; x: number; y: number; activateOnRelease: boolean }
+  type Release = { button: HTMLElement; event: PointerEvent; received: number }
   let press: Press | undefined
   let handled: Release[] = []
   let primaryDown: number | undefined
@@ -30,9 +52,14 @@ export function enableButtonClickTolerance(document: Document) {
   const outsideTolerance = (event: PointerEvent, x: number, y: number) =>
     reachesDragThreshold(event.clientX - x, event.clientY - y, event.pointerType)
 
-  function buttonAt(event: Event) {
+  function buttonAt(event: Event): HTMLElement | null {
     const target = event.target
-    const button = target instanceof Element ? target.closest('button') : null
+    let button: HTMLElement | null = target instanceof Element ? target.closest('button') : null
+    // Embedded widgets render custom-element buttons inside shadow roots, retargeted at the window.
+    if (!button && insideOwnInput(event)) {
+      button = event.composedPath().find((node): node is HTMLElement => node instanceof HTMLElement &&
+        (node.localName === 'button' || node.getAttribute('role') === 'button')) ?? null
+    }
     return button?.isConnected && !button.matches(':disabled, [aria-disabled="true"], [data-object-preview-surface]') ? button : null
   }
 
@@ -40,7 +67,7 @@ export function enableButtonClickTolerance(document: Document) {
     return event.target instanceof Element ? event.target.closest('[data-pointer-drag-handle]') : null
   }
 
-  function rememberRelease(button: HTMLButtonElement, event: PointerEvent) {
+  function rememberRelease(button: HTMLElement, event: PointerEvent) {
     handled = handled.filter(recent)
     handled.push({ button, event, received: window.performance.now() })
   }
@@ -149,7 +176,7 @@ export function enableButtonClickTolerance(document: Document) {
     }
   }
 
-  function activate(button: HTMLButtonElement, event: PointerEvent) {
+  function activate(button: HTMLElement, event: PointerEvent) {
     if (!button.isConnected || button.matches(':disabled, [aria-disabled="true"]') || button.closest('[inert]')) return
     if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId)
     rememberRelease(button, event)
@@ -223,6 +250,72 @@ export function enableButtonClickTolerance(document: Document) {
     pending.clear()
   }
 
+  // Embedded widgets recognize taps from pointerdown followed by pointerup. When WKWebView delivers
+  // the release first, hold it and replay it after the press, so the widget sees the usual order.
+  // Buttons are excluded: the recovery above already completes their reordered taps.
+  type HeldRelease = { event: PointerEvent; target: EventTarget; received: number; timer: number }
+  const pressed = new Set<number>()
+  const replayed = new WeakSet<PointerEvent>()
+  let held: HeldRelease | undefined
+  // The latest mouse release that arrived without a press before it.
+  let releaseBeforePress: { event: PointerEvent; received: number } | undefined
+
+  function replay(release: HeldRelease) {
+    const { event } = release
+    pressed.delete(event.pointerId)
+    if (release.target instanceof Node && !release.target.isConnected) return
+    const copy = new window.PointerEvent('pointerup', {
+      bubbles: true, cancelable: true, composed: true, pointerId: event.pointerId, pointerType: event.pointerType,
+      isPrimary: event.isPrimary, button: event.button, buttons: event.buttons, detail: event.detail,
+      clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY,
+      altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
+    })
+    replayed.add(copy)
+    release.target.dispatchEvent(copy)
+  }
+
+  function flushHeld() {
+    const release = held
+    if (!release) return
+    held = undefined
+    window.clearTimeout(release.timer)
+    replay(release)
+  }
+
+  function notePress(event: PointerEvent) {
+    pressed.add(event.pointerId)
+    const early = releaseBeforePress
+    releaseBeforePress = undefined
+    if (early && isReorderedPointerRelease(event, early.event, window.performance.now() - early.received)) {
+      latePresses.add(event)
+      // Its release is already past; do not wait for another one.
+      pressed.delete(event.pointerId)
+    }
+    const release = held
+    if (!release || !isReorderedPointerRelease(event, release.event, window.performance.now() - release.received)) return
+    held = undefined
+    window.clearTimeout(release.timer)
+    // Let the press finish dispatching before its release.
+    window.setTimeout(() => replay(release), 0)
+  }
+
+  function holdEarlyRelease(event: PointerEvent) {
+    if (replayed.has(event)) return
+    const wasPressed = pressed.delete(event.pointerId)
+    if (wasPressed || event.pointerType !== 'mouse' || !event.isPrimary || event.button !== 0) return
+    releaseBeforePress = { event, received: window.performance.now() }
+    if (!insideOwnInput(event) || buttonAt(event)) return
+    event.stopImmediatePropagation()
+    flushHeld()
+    const target = event.composedPath()[0] ?? event.target!
+    held = { event, target, received: window.performance.now(), timer: window.setTimeout(flushHeld, 150) }
+  }
+
+  window.addEventListener('pointerdown', notePress, true)
+  window.addEventListener('pointerup', holdEarlyRelease, true)
+  const forgetPress = (event: PointerEvent) => { pressed.delete(event.pointerId) }
+  window.addEventListener('pointercancel', forgetPress, true)
+
   // Existing button controls can claim the pointer or cancel the press first.
   window.addEventListener('pointerdown', matchDown, true)
   window.addEventListener('pointerdown', start)
@@ -236,6 +329,10 @@ export function enableButtonClickTolerance(document: Document) {
 
   return () => {
     reset()
+    flushHeld()
+    window.removeEventListener('pointerdown', notePress, true)
+    window.removeEventListener('pointerup', holdEarlyRelease, true)
+    window.removeEventListener('pointercancel', forgetPress, true)
     window.removeEventListener('pointerdown', matchDown, true)
     window.removeEventListener('pointerdown', start)
     window.removeEventListener('pointermove', move, true)

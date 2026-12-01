@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
+import { enableButtonClickTolerance, isLatePress } from '../src/core/buttonClickTolerance'
 
 function nativeClick(target: EventTarget, timeStamp: number, x = 0, detail = 1) {
   const event = new MouseEvent('click', { bubbles: true, cancelable: true, detail, clientX: x })
@@ -288,6 +288,108 @@ it('keeps rapid file row clicks in release order when the first native click is 
       } finally { second.remove() }
     })
   } finally { vi.useRealTimers() }
+})
+
+function withEmbeddedWidget(ownInput: boolean, run: (fixture: {
+  control: HTMLElement
+  surface: HTMLElement
+  pointer: (type: string, timeStamp: number, target: EventTarget) => void
+}) => Promise<void> | void) {
+  const host = document.createElement('figure')
+  if (ownInput) host.setAttribute('data-own-input', '')
+  const widget = host.appendChild(document.createElement('div'))
+  const root = widget.attachShadow({ mode: 'open' })
+  const control = document.createElement('div')
+  control.setAttribute('role', 'button')
+  const surface = document.createElement('div')
+  root.append(control, surface)
+  document.body.append(host)
+  for (const element of [control, surface, widget]) {
+    Object.assign(element, { hasPointerCapture: () => false, setPointerCapture() {}, releasePointerCapture() {} })
+  }
+  const stop = enableButtonClickTolerance(document)
+  const pointer = (type: string, timeStamp: number, target: EventTarget) => {
+    const event = new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true, pointerId: 1, isPrimary: true, pointerType: 'mouse',
+      clientX: 20, button: 0, buttons: type === 'pointerup' ? 0 : 1,
+    })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    target.dispatchEvent(event)
+  }
+  return Promise.resolve(run({ control, surface, pointer })).finally(() => { stop(); host.remove() })
+}
+
+it.each([true, false])('recovers a missing click on a shadow-DOM role="button" only inside an embedded widget (%s)', async (ownInput) => {
+  await withEmbeddedWidget(ownInput, async ({ control, pointer }) => {
+    const activate = vi.fn()
+    control.addEventListener('click', activate)
+    pointer('pointerdown', 100, control)
+    pointer('pointerup', 101, control)
+    // WKWebView sometimes delivers no click for this release.
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(activate).toHaveBeenCalledTimes(ownInput ? 1 : 0)
+  })
+})
+
+it('does not activate an embedded button twice when the native click arrives', async () => {
+  await withEmbeddedWidget(true, async ({ control, pointer }) => {
+    const activate = vi.fn()
+    control.addEventListener('click', activate)
+    pointer('pointerdown', 100, control)
+    pointer('pointerup', 101, control)
+    // Native clicks are composed, so they leave the shadow root.
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 1, clientX: 20 })
+    Object.defineProperty(click, 'timeStamp', { value: 101 })
+    control.dispatchEvent(click)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(activate).toHaveBeenCalledOnce()
+  })
+})
+
+it('replays a release that WebKit delivered before its press on an embedded widget surface', async () => {
+  for (const ownInput of [true, false]) {
+    await withEmbeddedWidget(ownInput, async ({ surface, pointer }) => {
+      const order: string[] = []
+      for (const type of ['pointerdown', 'pointerup']) surface.addEventListener(type, () => order.push(type))
+      pointer('pointerup', 101, surface)
+      pointer('pointerdown', 100, surface)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      // Only embedded widgets get the corrected order; the editor and app controls keep their own recovery.
+      expect(order).toEqual(ownInput ? ['pointerdown', 'pointerup'] : ['pointerup', 'pointerdown'])
+      order.length = 0
+      pointer('pointerdown', 200, surface)
+      pointer('pointerup', 201, surface)
+      expect(order).toEqual(['pointerdown', 'pointerup'])
+    })
+  }
+})
+
+it('marks a press delivered after its release so drags do not start from it', () => {
+  const stop = enableButtonClickTolerance(document)
+  const target = document.body.appendChild(document.createElement('div'))
+  try {
+    const event = (type: string, timeStamp: number) => {
+      const pointer = new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0 })
+      Object.defineProperty(pointer, 'timeStamp', { value: timeStamp })
+      target.dispatchEvent(pointer)
+      return pointer
+    }
+    event('pointerup', 101)
+    expect(isLatePress(event('pointerdown', 100))).toBe(true)
+    expect(isLatePress(event('pointerdown', 200))).toBe(false)
+    event('pointerup', 201)
+  } finally { stop(); target.remove() }
+})
+
+it('still delivers an embedded release whose press never arrives', async () => {
+  await withEmbeddedWidget(true, async ({ surface, pointer }) => {
+    const released = vi.fn()
+    surface.addEventListener('pointerup', released)
+    pointer('pointerup', 101, surface)
+    expect(released).not.toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(released).toHaveBeenCalledOnce()
+  })
 })
 
 it('prevents a late drag handle press from starting a resize', () => {

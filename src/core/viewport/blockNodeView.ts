@@ -1,3 +1,4 @@
+import { markedVideo } from '../video'
 import type { Node } from '@tiptap/pm/model'
 import { DOMSerializer } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
@@ -48,7 +49,8 @@ export function createBlockNodeView(
   let current = node
   const pos = getPos()
   const chart = node.type.name === 'codeBlock' ? richLanguage(String(node.attrs.language ?? '')) : undefined
-  const hasSamePresentation = (next: Node) => next.sameMarkup(current) || (!!chart &&
+  const hasSamePresentation = (next: Node) => (next.sameMarkup(current) &&
+    ((!markedVideo(current) && !markedVideo(next)) || current.content.eq(next.content))) || (!!chart &&
     next.hasMarkup(current.type, { ...current.attrs, language: next.attrs.language }, current.marks) &&
     chartFenceSizing(String(next.attrs.language ?? '')).language === chartFenceSizing(String(current.attrs.language ?? '')).language)
   const preserveDiagramSize = (next: Node) => {

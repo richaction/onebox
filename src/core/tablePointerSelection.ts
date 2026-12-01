@@ -1,7 +1,7 @@
 import { CellSelection, cellAround, tableEditingKey } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
 import type { ResolvedPos } from '@tiptap/pm/model'
-import { reachesDragThreshold } from './buttonClickTolerance'
+import { isLatePress, reachesDragThreshold } from './buttonClickTolerance'
 
 export function trackTablePointerSelection(view: EditorView) {
   const window = view.dom.ownerDocument.defaultView!
@@ -39,7 +39,8 @@ export function trackTablePointerSelection(view: EditorView) {
       event.preventDefault()
       select(anchor, head)
     }
-    if (event.pointerType === 'mouse') press = { event, anchor: extend ? anchor : head, selecting: extend }
+    // A press WKWebView delivered after its release ends the tap; a later held move must not drag from it.
+    if (event.pointerType === 'mouse' && !isLatePress(event)) press = { event, anchor: extend ? anchor : head, selecting: extend }
     else if (extend) stop()
   }
   const move = (event: PointerEvent) => {

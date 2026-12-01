@@ -1,3 +1,4 @@
+import { markedVideo, videoPreview } from './video'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import { codeLanguage, codeLanguageIds } from './codeLanguages'
@@ -48,7 +49,7 @@ export function keepTableCaretVisible(view: EditorView) {
   }
 }
 
-export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache) {
+export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache, resolveVideo?: (href: string) => Promise<string>, open?: (href: string) => void) {
   const previewCache = new RichPreviewCache()
   const languageMenus = new Set<ReturnType<typeof codeLanguageMenu>>()
   const present: PresentBlock = (node, rendered, view, getPos) => {
@@ -56,6 +57,8 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     const document = dom.ownerDocument
 
     if (node.type.name === 'paragraph') {
+      const asset = resolveVideo && markedVideo(node)
+      if (asset && resolveVideo) return videoPreview(document, asset, resolveVideo, open)
       const updateContent = (paragraph: typeof node) => {
         dom.toggleAttribute('data-display-math', isDisplayMath(paragraph))
         dom.toggleAttribute('data-standalone-image', paragraph.childCount === 1 && paragraph.firstChild?.type.name === 'image')

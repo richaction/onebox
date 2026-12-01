@@ -135,6 +135,21 @@ export const blockEditCommands: readonly CommandItem[] = [
   },
 ]
 
+/**
+ * Range for inserting block content (a video or image paragraph) that splits a text block at its end.
+ * Extends the range over trailing spaces so "前文 /视频" does not leave "前文 " behind.
+ */
+export function blockInsertionRange(doc: EditorState['doc'], range: { from: number; to: number }) {
+  const $from = doc.resolve(range.from)
+  const $to = doc.resolve(range.to)
+  const parent = $to.parent
+  if (!parent.isTextblock || parent.type.spec.code || $from.parent !== parent ||
+    $to.parentOffset !== parent.content.size) return range
+  const before = parent.textBetween(0, $from.parentOffset, undefined, '￼')
+  const spaces = before.length - before.trimEnd().length
+  return spaces ? { from: range.from - spaces, to: range.to } : range
+}
+
 export function slashTrigger(state: EditorState) {
   const { $from, empty } = state.selection
   if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code) return null

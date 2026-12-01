@@ -123,7 +123,10 @@ pub(crate) fn copy_with_hash(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// Asset file name: a short prefix of the content hash. The full hash is still
+/// used to verify content, so a prefix collision fails instead of overwriting.
 fn hash_name(hash: &str, ext: &str) -> String {
+    let hash = &hash[..hash.len().min(12)];
     if ext.is_empty() {
         hash.to_owned()
     } else {
@@ -628,6 +631,7 @@ mod tests {
         let second = import(base, b"two".as_slice(), "foo.png").unwrap();
         assert_eq!(first.href, same.href);
         assert_ne!(first.href, second.href);
+        assert_eq!(first.href.len(), "assets/".len() + 12 + ".png".len());
         assert!(first.image);
     }
 
@@ -726,4 +730,218 @@ mod tests {
         assert!(!dest.exists());
         assert!(!to.join("assets").exists());
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct VideoAttachment {
+    href: String,
+    name: String,
+    poster: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct VideoJobs(Mutex<BTreeMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
+
+#[derive(Clone, Serialize)]
+pub(crate) struct DownloadProgress {
+    bytes: u64,
+    total: Option<u64>,
+}
+
+struct VideoTask {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    updates: tauri::ipc::Channel<DownloadProgress>,
+}
+
+impl onebox_video::Task for VideoTask {
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn progress(&self, bytes: u64, total: Option<u64>) {
+        let _ = self.updates.send(DownloadProgress { bytes, total });
+    }
+}
+
+fn video_thumbnail(base: &Path, video: &Path) -> Option<Attachment> {
+    #[cfg(target_os = "macos")]
+    {
+        let dir = tempfile::tempdir().ok()?;
+        let status = std::process::Command::new("/usr/bin/qlmanage")
+            .args(["-t", "-s", "640", "-o"])
+            .arg(dir.path())
+            .arg(video)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        if !status.success() {
+            return None;
+        }
+        let png = fs::read_dir(dir.path())
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|ext| ext == "png"))?;
+        return import(base, checked_file(&png).ok()?, "cover.png").ok();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (base, video);
+        None
+    }
+}
+
+struct ConvertTask {
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    updates: tauri::ipc::Channel<f64>,
+}
+
+impl crate::convert::Job for ConvertTask {
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    fn progress(&self, fraction: f64) {
+        let _ = self.updates.send(fraction);
+    }
+}
+
+/// Imports a local video. MP4, MOV and WebM are stored as they are; other formats (MKV, AVI,
+/// FLV, WMV, ...) are converted to MP4 first, reporting progress as a 0–1 fraction.
+#[tauri::command]
+pub(crate) async fn import_video(
+    app: AppHandle,
+    document: String,
+    source: String,
+    id: String,
+    updates: tauri::ipc::Channel<f64>,
+) -> Result<VideoAttachment, String> {
+    use tauri::Manager;
+    let document = selected_path(&app, document)?;
+    let source = selected_path(&app, source)?;
+    let jobs = app.state::<VideoJobs>();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
+        if active.contains_key(&id) {
+            return Err("任务已存在".into());
+        }
+        active.insert(id.clone(), cancelled.clone());
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let base = parent(&document)?;
+        let mut input = checked_file(&source)?;
+        let mut prefix = Vec::new();
+        (&mut input)
+            .take(512)
+            .read_to_end(&mut prefix)
+            .map_err(|e| e.to_string())?;
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let attachment = if let Some(ext) = onebox_video::video_extension(&prefix) {
+            std::io::Seek::rewind(&mut input).map_err(|e| e.to_string())?;
+            import(&base, input, &format!("video.{ext}"))?
+        } else {
+            drop(input);
+            let converted = scratch.path().join("video.mp4");
+            crate::convert::to_mp4(&source, &converted, &ConvertTask { cancelled, updates })?;
+            if !document.is_file() {
+                return Err("原文档已移动或删除，请在目标文档重试".into());
+            }
+            import(&base, checked_file(&converted)?, "video.mp4")?
+        };
+        let poster = video_thumbnail(&base, &base.join(&attachment.href)).map(|v| v.href);
+        Ok(VideoAttachment {
+            href: attachment.href,
+            name: source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            poster,
+        })
+    })
+    .await;
+    jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn cancel_video(app: AppHandle, id: String) {
+    use tauri::Manager;
+    if let Ok(jobs) = app.state::<VideoJobs>().0.lock() {
+        if let Some(cancel) = jobs.get(&id) {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed)
+        }
+    };
+}
+
+#[tauri::command]
+pub(crate) async fn download_video(
+    app: AppHandle,
+    document: String,
+    text: String,
+    id: String,
+    updates: tauri::ipc::Channel<DownloadProgress>,
+) -> Result<VideoAttachment, String> {
+    use onebox_video::Task;
+    use tauri::Manager;
+    let document = selected_path(&app, document)?;
+    let jobs = app.state::<VideoJobs>();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
+        if active.contains_key(&id) {
+            return Err("任务已存在".into());
+        }
+        active.insert(id.clone(), cancelled.clone());
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let task = VideoTask { cancelled, updates };
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let media = onebox_video::download(&text, scratch.path(), &task)?;
+        if !document.is_file() {
+            return Err("原文档已移动或删除，请在目标文档重试".into());
+        }
+        let base = parent(&document)?;
+        if task.cancelled() {
+            return Err("已取消".into());
+        }
+        let attachment = import(&base, media.video, &format!("video.{}", media.extension))?;
+        let poster = media
+            .cover
+            .and_then(|(file, ext)| import(&base, file, &format!("cover.{ext}")).ok())
+            .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
+            .map(|v| v.href);
+        Ok(VideoAttachment {
+            href: attachment.href,
+            name: media.title,
+            poster,
+        })
+    })
+    .await;
+    jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn video_asset_path(
+    app: AppHandle,
+    document: String,
+    href: String,
+) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let base = parent(&selected_path(&app, document)?)?;
+    let (relative, _) = relative_href(&href).ok_or("无效的视频附件地址")?;
+    let actual = attachment_path(&app, &base, Path::new(&relative))?;
+    if !actual.is_file()
+        || !matches!(
+            extension(&actual).as_str(),
+            "mp4" | "mov" | "webm" | "jpg" | "jpeg" | "png"
+        )
+    {
+        return Err("视频或封面文件不可用".into());
+    }
+    app.asset_protocol_scope()
+        .allow_file(&actual)
+        .map_err(|e| e.to_string())?;
+    Ok(actual)
 }

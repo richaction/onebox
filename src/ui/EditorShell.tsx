@@ -1,3 +1,6 @@
+import { insertLinkDialog } from './insertLinkDialog'
+import { sharedVideoLink } from '../core/video'
+import { videoInsertion } from './videoInsertion'
 import type { Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as DocumentNode } from '@tiptap/pm/model'
@@ -32,7 +35,7 @@ interface Popup {
 }
 
 
-type Action = CommandItem | (MenuItem & { attachment: AttachmentKind }) | (MenuItem & { ai: 'quote' | 'edit' }) |
+type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | (MenuItem & { children: true })
 
 const quoteAction: Action = { label: '引用到侧栏', search: 'AI 引用 侧栏', icon: 'ai-quote', ai: 'quote' }
@@ -46,6 +49,8 @@ const typedSlash = 'onebox-typed-slash'
 const contextMenuFormat = 'onebox:context-menu-format'
 
 const attachmentItems: readonly Action[] = [
+  { label: '超链接', search: '链接 link url', icon: '↗', attachment: 'link' },
+  { label: '插入视频', search: '视频 video', icon: '▷', attachment: 'video' },
   {
     label: '图片', search: 'image photo', icon: '▧',
     attachment: 'image',
@@ -66,10 +71,14 @@ export default function EditorShell(props: {
   onQuoteSelection?: (range?: Range) => void
   inlineAi?: boolean
   showSelectionToolbar?: boolean
+  resolveVideo?: (href: string) => Promise<string>
   readImage?: (href: string) => Promise<Blob | undefined>
   imageContext?: () => string | null
   openResource?: (href: string) => void
 }) {
+  let linkDialog: HTMLDialogElement | undefined
+  let videoTray!: HTMLDivElement
+  let videoImport: ReturnType<typeof videoInsertion> | undefined
   let scrollRoot!: HTMLDivElement
   let element!: HTMLDivElement
   let popupElement: HTMLDivElement | undefined
@@ -283,7 +292,24 @@ export default function EditorShell(props: {
     }
     if ('attachment' in item) {
       const { from, to } = current.selection
-      props.onInsertAttachment?.(item.attachment, current.trigger ?? { from, to })
+      const range = current.trigger ?? { from, to }
+      if (item.attachment === 'link') {
+        linkDialog = insertLinkDialog(editor, range, current.trigger ? '' : editor.state.doc.textBetween(from, to, ' '))
+        return
+      }
+      // Like other slash commands, remove the typed command at once. The picker, download or
+      // conversion that follows may take a while and must not leave "/视频" in the text.
+      let target = range
+      if (current.trigger) {
+        const removed = editor.chain().command(({ tr }) => {
+          closeHistory(tr)
+          tr.setSelection(current.selection)
+          return true
+        }).deleteRange(current.trigger).run()
+        if (removed) target = { from: current.trigger.from, to: current.trigger.from }
+      }
+      if (item.attachment === 'video') videoImport?.begin(target)
+      else props.onInsertAttachment?.(item.attachment, target)
       return
     }
     const insert = (source?: string) => {
@@ -320,6 +346,7 @@ export default function EditorShell(props: {
       scrollRoot,
       markdown: props.markdown,
       onUpdate: props.onUpdate,
+      resolveVideo: props.resolveVideo,
       readImage: props.readImage,
       imageContext: props.imageContext,
       openResource: props.openResource,
@@ -333,8 +360,12 @@ export default function EditorShell(props: {
             if (file) files.push(file)
           }
         }
-        if (!files.length) return false
-        const { from, to } = view.state.selection
+        const { from, to, $from } = view.state.selection
+        if (!files.length) {
+          const text = event.clipboardData.getData('text/plain')
+          return from === to && $from.parent.type.name === 'paragraph' && !$from.parent.content.size &&
+            !!sharedVideoLink(text, true) && !!videoImport?.begin({ from, to }, text)
+        }
         props.onInsertFiles(files, { from, to })
         return true
       },
@@ -422,6 +453,7 @@ export default function EditorShell(props: {
     })
 
     const { editor } = handle
+    if (props.resolveVideo && props.imageContext) videoImport = videoInsertion(editor, props.imageContext, videoTray)
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
       if (!view.editable || view.composing ||
@@ -538,6 +570,8 @@ export default function EditorShell(props: {
     }
   })
   onCleanup(() => {
+    linkDialog?.close()
+    videoImport?.destroy()
     sourceInsert?.destroy()
     if (!handle) return
     props.onDispose?.(handle)
@@ -564,6 +598,7 @@ export default function EditorShell(props: {
 
   return (
     <div class="editor-shell">
+      <div class="video-job-tray" ref={videoTray} />
       <div class="editor-scroll" ref={scrollRoot}
         onPointerMove={props.showSelectionToolbar ? hoverSelection : undefined}
         onPointerUp={props.showSelectionToolbar ? hoverAfterSelection : undefined}>

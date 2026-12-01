@@ -5,7 +5,7 @@ import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from '@t
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorProps, EditorView } from '@tiptap/pm/view'
 import { isRelativeResource } from './attachmentLinks'
-import { isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
+import { isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { isBlockSelection } from './blockSelection'
 import { MarkdownTaskInput, ViewportGroupEditing } from './blockCommands'
@@ -87,13 +87,14 @@ export function createEditor(opts: {
   handleTextInput?: EditorProps['handleTextInput']
   handleDrop?: EditorProps['handleDrop']
   handlePaste?: EditorProps['handlePaste']
+  resolveVideo?: (href: string) => Promise<string>
   readImage?: (href: string) => Promise<Blob | undefined>
   imageContext?: () => string | null
   openResource?: (href: string) => void
 }): EditorHandle {
   const heights = new HeightCache()
   const highlight = createCodeHighlight(opts.scrollRoot)
-  const presentation = createBlockPresentation(highlight, heights)
+  const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo, opts.openResource)
   const viewportMetrics = import.meta.env.DEV
     ? { created: 0, destroyed: 0, transactions: 0, lastTransactionMs: 0, maxTransactionMs: 0 }
     : undefined
@@ -263,7 +264,10 @@ export function createEditor(opts: {
   let earlyRelease: SelectionPointer | undefined
   let latestEditorPress = -Infinity
   let latestPointerRelease = -Infinity
-  const insideEditor = (event: Event) => event.target instanceof globalThis.Node && scrollRoot.contains(event.target)
+  // Embedded players handle their own pointer input. Treat it as outside the editor so the
+  // WebKit event-order recovery below never discards or retargets their presses and clicks.
+  const ownsInput = (event: Event) => event.target instanceof Element && !!event.target.closest(`[${OWN_INPUT_ATTRIBUTE}]`)
+  const insideEditor = (event: Event) => event.target instanceof globalThis.Node && scrollRoot.contains(event.target) && !ownsInput(event)
   const dismissObjectSelection = (event: MouseEvent) => {
     const view = editor.view
     const target = event.target
@@ -302,7 +306,7 @@ export function createEditor(opts: {
   const selectionPress = (event: MouseEvent): SelectionPress | undefined => {
     const view = editor.view
     const target = event.target
-    if (!(target instanceof Element) || !scrollRoot.contains(target) || !isCaretClick(view, event) ||
+    if (!(target instanceof Element) || !insideEditor(event) || !isCaretClick(view, event) ||
       (!canCollapseSelection(view, event) && !isGutterPress(view, event, scrollRoot) && !target.closest('li[data-checked]'))) return
     return { event, selection: view.state.selection, nativeRange: nativeTextRange(view)?.cloneRange() }
   }
@@ -467,7 +471,7 @@ export function createEditor(opts: {
     if (pointerDown && event.timeStamp >= pointerDown.event.timeStamp) pointerDown.mouseHeld = false
     updateMousePress(event)
     const view = editor.view
-    if (mousePress && !finishesDrag(view) && event.target instanceof globalThis.Node && scrollRoot.contains(event.target)) {
+    if (mousePress && !finishesDrag(view) && insideEditor(event)) {
       placeCaretInGutter(view, event, scrollRoot)
     }
   }
@@ -479,7 +483,7 @@ export function createEditor(opts: {
     cancelSelectionTap()
   }
   const recordMousePress = (event: MouseEvent) => {
-    if (discardStaleMouseEvent(event)) return
+    if (ownsInput(event) || discardStaleMouseEvent(event)) return
     // A delayed compatibility press for a completed tap must not arm a hover drag.
     if (event.button === 0 && !pointerDown && event.timeStamp <= latestPointerRelease) return
     if (pointerDown?.mouseHeld === false) pointerDown = undefined

@@ -873,6 +873,46 @@ body {
 
 .file-preview-dialog:focus { outline: none; }
 
+.external-change {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px var(--file-toolbar-inset, 12px);
+  border-block-end: 1px solid var(--ob-border);
+  background: var(--ob-bg-sidebar);
+  color: var(--ob-text);
+  font-size: 13px;
+}
+
+.external-change > span { flex: 1 1 240px; }
+
+.external-change-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.external-change-actions > button {
+  padding: 3px 10px;
+  border: 1px solid var(--ob-border);
+  border-radius: 6px;
+  background: var(--ob-bg);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.external-change-actions > button:hover { background: var(--ob-bg-hover); }
+
+.external-change-actions > .external-change-primary {
+  border-color: var(--ob-text);
+  background: var(--ob-text);
+  color: var(--ob-bg);
+}
+
+.external-change-actions > .external-change-primary:hover { opacity: 0.85; background: var(--ob-text); }
+
 .file-save-hint {
   color: var(--ob-text-secondary);
   font-size: 12px;
@@ -3012,3 +3052,55 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .editor-inline-ai-message { padding: 8px 12px 11px; }
+
+.document-video {
+  position: relative;
+  margin: .5em auto;
+  width: min(100%, calc(70vh * var(--video-ratio, 1.77778)));
+  aspect-ratio: var(--video-ratio, 16 / 9);
+  overflow: hidden;
+  border-radius: 8px;
+  background: #232323;
+  color: white;
+}
+.document-video .video-skin, .video-cover, .video-cover img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+/* Covers a skin rendered without a shadow root; the shadow case is styled in trimVideoSkin. */
+.document-video :is(media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button) { display: none !important; }
+.document-video .video-skin {
+  --media-border-radius: 8px;
+  --media-object-fit: contain;
+}
+.video-cover { position: absolute; inset: 0; }
+.video-cover[hidden], .video-open[hidden], .video-retry[hidden], .video-status:empty, .video-job-tray:empty { display: none; }
+.video-status, .video-open, .video-retry {
+  position: absolute;
+  color: white;
+  background: rgb(0 0 0 / .7);
+  padding: .35em .7em;
+  border-radius: 6px;
+  border: 0;
+  font: inherit;
+}
+.video-status { top: 8px; left: 8px; font-size: 13px; pointer-events: none; }
+.video-retry { top: 50%; left: 50%; transform: translate(-50%, -50%); border-radius: 24px; cursor: pointer; }
+.video-open { right: 8px; bottom: 8px; cursor: pointer; }
+.video-job, .video-picker {
+  border: 1px solid var(--ob-border);
+  border-radius: 8px;
+  color: var(--ob-text);
+  background: var(--ob-bg-overlay);
+}
+.video-job { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; }
+.video-job button, .video-picker button { font: inherit; border: 1px solid var(--ob-border); border-radius: 5px; padding: 4px 9px; color: inherit; background: var(--ob-bg); cursor: pointer; }
+.video-picker { width: min(420px, 85vw); padding: 18px; }
+.video-picker input { display: block; width: 100%; box-sizing: border-box; font: inherit; margin: 12px 0; padding: 8px; }
+.video-picker div { display: flex; gap: 6px; }
+.video-picker div :first-child { margin-right: auto; }
+.video-picker::backdrop { background: rgb(0 0 0 / .25); }
+.editor-shell:has(> .video-job-tray:not(:empty)) { flex-direction: column; }
+.video-job-tray:not(:empty) { padding: 4px var(--ob-page-padding-inline); }

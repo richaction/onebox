@@ -446,6 +446,7 @@ pub(crate) struct DocumentStart {
     blocks: Vec<Node>,
     total: usize,
     readonly: bool,
+    version: String,
 }
 
 #[tauri::command]
@@ -462,6 +463,7 @@ pub(crate) async fn open_document(
         next.id
     };
     let text = read_file(path).await.map_err(|err| err.to_string())?;
+    let version = crate::fs::content_version(text.as_bytes());
     let (blocks, readonly) = tokio::task::spawn_blocking(move || parse_document(&text))
         .await
         .map_err(|err| err.to_string())?;
@@ -477,6 +479,7 @@ pub(crate) async fn open_document(
         blocks,
         total,
         readonly,
+        version,
     })
 }
 
@@ -505,6 +508,16 @@ pub(crate) fn release_document(pending: State<'_, Mutex<PendingDocument>>, id: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_video_cover_and_link_as_an_editable_paragraph() {
+        let (blocks, readonly) = parse_document(r#"[![武汉](assets/cover.png)](assets/video.mp4 "onebox-video")"#);
+        assert!(!readonly);
+        let image = &blocks[0].content[0];
+        assert_eq!(image.attrs["src"], "assets/cover.png");
+        assert_eq!(image.marks[0]["attrs"]["href"], "assets/video.mp4");
+        assert_eq!(image.marks[0]["attrs"]["title"], "onebox-video");
+    }
 
     #[test]
     fn reads_image_width_without_changing_its_markdown_reference() {

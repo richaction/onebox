@@ -11,6 +11,7 @@ export interface DevelopmentSnapshot {
   sidebarVisible: boolean
   savedDoc?: Node
   writer?: Promise<boolean>
+  diskVersion?: { path: string; version: string }
   editorState?: EditorState
   schemaSource?: Schema
   scrollTop: number

@@ -272,6 +272,57 @@ export default function WorkspaceSidebar(props: {
     for (const path of folders) void load(path, true)
   }
   createEffect(() => props.revision, () => untrack(refresh), { defer: true })
+
+  // Keep the tree in sync with changes made outside Onebox: watch the root and every visible folder.
+  const visibleFolders = () => {
+    if (!root) return ''
+    const open = expanded()
+    const folders = [root]
+    for (const path of open) {
+      if (ancestors(root, path).every((parent) => open.has(parent))) folders.push(path)
+    }
+    return folders.sort().join('\n')
+  }
+  createEffect(visibleFolders, (key) => {
+    if (!key) return
+    const folders = key.split('\n')
+    const watched = new Set(folders)
+    const sep = separator(root)
+    const due = new Set<string>()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let watching = true
+    let stop: (() => Promise<void>) | undefined
+    const queue = (changed: Iterable<string>) => {
+      for (const folder of changed) due.add(folder)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        for (const folder of due) void load(folder, true)
+        due.clear()
+      }, 120)
+    }
+    void desktopWorkspace.watchDirectories(folders, ({ paths, type }) => {
+      if (!watching || (typeof type === 'object' && 'access' in type)) return
+      const changed = new Set<string>()
+      for (const path of paths) {
+        if (watched.has(path)) changed.add(path)
+        const parent = path.slice(0, path.lastIndexOf(sep))
+        if (watched.has(parent)) changed.add(parent)
+      }
+      // The watcher may report a different spelling of the path (for example a resolved symlink).
+      queue(changed.size ? changed : folders)
+    }).then((unwatch) => {
+      if (!watching) return unwatch()
+      stop = unwatch
+    }).catch(() => { /* Window focus still refreshes the tree. */ })
+    return () => {
+      watching = false
+      clearTimeout(timer)
+      if (stop) void stop().catch(() => {})
+    }
+  })
+  const refreshOnFocus = () => untrack(refresh)
+  window.addEventListener('focus', refreshOnFocus)
+  onCleanup(() => window.removeEventListener('focus', refreshOnFocus))
   createEffect(clipboard, (item) => {
     if (!props.onCopy || !item?.cut) return
     const sources = new Map(item.entries.map(({ entry, parent }) => [entry.path, parent]))

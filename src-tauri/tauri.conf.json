@@ -24,6 +24,7 @@
   "bundle": {
     "active": false,
     "targets": "all",
+    "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
     "icon": ["icons/onebox.png", "icons/onebox.icns", "icons/onebox.ico"]
   }
 }

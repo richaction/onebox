@@ -2,3 +2,12 @@ minimumReleaseAgeExclude:
   - '@solidjs/signals@2.0.4'
   - '@solidjs/web@2.0.4'
   - solid-js@2.0.4
+  - '@videojs/core@10.7.1'
+  - '@videojs/element@10.7.1'
+  - '@videojs/html@10.7.1'
+  - '@videojs/media@10.7.1'
+  - '@videojs/native-hls-video@10.7.1'
+  - '@videojs/spf@10.7.1'
+  - '@videojs/store@10.7.1'
+  - '@videojs/utils@10.7.1'
+  - video.js@10.7.1

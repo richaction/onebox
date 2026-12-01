@@ -33,7 +33,7 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
     return { destination, activeDocument: old === active ? destination : active, activeDocumentChanged: false }
   })
   vi.spyOn(desktopDocuments, 'open').mockImplementation(async (file) => ({
-    id: 1, total: 1, readonly: false, blocks: [{ type: 'paragraph', content: [{ type: 'text', text: file,
+    id: 1, total: 1, readonly: false, version: 'v1', blocks: [{ type: 'paragraph', content: [{ type: 'text', text: file,
       marks: [{ type: 'link', attrs: { href: file === source.path ? 'nested/target.md' : '../' + name } }] }] }],
   }))
   vi.spyOn(desktopDocuments, 'release').mockResolvedValue(undefined)

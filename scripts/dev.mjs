@@ -220,7 +220,7 @@ async function serve() {
           state = 'stopping'
           await stopChild()
           clearTimeout(timer)
-          watcher.close()
+          for (const watcher of watchers) watcher.close()
           server.close()
           if (process.platform !== 'win32') await unlink(socket).catch(() => {})
         }
@@ -234,22 +234,24 @@ async function serve() {
     server.once('error', reject)
     server.listen(socket, resolve)
   })
-  const watcher = watch(join(root, 'src-tauri'), { recursive: true }, (_, filename) => {
+  const nativeChanged = (_, filename) => {
     if (!filename || stopping) return
     const normalized = filename.toString().replaceAll('\\', '/')
     if (normalized.startsWith('target/') || normalized.startsWith('gen/')) return
     if (!(normalized.endsWith('.rs') || normalized.endsWith('.toml') || normalized.endsWith('.json') ||
-          normalized.endsWith('.lock') || normalized.startsWith('icons/'))) return
+          normalized.endsWith('.lock') || normalized.endsWith('.m') || normalized.startsWith('icons/'))) return
     clearTimeout(timer)
     timer = setTimeout(() => void restart().catch(() => {}), 600)
-  })
+  }
+  const watchers = ['src-tauri', 'crates/onebox-video'].map(directory =>
+    watch(join(root, directory), { recursive: true }, nativeChanged))
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
     void (async () => {
       try {
         await prepare()
         stopping = true
         await stopChild()
-        watcher.close()
+        for (const watcher of watchers) watcher.close()
         server.close()
         if (process.platform !== 'win32') await unlink(socket).catch(() => {})
       } catch (error) { console.error(error.message) }

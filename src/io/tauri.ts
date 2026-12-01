@@ -1,4 +1,5 @@
-import { Channel, invoke, Resource } from '@tauri-apps/api/core'
+import type { VideoAttachment } from '../core/video'
+import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
 import type { JSONContent } from '@tiptap/core'
 import type { RelativeReference } from '../core/attachmentLinks'
 import type { FileSystem } from './types'
@@ -13,10 +14,26 @@ interface DocumentStart {
   blocks: JSONContent[]
   total: number
   readonly: boolean
+  /** Content hash of the file as read. */
+  version: string
 }
+
+/** Thrown by `write` when the file no longer holds the expected version. */
+export class ChangedOnDisk extends Error {}
 
 export const desktopDocuments = {
   open: (path: string) => invoke<DocumentStart>('open_document', { path }),
+  /** Writes only if the file still has `expected`; resolves to the new version. */
+  async write(path: string, content: string, expected?: string) {
+    try {
+      return await invoke<string>('write_document', { path, content, expected: expected ?? null })
+    } catch (error) {
+      if (error === 'changed on disk') throw new ChangedOnDisk()
+      throw error
+    }
+  },
+  /** The file's current version, or null if it was removed. */
+  version: (path: string) => invoke<string | null>('document_version', { path }),
   next: (id: number, limit: number) => invoke<JSONContent[]>('document_batch', { id, limit }),
   release: (id: number) => invoke<void>('release_document', { id }),
 }
@@ -48,7 +65,7 @@ export interface WorkspaceRoot {
 
 export type PreviewEntry = WorkspaceEntry & { workspaceRoot?: string }
 
-interface WorkspaceWatchEvent {
+export interface WorkspaceWatchEvent {
   paths: string[]
   type: string | Record<string, unknown>
 }
@@ -112,7 +129,17 @@ const imageMimes: Readonly<Record<string, string>> = {
   ico: 'image/x-icon',
 }
 
+export interface VideoProgress { bytes: number; total?: number }
 export const desktopAttachments = {
+  /** Imports a local video; formats WebKit cannot play are converted to MP4, reporting progress 0–1. */
+  localVideo: (document: string, source: string, id: string, onProgress: (fraction: number) => void = () => {}) =>
+    invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),
+  downloadVideo: (document: string, text: string, id: string, onProgress: (progress: VideoProgress) => void) =>
+    invoke<VideoAttachment>('download_video', { document, text, id, updates: new Channel(onProgress) }),
+  cancelVideo: (id: string) => invoke<void>('cancel_video', { id }),
+  async videoUrl(document: string, href: string) {
+    return convertFileSrc(await invoke<string>('video_asset_path', { document, href }))
+  },
   import: (document: string, source: string) =>
     invoke<Attachment>('import_attachment', { document, source }),
   async importFile(document: string, file: File) {

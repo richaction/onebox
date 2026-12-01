@@ -1,6 +1,7 @@
 mod ai;
 mod ai_network;
 mod attachments;
+mod convert;
 mod development;
 mod fs;
 mod markdown;
@@ -98,6 +99,7 @@ pub fn run() {
     let builder = builder
         .manage(std::sync::Mutex::new(markdown::PendingDocument::default()))
         .manage(ai::Ai::default())
+        .manage(attachments::VideoJobs::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -117,10 +119,16 @@ pub fn run() {
             development::focus_window,
             fs::read_text,
             fs::write_text,
+            fs::write_document,
+            fs::document_version,
             markdown::open_document,
             markdown::document_batch,
             markdown::release_document,
             attachments::import_attachment,
+            attachments::import_video,
+            attachments::download_video,
+            attachments::cancel_video,
+            attachments::video_asset_path,
             attachments::import_inline_attachment,
             attachments::read_image,
             attachments::open_relative_attachment,

@@ -1,0 +1,512 @@
+//! Resolve a single shared video and stream its media into caller-owned staging.
+#[cfg(target_os = "macos")]
+mod public_player;
+
+use curl::easy::{Easy, List};
+use serde_json::Value;
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
+    net::{IpAddr, ToSocketAddrs},
+    path::Path,
+    time::Duration,
+};
+use tempfile::NamedTempFile;
+use url::Url;
+
+const MAX_VIDEO: u64 = 1024 * 1024 * 1024;
+const MAX_PAGE: u64 = 5 * 1024 * 1024;
+const MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36";
+
+pub struct Media {
+    pub video: NamedTempFile,
+    pub extension: &'static str,
+    pub title: String,
+    pub cover: Option<(NamedTempFile, &'static str)>,
+}
+
+pub trait Task {
+    fn cancelled(&self) -> bool;
+    fn progress(&self, received: u64, total: Option<u64>);
+}
+
+pub fn share_url(text: &str) -> Result<Url, String> {
+    let text = text.replace(r"\:", ":");
+    let start = text.find("https://").ok_or("请输入 HTTPS 视频链接")?;
+    let raw = text[start..]
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(['。', '，', '！', '）', '】', '>', '"']);
+    Url::parse(raw).map_err(|_| "视频链接无效".into())
+}
+
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, c, _] = v.octets();
+            !(a == 0
+                || a == 10
+                || a == 127
+                || a >= 224
+                || (a == 100 && (64..128).contains(&b))
+                || (a == 169 && b == 254)
+                || (a == 172 && (16..32).contains(&b))
+                || (a == 192
+                    && (b == 168 || (b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99)))
+                || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+                || (a == 203 && b == 0 && c == 113))
+        }
+        IpAddr::V6(v) => {
+            let [a, b, ..] = v.segments();
+            (0x2000..0x4000).contains(&a)
+                && a != 0x2002
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+        }
+    }
+}
+
+fn request(url: &Url, referer: Option<&str>) -> Result<Easy, String> {
+    if url.scheme() != "https"
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("仅支持公共 HTTPS 视频地址".into());
+    }
+    let host = url.host_str().ok_or("链接缺少域名")?;
+    let addresses: Vec<_> = (host.trim_matches(['[', ']']), 443)
+        .to_socket_addrs()
+        .map_err(|_| "无法解析视频域名")?
+        .map(|addr| addr.ip())
+        .filter(|ip| public(*ip))
+        .collect();
+    let ip = addresses
+        .iter()
+        .find(|ip| ip.is_ipv4())
+        .or(addresses.first())
+        .ok_or("链接必须指向公网服务器")?;
+    let mut easy = Easy::new();
+    let setup = || -> Result<Easy, curl::Error> {
+        if host.parse::<std::net::Ipv4Addr>().is_err() && !host.starts_with('[') {
+            let address = if ip.is_ipv6() {
+                format!("[{ip}]")
+            } else {
+                ip.to_string()
+            };
+            let mut resolve = List::new();
+            resolve.append(&format!("{host}:443:{address}"))?;
+            easy.resolve(resolve)?;
+        }
+        easy.url(url.as_str())?;
+        easy.proxy("")?;
+        easy.useragent(MOBILE)?;
+        easy.connect_timeout(Duration::from_secs(12))?;
+        easy.timeout(Duration::from_secs(300))?;
+        easy.low_speed_limit(1)?;
+        easy.low_speed_time(Duration::from_secs(25))?;
+        if let Some(origin) = referer {
+            easy.referer(origin)?;
+        }
+        easy.progress(true)?;
+        Ok(easy)
+    };
+    setup().map_err(|e| e.to_string())
+}
+
+fn fetch(
+    mut url: Url,
+    referer: Option<&str>,
+    file: &mut File,
+    limit: u64,
+    task: &dyn Task,
+    report: bool,
+) -> Result<Url, String> {
+    for _ in 0..6 {
+        if task.cancelled() {
+            return Err("已取消".into());
+        }
+        let mut easy = request(&url, referer)?;
+        file.set_len(0)
+            .and_then(|_| file.seek(SeekFrom::Start(0)))
+            .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let available = rustix::fs::fstatvfs(&*file)
+            .ok()
+            .map(|fs| fs.f_bavail.saturating_mul(fs.f_frsize));
+        #[cfg(not(unix))]
+        let available: Option<u64> = None;
+        let mut written = 0u64;
+        let mut fault = None;
+        let mut last = std::time::Instant::now();
+        let result = {
+            let mut stream = easy.transfer();
+            stream
+                .write_function(|bytes| {
+                    written += bytes.len() as u64;
+                    if available.is_some_and(|space| written > space) {
+                        fault = Some("磁盘空间不足".to_owned());
+                        return Ok(0);
+                    }
+                    if written > limit {
+                        fault = Some("媒体超过大小限制".to_owned());
+                        return Ok(0);
+                    }
+                    if let Err(e) = file.write_all(bytes) {
+                        fault = Some(e.to_string());
+                        return Ok(0);
+                    }
+                    Ok(bytes.len())
+                })
+                .map_err(|e| e.to_string())?;
+            stream
+                .progress_function(|total, received, _, _| {
+                    if report && last.elapsed() >= Duration::from_millis(150) {
+                        task.progress(received as u64, (total > 0.).then_some(total as u64));
+                        last = std::time::Instant::now();
+                    }
+                    !task.cancelled()
+                })
+                .map_err(|e| e.to_string())?;
+            stream.perform()
+        };
+        if task.cancelled() {
+            return Err("已取消".into());
+        }
+        if let Some(error) = fault {
+            return Err(error);
+        }
+        result.map_err(|e| format!("请求失败 · {e}"))?;
+        let status = easy.response_code().map_err(|e| e.to_string())?;
+        if (300..400).contains(&status) {
+            let next = easy
+                .redirect_url()
+                .map_err(|e| e.to_string())?
+                .ok_or("重定向地址缺失")?;
+            url = url.join(next).map_err(|_| "重定向地址无效")?;
+            continue;
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("服务器返回 HTTP {status}"));
+        }
+        file.rewind().map_err(|e| e.to_string())?;
+        return Ok(url);
+    }
+    Err("视频链接重定向过多".into())
+}
+
+fn douyin(url: &Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        ["douyin.com", "iesdouyin.com"]
+            .iter()
+            .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+    })
+}
+
+fn work_id(url: &Url) -> Option<String> {
+    if !douyin(url) {
+        return None;
+    }
+    let parts: Vec<_> = url.path_segments()?.collect();
+    let id = parts
+        .windows(2)
+        .find(|s| s[0] == "video")
+        .map(|s| s[1].to_owned())
+        .or_else(|| {
+            url.query_pairs()
+                .find(|(k, _)| k == "aweme_id")
+                .map(|(_, v)| v.into_owned())
+        })?;
+    ((8..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+struct Source {
+    media: Url,
+    title: String,
+    cover: Option<Url>,
+}
+fn media_url(value: &Value) -> Option<Url> {
+    let raw = value
+        .as_str()
+        .or_else(|| value["url_list"][0].as_str())
+        .or_else(|| value["urlList"][0].as_str())?;
+    let mut url = Url::parse(raw).ok()?;
+    if url.scheme() == "http" {
+        url.set_scheme("https").ok()?
+    }
+    (url.scheme() == "https").then_some(url)
+}
+fn find_work(value: &Value, id: &str) -> Option<Source> {
+    if let Some(obj) = value.as_object() {
+        let matches = ["aweme_id", "awemeId", "id"].iter().any(|key| {
+            obj.get(*key).is_some_and(|v| {
+                v.as_str() == Some(id) || v.as_u64().is_some_and(|n| n.to_string() == id)
+            })
+        });
+        if matches && value["images"].as_array().is_none_or(Vec::is_empty) {
+            let video = &value["video"];
+            if let Some(media) = [
+                "play_addr",
+                "playAddr",
+                "playUrl",
+                "playAddrH264",
+                "play_api",
+            ]
+            .iter()
+            .find_map(|k| media_url(&video[*k]))
+            {
+                return Some(Source {
+                    media,
+                    title: value["desc"]
+                        .as_str()
+                        .or(value["title"].as_str())
+                        .unwrap_or("抖音视频")
+                        .into(),
+                    cover: ["cover", "origin_cover", "originCover", "dynamic_cover"]
+                        .iter()
+                        .find_map(|k| media_url(&video[*k])),
+                });
+            }
+        }
+        return obj.values().find_map(|v| find_work(v, id));
+    }
+    value.as_array()?.iter().find_map(|v| find_work(v, id))
+}
+fn parse_work(page: &str, id: &str) -> Option<Source> {
+    if let Ok(v) = serde_json::from_str(page) {
+        return find_work(&v, id);
+    }
+    for script in page.split("<script").skip(1) {
+        let Some((_, body)) = script.split_once('>') else {
+            continue;
+        };
+        let body = body.split("</script>").next()?.trim();
+        let decoded = if body.starts_with("%7B") || body.starts_with("%7b") {
+            percent_encoding::percent_decode_str(body).decode_utf8_lossy()
+        } else {
+            body.into()
+        };
+        if let Some(start) = decoded.find('{') {
+            if let Some(Ok(value)) = serde_json::Deserializer::from_str(&decoded[start..])
+                .into_iter::<Value>()
+                .next()
+            {
+                if let Some(work) = find_work(&value, id) {
+                    return Some(work);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn video_extension(data: &[u8]) -> Option<&'static str> {
+    if data.len() >= 16
+        && data.get(4..8) == Some(b"ftyp")
+        && !matches!(
+            &data[8..12],
+            b"avif" | b"avis" | b"heic" | b"heix" | b"mif1" | b"m4a " | b"M4A "
+        )
+    {
+        Some(if data.get(8..12) == Some(b"qt  ") {
+            "mov"
+        } else {
+            "mp4"
+        })
+    } else if data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) && data.windows(4).any(|s| s == b"webm") {
+        Some("webm")
+    } else {
+        None
+    }
+}
+fn prefix(file: &mut File) -> Result<Vec<u8>, String> {
+    file.rewind().map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(512)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    file.rewind().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, String), String> {
+    let mut page = String::new();
+    let (id, visited) = if let Some(id) = work_id(&url) {
+        (id, None)
+    } else {
+        let final_url = fetch(url, None, file, MAX_PAGE, task, false)?;
+        let id = work_id(&final_url).ok_or("未识别到抖音单视频作品")?;
+        file.read_to_string(&mut page)
+            .map_err(|_| "无法读取作品页")?;
+        (id, Some(final_url))
+    };
+    let origin = format!("https://www.douyin.com/video/{id}");
+    let mut data = parse_work(&page, &id);
+    let share = format!("https://www.iesdouyin.com/share/video/{id}/");
+    for detail in [&share, &origin] {
+        if data.is_some() || task.cancelled() {
+            break;
+        }
+        if visited.as_ref().is_some_and(|url| url.as_str() == detail) {
+            continue;
+        }
+        if fetch(
+            Url::parse(detail).unwrap(),
+            Some("https://www.douyin.com/"),
+            file,
+            MAX_PAGE,
+            task,
+            false,
+        )
+        .is_ok()
+        {
+            page.clear();
+            if file.read_to_string(&mut page).is_ok() {
+                data = parse_work(&page, &id)
+            }
+        }
+    }
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    let mut referer = origin;
+    #[cfg(target_os = "macos")]
+    if data.is_none() {
+        let player = format!("https://open.douyin.com/player/video?vid={id}");
+        data = public_player::resolve(&player, task);
+        referer = player;
+    }
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    let source = data.ok_or_else(|| format!("已识别作品 {id}，公开作品页未提供可下载的视频"))?;
+    Ok((source, referer))
+}
+
+pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
+    let url = share_url(text)?;
+    let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
+    let mut file = temp()?;
+    let mut referer = None;
+    let source = if douyin(&url) {
+        let (source, origin) = douyin_source(url, file.as_file_mut(), task)?;
+        referer = Some(origin);
+        source
+    } else {
+        let name = url
+            .path_segments()
+            .and_then(|mut p| p.next_back())
+            .filter(|v| !v.is_empty())
+            .unwrap_or("视频");
+        let title = percent_encoding::percent_decode_str(name)
+            .decode_utf8_lossy()
+            .into_owned();
+        Source {
+            media: url,
+            title,
+            cover: None,
+        }
+    };
+    fetch(
+        source.media,
+        referer.as_deref(),
+        file.as_file_mut(),
+        MAX_VIDEO,
+        task,
+        true,
+    )?;
+    let extension = video_extension(&prefix(file.as_file_mut())?)
+        .ok_or("返回内容不是可播放的 MP4、MOV 或 WebM 视频")?;
+    let cover = source.cover.and_then(|url| {
+        let mut cover = temp().ok()?;
+        fetch(
+            url,
+            referer.as_deref(),
+            cover.as_file_mut(),
+            MAX_PAGE,
+            task,
+            false,
+        )
+        .ok()?;
+        let data = prefix(cover.as_file_mut()).ok()?;
+        if data.starts_with(&[255, 216, 255]) {
+            Some((cover, "jpg"))
+        } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some((cover, "png"))
+        } else {
+            None
+        }
+    });
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    Ok(Media {
+        video: file,
+        extension,
+        title: source.title,
+        cover,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_copy_and_work_id() {
+        let raw = r"1.20 复制打开抖音，看看【武汉脱口秀 解师傅的作品】为自己的家乡而骄傲# 武汉 # 武汉话 # 脱口秀... https\://v.douyin.com/PuaX1GYmd2o/ l@p.Dh :9pm anq:/ 04/25&#x20;";
+        assert_eq!(
+            share_url(raw).unwrap().as_str(),
+            "https://v.douyin.com/PuaX1GYmd2o/"
+        );
+        let url = Url::parse("https://www.iesdouyin.com/share/video/7713906970054511887/").unwrap();
+        assert_eq!(work_id(&url).as_deref(), Some("7713906970054511887"));
+    }
+
+    #[test]
+    fn collector_metadata_matches_only_requested_video() {
+        let page = r#"<script>window._ROUTER_DATA={"loaderData":{"video":{"videoInfoRes":{"item_list":[{"aweme_id":"7581111111111111111","desc":"示例标题","video":{"play_addr":{"url_list":["https://cdn.invalid/video.mp4"]},"cover":{"url_list":["https://cdn.invalid/cover.png"]}}}]}}}};</script>"#;
+        let source = parse_work(page, "7581111111111111111").unwrap();
+        assert_eq!(source.title, "示例标题");
+        assert_eq!(source.media.path(), "/video.mp4");
+        assert_eq!(source.cover.unwrap().path(), "/cover.png");
+        assert!(parse_work(page, "7713906970054511887").is_none());
+    }
+
+    #[test]
+    fn rejects_html_and_nonpublic_destinations() {
+        assert_eq!(video_extension(b"<html>verification</html>"), None);
+        for ip in [
+            "127.0.0.1",
+            "10.0.0.2",
+            "::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!public(ip.parse().unwrap()));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an explicitly supplied live video URL"]
+    fn live_download() {
+        struct Probe;
+        impl Task for Probe {
+            fn cancelled(&self) -> bool {
+                false
+            }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sample = std::env::var("ONEBOX_TEST_VIDEO_URL").unwrap();
+        let media = download(&sample, dir.path(), &Probe).unwrap();
+        println!(
+            "{} · {} · {} bytes",
+            media.title,
+            media.extension,
+            media.video.as_file().metadata().unwrap().len()
+        );
+        if let Ok(path) = std::env::var("ONEBOX_TEST_VIDEO_OUTPUT") {
+            media.video.persist_noclobber(path).unwrap();
+        }
+    }
+}

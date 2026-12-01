@@ -1,3 +1,4 @@
+import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
@@ -7,13 +8,14 @@ import type { Node } from '@tiptap/pm/model'
 import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show } from 'solid-js'
 import { relativeReferences, rewriteAttachmentLinks } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
+import { blockInsertionRange } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { EditorState, Selection } from '@tiptap/pm/state'
 import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
 import { serializeDocument } from './core/serializeDocument'
-import { desktopAttachments, desktopDocuments, desktopWorkspace, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
+import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
 import AiSidebarToggle from './ui/AiSidebarToggle'
@@ -61,6 +63,10 @@ export default function App() {
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
   let savedDoc: Node | undefined = restored?.savedDoc
   let writer: Promise<boolean> | undefined = restored?.writer
+  // Version of the open file as last read or written by the editor; anything else on disk is an external edit.
+  let diskVersion: { path: string; version: string } | undefined = restored?.diskVersion
+  let diskCheckTimer: ReturnType<typeof setTimeout> | undefined
+  let checkingDisk = false
   let titleTimer: ReturnType<typeof setTimeout> | undefined
   let titleWrite: Promise<boolean> | undefined
   let titleDue = false
@@ -103,6 +109,14 @@ export default function App() {
   const [workspaceImporting, setWorkspaceImporting] = createSignal(false)
   const [importMessage, setImportMessage] = createSignal<string>()
   const [failure, setFailure] = createSignal<Failure>()
+  /** Path of the open document when it changed on disk while it had unsaved edits. */
+  const [externalChange, setExternalChange] = createSignal<string>()
+  // Solid batches signal writes, so file logic reads this copy instead of the signal.
+  let conflictPath: string | undefined
+  const markExternalChange = (target?: string) => {
+    conflictPath = target
+    setExternalChange(target)
+  }
   const [titleDraft, setTitleDraft] = createSignal<{ entry: WorkspaceEntry; stem: string; error?: string }>()
   const [workspaceRename, setWorkspaceRename] = createSignal<{ source: string; destination: string; name: string }>()
   const activeFile = () => preview()?.path ?? (emptyAfterDeletion() ? null : path())
@@ -181,15 +195,22 @@ export default function App() {
     timer = undefined
   }
 
-  const writeDocument = async (target: string, doc: Node) => {
+  const knownVersion = (target: string) => diskVersion?.path === target ? diskVersion.version : undefined
+
+  /** Writes the document unless the file changed outside the editor; `overwrite` skips that check. */
+  const writeDocument = async (target: string, doc: Node, overwrite = false) => {
     setSaving(true)
     try {
-      await tauriFileSystem.writeText(target, await serializeDocument(doc))
+      const content = await serializeDocument(doc)
+      const version = await desktopDocuments.write(target, content, overwrite ? undefined : knownVersion(target))
+      diskVersion = { path: target, version }
       savedDoc = doc
+      if (conflictPath === target) markExternalChange(undefined)
       setFailure(undefined)
       return true
-    } catch {
-      setFailure('保存失败')
+    } catch (error) {
+      if (error instanceof ChangedOnDisk) markExternalChange(target)
+      else setFailure('保存失败')
       return false
     } finally {
       setSaving(false)
@@ -204,6 +225,8 @@ export default function App() {
     }
     const target = path()
     if (!target || !handle || readonly()) return true
+    // Keep both versions until the user chooses one in the external change notice.
+    if (conflictPath === target) return false
     const doc = documentWithoutEmptyContinuation(handle.editor.state)
     if (savedDoc && doc.eq(savedDoc)) return true
 
@@ -290,6 +313,8 @@ export default function App() {
         limit = Math.round(Math.min(512, Math.max(48, limit * Math.min(1.33, 7 / duration))))
       }
       savedDoc = editor.editor.state.doc
+      diskVersion = { path: picked, version: start.version }
+      markExternalChange(undefined)
       setReadonly(start.readonly)
       setFailure(undefined)
       return true
@@ -310,6 +335,87 @@ export default function App() {
       loadBefore = undefined
     }
   }
+
+  /** Reloads the open document from disk, discarding unsaved edits and keeping the caret and scroll position. */
+  const reloadFromDisk = (target: string) => runFileAction(async (editor) => {
+    if (path() !== target) return true
+    const view = editor.editor.view
+    const scroller = view.dom.closest('.editor-scroll')
+    const scrollTop = scroller?.scrollTop ?? 0
+    const selection = view.state.selection.toJSON()
+    clearSaveTimer()
+    while (writer) await writer
+    // Mark the current content as saved so loading does not write it back first.
+    savedDoc = documentWithoutEmptyContinuation(view.state)
+    markExternalChange(undefined)
+    if (!await readDocument(editor, target, false)) return false
+    try {
+      view.dispatch(view.state.tr.setSelection(Selection.fromJSON(view.state.doc, selection)))
+    } catch { /* The external edit removed the old position. */ }
+    requestAnimationFrame(() => { if (scroller) scroller.scrollTop = scrollTop })
+    return true
+  }, '打开失败')
+
+  const keepLocalVersion = (target: string) => runFileAction(async (editor) => {
+    if (path() !== target) return true
+    clearSaveTimer()
+    while (writer) await writer
+    return writeDocument(target, documentWithoutEmptyContinuation(editor.editor.state), true)
+  }, '保存失败')
+
+  const scheduleDiskCheck = (delay = 150) => {
+    clearTimeout(diskCheckTimer)
+    diskCheckTimer = setTimeout(() => void checkDisk(), delay)
+  }
+
+  /** Compares the open file with the version the editor knows and syncs an external edit. */
+  const checkDisk = async () => {
+    const target = path()
+    if (!desktop || disposed || !target || conflictPath === target) return
+    if (checkingDisk || busy || writer || loading()) return scheduleDiskCheck(400)
+    checkingDisk = true
+    try {
+      const current = await desktopDocuments.version(target)
+      // A removed or renamed file is handled by the workspace operations that caused it.
+      if (disposed || path() !== target || current === null) return
+      const known = knownVersion(target)
+      if (!known) {
+        diskVersion = { path: target, version: current }
+        return
+      }
+      if (current === known) return
+      // The editor's own save may still be finishing; look again once it settles.
+      if (busy || writer || loading()) return scheduleDiskCheck(400)
+      const doc = handle && documentWithoutEmptyContinuation(handle.editor.state)
+      const unsaved = timer !== undefined || !doc || !savedDoc || !doc.eq(savedDoc)
+      if (unsaved) markExternalChange(target)
+      else await reloadFromDisk(target)
+    } catch { /* Checked again on the next file event or window focus. */ } finally {
+      checkingDisk = false
+    }
+  }
+
+  createEffect(() => desktop ? path() : null, (target) => {
+    if (!target) return
+    const separator = target.startsWith('/') ? '/' : '\\'
+    const folder = target.slice(0, target.lastIndexOf(separator)) || separator
+    const name = nameOf(target)
+    let watching = true
+    let stop: (() => Promise<void>) | undefined
+    void desktopWorkspace.watchDirectories([folder], ({ paths, type }) => {
+      if (!watching || (typeof type === 'object' && 'access' in type)) return
+      if (!paths.length || paths.some((changed) => nameOf(changed) === name)) scheduleDiskCheck()
+    }).then((unwatch) => {
+      if (!watching) return unwatch()
+      stop = unwatch
+    }).catch(() => { /* Without a watcher, window focus still catches external edits. */ })
+    // Learn the current version, or catch an edit made before the watcher started.
+    scheduleDiskCheck()
+    return () => {
+      watching = false
+      if (stop) void stop().catch(() => {})
+    }
+  })
 
   const revealLinkedFile = (file: string) => {
     const root = workspace()?.root
@@ -501,6 +607,7 @@ export default function App() {
         if (contains(path())) {
           setPath(null)
           setReadonly(false)
+          markExternalChange(undefined)
           editor.loadMarkdown('')
           savedDoc = editor.editor.state.doc
         }
@@ -853,11 +960,12 @@ export default function App() {
     return true
   }, '保存失败')
 
-  const insertAttachments = (editor: EditorHandle, attachments: Attachment[], range?: Range) => {
+  const insertAttachments = (editor: EditorHandle, attachments: (Attachment | VideoAttachment)[], range?: Range) => {
     if (!attachments.length) return
-    const hasImages = attachments.some((attachment) => attachment.image)
+    const hasImages = attachments.some((attachment) => !('image' in attachment) || attachment.image)
     const content: JSONContent[] = []
     for (const attachment of attachments) {
+      if (!('image' in attachment)) { content.push(videoParagraph(attachment)); continue }
       const inline: JSONContent = attachment.image
         ? { type: 'image', attrs: { src: attachment.href, alt: attachment.name } }
         : { type: 'text', text: attachment.name, marks: [{ type: 'link', attrs: { href: attachment.href } }] }
@@ -867,7 +975,8 @@ export default function App() {
         content.push(inline)
       }
     }
-    if (range) editor.editor.chain().focus().insertContentAt(range, content).run()
+    const blocks = hasImages || content.some((node) => node.type === 'paragraph')
+    if (range) editor.editor.chain().focus().insertContentAt(blocks ? blockInsertionRange(editor.editor.state.doc, range) : range, content).run()
     else editor.editor.chain().focus().insertContent(content).run()
   }
 
@@ -888,9 +997,19 @@ export default function App() {
     const document = path()
     if (!document) return
     void runFileAction(async (editor) => {
-      const imported: Attachment[] = []
+      const imported: (Attachment | VideoAttachment)[] = []
       try {
         for (const file of files) {
+          if (typeof file === 'string' && isVideoFile(file)) {
+            try {
+              imported.push(await desktopAttachments.localVideo(document, file, crypto.randomUUID(), (fraction) => {
+                setImportMessage(`正在把 ${nameOf(file)} 转换为 MP4 ${Math.floor(fraction * 100)}%`)
+              }))
+            } finally {
+              setImportMessage(undefined)
+            }
+            continue
+          }
           imported.push(await (typeof file === 'string'
             ? desktopAttachments.import(document, file) : desktopAttachments.importFile(document, file)))
         }
@@ -1016,6 +1135,8 @@ export default function App() {
       })
     }
     window.addEventListener('keydown', onKeydown)
+    const onWindowFocus = () => scheduleDiskCheck(0)
+    window.addEventListener('focus', onWindowFocus)
     const fileDrops = desktop ? listenForFileDrops().catch(() => { setFailure('导入失败') }) : undefined
     const listener = getCurrentWindow().onCloseRequested(async (event) => {
       if (busy || !handle) {
@@ -1038,6 +1159,7 @@ export default function App() {
     })
     return () => {
       window.removeEventListener('keydown', onKeydown)
+      window.removeEventListener('focus', onWindowFocus)
       void listener.then((unlisten) => unlisten?.())
       void fileDrops?.then((unlisten) => unlisten?.())
     }
@@ -1118,6 +1240,7 @@ export default function App() {
 
   onCleanup(() => disposeEditorMetrics?.())
   onCleanup(clearSaveTimer)
+  onCleanup(() => clearTimeout(diskCheckTimer))
   onCleanup(() => clearTimeout(autoSaveHintTimer))
   onCleanup(pauseTitle)
   onCleanup(() => { disposed = true; cancelLoad = true })
@@ -1148,7 +1271,7 @@ export default function App() {
         readonly: loadBefore?.readonly ?? readonly(),
         workspace: workspace(), preview: preview(), sidebarVisible: sidebarVisible(),
         emptyAfterDeletion: loadBefore?.emptyAfterDeletion ?? emptyAfterDeletion(),
-        savedDoc, writer, editorState: state, schemaSource: schema,
+        savedDoc, writer, diskVersion, editorState: state, schemaSource: schema,
         scrollTop: loadBefore?.scrollTop ?? handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
         focused: handle?.editor.isFocused ?? false,
       } satisfies DevelopmentSnapshot
@@ -1260,6 +1383,15 @@ export default function App() {
                     </Show>
                   </header>
                 </Show>
+                <Show when={desktop && externalChange() && externalChange() === path() ? path() : undefined}>{(document) => (
+                  <div class="external-change" role="alert">
+                    <span>这个文件在 Onebox 之外被修改了，这里还有没保存的编辑。</span>
+                    <div class="external-change-actions">
+                      <button type="button" onClick={() => void reloadFromDisk(document())}>载入外部版本</button>
+                      <button type="button" class="external-change-primary" onClick={() => void keepLocalVersion(document())}>保留我的版本</button>
+                    </div>
+                  </div>
+                )}</Show>
                 <EditorShell
                   markdown=""
                   onReady={onReady}
@@ -1270,6 +1402,7 @@ export default function App() {
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
                   imageContext={path}
+                  resolveVideo={desktop ? (href) => desktopAttachments.videoUrl(path() ?? '', href) : undefined}
                   readImage={desktop ? (href) => {
                     const document = path()
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)

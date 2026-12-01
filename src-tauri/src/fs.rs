@@ -3,8 +3,17 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 use tauri_plugin_fs::FsExt;
+
+/// Error text the frontend matches to tell an external edit from a failed write.
+pub(crate) const CHANGED_ON_DISK: &str = "changed on disk";
+
+/// Identifies a document's bytes so the editor can tell its own writes from external edits.
+pub(crate) fn content_version(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
 
 pub(crate) fn selected_path(app: &AppHandle, path: String) -> Result<PathBuf, String> {
     let path = PathBuf::from(path);
@@ -29,6 +38,46 @@ pub async fn write_text(app: AppHandle, path: String, content: String) -> Result
         .await
         .map_err(|err| format!("write task failed: {err}"))?
         .map_err(|err| format!("write failed: {err}"))
+}
+
+/// Saves a document only if the file still holds the version the editor last read or wrote.
+/// Returns the version of the written content.
+#[tauri::command]
+pub async fn write_document(
+    app: AppHandle,
+    path: String,
+    content: String,
+    expected: Option<String>,
+) -> Result<String, String> {
+    let path = selected_path(&app, path)?;
+    tokio::task::spawn_blocking(move || write_checked(&path, &content, expected.as_deref()))
+        .await
+        .map_err(|err| format!("write task failed: {err}"))?
+}
+
+/// The version of the file on disk, or `None` if it no longer exists.
+#[tauri::command]
+pub async fn document_version(app: AppHandle, path: String) -> Result<Option<String>, String> {
+    let path = selected_path(&app, path)?;
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => Ok(Some(content_version(&bytes))),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("read failed: {err}")),
+    }
+}
+
+fn write_checked(path: &Path, content: &str, expected: Option<&str>) -> Result<String, String> {
+    if let Some(expected) = expected {
+        match fs::read(path) {
+            Ok(bytes) if content_version(&bytes) != expected => return Err(CHANGED_ON_DISK.into()),
+            Ok(_) => {}
+            // A file removed outside the editor is recreated with the editor's content.
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(format!("read failed: {err}")),
+        }
+    }
+    write_file(path, content).map_err(|err| format!("write failed: {err}"))?;
+    Ok(content_version(content.as_bytes()))
 }
 
 pub(crate) async fn read_file(path: PathBuf) -> io::Result<String> {
@@ -84,6 +133,33 @@ mod tests {
         assert_eq!(read_file(path.clone()).await.unwrap(), "# 标题\n");
         write_file(&path, "新的正文").unwrap();
         assert_eq!(read_file(path).await.unwrap(), "新的正文");
+    }
+
+    #[test]
+    fn checked_write_refuses_to_overwrite_an_external_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc.md");
+        let first = write_checked(&path, "第一版", None).unwrap();
+        assert_eq!(first, content_version("第一版".as_bytes()));
+
+        let second = write_checked(&path, "第二版", Some(&first)).unwrap();
+        fs::write(&path, "外部修改").unwrap();
+        assert_eq!(write_checked(&path, "第三版", Some(&second)), Err(CHANGED_ON_DISK.into()));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "外部修改");
+
+        let external = content_version("外部修改".as_bytes());
+        write_checked(&path, "第三版", Some(&external)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "第三版");
+    }
+
+    #[test]
+    fn checked_write_recreates_a_removed_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("doc.md");
+        let version = write_checked(&path, "正文", None).unwrap();
+        fs::remove_file(&path).unwrap();
+        write_checked(&path, "正文", Some(&version)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "正文");
     }
 
     #[tokio::test]

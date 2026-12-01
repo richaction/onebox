@@ -3,6 +3,8 @@ node_modules/
 dist/
 /public/file-viewer/
 src-tauri/target/
+# Built by scripts/build-ffmpeg.sh
+src-tauri/binaries/
 src-tauri/gen/schemas/
 /design
 /.obsidian
