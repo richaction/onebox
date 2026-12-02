@@ -2199,12 +2199,16 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   position: relative;
   box-sizing: border-box;
   padding: var(--ob-media-padding);
-  border: var(--ob-media-border-width) solid var(--ob-border);
+  border: var(--ob-media-border-width) solid transparent;
   border-radius: var(--ob-media-radius);
   transition: border-color .12s;
 }
 
-:where(.editor-image:hover, .chart-surface:hover, .document-video:hover:not(:has(.video-frame:hover)) > .video-card) {
+:where(.ProseMirror[contenteditable='true']) :where(
+  .editor-image:hover,
+  .chart-surface:hover,
+  .document-video:hover:not(:has(.video-frame:hover)) > .video-card
+) {
   border-color: var(--ob-media-border-hover);
 }
 
