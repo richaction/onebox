@@ -71,7 +71,7 @@ it('restores the rendered SVG and misses after a source or theme change', () => 
   expect(canvas.renderer.dispose).toHaveBeenCalledOnce()
 })
 
-it('reuses chart source results across Markdown file switches, including in-flight parsing', async () => {
+it('restores rendered charts across file switches and reuses in-flight parsing', async () => {
   const requests: { id: number; source: string }[] = []
   let reply!: (data: { id: number; option: object }) => void
   class ChartWorker {
@@ -91,7 +91,14 @@ it('reuses chart source results across Markdown file switches, including in-flig
   const scrollRoot = document.createElement('div')
   const element = scrollRoot.appendChild(document.createElement('div'))
   document.body.append(scrollRoot)
-  const editor = createEditor({ element, scrollRoot, markdown: '# Another file', onUpdate: vi.fn() })
+  let activeDocument = '/vault/other.md'
+  const editor = createEditor({
+    element, scrollRoot, markdown: '# Another file', onUpdate: vi.fn(), imageContext: () => activeDocument,
+  })
+  const load = (path: string, markdown: string) => {
+    activeDocument = path
+    editor.loadMarkdown(markdown)
+  }
   const { default: mermaid } = await import('mermaid')
   const chart = (source: string) => ['```echarts', source, '```'].join('\n')
   const firstSource = '{"series":[]}'
@@ -99,40 +106,58 @@ it('reuses chart source results across Markdown file switches, including in-flig
   const documentWithCharts = [chart(firstSource), diagram].join('\n\n')
   const chartView = () => element.querySelector('.inline-echarts-canvas')
   const diagramView = () => element.querySelector('svg[id^="onebox-diagram-"]')
+  const originalTheme = document.documentElement.dataset.theme
   try {
-    editor.loadMarkdown(documentWithCharts)
+    load('/vault/charts.md', documentWithCharts)
     await vi.waitFor(() => expect(requests).toHaveLength(1))
-    editor.loadMarkdown('# Another file')
-    editor.loadMarkdown(documentWithCharts)
+    load('/vault/other.md', '# Another file')
+    load('/vault/charts.md', documentWithCharts)
     reply({ id: requests[0].id, option: { series: [] } })
     await vi.waitFor(() => {
       expect(chartView()).toBeTruthy()
       expect(diagramView(), element.querySelector('.mermaid-diagnostic')?.textContent ?? '').toBeTruthy()
     })
     const firstChart = chartView()
-    const firstDiagramId = diagramView()!.id
+    const firstDiagram = diagramView()
 
-    editor.loadMarkdown('# Another file')
-    editor.loadMarkdown(documentWithCharts)
+    load('/vault/other.md', documentWithCharts)
     await vi.waitFor(() => {
       expect(chartView()).toBeTruthy()
       expect(diagramView()).toBeTruthy()
     })
     expect(chartView()).not.toBe(firstChart)
-    expect(diagramView()!.id).not.toBe(firstDiagramId)
+    expect(diagramView()!.id).not.toBe(firstDiagram!.id)
+
+    load('/vault/charts.md', documentWithCharts)
+    await vi.waitFor(() => {
+      expect(chartView()).toBe(firstChart)
+      expect(diagramView()).toBe(firstDiagram)
+    })
+    expect(element.querySelector('.rich-preview-loading')).toBeNull()
     expect(requests).toHaveLength(1)
     expect(mermaid.render).toHaveBeenCalledOnce()
+
+    document.documentElement.dataset.theme = darkChartTheme() ? 'light' : 'dark'
+    await vi.waitFor(() => {
+      expect(chartView()).toBeTruthy()
+      expect(chartView()).not.toBe(firstChart)
+      expect(diagramView()).not.toBe(firstDiagram)
+      expect(mermaid.render).toHaveBeenCalledTimes(2)
+    })
+    expect(requests).toHaveLength(1)
 
     const changedSource = '{"series":[{"type":"bar","data":[2]}]}'
     editor.loadMarkdown([chart(changedSource), diagram.replace('A --> B', 'A --> C')].join('\n\n'))
     await vi.waitFor(() => {
       expect(requests.map(({ source }) => source)).toEqual([firstSource, changedSource])
-      expect(mermaid.render).toHaveBeenCalledTimes(2)
+      expect(mermaid.render).toHaveBeenCalledTimes(3)
     })
     reply({ id: requests[1].id, option: { series: [{ type: 'bar', data: [2] }] } })
     await vi.waitFor(() => expect(chartView()).toBeTruthy())
   } finally {
     editor.destroy()
+    if (originalTheme === undefined) delete document.documentElement.dataset.theme
+    else document.documentElement.dataset.theme = originalTheme
     scrollRoot.remove()
     vi.unstubAllGlobals()
   }

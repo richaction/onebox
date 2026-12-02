@@ -66,17 +66,23 @@ let nextDiagram = 0
 let mermaidQueue = Promise.resolve()
 let mermaidDark: boolean | undefined
 const diagramCache = new Map<string, { svg: string; id: string }>()
+const diagramKey = (source: string, dark: boolean) => `${dark ? 'dark' : 'light'}:${source}`
+const diagramId = () => `onebox-diagram-${++nextDiagram}`
+function cachedDiagram(source: string, dark: boolean) {
+  const cached = diagramCache.get(diagramKey(source, dark))
+  return cached?.svg.replaceAll(cached.id, diagramId())
+}
 async function loadMermaid() {
   const [{ default: mermaid }, { default: DOMPurify }] = await Promise.all([import('mermaid'), import('dompurify')])
   return { mermaid, DOMPurify }
 }
 
 async function diagram(source: string, isCurrent: () => boolean, target: HTMLElement) {
-  const id = `onebox-diagram-${++nextDiagram}`
   const dark = darkChartTheme()
-  const key = `${dark ? 'dark' : 'light'}:${source}`
-  const cached = diagramCache.get(key)
-  if (cached) return cached.svg.replaceAll(cached.id, id)
+  const key = diagramKey(source, dark)
+  const cached = cachedDiagram(source, dark)
+  if (cached) return cached
+  const id = diagramId()
   if (source.length > 32_000) throw new Error('Mermaid 源码超过 32 KB')
   if (/%%\s*\{/u.test(source)) throw new Error('请用代码块开头的 YAML 指定 Mermaid 标题或布局')
   if (/@import|url\s*\(/iu.test(source)) throw new Error('Mermaid 预览只支持本地绘制')
@@ -131,7 +137,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   restoreSelection: () => void
   report: (message: string) => void
   diagramSize?: (width: number, height: number) => void
-}, cache: RichPreviewCache, content: () => Fragment) {
+}, cache: RichPreviewCache, content: () => Fragment, documentKey?: (source: string) => string | undefined) {
   let source = initial
   let visible = false
   let revision = 0
@@ -277,7 +283,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   }
   const schedule = (delay: number) => {
     stop()
-    if (visible && source !== renderedSource) {
+    if (visible && (source !== renderedSource || (finished && finished.dark !== darkChartTheme()))) {
       if (source.trim()) showLoading()
       const expected = revision
       const input = source
@@ -288,7 +294,8 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       }, delay)
     }
   }
-  const cached = cache.take(content(), language)
+  const dark = darkChartTheme()
+  const cached = cache.take(content(), language, documentKey?.(source))
   if (cached) {
     if (cached.kind === 'mermaid') showDiagram(cached.svg, cached.element)
     else {
@@ -297,9 +304,16 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       showChart(cached)
     }
     renderedSource = source
-    finished = { source, dark: darkChartTheme() }
-  } else if (source.trim()) showLoading()
-  else showDiagram()
+    finished = { source, dark }
+  } else if (source.trim()) {
+    const input = source.trim()
+    const svg = language === 'mermaid' && cachedDiagram(unwrapMermaidFence(source) ?? input, dark)
+    if (svg) {
+      showDiagram(svg)
+      renderedSource = source
+      finished = { source, dark }
+    } else showLoading()
+  } else showDiagram()
   const observer = new IntersectionObserver(([entry]) => {
     if (visible === entry.isIntersecting) return
     visible = entry.isIntersecting
@@ -311,6 +325,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   return {
     openExpanded,
     preparePreview,
+    refreshTheme() { schedule(0) },
     update(next: string) {
       if (source === next) return
       source = next
@@ -324,10 +339,10 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
         const svg = target.firstElementChild
         if (chart) {
           chart.renderer.suspend()
-          cache.put(content(), chart, finished.dark)
+          cache.put(content(), chart, finished.dark, documentKey?.(source))
           chart = undefined
         } else if (lastDiagram && svg instanceof SVGSVGElement) {
-          cache.put(content(), { kind: 'mermaid', element: svg, svg: lastDiagram }, finished.dark)
+          cache.put(content(), { kind: 'mermaid', element: svg, svg: lastDiagram }, finished.dark, documentKey?.(source))
         }
       }
       clear()

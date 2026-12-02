@@ -12,6 +12,7 @@ import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './bloc
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, type LinkPreviewOptions } from './footnoteNavigation'
 import { editorImage, type ImageDimensions } from './editorImage'
+import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage } from './imageAssetCache'
 import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
 import { caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress, nearestCaret, placeCaretInGutter, taskCaretAtPoint } from './editorCaret'
@@ -35,6 +36,7 @@ export interface EditorHandle {
   loadBlocks(blocks: JSONContent[], grouped?: boolean): void
   appendBlocks(blocks: JSONContent[]): void
   resetDocument(doc: Node): void
+  restoreState(state: EditorState): void
   refreshImages(): void
   toMarkdown(): string
   destroy(): void
@@ -74,12 +76,10 @@ function nativeRangeChanged(view: EditorView, before: Range | undefined) {
     range.endContainer !== before.endContainer || range.endOffset !== before.endOffset)
 }
 
-function linkTarget(target: EventTarget | null) {
-  return target instanceof Element ? target.closest('a[href], .video-card[data-video-href]') : null
-}
+const mediaLinkSelector = '[data-image-href], [data-video-href]'
 
 function linkHref(link: Element | null) {
-  const href = link?.getAttribute('data-video-href') ?? link?.getAttribute('href')
+  const href = link?.getAttribute('data-image-href') ?? link?.getAttribute('data-video-href') ?? link?.getAttribute('href')
   return href && (isRelativeResource(href) || /^https?:\/\//i.test(href)) ? href : undefined
 }
 
@@ -94,16 +94,25 @@ export function createEditor(opts: {
   handleDrop?: EditorProps['handleDrop']
   handlePaste?: EditorProps['handlePaste']
   resolveVideo?: (href: string) => Promise<string>
-  readImage?: (href: string) => Promise<Blob | undefined>
+  readImage?: ImageReader
+  imageVersion?: ImageVersion
   imageContext?: () => string | null
 } & LinkPreviewOptions): EditorHandle {
   const heights = new HeightCache()
   const highlight = createCodeHighlight(opts.scrollRoot)
-  const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo)
+  const localImages = new Set<() => void>()
+  const imageCache = opts.readImage && new ImageAssetCache(opts.readImage, opts.imageVersion)
+  const watchImage: WatchImage | undefined = imageCache && ((href, context, listener) => {
+    const { refresh, release } = imageCache.watch(href, context, listener)
+    localImages.add(refresh)
+    return () => { localImages.delete(refresh); release() }
+  })
+  const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo, opts.imageContext, watchImage)
   const viewportMetrics = import.meta.env.DEV
     ? { created: 0, destroyed: 0, transactions: 0, lastTransactionMs: 0, maxTransactionMs: 0 }
     : undefined
   let observer: ViewportObserver | null = null
+  const nodeViews = () => blockNodeViews(heights, () => observer, presentation.present)
   let mousePress: { x: number; y: number; selection: Selection; nativeRange?: Range; dragged: boolean } | undefined
   const finishesDrag = (view: EditorView) => !!mousePress &&
     (mousePress.dragged || nativeRangeChanged(view, mousePress.nativeRange) ||
@@ -112,7 +121,7 @@ export function createEditor(opts: {
     if (!(target instanceof Element)) return null
     const footnote = target.closest<HTMLElement>(footnoteMarker)
     if (footnote) return footnote
-    const link = linkTarget(target)
+    const link = target.closest(`a[href], ${mediaLinkSelector}`)
     return opts.openResource && linkHref(link) ? link : null
   }
   const followLink = (view: EditorView, link: Element) => {
@@ -124,14 +133,14 @@ export function createEditor(opts: {
     (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkAt(event.target) : null
   let handledLink: { target: string | Element; time: number } | undefined
   const followClickedLink = (view: EditorView, link: Element, event: MouseEvent, moved: boolean) => {
-    const video = link.hasAttribute('data-video-href')
+    const media = link.matches(mediaLinkSelector)
     if (handledLink?.target === (linkHref(link) ?? link) && event.detail > 0 && performance.now() - handledLink.time < 500) {
       event.preventDefault()
       handledLink = undefined
       return true
     }
-    if (event.button !== 0 || event.altKey || event.shiftKey || (moved && !video) ||
-      ((view.editable || video) && !event.metaKey && !event.ctrlKey)) return false
+    if (event.button !== 0 || event.altKey || event.shiftKey || (moved && !media) ||
+      ((view.editable || media) && !event.metaKey && !event.ctrlKey)) return false
     event.preventDefault()
     if (!moved) {
       earlyRelease = undefined
@@ -139,7 +148,6 @@ export function createEditor(opts: {
     }
     return true
   }
-  const localImages = new Set<() => void>()
   const imageDimensions = new WeakMap<Node, ImageDimensions>()
   const viewport = Extension.create({
     name: 'oneboxViewport',
@@ -155,7 +163,7 @@ export function createEditor(opts: {
         aiInlineSourcePlugin(),
         listSelectionPlugin(opts.scrollRoot),
         new Plugin({
-          props: { nodeViews: blockNodeViews(heights, () => observer, presentation.present) },
+          props: { nodeViews: nodeViews() },
           view(view) {
             let editable = view.editable
             return {
@@ -173,7 +181,7 @@ export function createEditor(opts: {
   const inlineImage = MarkdownImage.extend({
     addNodeView() {
       return ({ node, view, getPos }) => editorImage(node, view, getPos, {
-        read: opts.readImage, context: opts.imageContext, refreshers: localImages, dimensions: imageDimensions,
+        watch: watchImage, context: opts.imageContext, dimensions: imageDimensions,
       })
     },
   })
@@ -537,7 +545,7 @@ export function createEditor(opts: {
     let overLink: Element | null = null
     const syncCursor = (event: KeyboardEvent | MouseEvent) => {
       const follow = !!overLink && !event.altKey && !event.shiftKey &&
-        (event.metaKey || event.ctrlKey || (!overLink.hasAttribute('data-video-href') && !editor.view.editable))
+        (event.metaKey || event.ctrlKey || (!overLink.matches(mediaLinkSelector) && !editor.view.editable))
       scrollRoot.toggleAttribute('data-follow-link', follow)
     }
     const track = (event: MouseEvent) => {
@@ -549,15 +557,16 @@ export function createEditor(opts: {
       scrollRoot.removeAttribute('data-follow-link')
     }
     const listen = { capture: true, signal: linkEvents.signal }
-    // Intercept modified video clicks before they reach the player's own playback controls.
+    // Follow the media source before its own preview or playback handlers see the click.
     editor.view.dom.addEventListener('mousedown', (event) => {
-      if (!linkTarget(event.target)?.hasAttribute('data-video-href') || !commandLink(event)) return
+      if (!commandLink(event)?.matches(mediaLinkSelector)) return
       event.preventDefault()
       event.stopPropagation()
     }, listen)
     editor.view.dom.addEventListener('click', (event) => {
       const link = linkAt(event.target)
-      if (!link?.hasAttribute('data-video-href') || !followClickedLink(editor.view, link, event, !!mousePress?.dragged)) return
+      if (!link?.matches(mediaLinkSelector) ||
+        !followClickedLink(editor.view, link, event, !!mousePress?.dragged)) return
       mousePress = undefined
       event.stopPropagation()
     }, listen)
@@ -580,10 +589,24 @@ export function createEditor(opts: {
   document.addEventListener('mouseup', endMousePress, true)
   window.addEventListener('blur', resetMousePress)
 
-  const load = (doc: Node) => {
+  let documentContext = opts.imageContext?.()
+  const restoreState = (state: EditorState) => {
     resetMousePress()
-    editor.view.updateState(EditorState.create({ doc, plugins: editor.state.plugins }))
-    presentation.clearPreviews()
+    const context = opts.imageContext?.()
+    if (context !== documentContext) {
+      documentContext = context
+      // Relative assets and interactive chart state belong to the document that mounted them.
+      const view = editor.view
+      view.setProps({ state, nodeViews: { ...view.props.nodeViews, ...nodeViews() } })
+    } else editor.view.updateState(state)
+  }
+  const owner = opts.scrollRoot.ownerDocument
+  const colorScheme = owner.defaultView?.matchMedia('(prefers-color-scheme: dark)')
+  colorScheme?.addEventListener('change', presentation.refreshChartTheme)
+  const chartTheme = new MutationObserver(presentation.refreshChartTheme)
+  chartTheme.observe(owner.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  const load = (doc: Node) => {
+    restoreState(EditorState.create({ doc, plugins: editor.state.plugins }))
     opts.scrollRoot.scrollTop = 0
   }
   const decodeNode = (block: JSONContent): Node => {
@@ -622,7 +645,9 @@ export function createEditor(opts: {
     resetDocument(doc) {
       load(doc)
     },
+    restoreState,
     refreshImages() {
+      if (opts.imageContext?.() !== documentContext) restoreState(editor.state)
       for (const refresh of localImages) refresh()
     },
     toMarkdown: () => serializeMarkdown(documentWithoutEmptyContinuation(editor.state)),
@@ -640,8 +665,11 @@ export function createEditor(opts: {
       window.removeEventListener('blur', resetMousePress)
       observer?.disconnect()
       observer = null
+      chartTheme.disconnect()
+      colorScheme?.removeEventListener('change', presentation.refreshChartTheme)
       editor.destroy()
       presentation.clearPreviews()
+      imageCache?.clear()
       highlight?.destroy()
     },
   }

@@ -98,6 +98,87 @@ it.each(['.document-video', '.video-card'])('selects the video from %s and delet
   expect(markdown()).toBe('前文\n\n后文')
 })
 
+it('switches from gutter selection to video controls before playing the picture', async () => {
+  open(`前文\n\n${VIDEO}`)
+  const video = await vi.waitFor(() => {
+    const video = mount!.querySelector('video')
+    expect(video).toBeTruthy()
+    return video!
+  })
+  const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
+  let paused = true
+  let ended = false
+  vi.spyOn(video, 'paused', 'get').mockImplementation(() => paused)
+  vi.spyOn(video, 'ended', 'get').mockImplementation(() => ended)
+  const frame = video.closest('.video-frame')!
+  const card = frame.closest('.video-card')!
+  const figure = frame.closest('.document-video')!
+  await vi.waitFor(() => {
+    const skin = video.parentElement!
+    const tap = (skin.shadowRoot ?? skin).querySelector<HTMLElement & { disabled: boolean }>(
+      'media-gesture[type="tap"][action="togglePaused"][pointer="mouse"]',
+    )
+    expect(tap?.disabled).toBe(true)
+  })
+  const click = () => frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+  figure.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  expect(figure.closest('[data-media-gutter-selected]')).toBeTruthy()
+  click()
+  expect(selectedVideo()).toBe(true)
+  expect(figure.closest('[data-media-gutter-selected]')).toBeNull()
+  expect(play).not.toHaveBeenCalled()
+  click()
+  expect(play).toHaveBeenCalledOnce()
+
+  paused = false
+  video.dispatchEvent(new Event('play'))
+  expect(card.hasAttribute('data-playing')).toBe(true)
+  const grip = card.querySelector('.editor-video-resize')!
+  grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+  expect(markdown()).toBe(`前文\n\n${VIDEO}`)
+  paused = true
+  video.dispatchEvent(new Event('pause'))
+  expect(card.hasAttribute('data-playing')).toBe(false)
+  paused = false
+  video.dispatchEvent(new Event('play'))
+  ended = true
+  video.dispatchEvent(new Event('ended'))
+  expect(card.hasAttribute('data-playing')).toBe(false)
+})
+
+it.each([VIDEO, '[样片](assets/v.mp4 "onebox-video")'])('persists video width without remounting %s', async (source) => {
+  const editor = open(`前文\n\n${source}`)
+  const card = await vi.waitFor(() => {
+    const card = mount!.querySelector<HTMLElement>('.video-card')
+    expect(card?.querySelector('video')).toBeTruthy()
+    return card!
+  })
+  const video = card.querySelector('video')
+  const grip = card.querySelector('.editor-video-resize[data-side="right"]')!
+  const frame = card.querySelector('.video-frame')!
+  frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+  vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 300, 200))
+  vi.spyOn(card.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 200))
+  grip.dispatchEvent(new MouseEvent('mousedown', { clientX: 400, bubbles: true, cancelable: true }))
+  window.dispatchEvent(new MouseEvent('mousemove', { clientX: 425, bubbles: true }))
+  window.dispatchEvent(new MouseEvent('mouseup', { clientX: 425, bubbles: true }))
+  expect(card.style.getPropertyValue('--editor-video-width')).toBe('70%')
+  expect(grip.getAttribute('aria-valuetext')).toBe('70%')
+  expect(card.querySelector('.object-toolbar')).toBeNull()
+  expect(card.querySelector('video')).toBe(video)
+  expect(selectedVideo()).toBe(true)
+  const resized = markdown()
+  expect(resized).toBe(`前文\n\n${source.replace('onebox-video', 'onebox-video width=70')}`)
+  expect(editor.commands.undo()).toBe(true)
+  expect(markdown()).toBe(`前文\n\n${source}`)
+  expect(card.querySelector('video')).toBe(video)
+  handle!.loadMarkdown(resized)
+  await vi.waitFor(() => expect(mount!.querySelector<HTMLElement>('.video-card')?.style
+    .getPropertyValue('--editor-video-width')).toBe('70%'))
+  mount!.querySelector('.editor-video-resize')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+  expect(markdown()).toBe(`前文\n\n${source}`)
+})
+
 it.each([true, false])('opens the video asset only on a modified click (editable=%s)', async (editable) => {
   const openResource = vi.fn()
   open(`前文\n\n${VIDEO}`, editable, openResource)

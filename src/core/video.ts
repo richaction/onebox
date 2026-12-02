@@ -1,12 +1,18 @@
 import type { JSONContent } from '@tiptap/core'
+import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 import { isRelativeResource } from './attachmentLinks'
 import { OWN_INPUT_ATTRIBUTE } from './buttonClickTolerance'
+import { imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
+import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
+import { bindResizeHandles } from './resizeHandles'
+import type { ImageAsset, WatchImage } from './imageAssetCache'
 
 export { OWN_INPUT_ATTRIBUTE }
 
-export interface VideoAttachment { href: string; name: string; poster?: string | null }
+export interface VideoAttachment { href: string; name: string; poster?: string | null; widthPercent?: number | null }
 
 /** Played as they are by WebKit. */
 const NATIVE_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm']
@@ -20,9 +26,12 @@ export function isVideoFile(path: string) {
   return dot > 0 && VIDEO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase())
 }
 const videoTitle = 'onebox-video'
+const videoTitlePattern = /^onebox-video(?: width=(\d{2,3}(?:\.\d{1,2})?))?$/u
+const videoLink = (node: Node) => node.marks.find(mark => mark.type.name === 'link' && videoTitlePattern.test(mark.attrs.title))
+const videoLinkTitle = (width: number | null) => width === null ? videoTitle : `${videoTitle} width=${width}`
 
 export function videoParagraph(asset: VideoAttachment): JSONContent {
-  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoTitle } }]
+  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent)) } }]
   const child = asset.poster
     ? { type: 'image', attrs: { src: asset.poster, alt: asset.name }, marks }
     : { type: 'text', text: asset.name || '视频', marks }
@@ -32,10 +41,11 @@ export function videoParagraph(asset: VideoAttachment): JSONContent {
 export function markedVideo(node: Node): VideoAttachment | undefined {
   if (node.type.name !== 'paragraph' || node.childCount !== 1) return
   const child = node.firstChild!
-  const mark = child.marks.find(m => m.type.name === 'link' && m.attrs.title === videoTitle)
+  const mark = videoLink(child)
   if (!mark || !isRelativeResource(mark.attrs.href)) return
-  if (child.isText) return { href: mark.attrs.href, name: child.textContent }
-  if (child.type.name === 'image') return { href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src }
+  const widthPercent = imageWidthPercent(Number(videoTitlePattern.exec(mark.attrs.title)?.[1]))
+  if (child.isText) return { href: mark.attrs.href, name: child.textContent, widthPercent }
+  if (child.type.name === 'image') return { href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src, widthPercent }
 }
 
 /**
@@ -112,13 +122,17 @@ const OMITTED_VIDEO_SHORTCUTS = [
 ].join(', ')
 
 /** Trims the packaged skin to the controls the editor uses, once it has rendered. */
-function trimVideoSkin(skin: Element, alive: () => boolean, frames = 60) {
+function trimVideoSkin(skin: Element, alive: () => boolean, editorPlayback: boolean, frames = 60) {
   const root = skin.shadowRoot ?? skin
   if (!root.querySelector('media-play-button')) {
-    if (frames > 0 && alive()) requestAnimationFrame(() => trimVideoSkin(skin, alive, frames - 1))
+    if (frames > 0 && alive()) requestAnimationFrame(() => trimVideoSkin(skin, alive, editorPlayback, frames - 1))
     return
   }
   for (const element of root.querySelectorAll<HTMLElement & { disabled: boolean }>(OMITTED_VIDEO_SHORTCUTS)) element.disabled = true
+  if (editorPlayback) {
+    const mouseTap = root.querySelector<HTMLElement & { disabled: boolean }>('media-gesture[type="tap"][action="togglePaused"][pointer="mouse"]')
+    if (mouseTap) mouseTap.disabled = true
+  }
   // The skin keeps its controls in a shadow root, out of reach of the editor's stylesheet.
   if (skin.shadowRoot && !skin.shadowRoot.querySelector('style[data-onebox-trim]')) {
     const style = skin.ownerDocument.createElement('style')
@@ -135,8 +149,97 @@ const loadPlayer = () => playerModules ??= Promise.all([
   import('@videojs/html/video/skin'),
 ])
 
+type VideoEditor = {
+  view: EditorView
+  getPos: () => number | undefined
+  document?: string | null
+  watchImage?: WatchImage
+}
+
+function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElement, asset: VideoAttachment,
+  { view, getPos }: VideoEditor, togglePlayback: () => void) {
+  const acceptsTap = (event: MouseEvent) => !view.composing && event.button === 0 && !event.defaultPrevented &&
+    !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+  dom.onmousedown = (event) => {
+    if (!acceptsTap(event) || (event.target !== dom && event.target !== card)) return
+    event.preventDefault()
+    selectPreviewObject(view, getPos, true)
+  }
+  const disposeActivation = bindPreviewActivation(frame, {
+    view: () => view,
+    getPos,
+    select: () => selectPreviewObject(view, getPos),
+    preview: togglePlayback,
+    doubleClickPreview: false,
+    acceptsTap: (event) => !event.composedPath().some(target => target instanceof Element &&
+      target.matches('button, input, media-controls-content, media-controls-group, media-error-dialog, .media-popup')),
+  })
+
+  let savedWidth = asset.widthPercent ?? null
+  const rowWidth = () => dom.getBoundingClientRect().width
+  const layoutWidth = () => {
+    const available = rowWidth()
+    return available ? Math.round(card.getBoundingClientRect().width * 100 / available) : maxImageWidth
+  }
+  const paint = (width: number | null) => {
+    if (width === null) card.style.removeProperty('--editor-video-width')
+    else card.style.setProperty('--editor-video-width', `${width}%`)
+    handles.paint(Math.max(minImageWidth, width ?? layoutWidth()))
+  }
+  const handles = bindResizeHandles(card, {
+    className: 'editor-video-resize',
+    label: '视频',
+    min: minImageWidth,
+    max: maxImageWidth,
+    editable: () => view.editable && !card.hasAttribute('data-playing'),
+    acceptsTap,
+    width: () => savedWidth ?? layoutWidth(),
+    measureDrag: () => {
+      const available = rowWidth()
+      if (!available) return
+      const start = savedWidth ?? layoutWidth()
+      return delta => start + 200 * delta / available
+    },
+    paint,
+    restore: () => paint(savedWidth),
+    commit(width) {
+      const pos = getPos()
+      const node = pos === undefined ? null : view.state.doc.nodeAt(pos)
+      const child = node && markedVideo(node) && node.firstChild
+      const mark = child && videoLink(child)
+      if (!view.editable || card.hasAttribute('data-playing') || pos === undefined || !child || !mark || width === savedWidth) {
+        paint(savedWidth)
+        return
+      }
+      const from = pos + 1
+      const to = from + child.nodeSize
+      const tr = view.state.tr.removeMark(from, to, mark)
+        .addMark(from, to, mark.type.create({ ...mark.attrs, title: videoLinkTitle(width) }))
+      view.dispatch(closeHistory(tr))
+    },
+  })
+  const observer = new ResizeObserver(() => {
+    if (savedWidth === null && !card.hasAttribute('data-resizing')) paint(null)
+  })
+  observer.observe(card)
+  paint(savedWidth)
+  return {
+    updateContent(next: Node) {
+      const width = markedVideo(next)?.widthPercent ?? null
+      if (width === savedWidth) return
+      savedWidth = width
+      paint(savedWidth)
+    },
+    destroy() {
+      observer.disconnect()
+      handles.destroy()
+      disposeActivation()
+    },
+  }
+}
+
 export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>,
-  select?: () => void) {
+  editor?: VideoEditor) {
   // The figure spans the editor column so its side gutters can select the video block.
   const dom = doc.createElement('figure')
   dom.className = 'document-video'
@@ -145,12 +248,6 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const card = doc.createElement('div')
   card.className = 'video-card'
   card.dataset.videoHref = asset.href
-  dom.onmousedown = (event) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
-      (event.target !== dom && event.target !== card) || !select) return
-    event.preventDefault()
-    select()
-  }
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
   // Keeps the layout and shows the cover until the player is ready (or after it fails).
@@ -173,6 +270,11 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   let poster: string | undefined
   let player: HTMLElement | undefined
   let video: HTMLVideoElement | undefined
+  const editing = editor && bindVideoEditing(dom, card, frame, asset, editor, () => {
+    if (!video) return
+    if (video.paused) void video.play().catch(() => {})
+    else video.pause()
+  })
   let slowTimer: ReturnType<typeof setTimeout> | undefined
   const setStatus = (message = '') => { clearTimeout(slowTimer); status.textContent = message }
   const fit = (width: number, height: number) => {
@@ -182,12 +284,14 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     if (!player) return
     if (video) {
       video.onerror = video.onloadedmetadata = null
+      video.onplay = video.onpause = video.onended = null
       video.pause()
       video.removeAttribute('src')
       video.load()
     }
     player.remove()
     player = video = undefined
+    card.removeAttribute('data-playing')
   }
   const fail = () => {
     stop()
@@ -213,12 +317,14 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       media.setAttribute('aria-label', asset.name)
       media.onloadedmetadata = () => fit(media.videoWidth, media.videoHeight)
       media.onerror = () => { if (current === attempt) fail() }
+      const syncPlayback = () => card.toggleAttribute('data-playing', !media.paused && !media.ended)
+      media.onplay = media.onpause = media.onended = syncPlayback
       skin.append(media)
       element.append(skin)
       player = element
       video = media
       frame.prepend(element)
-      trimVideoSkin(skin, () => alive && player === element)
+      trimVideoSkin(skin, () => alive && player === element, !!editor)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url
       cover.hidden = true
@@ -229,23 +335,42 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   retry.onclick = () => void mount()
 
-  if (asset.poster) void resolve(asset.poster).then(url => {
+  let posterImage: HTMLImageElement | undefined
+  const showPoster = (url: string | undefined, cached?: ImageAsset) => {
     if (!alive) return
     poster = url
+    posterImage?.remove()
+    posterImage = undefined
+    if (!url) {
+      player?.removeAttribute('poster')
+      return
+    }
     player?.setAttribute('poster', url)
     const img = doc.createElement('img')
+    posterImage = img
     img.alt = ''
-    img.onload = () => fit(img.naturalWidth, img.naturalHeight)
+    if (cached?.dimensions) fit(cached.dimensions.width, cached.dimensions.height)
+    img.onload = () => {
+      if (!alive || img !== posterImage || !img.naturalWidth || !img.naturalHeight) return
+      if (cached) cached.dimensions = { width: img.naturalWidth, height: img.naturalHeight }
+      fit(img.naturalWidth, img.naturalHeight)
+    }
     img.onerror = () => img.remove()
     img.src = url
     cover.prepend(img)
-  }).catch(() => {})
+  }
+  let releasePoster: (() => void) | undefined
+  if (asset.poster) {
+    if (editor?.watchImage) releasePoster = editor.watchImage(asset.poster, editor.document, image => showPoster(image?.url, image))
+    else void resolve(asset.poster).then(url => showPoster(url)).catch(() => {})
+  }
   void mount()
 
   return {
     dom,
+    updateContent: editing?.updateContent,
     // The player owns all input inside it, including Space and arrow keys for playback and seeking.
     stopEvent: (_event: Event) => true,
-    destroy() { alive = false; attempt++; setStatus(); stop() },
+    destroy() { alive = false; attempt++; setStatus(); editing?.destroy(); stop(); releasePoster?.() },
   }
 }

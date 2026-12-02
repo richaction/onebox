@@ -1,4 +1,5 @@
 import { markedVideo, videoPreview } from './video'
+import type { WatchImage } from './imageAssetCache'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
 import { NodeSelection } from '@tiptap/pm/state'
@@ -50,9 +51,11 @@ export function keepTableCaretVisible(view: EditorView) {
   }
 }
 
-export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache, resolveVideo?: (href: string) => Promise<string>) {
+export function createBlockPresentation(highlight: ReturnType<typeof createCodeHighlight>, heights: HeightCache,
+  resolveVideo?: (href: string) => Promise<string>, documentContext?: () => string | null, watchImage?: WatchImage) {
   const previewCache = new RichPreviewCache()
   const languageMenus = new Set<ReturnType<typeof codeLanguageMenu>>()
+  const chartThemeRefreshers = new Set<() => void>()
   const present: PresentBlock = (node, rendered, view, getPos) => {
     const { dom, contentDOM } = rendered
     const document = dom.ownerDocument
@@ -75,7 +78,9 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     if (node.type.name === 'paragraph') {
       const asset = resolveVideo && markedVideo(node)
       if (asset && resolveVideo) {
-        return videoPreview(document, asset, resolveVideo, () => selectPreviewObject(view, getPos, true))
+        return videoPreview(document, asset, resolveVideo, {
+          view, getPos, document: documentContext?.(), watchImage,
+        })
       }
       dom.onmousedown = (event) => {
         if (!dom.hasAttribute('data-standalone-image') || view.composing || event.defaultPrevented ||
@@ -217,6 +222,8 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       frame.dataset.rich = rich
       toolbar.classList.add('object-toolbar')
       const name = rich === 'mermaid' ? 'Mermaid' : 'ECharts'
+      const documentId = documentContext?.()
+      const position = getPos()
       const chartViewport = document.createElement('div')
       chartViewport.className = 'chart-viewport'
       chartViewport.contentEditable = 'false'
@@ -351,7 +358,9 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
           diagnostic.textContent = message
           diagnostic.hidden = !message
         },
-      }, previewCache, () => current.content)
+      }, previewCache, () => current.content, source => documentId && position !== undefined
+        ? JSON.stringify([documentId, position, rich, source]) : undefined)
+      chartThemeRefreshers.add(richPreview.refreshTheme)
       disposeActivation = bindPreviewActivation(preview, {
         view: () => view,
         getPos,
@@ -392,13 +401,17 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         disposeCopy()
         syntax?.destroy()
         chartHandles?.destroy()
-        richPreview?.destroy()
+        if (richPreview) {
+          chartThemeRefreshers.delete(richPreview.refreshTheme)
+          richPreview.destroy()
+        }
       },
     }
   }
   return {
     present,
     clearPreviews: () => previewCache.clear(),
+    refreshChartTheme: () => { for (const refresh of chartThemeRefreshers) refresh() },
     setEditable(editable: boolean) {
       for (const menu of languageMenus) {
         menu.trigger.disabled = !editable

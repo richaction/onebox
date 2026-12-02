@@ -224,6 +224,15 @@ pub(crate) async fn import_inline_attachment(
         .map_err(|err| err.to_string())?
 }
 
+fn image_path(app: &AppHandle, document: &Path, href: &str) -> Result<PathBuf, String> {
+    let (relative, _) = relative_href(href).ok_or("expected a relative path")?;
+    let actual = attachment_file(app, &parent(document)?, Path::new(&relative))?;
+    if !image_extension(&extension(&actual)) {
+        return Err("unsupported image extension".into());
+    }
+    Ok(actual)
+}
+
 #[tauri::command]
 pub(crate) async fn read_image(
     app: AppHandle,
@@ -232,14 +241,48 @@ pub(crate) async fn read_image(
 ) -> Result<Response, String> {
     let document = selected_path(&app, document)?;
     tokio::task::spawn_blocking(move || {
-        let (relative, _) = relative_href(&href).ok_or("expected a relative path")?;
-        let actual = attachment_file(&app, &parent(&document)?, Path::new(&relative))?;
-        if !image_extension(&extension(&actual)) {
-            return Err("unsupported image extension".into());
-        }
+        let actual = image_path(&app, &document, &href)?;
         fs::read(actual)
             .map(Response::new)
             .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn image_version(
+    app: AppHandle,
+    document: String,
+    href: String,
+) -> Result<String, String> {
+    let document = selected_path(&app, document)?;
+    tokio::task::spawn_blocking(move || {
+        let actual = image_path(&app, &document, &href)?;
+        let meta = actual.metadata().map_err(|err| err.to_string())?;
+        let modified = meta.modified().map_err(|err| err.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(format!(
+                "{:?}:{:?}:{}:{}:{}:{}:{}",
+                actual,
+                modified,
+                meta.len(),
+                meta.dev(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec()
+            ))
+        }
+        #[cfg(not(unix))]
+        Ok(format!(
+            "{:?}:{:?}:{}:{:?}",
+            actual,
+            modified,
+            meta.len(),
+            meta.created().ok()
+        ))
     })
     .await
     .map_err(|err| err.to_string())?

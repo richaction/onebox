@@ -29,6 +29,13 @@
   --ob-table-font-size: 0.875rem;
   --ob-divider-space: 13px;
   --ob-image-radius: 4px;
+  --ob-media-padding: 5px;
+  --ob-media-border-width: 1px;
+  --ob-media-radius: 12px;
+  --ob-media-inset: calc(var(--ob-media-padding) + var(--ob-media-border-width));
+  --ob-media-content-radius: calc(var(--ob-media-radius) - var(--ob-media-inset));
+  --ob-media-border-hover: color-mix(in srgb, var(--ob-focus) 45%, var(--ob-bg));
+  --ob-media-border-selected: color-mix(in srgb, var(--ob-focus) 85%, var(--ob-bg));
 
   /* 配色 · 浅色 / 深色（light-dark 跟随 color-scheme 切换） */
   --ob-text-faint: light-dark(rgb(55 53 47 / 0.4), rgb(255 255 255 / 0.28));
@@ -1558,6 +1565,8 @@ body {
 
 .ProseMirror[contenteditable='true'] a[href] { cursor: text; }
 [data-follow-link] .ProseMirror :is(a[href], [data-footnote-ref], [data-footnote-back]) { cursor: pointer; }
+[data-follow-link] .ProseMirror .editor-image[data-image-href],
+[data-follow-link] .ProseMirror .editor-image[data-image-href] > img { cursor: pointer; }
 
 .ProseMirror a:hover {
   text-decoration-color: currentColor;
@@ -2185,6 +2194,31 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background-color: var(--ob-selection);
 }
 
+/* 编辑器内的图片、图表和视频共用外框。 */
+:where(.editor-image, .chart-surface, .video-card) {
+  position: relative;
+  box-sizing: border-box;
+  padding: var(--ob-media-padding);
+  border: var(--ob-media-border-width) solid var(--ob-border);
+  border-radius: var(--ob-media-radius);
+  transition: border-color .12s;
+}
+
+:where(.editor-image:hover, .chart-surface:hover, .document-video:hover:not(:has(.video-frame:hover)) > .video-card) {
+  border-color: var(--ob-media-border-hover);
+}
+
+.editor-image.ProseMirror-selectednode,
+[data-media-gutter-selected] .editor-image,
+:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface,
+:is(.document-video.ProseMirror-selectednode, .ProseMirror-selectednode > .document-video) > .video-card {
+  border-color: var(--ob-media-border-selected);
+}
+
+:is(.editor-image, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
+.ProseMirror-selectednode:has(> :is(.code-frame[data-rich], .document-video)),
+.ProseMirror [data-media-gutter-selected].ProseMirror-selectednode { outline: none; }
+
 /* 图片 / 附件 */
 .onebox-block-content img {
   max-width: 100%;
@@ -2194,20 +2228,23 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .editor-image {
-  position: relative;
   display: inline-block;
   inline-size: var(--editor-image-width, auto);
   max-inline-size: 100%;
-  border-radius: var(--ob-image-radius);
+  line-height: 0;
   vertical-align: bottom;
   cursor: default;
 }
 
 .editor-image img {
   /* Select the image as a node, including when WebKit recognizes text in it. */
+  max-inline-size: 100%;
+  block-size: auto;
   -webkit-user-select: none;
   user-select: none;
 }
+
+.editor-image > img { border-radius: var(--ob-media-content-radius); }
 
 .editor-image[style*='--editor-image-width'] img { inline-size: 100%; }
 
@@ -2236,18 +2273,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: none;
 }
 
-.ProseMirror [data-media-gutter-selected].ProseMirror-selectednode { outline: none; }
-
-[data-media-gutter-selected] :is(.editor-image, .video-frame)::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  background: var(--ob-selection);
-  pointer-events: none;
-}
-
 .object-toolbar {
   display: none;
   position: absolute;
@@ -2269,13 +2294,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: flex;
 }
 
-.ProseMirror :is(.editor-image, .markdown-math).ProseMirror-selectednode,
-:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface {
+.ProseMirror .markdown-math.ProseMirror-selectednode {
   outline: 1px solid color-mix(in srgb, var(--ob-focus) 85%, var(--ob-bg));
   outline-offset: 1px;
 }
-
-.ProseMirror-selectednode:has(> .code-frame[data-rich]) { outline: none; }
 
 .editor-image-controls {
   inset-block-start: 8px;
@@ -2292,7 +2314,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: flex;
 }
 
-:is(.editor-image-resize, .editor-chart-resize) {
+:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize) {
   position: absolute;
   z-index: 1;
   display: none;
@@ -2309,9 +2331,9 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   touch-action: none;
 }
 
-:is(.editor-image-resize, .editor-chart-resize)[data-side='left'] { right: 100%; justify-items: right; }
-:is(.editor-image-resize, .editor-chart-resize)[data-side='right'] { left: 100%; justify-items: left; }
-:is(.editor-image-resize, .editor-chart-resize)::before {
+:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)[data-side='left'] { right: 100%; justify-items: right; }
+:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)[data-side='right'] { left: 100%; justify-items: left; }
+:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)::before {
   content: '';
   inline-size: 5px;
   block-size: 82%;
@@ -2648,10 +2670,13 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .chart-surface,
 .onebox-block[data-chart][data-visible='false']::before {
   --chart-ratio: var(--chart-aspect, 1.85);
-  --chart-fit-width: min(100%, calc(var(--chart-placeholder-height, var(--chart-height)) * var(--chart-ratio)), var(--chart-natural-width, 100%));
+  --chart-fit-width: min(100%, calc(var(--chart-placeholder-height, var(--chart-height)) * var(--chart-ratio) + 2 * var(--ob-media-inset)),
+    calc(var(--chart-natural-width, 100%) + 2 * var(--ob-media-inset)));
   /* At scale 1 use the fitted size. At scale 2 reach the full text column. */
-  inline-size: calc(var(--chart-fit-width) * min(1, var(--chart-scale, 1))
+  --chart-frame-width: calc(var(--chart-fit-width) * min(1, var(--chart-scale, 1))
     + (100% - var(--chart-fit-width)) * max(0, var(--chart-scale, 1) - 1));
+  box-sizing: content-box;
+  inline-size: max(0px, calc(var(--chart-frame-width) - 2 * var(--ob-media-inset)));
   aspect-ratio: var(--chart-ratio);
 }
 
@@ -2671,23 +2696,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .onebox-block[data-chart][data-visible='false']::before {
   display: block;
+  padding: var(--ob-media-inset);
   margin: var(--chart-start-margin, 0.6em) auto var(--chart-end-margin, 0.6em);
   content: '';
 }
-
-.chart-surface {
-  position: relative;
-  border-radius: 4px;
-}
-
-.chart-surface > .rich-preview {
-  position: absolute;
-  inset: 0;
-  block-size: auto;
-  border-radius: inherit;
-}
-
-.chart-surface > .rich-preview[data-engine='mermaid'] { padding: 0; }
 
 .rich-preview {
   box-sizing: border-box;
@@ -2706,6 +2718,15 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: var(--ob-bg);
   color: inherit;
   font: inherit;
+}
+
+.chart-surface > .rich-preview {
+  position: absolute;
+  inset: var(--ob-media-padding);
+  inline-size: auto;
+  block-size: auto;
+  padding: 0;
+  border-radius: var(--ob-media-content-radius);
 }
 
 .rich-preview:has(> .rich-preview-loading) {
@@ -3183,38 +3204,23 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   margin: .3em 0;
 }
 .video-card {
-  --video-frame: 5px;
-  position: relative;
-  box-sizing: border-box;
   margin-inline: auto;
-  padding: var(--video-frame);
-  width: min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--video-frame)));
-  border-radius: 12px;
-  outline: 1px solid transparent;
-  outline-offset: 1px;
-  transition: background-color .12s, outline-color .12s;
+  inline-size: var(--editor-video-width, min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
 }
 .document-video:hover:where(:not(:has(.video-frame:hover))) { cursor: pointer; }
-:where(.document-video:hover:not(:has(.video-frame:hover))) > .video-card {
-  background: var(--ob-bg-hover);
-  outline-color: color-mix(in srgb, var(--ob-focus) 45%, var(--ob-bg));
-}
-:is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode) > .video-card {
-  background: color-mix(in srgb, var(--ob-focus) 16%, transparent);
-  outline-color: color-mix(in srgb, var(--ob-focus) 85%, var(--ob-bg));
-}
-:is([data-media-gutter-selected] > .document-video, .document-video[data-media-gutter-selected]) > .video-card {
-  background: transparent;
-  outline: none;
-}
+.ProseMirror[contenteditable='true'] :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
+  > .video-card:not([data-playing], [data-media-gutter-selected] *) > .editor-video-resize,
+.ProseMirror[contenteditable='true'] .video-card[data-resizing]:not([data-playing]) > .editor-video-resize { display: grid; }
 .video-frame {
   position: relative;
   z-index: 0;
   aspect-ratio: var(--video-ratio, 16 / 9);
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--ob-media-content-radius);
   background: #232323;
   color: white;
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* Let the modifier gesture cover the player, including its shadow DOM controls. */
 [data-follow-link] .video-card[data-video-href]:hover::after {
@@ -3233,7 +3239,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 /* Covers a skin rendered without a shadow root; the shadow case is styled in trimVideoSkin. */
 .document-video :is(media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button) { display: none !important; }
 .document-video .video-skin {
-  --media-border-radius: 8px;
+  --media-border-radius: var(--ob-media-content-radius);
   --media-object-fit: contain;
 }
 .video-cover { position: absolute; inset: 0; }

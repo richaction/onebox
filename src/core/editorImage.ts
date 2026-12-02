@@ -6,13 +6,13 @@ import { bindResizeHandles } from './resizeHandles'
 import { defaultImageWidth, imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
 import { showExpandedPreview } from './expandedPreview'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
+import type { ImageAsset, WatchImage } from './imageAssetCache'
 
 export type ImageDimensions = { context: string | null | undefined; width: number; height: number }
 
 export function editorImage(node: Node, view: EditorView, getPos: () => number | undefined, assets: {
-  read?: (href: string) => Promise<Blob | undefined>
+  watch?: WatchImage
   context?: () => string | null
-  refreshers: Set<() => void>
   dimensions: WeakMap<Node, ImageDimensions>
 }): NodeView {
   const document = view.dom.ownerDocument
@@ -21,6 +21,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   dom.contentEditable = 'false'
   const image = document.createElement('img')
   const { src, alt, title } = node.attrs
+  if (isRelativeResource(src) || /^https?:\/\//i.test(src)) dom.dataset.imageHref = src
   image.alt = alt
   if (title) image.title = title
   image.decoding = 'async'
@@ -34,9 +35,8 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
 
   const standaloneParagraph = () => dom.closest('p[data-standalone-image]')
   let current = node
-  let objectUrl: string | undefined
-  let disposed = false
-  let request = 0
+  let asset: ImageAsset | undefined
+  let releaseImage: (() => void) | undefined
   let previousContext: string | null | undefined
   let closeExpanded: (() => void) | undefined
   const setDimensions = (dimensions: ImageDimensions | undefined) => {
@@ -51,32 +51,23 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   image.onload = () => {
     if (!image.naturalWidth || !image.naturalHeight) return
     const dimensions = { context: previousContext, width: image.naturalWidth, height: image.naturalHeight }
+    if (asset && image.src === asset.url) asset.dimensions = dimensions
     assets.dimensions.set(current, dimensions)
     setDimensions(dimensions)
   }
-  const refresh = () => {
-    const context = assets.context?.()
-    if (request > 0 && previousContext === context) return
-    previousContext = context
+  if (isRelativeResource(src)) {
+    previousContext = assets.context?.()
     const cached = assets.dimensions.get(current)
-    setDimensions(cached?.context === context ? cached : undefined)
-    const generation = ++request
-    if (objectUrl) {
+    setDimensions(cached?.context === previousContext ? cached : undefined)
+    releaseImage = assets.watch?.(src, previousContext, (next) => {
+      if (asset === next) return
       closeExpanded?.()
       closeExpanded = undefined
-      image.removeAttribute('src')
-      URL.revokeObjectURL(objectUrl)
-      objectUrl = undefined
-    }
-    void assets.read?.(src).then((blob) => {
-      if (!blob || disposed || generation !== request) return
-      objectUrl = URL.createObjectURL(blob)
-      image.src = objectUrl
-    }).catch(() => {})
-  }
-  if (isRelativeResource(src)) {
-    assets.refreshers.add(refresh)
-    refresh()
+      asset = next
+      setDimensions(next?.dimensions && { ...next.dimensions, context: previousContext })
+      if (next) image.src = next.url
+      else image.removeAttribute('src')
+    })
   } else if (/^https?:\/\//i.test(src)) {
     setDimensions(assets.dimensions.get(current))
     image.src = src
@@ -173,12 +164,11 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
       return true
     },
     destroy() {
-      disposed = true
       resizeHandles.destroy()
       disposeActivation()
       closeExpanded?.()
-      assets.refreshers.delete(refresh)
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      image.onload = null
+      releaseImage?.()
     },
   }
 }

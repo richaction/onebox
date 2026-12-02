@@ -63,18 +63,22 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   select: () => void
   preview?: () => void
   edit?: () => void
+  acceptsTap?: (event: MouseEvent) => boolean
+  doubleClickPreview?: boolean
 }, keyboardTarget = surface) {
-  const primary = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+  const primary = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey &&
+    !event.shiftKey && !event.altKey && (actions.acceptsTap?.(event) ?? true)
   const isSelected = () => {
     const view = actions.view()
     const { selection } = view.state
-    return !view.isDestroyed && selection instanceof NodeSelection && selection.from === actions.getPos()
+    return !view.isDestroyed && selection instanceof NodeSelection && selection.from === actions.getPos() &&
+      !mediaGutter.getState(view.state)
   }
   const editOrPreview = () => {
     if (actions.edit && actions.view().editable) actions.edit()
     else actions.preview?.()
   }
-  const opensOnDoubleClick = !!actions.preview && !actions.edit
+  const opensOnDoubleClick = !!actions.preview && !actions.edit && actions.doubleClickPreview !== false
   const click = (count: number) => {
     if (actions.view().composing) return
     if (actions.preview && ((count === 2 && opensOnDoubleClick) || (count !== 0 && isSelected()))) actions.preview()

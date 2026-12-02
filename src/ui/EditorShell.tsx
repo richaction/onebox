@@ -82,7 +82,8 @@ export default function EditorShell(props: {
   inlineAi?: boolean
   showSelectionToolbar?: boolean
   resolveVideo?: (href: string) => Promise<string>
-  readImage?: (href: string) => Promise<Blob | undefined>
+  readImage?: Parameters<typeof createEditor>[0]['readImage']
+  imageVersion?: Parameters<typeof createEditor>[0]['imageVersion']
   imageContext?: () => string | null
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
@@ -357,6 +358,7 @@ export default function EditorShell(props: {
       onUpdate: props.onUpdate,
       resolveVideo: props.resolveVideo,
       readImage: props.readImage,
+      imageVersion: props.imageVersion,
       imageContext: props.imageContext,
       openResource: props.openResource,
       mountFilePreview: props.mountFilePreview,

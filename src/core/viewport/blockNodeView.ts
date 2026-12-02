@@ -49,10 +49,16 @@ export function createBlockNodeView(
   let current = node
   const pos = getPos()
   const chart = node.type.name === 'codeBlock' ? richLanguage(String(node.attrs.language ?? '')) : undefined
-  const hasSamePresentation = (next: Node) => (next.sameMarkup(current) &&
-    ((!markedVideo(current) && !markedVideo(next)) || current.content.eq(next.content))) || (!!chart &&
-    next.hasMarkup(current.type, { ...current.attrs, language: next.attrs.language }, current.marks) &&
-    chartFenceSizing(String(next.attrs.language ?? '')).language === chartFenceSizing(String(current.attrs.language ?? '')).language)
+  const hasSamePresentation = (next: Node) => {
+    if (next.sameMarkup(current)) {
+      const before = markedVideo(current)
+      const after = markedVideo(next)
+      return before ? !!after && before.href === after.href && before.poster === after.poster && before.name === after.name
+        : !after
+    }
+    return !!chart && next.hasMarkup(current.type, { ...current.attrs, language: next.attrs.language }, current.marks) &&
+      chartFenceSizing(String(next.attrs.language ?? '')).language === chartFenceSizing(String(current.attrs.language ?? '')).language
+  }
   const preserveDiagramSize = (next: Node) => {
     if (chart !== 'mermaid' || next === current || !current.content.eq(next.content)) return
     const size = heights.getDiagram(current)

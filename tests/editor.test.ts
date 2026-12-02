@@ -77,6 +77,24 @@ it('follows web and document links on Command-click while ordinary clicks edit t
   }
 })
 
+it.each(['![山雾](assets/mountain.jpg)', '[![山雾](assets/mountain.jpg)](elsewhere.md)'])(
+  'opens the image source with Command-click on %s', (markdown) => {
+    const openResource = vi.fn()
+    const { handle, element } = mount(vi.fn(), openResource)
+    handle.loadMarkdown(markdown)
+    const image = element.querySelector('.editor-image img')!
+    image.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(scrollRoot!.hasAttribute('data-follow-link')).toBe(false)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true }))
+    expect(scrollRoot!.hasAttribute('data-follow-link')).toBe(true)
+    afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', {
+      button: 0, bubbles: true, cancelable: true, detail: 1, metaKey: true,
+    })))
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/mountain.jpg')
+    expect(element.querySelector('.editor-image.ProseMirror-selectednode')).toBeNull()
+  },
+)
+
 it('turns a typed footnote into a superscript, then lets the author write its definition', () => {
   const { handle, element } = mount()
   handle.loadMarkdown('正文')

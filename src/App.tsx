@@ -325,7 +325,7 @@ export default function App() {
             setEmptyAfterDeletion(previousEmpty)
           }
           flushSolid()
-          view.updateState(previous)
+          editor.restoreState(previous)
           editor.refreshImages()
           return false
         }
@@ -349,7 +349,7 @@ export default function App() {
         setEmptyAfterDeletion(previousEmpty)
       }
       flushSolid()
-      view.updateState(previous)
+      editor.restoreState(previous)
       editor.refreshImages()
       throw error
     } finally {
@@ -779,6 +779,8 @@ export default function App() {
           setReadonly(true)
           setFailure('重命名已完成，请重新打开文档')
         }
+      } else if (activeDocument && path() === activeDocument) {
+        editor.refreshImages()
       }
       return true
     }, '重命名失败')
@@ -1182,7 +1184,10 @@ export default function App() {
       })
     }
     window.addEventListener('keydown', onKeydown)
-    const onWindowFocus = () => scheduleDiskCheck(0)
+    const onWindowFocus = () => {
+      if (!loading()) handle?.refreshImages()
+      scheduleDiskCheck(0)
+    }
     window.addEventListener('focus', onWindowFocus)
     const fileDrops = desktop ? listenForFileDrops().catch(() => { setFailure('导入失败') }) : undefined
     const listener = getCurrentWindow().onCloseRequested(async (event) => {
@@ -1445,10 +1450,11 @@ export default function App() {
                   onInsertFiles={desktop ? insertFiles : undefined}
                   imageContext={path}
                   resolveVideo={desktop ? (href) => desktopAttachments.videoUrl(path() ?? '', href) : undefined}
-                  readImage={desktop ? (href) => {
-                    const document = path()
+                  readImage={desktop ? (href, document) => {
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)
                   } : undefined}
+                  imageVersion={desktop ? (href, document) => document
+                    ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}

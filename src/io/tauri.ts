@@ -162,6 +162,7 @@ export const desktopAttachments = {
     const bytes = await invoke<ArrayBuffer>('read_image', { document, href })
     return new Blob([bytes], { type: mime })
   },
+  imageVersion: (document: string, href: string) => invoke<string>('image_version', { document, href }),
   open: (document: string, href: string) => invoke<string | null>('open_relative_attachment', { document, href }),
   previewTarget: (document: string, href: string) => invoke<string>('resolve_relative_preview', { document, href }),
   openWeb: (href: string) => invoke<void>('open_web_link', { href }),
