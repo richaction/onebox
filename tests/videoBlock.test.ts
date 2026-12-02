@@ -1,10 +1,12 @@
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
+import { GapCursor } from '@tiptap/pm/gapcursor'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createEditor, type EditorHandle } from '../src/core/editor'
-import { serializeMarkdown } from '../src/core/markdown'
 import { markedVideo, videoParagraph } from '../src/core/video'
+import { visibilityKey } from '../src/core/viewport/visibility'
 
 const VIDEO = '[![封面](assets/c.png)](assets/v.mp4 "onebox-video")'
+const IMAGE = '![图](assets/c.png)'
 let handle: EditorHandle | undefined
 let mount: HTMLElement | undefined
 afterEach(() => { handle?.destroy(); mount?.remove(); handle = mount = undefined; vi.restoreAllMocks() })
@@ -15,7 +17,7 @@ function open(markdown: string, editable = true, openResource?: (href: string) =
   return handle.editor
 }
 
-const markdown = () => serializeMarkdown(handle!.editor.state.doc).trim()
+const markdown = () => handle!.toMarkdown().trim()
 const press = (key: string) => {
   const { view } = handle!.editor
   return view.someProp('handleKeyDown', (handler) => handler(view, new KeyboardEvent('keydown', { key, cancelable: true })))
@@ -32,12 +34,78 @@ const selectedVideo = () => {
   return selection instanceof NodeSelection && !!markedVideo(selection.node)
 }
 
+function mediaGutter(media: string) {
+  const { view } = handle!.editor
+  const visible = new Set<number>()
+  view.state.doc.forEach((_node, pos) => visible.add(pos))
+  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible }))
+  const row = mount!.querySelector(media === VIDEO ? '.document-video' : 'p[data-standalone-image]')!
+  const surface = row.querySelector('.video-card, .editor-image')!
+  vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 60, 200, 140))
+  const tap = (type: string, stamp: number, x = 325) => {
+    const init = { bubbles: true, cancelable: true, clientX: x, clientY: 100, detail: 1 }
+    const event = type === 'click' ? new MouseEvent(type, init)
+      : new PointerEvent(type, { ...init, isPrimary: true, pointerType: 'mouse', pointerId: 1 })
+    Object.defineProperty(event, 'timeStamp', { value: stamp })
+    row.dispatchEvent(event)
+  }
+  return { view, tap }
+}
+
+it.each([IMAGE, VIDEO])('places the right-gutter caret at the start of the next paragraph after %s', (media) => {
+  const source = `前文\n\n---\n\n${media}\n\n后文`
+  open(source)
+  const { view, tap } = mediaGutter(media)
+  tap('pointerdown', 100, 80)
+  tap('pointerup', 120, 80)
+  expect(view.state.selection.$head.parent.textContent).toBe('前文')
+  tap('pointerdown', 150)
+  tap('pointerup', 170)
+  expect(view.state.selection).toBeInstanceOf(TextSelection)
+  expect(view.state.selection.$head.parent.textContent).toBe('后文')
+  expect(view.state.selection.$head.parentOffset).toBe(0)
+  expect(markdown()).toBe(source)
+})
+
+it.each([IMAGE, VIDEO])('shows a non-mutating gap after %s and inserts typed text there', (media) => {
+  const source = `前文\n\n---\n\n${media}\n\n## 下个标题`
+  open(source)
+  const { view, tap } = mediaGutter(media)
+  tap('pointerup', 120)
+  tap('pointerdown', 100)
+  expect(view.state.selection).toBeInstanceOf(GapCursor)
+  expect(view.state.selection.from).toBe(blockStart(3))
+  expect(view.dom.querySelector('.ProseMirror-gapcursor')).toBeTruthy()
+  expect(view.state.doc.childCount).toBe(4)
+  expect(markdown()).toBe(source)
+
+  const input = new InputEvent('beforeinput', { inputType: 'insertText', data: '正文', bubbles: true, cancelable: true })
+  view.dom.dispatchEvent(input)
+  expect(input.defaultPrevented).toBe(true)
+  expect(view.state.selection).toBeInstanceOf(TextSelection)
+  expect(markdown()).toBe(`前文\n\n---\n\n${media}\n\n正文\n\n## 下个标题`)
+})
+
+it('pastes after a terminal video and leaves a read-only media gutter untouched', () => {
+  open(`前文\n\n${VIDEO}`)
+  const { view, tap } = mediaGutter(VIDEO)
+  handle!.editor.setEditable(false, false)
+  const before = view.state.selection
+  tap('click', 100)
+  expect(view.state.selection.eq(before)).toBe(true)
+
+  handle!.editor.setEditable(true, false)
+  tap('click', 200)
+  expect(view.state.selection).toBeInstanceOf(GapCursor)
+  expect(view.pasteText('粘贴的正文')).toBe(true)
+  expect(markdown()).toBe(`前文\n\n${VIDEO}\n\n粘贴的正文`)
+})
+
 it('selects the video on the first Backspace from the next line and deletes it on the second', () => {
   open(`前文\n\n${VIDEO}\n\n后文`)
   caretAt(blockStart(2) + 1)
   expect(press('Backspace')).toBe(true)
   expect(selectedVideo()).toBe(true)
-  expect(mount!.querySelector('[data-media-gutter-selected]')).toBeNull()
   expect(markdown()).toBe(`前文\n\n${VIDEO}\n\n后文`)
   press('Backspace')
   expect(markdown()).toBe('前文\n\n后文')
@@ -76,29 +144,46 @@ it('continues writing below a video that was just inserted', () => {
   expect(selection instanceof TextSelection && !markedVideo(selection.$from.parent)).toBe(true)
 })
 
-it.each(['.document-video', '.video-card'])('selects the video from %s and deletes it with the keyboard', async (selector) => {
-  open(`前文\n\n${VIDEO}\n\n后文`)
+it.each(['.document-video', '.video-card'])('keeps %s whitespace unselected and clears a direct selection', async (selector) => {
+  const source = `前文\n\n${VIDEO}\n\n后文`
+  open(source)
   const figure = await vi.waitFor(() => {
     const figure = mount!.querySelector<HTMLElement>('.document-video')
     expect(figure).toBeTruthy()
     return figure!
   })
-  // The player keeps its own pointer input, and hovering the selection area leaves the caret in place.
-  figure.querySelector('.video-frame')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
-  const selectionArea = mount!.querySelector(selector)!
-  selectionArea.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+  const gutter = mount!.querySelector(selector)!
+  const clickGutter = () => {
+    for (const type of ['pointerdown', 'pointerup']) {
+      gutter.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0,
+      }))
+    }
+  }
+  gutter.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
   expect(selectedVideo()).toBe(false)
-  selectionArea.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+  clickGutter()
+  expect(selectedVideo()).toBe(false)
+  figure.querySelector('.video-frame')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
   expect(selectedVideo()).toBe(true)
   expect(figure.closest('.ProseMirror-selectednode')).toBeTruthy()
-  expect(figure.closest('[data-media-gutter-selected]')).toBeTruthy()
-
-  expect(figure.querySelector('.video-tools')).toBeNull()
-  press('Backspace')
-  expect(markdown()).toBe('前文\n\n后文')
+  clickGutter()
+  expect(selectedVideo()).toBe(false)
+  expect(figure.closest('.ProseMirror-selectednode')).toBeNull()
+  expect(markdown()).toBe(source)
 })
 
-it('switches from gutter selection to video controls before playing the picture', async () => {
+it.each([true, false])('clears selection at the edge of a video-only document (editable=%s)', (editable) => {
+  open(VIDEO, editable)
+  const figure = mount!.querySelector('.document-video')!
+  figure.querySelector('.video-frame')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+  expect(selectedVideo()).toBe(true)
+  figure.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }))
+  expect(selectedVideo()).toBe(false)
+  expect(markdown()).toBe(VIDEO)
+})
+
+it('selects the picture on the first click and plays it on the next', async () => {
   open(`前文\n\n${VIDEO}`)
   const video = await vi.waitFor(() => {
     const video = mount!.querySelector('video')
@@ -112,7 +197,6 @@ it('switches from gutter selection to video controls before playing the picture'
   vi.spyOn(video, 'ended', 'get').mockImplementation(() => ended)
   const frame = video.closest('.video-frame')!
   const card = frame.closest('.video-card')!
-  const figure = frame.closest('.document-video')!
   await vi.waitFor(() => {
     const skin = video.parentElement!
     const tap = (skin.shadowRoot ?? skin).querySelector<HTMLElement & { disabled: boolean }>(
@@ -121,11 +205,8 @@ it('switches from gutter selection to video controls before playing the picture'
     expect(tap?.disabled).toBe(true)
   })
   const click = () => frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
-  figure.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-  expect(figure.closest('[data-media-gutter-selected]')).toBeTruthy()
   click()
   expect(selectedVideo()).toBe(true)
-  expect(figure.closest('[data-media-gutter-selected]')).toBeNull()
   expect(play).not.toHaveBeenCalled()
   click()
   expect(play).toHaveBeenCalledOnce()
@@ -214,12 +295,17 @@ it.each([true, false])('opens the video asset only on a modified click (editable
   expect(playbackClick).toHaveBeenCalledOnce()
 
   openResource.mockClear()
+  const releaseTime = performance.now() + 20
   for (const type of ['pointerdown', 'pointerup']) {
-    frame.dispatchEvent(new PointerEvent(type, { isPrimary: true, pointerId: 1, pointerType: 'mouse',
-      metaKey: true, bubbles: true, cancelable: true }))
+    const event = new PointerEvent(type, { isPrimary: true, pointerId: 1, pointerType: 'mouse',
+      metaKey: true, bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'timeStamp', { value: type === 'pointerdown' ? releaseTime - 10 : releaseTime })
+    frame.dispatchEvent(event)
   }
   expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4')
-  frame.dispatchEvent(click(true))
+  const nativeClick = click(true)
+  Object.defineProperty(nativeClick, 'timeStamp', { value: releaseTime })
+  frame.dispatchEvent(nativeClick)
   expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4')
   expect(playbackClick).toHaveBeenCalledOnce()
   expect(markdown()).toBe(`前文\n\n${VIDEO}`)

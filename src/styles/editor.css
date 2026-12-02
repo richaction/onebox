@@ -1354,10 +1354,13 @@ body {
   background: var(--ob-selection);
 }
 
+.ProseMirror .ProseMirror-gapcursor::after { border-color: var(--ob-text); }
+.ProseMirror[contenteditable='false'] .ProseMirror-gapcursor { display: none; }
+
 /* WebKit paints a native range across the wrapper and its contents for a node selection. */
-.editor-mount .ProseMirror:has([data-media-gutter-selected], :is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
+.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
     .ProseMirror-selectednode > :is(.code-frame[data-rich], .document-video))::selection,
-.editor-mount .ProseMirror:has([data-media-gutter-selected], :is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
+.editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
     .ProseMirror-selectednode > :is(.code-frame[data-rich], .document-video)) :where(:not(input, textarea))::selection {
   background-color: transparent;
 }
@@ -2177,12 +2180,12 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   :is(.workspace-drop-target, .workspace-drop-before, .workspace-drop-after)::after { animation: none; }
 }
 
-/* The entire divider height is clickable, including the space around its line. */
+/* Keep the divider's visual spacing outside its click target. */
 .ProseMirror hr {
   --divider-ink: var(--ob-divider);
-  height: calc(2 * var(--ob-divider-space) + 1px);
+  height: 9px;
   min-height: 0;
-  margin: 0;
+  margin: calc(var(--ob-divider-space) - 4px) 0;
   border: none;
   border-radius: 4px;
   background: linear-gradient(var(--divider-ink), var(--divider-ink)) center / 100% 1px no-repeat;
@@ -2204,24 +2207,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   transition: border-color .12s;
 }
 
-:where(.ProseMirror[contenteditable='true']) :where(
-  .editor-image:hover,
-  .chart-surface:hover,
-  .document-video:hover:not(:has(.video-frame:hover)) > .video-card
-) {
+:where(.ProseMirror[contenteditable='true']) :where(.chart-surface:hover) {
   border-color: var(--ob-media-border-hover);
 }
 
 .editor-image.ProseMirror-selectednode,
-[data-media-gutter-selected] .editor-image,
 :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface,
 :is(.document-video.ProseMirror-selectednode, .ProseMirror-selectednode > .document-video) > .video-card {
   border-color: var(--ob-media-border-selected);
 }
 
 :is(.editor-image, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
-.ProseMirror-selectednode:has(> :is(.code-frame[data-rich], .document-video)),
-.ProseMirror [data-media-gutter-selected].ProseMirror-selectednode { outline: none; }
+.ProseMirror-selectednode:has(> :is(.code-frame[data-rich], .document-video)) { outline: none; }
 
 /* 图片 / 附件 */
 .onebox-block-content img {
@@ -3211,9 +3208,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   margin-inline: auto;
   inline-size: var(--editor-video-width, min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
 }
-.document-video:hover:where(:not(:has(.video-frame:hover))) { cursor: pointer; }
 .ProseMirror[contenteditable='true'] :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
-  > .video-card:not([data-playing], [data-media-gutter-selected] *) > .editor-video-resize,
+  > .video-card:not([data-playing]) > .editor-video-resize,
 .ProseMirror[contenteditable='true'] .video-card[data-resizing]:not([data-playing]) > .editor-video-resize { display: grid; }
 .video-frame {
   position: relative;

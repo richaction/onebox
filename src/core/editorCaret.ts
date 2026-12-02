@@ -1,6 +1,9 @@
 import { closeHistory } from '@tiptap/pm/history'
+import { GapCursor } from '@tiptap/pm/gapcursor'
+import type { Node, ResolvedPos } from '@tiptap/pm/model'
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { markedVideo } from './video'
 
 export function isDisplayMath(node: import('@tiptap/pm/model').Node) {
   return node.type.name === 'paragraph' && node.childCount === 1
@@ -8,6 +11,59 @@ export function isDisplayMath(node: import('@tiptap/pm/model').Node) {
 }
 
 const emptyContinuation = new PluginKey<number | null>('onebox-empty-continuation')
+const mediaRows = new WeakMap<HTMLElement, () => number | undefined>()
+
+function isStandaloneMedia(node: Node | null) {
+  return node?.type.name === 'paragraph' && node.childCount === 1 &&
+    (node.firstChild?.type.name === 'image' || !!markedVideo(node))
+}
+
+export function registerMediaRow(row: HTMLElement, getPos: () => number | undefined) {
+  mediaRows.set(row, getPos)
+}
+
+export function mediaGutterAt(view: EditorView, event: MouseEvent) {
+  const target = event.target
+  const row = target instanceof HTMLElement ? target.closest<HTMLElement>('p[data-standalone-image], .document-video') : null
+  if (!view.editable || view.composing || event.defaultPrevented || event.button !== 0 ||
+    event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+    !row || !view.dom.contains(row) || !mediaRows.has(row) ||
+    (row !== target && !(target instanceof HTMLElement && target.parentElement === row && target.matches('a[href]')))) return
+  const surface = row.querySelector(':scope > .editor-image, :scope > a > .editor-image, :scope > .video-card')
+  if (!surface) return
+  const bounds = surface.getBoundingClientRect()
+  if (bounds.height > 0 && event.clientX >= bounds.right && event.clientY >= bounds.top && event.clientY < bounds.bottom) return row
+}
+
+function paragraphAfter(after: ResolvedPos, accepts: (node: Node | null) => boolean) {
+  if (accepts(after.nodeAfter)) return after.pos + 1
+  if (!after.nodeAfter && after.parent.type.name === 'viewportGroup') {
+    const boundary = after.after()
+    const next = after.doc.resolve(boundary).nodeAfter
+    if (accepts(next)) return boundary + 1
+    if (next?.type.name === 'viewportGroup' && accepts(next.firstChild)) return boundary + 2
+  }
+}
+
+export function placeCaretAfterMedia(view: EditorView, row: HTMLElement) {
+  const pos = mediaRows.get(row)?.()
+  if (pos === undefined || !view.editable || view.composing || !view.dom.contains(row)) return false
+  const { doc, schema } = view.state
+  const block = doc.nodeAt(pos)
+  if (!block || !isStandaloneMedia(block)) return false
+  const after = doc.resolve(pos + block.nodeSize)
+  const paragraph = schema.nodes.paragraph
+  const caret = paragraphAfter(after, next => next?.type === paragraph && !isDisplayMath(next) && !isStandaloneMedia(next))
+  if (caret === undefined && !after.parent.canReplaceWith(after.index(), after.index(), paragraph)) return false
+  const selection = caret === undefined ? new GapCursor(after) : TextSelection.create(doc, caret)
+  if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true).scrollIntoView())
+  view.focus()
+  return true
+}
+
+export function isMediaGap(state: EditorState) {
+  return state.selection instanceof GapCursor && isStandaloneMedia(state.selection.$from.nodeBefore)
+}
 
 function removeEmptyContinuation(state: EditorState) {
   const pos = emptyContinuation.getState(state)
@@ -25,6 +81,24 @@ export function closeEmptyContinuation(view: EditorView, at?: number) {
 
 export function documentWithoutEmptyContinuation(state: EditorState) {
   return removeEmptyContinuation(state)?.doc ?? state.doc
+}
+
+function openContinuation(view: EditorView, boundary: number) {
+  const { tr, schema } = view.state
+  const cleanup = removeEmptyContinuation(view.state)
+  if (cleanup) for (const step of cleanup.steps) tr.step(step)
+  const insert = tr.mapping.map(boundary)
+  closeHistory(tr).insert(insert, schema.nodes.paragraph.create())
+    .setMeta(emptyContinuation, insert).setMeta('addToHistory', false).setMeta('preventUpdate', true)
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, insert + 1)).scrollIntoView())
+}
+
+export function openMediaGap(view: EditorView) {
+  if (!view.editable || !isMediaGap(view.state)) return false
+  const { $from } = view.state.selection
+  if (!$from.parent.canReplaceWith($from.index(), $from.index(), view.state.schema.nodes.paragraph)) return false
+  openContinuation(view, $from.pos)
+  return true
 }
 
 export function emptyContinuationPlugin() {
@@ -65,32 +139,21 @@ export function emptyContinuationPlugin() {
 }
 
 export function continueAfterBlock(view: EditorView, pos: number) {
-  const { doc, schema, tr } = view.state
+  const { doc, schema } = view.state
   const block = doc.nodeAt(pos)
-  if (!view.editable || view.composing || !block || (block.type.name !== 'codeBlock' && !isDisplayMath(block))) return false
+  if (!block || view.composing) return false
+  if (!markedVideo(block) && (!view.editable ||
+    (block.type.name !== 'codeBlock' && block.type.name !== 'horizontalRule' && !isDisplayMath(block)))) return false
 
   const end = pos + block.nodeSize
   const after = doc.resolve(end)
   const paragraph = schema.nodes.paragraph
-  const isTextParagraph = (next: typeof after.nodeAfter) => next?.type === paragraph && !isDisplayMath(next)
-  let caret = isTextParagraph(after.nodeAfter) ? end + 1 : undefined
-  if (!after.nodeAfter && after.parent.type.name === 'viewportGroup') {
-    const boundary = after.after()
-    const next = doc.resolve(boundary).nodeAfter
-    if (isTextParagraph(next)) caret = boundary + 1
-    else if (next?.type.name === 'viewportGroup' && isTextParagraph(next.firstChild)) caret = boundary + 2
-  }
+  const isTextParagraph = (next: typeof after.nodeAfter) => next?.type === paragraph && !isDisplayMath(next) && !markedVideo(next)
+  const caret = paragraphAfter(after, isTextParagraph)
   if (caret === undefined) {
     if (!after.parent.canReplaceWith(after.index(), after.index(), paragraph)) return false
-    // Switching gaps replaces the previous unused paragraph in the same transaction.
-    const cleanup = removeEmptyContinuation(view.state)
-    if (cleanup) for (const step of cleanup.steps) tr.step(step)
-    const insert = tr.mapping.map(end)
-    closeHistory(tr).insert(insert, paragraph.create())
-      .setMeta(emptyContinuation, insert).setMeta('addToHistory', false).setMeta('preventUpdate', true)
-    caret = insert + 1
-  }
-  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)).scrollIntoView())
+    openContinuation(view, end)
+  } else view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, caret)).scrollIntoView())
   view.focus()
   return true
 }
@@ -126,11 +189,13 @@ export function placeCaretInGutter(view: EditorView, event: MouseEvent, scrollRo
     const last = grouped ? doc.lastChild?.lastChild : doc.lastChild
     const continued = last && continueAfterBlock(view, doc.content.size - last.nodeSize - (grouped ? 1 : 0))
     if (!continued) {
-      view.dispatch(view.state.tr.setSelection(Selection.atEnd(doc)))
+      const caret = Selection.atEnd(doc)
+      if (!(caret instanceof TextSelection) || markedVideo(caret.$head.parent)) return false
+      view.dispatch(view.state.tr.setSelection(caret))
     }
   } else {
     const caret = caretAtEditorPoint(view, event.clientX, event.clientY)
-    if (!caret) return false
+    if (!(caret instanceof TextSelection) || markedVideo(caret.$head.parent)) return false
     view.dispatch(view.state.tr.setSelection(caret))
   }
   event.preventDefault()

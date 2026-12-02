@@ -5,7 +5,7 @@ import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from '@t
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorProps, EditorView } from '@tiptap/pm/view'
 import { isRelativeResource } from './attachmentLinks'
-import { isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
+import { isClickFromRelease, isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { isBlockSelection } from './blockSelection'
 import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
@@ -15,18 +15,21 @@ import { editorImage, type ImageDimensions } from './editorImage'
 import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage } from './imageAssetCache'
 import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
-import { caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress, nearestCaret, placeCaretInGutter, taskCaretAtPoint } from './editorCaret'
+import {
+  caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress,
+  mediaGutterAt, nearestCaret, openMediaGap, placeCaretAfterMedia, placeCaretInGutter, taskCaretAtPoint,
+} from './editorCaret'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
 import { MarkdownImage } from './markdownNodes'
-import { mediaGutterSelectionPlugin, previewSelectedObject } from './previewActivation'
+import { previewSelectedObject } from './previewActivation'
 import { richLanguage } from './richBlock'
 import { extensions, schema } from './schema'
 import { listSelectionPlugin } from './listSelection'
 import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
 import { HeightCache } from './viewport/heights'
 import { createViewportObserver } from './viewport/observer'
-import { videoBlockPlugin } from './video'
+import { markedVideo, videoBlockPlugin } from './video'
 import { createVisibilityPlugin } from './viewport/visibility'
 
 export interface EditorHandle {
@@ -131,24 +134,31 @@ export function createEditor(opts: {
   }
   const commandLink = (event: MouseEvent) => event.button === 0 &&
     (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkAt(event.target) : null
-  let handledLink: { target: string | Element; time: number } | undefined
+  let handledLink: PointerEvent | undefined
+  let lastLinkClick: { link: Element; event: MouseEvent } | undefined
   const followClickedLink = (view: EditorView, link: Element, event: MouseEvent, moved: boolean) => {
     const media = link.matches(mediaLinkSelector)
-    if (handledLink?.target === (linkHref(link) ?? link) && event.detail > 0 && performance.now() - handledLink.time < 500) {
+    if (handledLink && isClickFromRelease(event, handledLink)) {
       event.preventDefault()
-      handledLink = undefined
       return true
     }
     if (event.button !== 0 || event.altKey || event.shiftKey || (moved && !media) ||
       ((view.editable || media) && !event.metaKey && !event.ctrlKey)) return false
     event.preventDefault()
     if (!moved) {
-      earlyRelease = undefined
+      lastLinkClick = { link, event }
       followLink(view, link)
     }
     return true
   }
   const imageDimensions = new WeakMap<Node, ImageDimensions>()
+  const typeAtMediaGap = (view: EditorView, text: string) => {
+    if (!openMediaGap(view)) return false
+    const { from, to } = view.state.selection
+    const insert = () => view.state.tr.insertText(text)
+    if (!opts.handleTextInput?.(view, from, to, text, insert)) view.dispatch(insert().scrollIntoView())
+    return true
+  }
   const viewport = Extension.create({
     name: 'oneboxViewport',
     addProseMirrorPlugins() {
@@ -157,7 +167,6 @@ export function createEditor(opts: {
         createVisibilityPlugin(),
         emptyContinuationPlugin(),
         linkNavigationPlugin(opts),
-        mediaGutterSelectionPlugin(),
         slashHintPlugin(),
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
@@ -220,6 +229,7 @@ export function createEditor(opts: {
         if (previewSelectedObject(view, event)) return true
         if (!view.editable || view.composing || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
           event.shiftKey || (event.key !== 'Escape' && event.key !== 'Enter')) return false
+        if (event.key === 'Enter' && openMediaGap(view)) return true
         const { selection } = view.state
         if (!isBlockSelection(selection)) return false
         const caret = Selection.findFrom(selection.$from, 1, true)
@@ -230,6 +240,10 @@ export function createEditor(opts: {
         }
         return true
       },
+      handleClickOn(_view, _pos, node, _nodePos, event) {
+        // ProseMirror's coordinate hit test can resolve the divider from its surrounding margin.
+        return node.type.name === 'horizontalRule' && !(event.target as Element | null)?.closest?.('hr')
+      },
       handleClick(view, pos, event) {
         if (finishesDrag(view) || !isCaretClick(view, event)) return false
         const taskCaret = taskCaretAtPoint(view, event.clientX, event.clientY)
@@ -237,13 +251,28 @@ export function createEditor(opts: {
           (canCollapseSelection(view, event) ? nearestCaret(view, pos, event.clientY) : undefined))
       },
       handleDrop: opts.handleDrop,
-      handlePaste: opts.handlePaste,
-      handleTextInput: opts.handleTextInput,
+      handlePaste(view, event, slice) {
+        if (slice.content.size || event.clipboardData?.files.length || event.clipboardData?.items.length) openMediaGap(view)
+        return opts.handlePaste?.(view, event, slice) ?? false
+      },
+      handleTextInput(view, from, to, text, insert) {
+        return typeAtMediaGap(view, text) || opts.handleTextInput?.(view, from, to, text, insert) || false
+      },
       handleScrollToSelection(view) {
         keepTableCaretVisible(view)
         return false
       },
       handleDOMEvents: {
+        beforeinput(view, event) {
+          if (event.inputType === 'insertCompositionText' || event.isComposing ||
+            (event.inputType === 'insertText' && !event.cancelable)) {
+            openMediaGap(view)
+            return false
+          }
+          if (event.inputType !== 'insertText' || !event.data || !typeAtMediaGap(view, event.data)) return false
+          event.preventDefault()
+          return true
+        },
         mousedown(_view, event) {
           if (!commandLink(event)) return false
           // Keep ProseMirror's modifier-click node selection from retargeting this link.
@@ -296,6 +325,7 @@ export function createEditor(opts: {
   let mouseOnlyDrag: Drag | undefined
   let releasedTapPointer: number | undefined
   let earlyRelease: SelectionPointer | undefined
+  let handledMediaRelease: PointerEvent | undefined
   let latestEditorPress = -Infinity
   let latestPointerRelease = -Infinity
   // Keep editor press recovery away from the player's controls. Modifier link taps have their own path.
@@ -309,22 +339,26 @@ export function createEditor(opts: {
     if (!(selection instanceof NodeSelection) || event.defaultPrevented || event.button !== 0 ||
       event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || view.composing || !(target instanceof Element) ||
       target.closest('dialog[open]')) return
-    if (view.dom.contains(target) && target.closest('.chart-surface, .editor-image, .markdown-math')) return
+    const inDocument = view.dom.contains(target)
+    if (inDocument && target.closest('hr, .chart-surface, .markdown-math, .editor-image img, .editor-image-controls, .editor-image-resize, .video-frame, .editor-video-resize')) return
 
     const isChart = (node: Node) => node.type.name === 'codeBlock' && richLanguage(String(node.attrs.language ?? '')) !== undefined
-    if (!isChart(selection.node) && selection.node.type.name !== 'image' && selection.node.type.name !== 'math') return
+    const video = !!markedVideo(selection.node)
+    const divider = selection.node.type.name === 'horizontalRule'
+    if (!video && !divider && !isChart(selection.node) && selection.node.type.name !== 'image' && selection.node.type.name !== 'math') return
     const { scrollTop, scrollLeft } = scrollRoot
-    const current = view.state.selection
-    if (!(current instanceof NodeSelection)) return
 
     const inEditor = insideEditor(event)
     const clicked = inEditor && isCaretClick(view, event) ? caretAtEditorPoint(view, event.clientX, event.clientY) : undefined
-    const after = Selection.findFrom(current.$to, 1, true)
-    const before = Selection.findFrom(current.$from, -1, true)
-    const caret = [clicked, after, before].find((candidate) => candidate instanceof TextSelection && !isChart(candidate.$head.parent))
+    const after = Selection.findFrom(selection.$to, 1, true)
+    const before = Selection.findFrom(selection.$from, -1, true)
+    const caret = [clicked, after, before].find((candidate) => candidate instanceof TextSelection &&
+      !isChart(candidate.$head.parent) && !markedVideo(candidate.$head.parent))
     if (caret) view.dispatch(view.state.tr.setSelection(caret))
-    else if (!inEditor || !isChart(current.node) || !continueAfterBlock(view, current.from)) {
-      const fallback = after ?? before ?? Selection.findFrom(current.$from, 1, true)
+    else if (video || divider) {
+      if (inDocument) continueAfterBlock(view, selection.from)
+    } else if (!inEditor || !isChart(selection.node) || !continueAfterBlock(view, selection.from)) {
+      const fallback = after ?? before ?? Selection.findFrom(selection.$from, 1, true)
       if (fallback) view.dispatch(view.state.tr.setSelection(fallback))
     }
     if (scrollRoot.scrollTop !== scrollTop) scrollRoot.scrollTop = scrollTop
@@ -361,20 +395,28 @@ export function createEditor(opts: {
     if (!link || !insideLinkEditor(down) || !insideLinkEditor(up) || link !== linkAt(up.target) ||
       up.altKey || up.shiftKey || mousePress?.dragged ||
       reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return
-    handledLink = { target: linkHref(link) ?? link, time: performance.now() }
-    followLink(editor.view, link)
+    handledLink = up
+    if (lastLinkClick?.link !== link || !isClickFromRelease(lastLinkClick.event, up)) followLink(editor.view, link)
+    return true
+  }
+  const finishMediaTap = (down: PointerEvent, up: PointerEvent) => {
+    const view = editor.view
+    const row = mediaGutterAt(view, down)
+    if (!row || row !== mediaGutterAt(view, up) || mousePress?.dragged ||
+      reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY) || !placeCaretAfterMedia(view, row)) return false
+    handledMediaRelease = up
     return true
   }
   const startSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
     if (discardStaleMouseEvent(event)) return
-    handledLink = undefined
     const onCommandLink = !!commandLink(event) && insideLinkEditor(event)
-    if (onCommandLink) {
+    const onMediaGutter = !!mediaGutterAt(editor.view, event)
+    if (onCommandLink || onMediaGutter) {
       mousePress = { x: event.clientX, y: event.clientY, selection: editor.state.selection, dragged: false }
     }
-    dismissObjectSelection(event)
-    if (insideEditor(event)) latestEditorPress = event.timeStamp
+    if (!onMediaGutter) dismissObjectSelection(event)
+    if (insideEditor(event) || onMediaGutter) latestEditorPress = event.timeStamp
     const release = earlyRelease
     releasedTapPointer = undefined
     earlyRelease = undefined
@@ -385,11 +427,12 @@ export function createEditor(opts: {
       return
     }
     const press = selectionPress(event)
-    if (release && (insideEditor(event) || onCommandLink) && isReorderedPointerRelease(event, release.event, performance.now() - release.received)) {
+    if (release && (insideEditor(event) || onCommandLink || onMediaGutter) &&
+      isReorderedPointerRelease(event, release.event, performance.now() - release.received)) {
       // WKWebView can deliver pointerup before pointerdown. The gesture has already ended.
       pointerDown = undefined
       releasedTapPointer = event.pointerId
-      if (finishLinkTap(event, release.event) ||
+      if (finishLinkTap(event, release.event) || finishMediaTap(event, release.event) ||
         (press && press.selection.eq(release.selection) && collapseTap(press, release.event))) event.preventDefault()
       return
     }
@@ -408,6 +451,7 @@ export function createEditor(opts: {
     if (discardStaleMouseEvent(event)) return
     const down = pointerDown
     if (down && (down.event.pointerId !== event.pointerId || event.timeStamp < down.event.timeStamp)) return
+    if (down && mediaGutterAt(editor.view, down.event)) updateMousePress(event)
     if (insideEditor(event) || down?.press || down?.anchor) latestPointerRelease = event.timeStamp
     pointerDown = undefined
     releasedTapPointer = undefined
@@ -417,11 +461,11 @@ export function createEditor(opts: {
       extendTextDrag(completed.anchor, event)
       return
     }
-    if (down && finishLinkTap(down.event, event)) {
+    if (down && (finishLinkTap(down.event, event) || finishMediaTap(down.event, event))) {
       earlyRelease = undefined
       return
     }
-    const release = selectionPress(event) ?? (commandLink(event) && insideLinkEditor(event)
+    const release = selectionPress(event) ?? ((linkAt(event.target) && insideLinkEditor(event)) || mediaGutterAt(editor.view, event)
       ? { event, selection: editor.state.selection } : undefined)
     earlyRelease = !completed && release ? { ...release, event, received: performance.now() } : undefined
     if (release && down?.press) collapseTap(down.press, event)
@@ -513,12 +557,14 @@ export function createEditor(opts: {
   const resetMousePress = () => {
     mousePress = undefined
     handledLink = undefined
+    handledMediaRelease = undefined
+    lastLinkClick = undefined
     latestEditorPress = -Infinity
     latestPointerRelease = -Infinity
     cancelSelectionTap()
   }
   const recordMousePress = (event: MouseEvent) => {
-    if (ownsInput(event) || discardStaleMouseEvent(event)) return
+    if (ownsInput(event) || mediaGutterAt(editor.view, event) || discardStaleMouseEvent(event)) return
     // A delayed compatibility press for a completed tap must not arm a hover drag.
     if (event.button === 0 && !pointerDown && event.timeStamp <= latestPointerRelease) return
     if (pointerDown?.mouseHeld === false) pointerDown = undefined
@@ -557,13 +603,23 @@ export function createEditor(opts: {
       scrollRoot.removeAttribute('data-follow-link')
     }
     const listen = { capture: true, signal: linkEvents.signal }
-    // Follow the media source before its own preview or playback handlers see the click.
+    // Handle explicit media targets before ProseMirror can infer a nearby block from the coordinates.
     editor.view.dom.addEventListener('mousedown', (event) => {
-      if (!commandLink(event)?.matches(mediaLinkSelector)) return
+      if (!commandLink(event)?.matches(mediaLinkSelector) && !mediaGutterAt(editor.view, event)) return
       event.preventDefault()
       event.stopPropagation()
     }, listen)
     editor.view.dom.addEventListener('click', (event) => {
+      const row = mediaGutterAt(editor.view, event)
+      if (row) {
+        if (!mousePress?.dragged && !(handledMediaRelease && isClickFromRelease(event, handledMediaRelease))) {
+          placeCaretAfterMedia(editor.view, row)
+        }
+        mousePress = undefined
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
       const link = linkAt(event.target)
       if (!link?.matches(mediaLinkSelector) ||
         !followClickedLink(editor.view, link, event, !!mousePress?.dragged)) return

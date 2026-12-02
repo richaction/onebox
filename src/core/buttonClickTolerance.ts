@@ -37,7 +37,7 @@ export function isReorderedPointerRelease(down: PointerEvent, up: PointerEvent, 
 
 export function enableButtonClickTolerance(document: Document) {
   const window = document.defaultView!
-  type Press = { button: HTMLElement; pointer: number; x: number; y: number; activateOnRelease: boolean }
+  type Press = { button: HTMLElement; pointer: number; x: number; y: number; activateOnRelease: boolean; counted: boolean }
   type Release = { button: HTMLElement; event: PointerEvent; received: number }
   let press: Press | undefined
   let handled: Release[] = []
@@ -131,22 +131,27 @@ export function enableButtonClickTolerance(document: Document) {
     const button = buttonAt(event)
     if (!button || button.hasPointerCapture(event.pointerId) || event.target.hasPointerCapture(event.pointerId)) return
     const activateOnRelease = event.pointerType === 'mouse' && !!button.closest('[data-activate-on-release]')
+    const counted = button.dataset.activateOnRelease === 'counted'
     // Capture keeps the native click on the pressed button through small edge crossings.
     try {
       button.setPointerCapture(event.pointerId)
     } catch (error) {
       // A delayed WebKit press may arrive after this pointer has ended.
       if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
-      primaryDown = undefined
-      return
+      // A later release can still complete the tap without capture.
     }
     press = { button, pointer: event.pointerId, x: event.clientX, y: event.clientY,
-      activateOnRelease }
+      activateOnRelease, counted }
+  }
+
+  function pastButton(event: PointerEvent, current: Press) {
+    return outsideTolerance(event, current.x, current.y) && (!current.counted ||
+      !current.button.contains(document.elementFromPoint(event.clientX, event.clientY)))
   }
 
   function move(event: PointerEvent) {
     if (event.pointerId !== press?.pointer) return
-    if (outsideTolerance(event, press.x, press.y)) releaseCapture()
+    if (pastButton(event, press)) releaseCapture()
   }
 
   function finish(event: PointerEvent) {
@@ -156,14 +161,15 @@ export function enableButtonClickTolerance(document: Document) {
     // Some devices report the last movement only with the release. Its target
     // was already captured, so discard the click if the pointer went outside.
     if (event.type !== 'pointerup') return
-    if (outsideTolerance(event, current.x, current.y) &&
+    const moved = outsideTolerance(event, current.x, current.y)
+    if (moved &&
       !current.button.contains(document.elementFromPoint(event.clientX, event.clientY))) {
       rememberRelease(current.button, event)
       return
     }
-    if (event.pointerType !== 'mouse' || outsideTolerance(event, current.x, current.y)) return
+    if (event.pointerType !== 'mouse' || (moved && !current.counted)) return
     // File rows need the native click count to distinguish opening from renaming.
-    if (current.activateOnRelease && (event.detail > 0 || current.button.dataset.activateOnRelease !== 'counted')) {
+    if (current.activateOnRelease && !current.counted) {
       activate(current.button, event)
     } else {
       // Keep the normal native click (including its click count and default action).
@@ -270,6 +276,7 @@ export function enableButtonClickTolerance(document: Document) {
       clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY,
       altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey,
     })
+    Object.defineProperty(copy, 'timeStamp', { value: event.timeStamp })
     replayed.add(copy)
     release.target.dispatchEvent(copy)
   }

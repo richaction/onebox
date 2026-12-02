@@ -65,6 +65,28 @@ it('accepts the native click and the next tap after WebKit loses the pointer bef
   })
 })
 
+it('recovers a file row tap without pointer capture when the release is still on the same row', () => {
+  vi.useFakeTimers()
+  try {
+    withButton(({ button, pointer, capture }) => {
+      button.dataset.activateOnRelease = 'counted'
+      capture.mockImplementationOnce(() => { throw new DOMException('Pointer has ended', 'NotFoundError') })
+      const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(button.firstElementChild!)
+      const activate = vi.fn()
+      button.onclick = activate
+      try {
+        pointer('pointerdown', 20, 100)
+        pointer('pointermove', 32, 101)
+        pointer('pointerup', 34, 102)
+        vi.runOnlyPendingTimers()
+        expect(activate).toHaveBeenCalledOnce()
+        nativeClick(button, 102, 34)
+        expect(activate).toHaveBeenCalledOnce()
+      } finally { hit.mockRestore() }
+    })
+  } finally { vi.useRealTimers() }
+})
+
 it('executes a WebKit tap with reversed pointer events before the next selection', () => {
   withButton(({ button, pointer, capture }) => {
     button.dataset.activateOnRelease = ''

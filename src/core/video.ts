@@ -160,17 +160,11 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   { view, getPos }: VideoEditor, togglePlayback: () => void) {
   const acceptsTap = (event: MouseEvent) => !view.composing && event.button === 0 && !event.defaultPrevented &&
     !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-  dom.onmousedown = (event) => {
-    if (!acceptsTap(event) || (event.target !== dom && event.target !== card)) return
-    event.preventDefault()
-    selectPreviewObject(view, getPos, true)
-  }
   const disposeActivation = bindPreviewActivation(frame, {
     view: () => view,
     getPos,
     select: () => selectPreviewObject(view, getPos),
     preview: togglePlayback,
-    doubleClickPreview: false,
     acceptsTap: (event) => !event.composedPath().some(target => target instanceof Element &&
       target.matches('button, input, media-controls-content, media-controls-group, media-error-dialog, .media-popup')),
   })
@@ -240,7 +234,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
 
 export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>,
   editor?: VideoEditor) {
-  // The figure spans the editor column so its side gutters can select the video block.
+  // Keep the centered card separate from the surrounding document whitespace.
   const dom = doc.createElement('figure')
   dom.className = 'document-video'
   dom.contentEditable = 'false'

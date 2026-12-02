@@ -55,6 +55,27 @@ it.each(['Backspace', 'Delete'])('selects a divider on click and removes it with
   expect(view.state.doc.child(1).type.name).toBe('horizontalRule')
 })
 
+it('does not select a divider when the click hits its surrounding whitespace', () => {
+  const { handle, element } = mount()
+  handle.loadMarkdown('前文\n\n---\n\n后文')
+  const { view } = handle.editor
+  const pos = view.state.doc.firstChild!.nodeSize
+  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([0, pos, pos + 1]) }))
+  const divider = element.querySelector('hr')!
+  const gutter = divider.parentElement!
+  const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos, inside: pos })
+  try {
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      afterUiEvent(() => gutter.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })))
+    }
+    expect(view.state.selection).toBeInstanceOf(TextSelection)
+    divider.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(view.state.selection).toBeInstanceOf(NodeSelection)
+    gutter.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }))
+    expect(view.state.selection).toBeInstanceOf(TextSelection)
+  } finally { point.mockRestore() }
+})
+
 it('follows web and document links on Command-click while ordinary clicks edit text', () => {
   const openResource = vi.fn()
   const { handle, element } = mount(vi.fn(), openResource)
@@ -190,12 +211,46 @@ it.each([false, true])('follows a Command tap once even without click (reordered
     pointer('pointerdown', 50)
     if (!reordered) pointer('pointerup', 75)
     expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'))
-    afterUiEvent(() => link.dispatchEvent(new MouseEvent('click', {
+    const click = new MouseEvent('click', {
       bubbles: true, cancelable: true, detail: 1, metaKey: true, clientX: 40,
-    })))
+    })
+    Object.defineProperty(click, 'timeStamp', { value: 75 + index * 100 })
+    afterUiEvent(() => link.dispatchEvent(click))
     expect(openResource).toHaveBeenCalledOnce()
     openResource.mockClear()
   }
+})
+
+it('follows distinct Command taps on the same image and only opens each release once', () => {
+  const openResource = vi.fn()
+  const { handle, element } = mount(vi.fn(), openResource)
+  handle.loadMarkdown('![图](assets/demo.png)')
+  const image = element.querySelector('.editor-image img')!
+  const tap = (type: string, timeStamp: number, metaKey = true) => {
+    const init = { bubbles: true, cancelable: true, detail: 1, metaKey }
+    const event = type === 'click' ? new MouseEvent(type, init)
+      : new PointerEvent(type, { ...init, isPrimary: true, pointerType: 'mouse', pointerId: 1 })
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    afterUiEvent(() => image.dispatchEvent(event))
+  }
+
+  tap('pointerdown', 50)
+  tap('pointerup', 60)
+  tap('click', 60)
+  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/demo.png')
+
+  tap('pointerup', 80)
+  tap('click', 80)
+  expect(openResource).toHaveBeenCalledTimes(2)
+  tap('pointerdown', 70)
+  expect(openResource).toHaveBeenCalledTimes(2)
+
+  tap('pointerup', 100, false)
+  tap('pointerdown', 90)
+  expect(openResource).toHaveBeenCalledTimes(3)
+  tap('click', 100, false)
+  expect(openResource).toHaveBeenCalledTimes(3)
+  expect(handle.editor.state.selection).not.toBeInstanceOf(NodeSelection)
 })
 
 it('opens the in-document AI editor on first click and applies only after approval', async () => {
@@ -955,6 +1010,35 @@ it('opens the explicit context menu without selecting the block or showing a dra
 })
 
 describe('createEditor', () => {
+  it('selects an image once when its native click arrives before the delayed press', () => {
+    const { handle, element } = mount()
+    handle.loadMarkdown('![图](assets/mountain.jpg)')
+    const image = element.querySelector<HTMLImageElement>('.editor-image img')!
+    Object.defineProperties(image, {
+      naturalWidth: { value: 400 }, naturalHeight: { value: 200 },
+    })
+    image.src = 'blob:https://example.test/image'
+    const tap = (type: string, timeStamp: number, detail = 1) => {
+      const init = { bubbles: true, cancelable: true, detail }
+      const event = type === 'click' ? new MouseEvent(type, init)
+        : new PointerEvent(type, { ...init, isPrimary: true, pointerType: 'mouse', pointerId: 1 })
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+      afterUiEvent(() => image.dispatchEvent(event))
+    }
+
+    // The system can carry a click count across targets, even on the first click on this image.
+    tap('pointerup', 120, 2)
+    tap('click', 120, 2)
+    image.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    tap('pointerdown', 100, 2)
+    expect(document.querySelector('dialog[open]')).toBeNull()
+    tap('pointerdown', 220)
+    tap('pointerup', 240)
+    expect(document.querySelector('dialog[open]')).toBeTruthy()
+  })
+
   it('selects the entire image on a single click and keeps its Markdown intact', () => {
     const { handle, element, onUpdate } = mount()
     handle.loadMarkdown('![山雾](assets/mountain.jpg)')
@@ -968,26 +1052,32 @@ describe('createEditor', () => {
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
-  it('selects the image row from its gutter and switches to image controls on a direct click', () => {
-    const { handle, element } = mount()
-    handle.loadMarkdown('前文\n\n![山雾](assets/mountain.jpg)\n\n后文')
+  it('leaves an image unselected from the side gutter and clears an existing selection', () => {
+    const { handle, element, onUpdate } = mount()
+    const source = '前文\n\n![山雾](assets/mountain.jpg)\n\n后文'
+    handle.loadMarkdown(source)
     const { view } = handle.editor
     view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([view.state.doc.firstChild!.nodeSize]) }))
     const row = () => element.querySelector('p[data-standalone-image]')!
-    const mask = () => element.querySelector('[data-media-gutter-selected]')
+    const clickGutter = () => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        afterUiEvent(() => row().dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0,
+        })))
+      }
+    }
 
-    afterUiEvent(() => row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })))
-    expect(mask()?.contains(row())).toBe(true)
-    expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
-    expect(row().querySelector('.editor-image.ProseMirror-selectednode')).toBeNull()
+    clickGutter()
+    expect(view.state.selection).toBeInstanceOf(TextSelection)
 
     afterUiEvent(() => row().querySelector('.editor-image img')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })))
-    expect(mask()).toBeNull()
     expect(row().querySelector('.editor-image.ProseMirror-selectednode')).toBeTruthy()
 
-    afterUiEvent(() => row().dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })))
-    expect(view.someProp('handleKeyDown', (handler) => handler(view, new KeyboardEvent('keydown', { key: 'Delete' })))).toBe(true)
-    expect(handle.toMarkdown().trim()).toBe('前文\n\n后文')
+    clickGutter()
+    expect(view.state.selection).toBeInstanceOf(TextSelection)
+    expect(row().querySelector('.editor-image.ProseMirror-selectednode')).toBeNull()
+    expect(handle.toMarkdown().trim()).toBe(source)
+    expect(onUpdate).not.toHaveBeenCalled()
   })
 
   it('reserves the image dimensions before a resized block remounts', () => {
