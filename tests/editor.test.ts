@@ -116,6 +116,159 @@ it.each(['![山雾](assets/mountain.jpg)', '[![山雾](assets/mountain.jpg)](els
   },
 )
 
+it.each([
+  { markdown: '[![图](assets/image.png)](elsewhere.md)', target: '.editor-image img',
+    kind: 'image', href: 'assets/image.png', label: '打开原图', editable: true },
+  { markdown: '![图](https://example.org/image.jpg)', target: '.editor-image img',
+    kind: 'image', href: 'https://example.org/image.jpg', label: '打开原图', editable: false },
+  { markdown: '[![封面](assets/cover.png)](assets/video.mp4 "onebox-video")', target: '.video-cover',
+    kind: 'video', href: 'assets/video.mp4', label: '打开源文件', editable: false },
+])('offers media actions for $href and keeps the document selection', async (media) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const openResource = vi.fn()
+  const onCopyMedia = vi.fn()
+  const onUpdate = vi.fn()
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: media.markdown, onReady: (value) => { mounted = value }, onUpdate, openResource, onCopyMedia,
+    resolveVideo: () => new Promise(() => {}),
+  }), host)
+  try {
+    mounted.editor.setEditable(media.editable, false)
+    const { view } = mounted.editor
+    const selection = view.state.selection
+    const target = await vi.waitFor(() => {
+      const element = view.dom.querySelector(media.target)
+      expect(element).toBeTruthy()
+      return element!
+    })
+    const rightClick = () => afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60,
+    })))
+    const options = () => [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+
+    rightClick()
+    expect(options().map((button) => button.textContent?.trim())).toEqual([
+      `↗${media.label}`, media.kind === 'video' ? '复制文件' : '复制',
+    ])
+    afterUiEvent(() => options()[0].click())
+    expect(openResource).toHaveBeenCalledExactlyOnceWith(media.href)
+    expect(options()).toHaveLength(0)
+
+    rightClick()
+    const press = (key: string) => afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', {
+      key, bubbles: true, cancelable: true,
+    })))
+    press('ArrowDown')
+    press('Enter')
+    expect(onCopyMedia).toHaveBeenCalledExactlyOnceWith({ kind: media.kind, href: media.href })
+    expect(options()).toHaveLength(0)
+    expect(view.state.selection.eq(selection)).toBe(true)
+    expect(onUpdate).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+it('opens a video menu without moving focus or scrolling to the editor selection', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const previousFocus = host.appendChild(document.createElement('button'))
+  const onCopyMedia = vi.fn()
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '前文\n\n[视频](assets/video.mp4 "onebox-video")\n\n后文',
+    onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onCopyMedia,
+    resolveVideo: () => new Promise(() => {}),
+  }), host)
+  try {
+    const { view } = mounted.editor
+    const scroller = host.querySelector<HTMLElement>('.editor-scroll')!
+    const frame = await vi.waitFor(() => {
+      const target = view.dom.querySelector('.video-frame')
+      expect(target).toBeTruthy()
+      return target!
+    })
+    previousFocus.focus()
+    scroller.scrollTop = 200
+    const focus = vi.spyOn(view, 'focus').mockImplementation(() => { scroller.scrollTop = 260 })
+    const point = { button: 2, clientX: 50, clientY: 100, bubbles: true, cancelable: true }
+    const down = new PointerEvent('pointerdown', { ...point, pointerType: 'mouse', isPrimary: true })
+    afterUiEvent(() => frame.dispatchEvent(down))
+    expect(down.defaultPrevented).toBe(true)
+    expect(focus).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(previousFocus)
+    expect(scroller.scrollTop).toBe(200)
+
+    // A native event can follow the pointer press with the editor rather than the player as its target.
+    const context = new MouseEvent('contextmenu', point)
+    afterUiEvent(() => view.dom.dispatchEvent(context))
+    expect(context.defaultPrevented).toBe(true)
+    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制文件')
+
+    const end = view.state.doc.content.size - 1
+    afterUiEvent(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end))))
+    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制文件')
+    afterUiEvent(() => previousFocus.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true,
+    })))
+    expect(onCopyMedia).toHaveBeenCalledExactlyOnceWith({ kind: 'video', href: 'assets/video.mp4' })
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+it.each(['ordered', 'release first', 'click only'])('dismisses the video menu from the right gutter with %s input', async (order) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const onCopyMedia = vi.fn()
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '前文\n\n[视频](assets/video.mp4 "onebox-video")\n\n后文',
+    onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onCopyMedia,
+    resolveVideo: () => new Promise(() => {}),
+  }), host)
+  try {
+    const { view } = mounted.editor
+    const row = await vi.waitFor(() => {
+      const target = view.dom.querySelector('.document-video')
+      expect(target).toBeTruthy()
+      return target!
+    })
+    const card = row.querySelector('.video-card')!
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 60, 200, 140))
+    afterUiEvent(() => card.dispatchEvent(new MouseEvent('contextmenu', {
+      button: 2, clientX: 150, clientY: 100, bubbles: true, cancelable: true,
+    })))
+    const menu = () => document.querySelector('.block-menu-popup')
+    expect(menu()?.textContent).toContain('复制文件')
+
+    const gutter = { clientX: 325, clientY: 100, button: 0, bubbles: true, cancelable: true }
+    const tap = (type: string, timeStamp: number) => {
+      const event = new PointerEvent(type, { ...gutter, pointerId: 1, pointerType: 'mouse', isPrimary: true })
+      Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+      afterUiEvent(() => row.dispatchEvent(event))
+      return event
+    }
+    if (order === 'click only') {
+      afterUiEvent(() => row.dispatchEvent(new MouseEvent('click', { ...gutter, detail: 1 })))
+    } else if (order === 'release first') {
+      tap('pointerup', 120)
+      expect(tap('pointerdown', 100).defaultPrevented).toBe(true)
+    } else {
+      tap('pointerdown', 100)
+      tap('pointerup', 120)
+    }
+    expect(menu()).toBeNull()
+    expect(view.state.selection.$head.parent.textContent).toBe('后文')
+    expect(view.state.selection.$head.parentOffset).toBe(0)
+    expect(onCopyMedia).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
 it('turns a typed footnote into a superscript, then lets the author write its definition', () => {
   const { handle, element } = mount()
   handle.loadMarkdown('正文')

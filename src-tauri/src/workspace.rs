@@ -3,6 +3,8 @@ use crate::{
     fs::{selected_path, write_file},
     workspace_links::{links, rebased_link, rewrite},
 };
+#[cfg(target_os = "macos")]
+use crate::clipboard::write_files_to_pasteboard;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -486,33 +488,6 @@ pub(crate) async fn copy_workspace_file_to_clipboard(
         let _ = (app, root, sources);
         Err("当前平台不支持复制文件到系统剪贴板".into())
     }
-}
-
-#[cfg(target_os = "macos")]
-fn write_files_to_pasteboard(
-    board: &objc2_app_kit::NSPasteboard,
-    sources: &[PathBuf],
-) -> Result<isize, String> {
-    use objc2::runtime::ProtocolObject;
-    use objc2_foundation::{NSArray, NSString, NSURL};
-
-    let urls = sources
-        .iter()
-        .map(|source| {
-            let path = source.to_str().ok_or("无效文件名")?;
-            Ok(NSURL::fileURLWithPath_isDirectory(
-                &NSString::from_str(path),
-                source.is_dir(),
-            ))
-        })
-        .collect::<Result<Vec<_>, &str>>()?;
-    let objects: Vec<_> = urls.iter().map(|url| ProtocolObject::from_ref(&**url)).collect();
-    let items = NSArray::from_slice(&objects);
-    board.clearContents();
-    if !board.writeObjects(&items) {
-        return Err("无法复制文件到系统剪贴板".into());
-    }
-    Ok(board.changeCount())
 }
 
 #[cfg(target_os = "macos")]

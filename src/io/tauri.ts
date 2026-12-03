@@ -1,7 +1,7 @@
 import type { VideoAttachment } from '../core/video'
 import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
 import type { JSONContent } from '@tiptap/core'
-import type { RelativeReference } from '../core/attachmentLinks'
+import type { MediaResource, RelativeReference } from '../core/attachmentLinks'
 import type { WebLinkPreview } from '../core/footnoteNavigation'
 import type { FileSystem } from './types'
 
@@ -132,6 +132,8 @@ const imageMimes: Readonly<Record<string, string>> = {
 
 export interface VideoProgress { bytes: number; total?: number }
 export const desktopAttachments = {
+  copyMedia: (document: string, { href, kind }: MediaResource) =>
+    invoke<void>('copy_media_to_clipboard', { document, href, kind }),
   /** Imports a local video; formats WebKit cannot play are converted to MP4, reporting progress 0–1. */
   localVideo: (document: string, source: string, id: string, onProgress: (fraction: number) => void = () => {}) =>
     invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),

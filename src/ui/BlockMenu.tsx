@@ -27,7 +27,7 @@ export default function BlockMenu(props: {
   isPressing: () => boolean
   onHighlight: (index: number) => void
   onChoose: (index: number) => void
-  onDismiss: () => void
+  onDismiss?: () => void
   onChooseSubmenu: (index: number) => void
   onHighlightSubmenu: (index: number) => void
   ref: (element: HTMLDivElement) => void
@@ -101,7 +101,7 @@ export default function BlockMenu(props: {
       onMouseDown={(event) => { if (event.button === 0) event.preventDefault() }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <div class="block-menu block-menu-with-footer">
+      <div class={{ 'block-menu': true, 'block-menu-with-footer': !!props.onDismiss }}>
         <div
           class="block-menu-results"
           ref={results}
@@ -153,11 +153,13 @@ export default function BlockMenu(props: {
             )}
           </For>
         </div>
-        <div class="block-menu-footer">
-          <button type="button" class="block-menu-item" data-activate-on-release onClick={props.onDismiss}>
-            关闭菜单 <kbd>Esc</kbd>
-          </button>
-        </div>
+        <Show when={props.onDismiss}>
+          <div class="block-menu-footer">
+            <button type="button" class="block-menu-item" data-activate-on-release onClick={() => props.onDismiss?.()}>
+              关闭菜单 <kbd>Esc</kbd>
+            </button>
+          </div>
+        </Show>
       </div>
       <Show when={props.submenu}>
         {(submenu) => (

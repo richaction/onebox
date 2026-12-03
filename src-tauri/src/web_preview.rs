@@ -12,7 +12,7 @@ pub(crate) struct WebPreview {
     icon: Option<String>,
 }
 
-fn web_url(url: &Url) -> bool {
+pub(crate) fn web_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
         && url.has_host()
         && url.username().is_empty()

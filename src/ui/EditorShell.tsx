@@ -8,6 +8,7 @@ import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
+import { mediaResourceAt, type MediaResource } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   type CommandItem, type MenuItem,
@@ -32,18 +33,23 @@ interface Popup {
   searchHint?: { x: number; y: number }
   inTable: boolean
   contextMenu?: { range?: Range; kind?: 'selection' | 'block' }
+  media?: MediaResource
   selection: Selection
 }
 
 
 type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | (MenuItem & { children: true })
+  (MenuItem & { mark: string }) | (MenuItem & { children: true }) | (MenuItem & { mediaAction: 'open' | 'copy' })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Action = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: true }
+const openImageAction: Action = { label: '打开原图', search: '', icon: '↗', mediaAction: 'open' }
+const openVideoAction: Action = { label: '打开源文件', search: '', icon: '↗', mediaAction: 'open' }
+const copyImageAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
+const copyVideoAction: Action = { ...copyImageAction, label: '复制文件' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
   return query.split(' ').every((word) => keys.includes(word))
@@ -87,6 +93,7 @@ export default function EditorShell(props: {
   imageContext?: () => string | null
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
+  onCopyMedia?: (media: MediaResource) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
 }) {
   let linkDialog: HTMLDialogElement | undefined
@@ -123,6 +130,14 @@ export default function EditorShell(props: {
   const charts = createMemo(() => getCharts(query()))
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
+    if (current.media) {
+      const image = current.media.kind === 'image'
+      const actions: Action[] = []
+      if (props.openResource) actions.push(image ? openImageAction : openVideoAction)
+      if (props.onCopyMedia) actions.push(image ? copyImageAction : copyVideoAction)
+      return [{ label: image ? '图片' : '视频', layout: undefined,
+        items: actions.map((item, index) => ({ item, index, applied: false, current: false })) }]
+    }
     const sections: [string, readonly Action[], 'inline'?][] = current.inTable
       ? [['表格操作', tableCommands]]
       : [
@@ -277,7 +292,14 @@ export default function EditorShell(props: {
     const current = currentPopup
     const item = submenu ? charts()[index] : items()[index]?.item
     const editor = handle?.editor
-    if (!current || !item || !editor?.isEditable || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
+    if (!current || !item || !editor || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
+    if ('mediaAction' in item && current.media) {
+      closeMenu()
+      if (item.mediaAction === 'open') props.openResource?.(current.media.href)
+      else props.onCopyMedia?.(current.media)
+      return
+    }
+    if (!editor.isEditable || 'mediaAction' in item) return
     if ('children' in item) {
       setHighlighted(index)
       setChartChoice((choice) => choice === undefined ? 0 : undefined)
@@ -334,6 +356,27 @@ export default function EditorShell(props: {
     }
     if (item.source) requestSource(item.source.label, item.source.initial, insert)
     else insert()
+  }
+
+  const handleMenuNavigation = (key: string) => {
+    const count = items().length
+    switch (key) {
+      case 'Escape':
+        closeMenu()
+        return true
+      case 'ArrowDown':
+      case 'ArrowUp':
+        if (!count) return false
+        setKeyboardHighlight(true)
+        setHighlighted((index) => (index + (key === 'ArrowDown' ? 1 : count - 1)) % count)
+        return true
+      case 'Enter':
+        if (!count) return false
+        runItem(highlighted())
+        return true
+      default:
+        return false
+    }
   }
 
   function requestSource(label: string, initial: string, insert: (source: string) => void) {
@@ -435,17 +478,7 @@ export default function EditorShell(props: {
               return true
           }
         }
-        const count = items().length
         switch (event.key) {
-          case 'Escape':
-            closeMenu()
-            return true
-          case 'ArrowDown':
-          case 'ArrowUp':
-            if (!count) return false
-            setKeyboardHighlight(true)
-            setHighlighted((index) => (index + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
-            return true
           case 'ArrowLeft':
           case 'ArrowRight': {
             const current = items()[highlighted()]?.item
@@ -462,12 +495,8 @@ export default function EditorShell(props: {
             }
             return true
           }
-          case 'Enter':
-            if (!count) return false
-            runItem(highlighted())
-            return true
           default:
-            return false
+            return handleMenuNavigation(event.key)
         }
       },
     })
@@ -476,17 +505,29 @@ export default function EditorShell(props: {
     if (props.resolveVideo && props.imageContext) videoImport = videoInsertion(editor, props.imageContext, videoTray)
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
-      if (!view.editable || view.composing ||
+      const target = event.target instanceof Element ? event.target : null
+      if (view.composing ||
         (event.type !== 'contextmenu' && event.button !== 2 && !(event.button === 0 && event.ctrlKey)) ||
-        (event.target as Element | null)?.closest?.('input, textarea, select, math-field, dialog')) return
+        target?.closest('input, textarea, select, math-field, dialog')) return
+      const { clientX: x, clientY: y } = event
+      // Keep the original media target if a compatibility event arrives at the same point.
+      const followsMediaPress = event.type !== 'pointerdown' && currentPopup?.media &&
+        Math.abs(currentPopup.x - x) < 1 && Math.abs(currentPopup.y - y) < 1
+      const media = view.dom.contains(target) && (props.openResource || props.onCopyMedia) ? mediaResourceAt(target) : undefined
+      if (!media && !followsMediaPress && !view.editable) return
       // Handle the secondary press before WebKit can select the empty line.
       event.preventDefault()
       event.stopPropagation()
-      const { clientX: x, clientY: y } = event
+      if (followsMediaPress) return
+      if (media) {
+        // Refocusing the editor can scroll its existing selection into view and dismiss the menu.
+        showMenu({ x, y, above: y, media, inTable: false })
+        return
+      }
       if (currentPopup?.contextMenu && currentPopup.x === x && currentPopup.y === y) return
 
       const { selection, doc, schema } = view.state
-      const paragraph = (event.target as Element | null)?.closest?.('p')
+      const paragraph = target?.closest('p')
       const hit = paragraph && view.dom.contains(paragraph) ? doc.resolve(view.posAtDOM(paragraph, 0)) : undefined
       const blank = hit?.parent.type === schema.nodes.paragraph && !hit.parent.content.size ? hit : undefined
       const point = blank ? { pos: blank.pos } : view.posAtCoords({ left: x, top: y })
@@ -529,7 +570,7 @@ export default function EditorShell(props: {
         return
       }
       if (current && !current.trigger) {
-        if (transaction.docChanged || !current.selection.eq(editor.state.selection)) closeMenu()
+        if (transaction.docChanged || (!current.media && !current.selection.eq(selection))) closeMenu()
         return
       }
       const typedAt = transaction.getMeta(typedSlash)
@@ -552,19 +593,39 @@ export default function EditorShell(props: {
     })
     editor.on('blur', () => { if (currentPopup?.trigger) closeMenu() })
 
+    const dismissPopupOutside = (path: EventTarget[]) => {
+      if (!currentPopup) return
+      if (popupElement && path.includes(popupElement)) return popupElement
+      closeMenu()
+    }
     const closeOutside = (event: PointerEvent) => {
+      const path = event.composedPath()
+      // Reordered gutter taps may already be handled by the editor at window capture.
+      const menu = dismissPopupOutside(path)
       if (event.defaultPrevented) return
       cancelAnimationFrame(selectionFrame)
-      const path = event.composedPath()
-      const inPopup = currentPopup && popupElement && path.includes(popupElement)
       const inSelection = selectionMenu() && selectionElement && path.includes(selectionElement)
-      if (currentPopup && !inPopup) closeMenu()
       if (selectionMenu() && !inSelection) closeSelectionMenu()
-      menuPress.start(event, inPopup ? popupElement : inSelection ? selectionElement : undefined)
+      menuPress.start(event, menu ?? (inSelection ? selectionElement : undefined))
+    }
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.button === 0 && !event.ctrlKey) dismissPopupOutside(event.composedPath())
     }
     const closeOnBlur = () => {
       if (currentPopup) closeMenu()
       resetSelectionMenu()
+    }
+    const handleMediaMenuKey = (event: KeyboardEvent) => {
+      if (!currentPopup?.media || event.defaultPrevented || editor.view.composing || event.isComposing) return
+      if (event.key === 'Tab') {
+        closeMenu()
+        return
+      }
+      // Read the menu navigation here while leaving focus and the editor selection in place.
+      if (handleMenuNavigation(event.key)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
     }
     const updateLayout = () => {
       // Keep the button mounted through the native click, even if scrolling or resizing occurs during the press.
@@ -579,6 +640,8 @@ export default function EditorShell(props: {
     const layout = new ResizeObserver(updateLayout)
     layout.observe(scrollRoot, { box: 'border-box' })
     document.addEventListener('pointerdown', closeOutside, true)
+    document.addEventListener('click', closeOnOutsideClick, true)
+    document.addEventListener('keydown', handleMediaMenuKey, true)
     scrollRoot.addEventListener('pointerdown', openContextMenu, true)
     scrollRoot.addEventListener('mousedown', openContextMenu, true)
     scrollRoot.addEventListener('contextmenu', openContextMenu, true)
@@ -588,6 +651,8 @@ export default function EditorShell(props: {
     props.onReady(handle)
     return () => {
       document.removeEventListener('pointerdown', closeOutside, true)
+      document.removeEventListener('click', closeOnOutsideClick, true)
+      document.removeEventListener('keydown', handleMediaMenuKey, true)
       scrollRoot.removeEventListener('pointerdown', openContextMenu, true)
       scrollRoot.removeEventListener('mousedown', openContextMenu, true)
       scrollRoot.removeEventListener('contextmenu', openContextMenu, true)
@@ -696,7 +761,7 @@ export default function EditorShell(props: {
             isPressing={() => menuPress.active(popupElement)}
             onHighlight={(index) => { setKeyboardHighlight(false); setHighlighted(index) }}
             onChoose={(index) => runItem(index)}
-            onDismiss={closeMenu}
+            onDismiss={current().media ? undefined : closeMenu}
             onChooseSubmenu={(index) => runItem(index, true)}
             onHighlightSubmenu={setChartChoice}
             ref={(el) => { popupElement = el }}

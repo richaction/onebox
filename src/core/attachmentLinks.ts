@@ -6,6 +6,21 @@ export interface RelativeReference {
   image: boolean
 }
 
+export interface MediaResource {
+  kind: 'image' | 'video'
+  href: string
+}
+
+export const mediaLinkSelector = '[data-image-href], [data-video-href]'
+
+export function mediaResourceAt(target: Element | null): MediaResource | undefined {
+  const media = target?.closest<HTMLElement>(mediaLinkSelector)
+  const image = media?.dataset.imageHref
+  const video = media?.dataset.videoHref
+  if (image) return { kind: 'image', href: image }
+  if (video) return { kind: 'video', href: video }
+}
+
 export function isRelativeResource(href: string) {
   return href.length > 0 && !/^(?:[/\\#?]|[a-z][a-z\d+.-]*:)/i.test(href)
 }

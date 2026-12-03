@@ -7,7 +7,7 @@ import type { JSONContent, Range } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
-import { relativeReferences, rewriteAttachmentLinks } from './core/attachmentLinks'
+import { relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
 import { blockInsertionRange } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation } from './core/editorCaret'
@@ -75,6 +75,7 @@ export default function App() {
   const aiHistoryByDocument = new Map<string, AiConversationHistory>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
+  let mediaCopyTimer: ReturnType<typeof setTimeout> | undefined
   let savedDoc: Node | undefined = restored?.savedDoc
   let writer: Promise<boolean> | undefined = restored?.writer
   // Version of the open file as last read or written by the editor; anything else on disk is an external edit.
@@ -122,6 +123,7 @@ export default function App() {
   const [importTarget, setImportTarget] = createSignal<string>()
   const [workspaceImporting, setWorkspaceImporting] = createSignal(false)
   const [importMessage, setImportMessage] = createSignal<string>()
+  const [mediaCopyMessage, setMediaCopyMessage] = createSignal<string>()
   const [failure, setFailure] = createSignal<Failure>()
   /** Path of the open document when it changed on disk while it had unsaved edits. */
   const [externalChange, setExternalChange] = createSignal<string>()
@@ -450,6 +452,22 @@ export default function App() {
       setWorkspaceReveal(undefined)
       setSelectionReset((version) => version + 1)
     }
+  }
+
+  const copyMedia = async (media: MediaResource) => {
+    const source = path()
+    if (!source || source !== activeFile()) return
+    let message: string
+    try {
+      await desktopAttachments.copyMedia(source, media)
+      message = media.kind === 'image' ? '已复制图片' : '已复制视频文件'
+    } catch {
+      message = media.kind === 'image' ? '复制图片失败' : '复制视频文件失败'
+    }
+    if (disposed || path() !== source) return
+    clearTimeout(mediaCopyTimer)
+    setMediaCopyMessage(message)
+    mediaCopyTimer = setTimeout(() => setMediaCopyMessage(undefined), 2500)
   }
 
   const followLink = (href: string) => {
@@ -1294,6 +1312,7 @@ export default function App() {
   onCleanup(clearSaveTimer)
   onCleanup(() => clearTimeout(diskCheckTimer))
   onCleanup(() => clearTimeout(autoSaveHintTimer))
+  onCleanup(() => clearTimeout(mediaCopyTimer))
   onCleanup(pauseTitle)
   onCleanup(() => { disposed = true; cancelLoad = true })
 
@@ -1456,6 +1475,7 @@ export default function App() {
                   imageVersion={desktop ? (href, document) => document
                     ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}
+                  onCopyMedia={mac ? copyMedia : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
                 />
@@ -1503,7 +1523,7 @@ export default function App() {
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? '正在载入' : saving() ? '正在保存' : workspaceMoving() ? '正在移动' : workspaceImporting() ? '正在导入' : activeFile() && (preview() || readonly()) ? '只读' : ''}</span>
-        <span>{failure() ?? importMessage()}</span>
+        <span>{mediaCopyMessage() ?? failure() ?? importMessage()}</span>
       </footer>
     </main>
   )

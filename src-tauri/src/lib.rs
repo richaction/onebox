@@ -1,6 +1,8 @@
 mod ai;
 mod ai_network;
 mod attachments;
+#[cfg(target_os = "macos")]
+mod clipboard;
 mod convert;
 mod development;
 mod fs;
@@ -132,6 +134,7 @@ pub fn run() {
             attachments::video_asset_path,
             attachments::import_inline_attachment,
             attachments::read_image,
+            attachments::copy_media_to_clipboard,
             attachments::image_version,
             attachments::open_relative_attachment,
             attachments::resolve_relative_preview,

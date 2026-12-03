@@ -104,6 +104,10 @@ fn image_extension(ext: &str) -> bool {
     )
 }
 
+fn native_video_extension(ext: &str) -> bool {
+    matches!(ext, "mp4" | "m4v" | "mov" | "webm")
+}
+
 pub(crate) fn copy_with_hash(
     mut reader: impl Read,
     mut writer: impl Write,
@@ -248,6 +252,116 @@ pub(crate) async fn read_image(
     })
     .await
     .map_err(|err| err.to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum MediaKind {
+    Image,
+    Video,
+}
+
+#[tauri::command]
+pub(crate) async fn copy_media_to_clipboard(
+    app: AppHandle,
+    document: String,
+    href: String,
+    kind: MediaKind,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::clipboard::{write_files_to_pasteboard, write_image_to_pasteboard};
+        use objc2_app_kit::NSPasteboard;
+
+        let document = selected_path(&app, document)?;
+        tokio::task::spawn_blocking(move || {
+            objc2::rc::autoreleasepool(|_| {
+                let board = NSPasteboard::generalPasteboard();
+                match kind {
+                    MediaKind::Image => {
+                        let change_count = board.changeCount();
+                        let bytes = match tauri::Url::parse(&href)
+                            .ok()
+                            .filter(crate::web_preview::web_url)
+                        {
+                            Some(url) => read_remote_image(&url)?,
+                            None => fs::read(image_path(&app, &document, &href)?)
+                                .map_err(|err| err.to_string())?,
+                        };
+                        write_image_to_pasteboard(&board, &bytes, change_count)
+                    }
+                    MediaKind::Video => {
+                        let (relative, _) = relative_href(&href).ok_or("无效的视频附件地址")?;
+                        let file =
+                            attachment_file(&app, &parent(&document)?, Path::new(&relative))?;
+                        if !native_video_extension(&extension(&file)) {
+                            return Err("视频文件不可用".into());
+                        }
+                        write_files_to_pasteboard(&board, &[file]).map(|_| ())
+                    }
+                }
+            })
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, document, href, kind);
+        Err("当前平台不支持复制媒体到系统剪贴板".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_remote_image(url: &tauri::Url) -> Result<Vec<u8>, String> {
+    use std::process::{Command, Stdio};
+
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    let mut request = Command::new("curl")
+        .args([
+            "--disable",
+            "--globoff",
+            "--silent",
+            "--fail",
+            "--location",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+            "--max-redirs",
+            "3",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "12",
+            "--max-filesize",
+            &LIMIT.to_string(),
+            "--header",
+            "Accept: image/*",
+            "--url",
+            url.as_str(),
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    let mut bytes = Vec::new();
+    let read = request
+        .stdout
+        .take()
+        .unwrap()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() as u64 > LIMIT {
+        let _ = request.kill();
+    }
+    let status = request.wait().map_err(|err| err.to_string())?;
+    read.map_err(|err| err.to_string())?;
+    if !status.success() || bytes.len() as u64 > LIMIT {
+        return Err("无法读取网络图片".into());
+    }
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -991,11 +1105,9 @@ pub(crate) fn video_asset_path(
     let base = parent(&selected_path(&app, document)?)?;
     let (relative, _) = relative_href(&href).ok_or("无效的视频附件地址")?;
     let actual = attachment_path(&app, &base, Path::new(&relative))?;
+    let ext = extension(&actual);
     if !actual.is_file()
-        || !matches!(
-            extension(&actual).as_str(),
-            "mp4" | "mov" | "webm" | "jpg" | "jpeg" | "png"
-        )
+        || !(native_video_extension(&ext) || matches!(ext.as_str(), "jpg" | "jpeg" | "png"))
     {
         return Err("视频或封面文件不可用".into());
     }

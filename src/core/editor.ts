@@ -4,7 +4,7 @@ import type { Node } from '@tiptap/pm/model'
 import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorProps, EditorView } from '@tiptap/pm/view'
-import { isRelativeResource } from './attachmentLinks'
+import { isRelativeResource, mediaLinkSelector } from './attachmentLinks'
 import { isClickFromRelease, isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { isBlockSelection } from './blockSelection'
@@ -78,8 +78,6 @@ function nativeRangeChanged(view: EditorView, before: Range | undefined) {
   return !!range && (!before || range.startContainer !== before.startContainer || range.startOffset !== before.startOffset ||
     range.endContainer !== before.endContainer || range.endOffset !== before.endOffset)
 }
-
-const mediaLinkSelector = '[data-image-href], [data-video-href]'
 
 function linkHref(link: Element | null) {
   const href = link?.getAttribute('data-image-href') ?? link?.getAttribute('data-video-href') ?? link?.getAttribute('href')
