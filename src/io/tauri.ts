@@ -134,6 +134,9 @@ export interface VideoProgress { bytes: number; total?: number }
 export const desktopAttachments = {
   copyMedia: (document: string, { href, kind }: MediaResource) =>
     invoke<void>('copy_media_to_clipboard', { document, href, kind }),
+  async copyImage(image: Blob) {
+    await invoke<void>('copy_image_to_clipboard', new Uint8Array(await image.arrayBuffer()))
+  },
   /** Imports a local video; formats WebKit cannot play are converted to MP4, reporting progress 0–1. */
   localVideo: (document: string, source: string, id: string, onProgress: (fraction: number) => void = () => {}) =>
     invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),

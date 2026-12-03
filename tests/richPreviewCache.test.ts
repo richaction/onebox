@@ -5,7 +5,7 @@ import { watchRichBlock } from '../src/core/richBlock'
 import { darkChartTheme, RichPreviewCache, type CanvasPreview } from '../src/core/richPreviewCache'
 
 vi.mock('../src/core/echartsEngine', () => ({
-  drawChart: vi.fn(() => ({ suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn() })),
+  drawChart: vi.fn(() => ({ snapshot: vi.fn(), suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn() })),
 }))
 vi.mock('mermaid', () => ({
   default: {
@@ -29,7 +29,7 @@ const actions = { report: () => {}, restoreSelection: () => {} }
 function canvasPreview(): CanvasPreview {
   return {
     kind: 'echarts', element: document.createElement('div'), option: {}, draw: vi.fn(),
-    renderer: { suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn() },
+    renderer: { snapshot: vi.fn(), suspend: vi.fn(), resume: vi.fn(), dispose: vi.fn() },
   }
 }
 
@@ -51,6 +51,51 @@ it('restores the same interactive chart synchronously on each viewport return an
   expect(preview.renderer.suspend).toHaveBeenCalledTimes(2)
   cache.clear()
   expect(preview.renderer.dispose).toHaveBeenCalledOnce()
+})
+
+it.each(['echarts', 'mermaid'] as const)('exports the displayed %s preview as PNG', async (kind) => {
+  const cache = new RichPreviewCache()
+  const node = block('Last rendered source')
+  const target = document.createElement('div')
+  const png = new Blob(['snapshot'], { type: 'image/png' })
+  const drawImage = vi.fn()
+  const context = { fillRect: vi.fn(), drawImage } as unknown as CanvasRenderingContext2D
+  const mocks: { mockRestore: () => void }[] = [
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context),
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => callback(png)),
+  ]
+  const chart = canvasPreview()
+  const chartImage = document.createElement('canvas')
+  chartImage.width = 100
+  chartImage.height = 50
+  vi.mocked(chart.renderer.snapshot).mockReturnValue(chartImage)
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.id = 'displayed-mermaid'
+  svg.setAttribute('viewBox', '0 0 100 50')
+  if (kind === 'echarts') cache.put(node.content, chart, darkChartTheme())
+  else {
+    mocks.push(
+      vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined),
+      vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(100),
+      vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(50),
+    )
+    cache.put(node.content, { kind, element: svg, svg: svg.outerHTML }, darkChartTheme())
+  }
+  const watcher = watchRichBlock(target, kind, node.textContent, actions, cache, () => node.content)
+  try {
+    watcher.update('Source edited while the previous preview is still visible')
+    expect(await watcher.snapshot()).toBe(png)
+    if (kind === 'echarts') {
+      expect(chart.renderer.snapshot).toHaveBeenCalledOnce()
+      expect(drawImage).toHaveBeenCalledExactlyOnceWith(chartImage, 0, 0, 100, 50)
+    } else {
+      expect(drawImage).toHaveBeenCalledExactlyOnceWith(expect.any(HTMLImageElement), 0, 0, 200, 100)
+    }
+  } finally {
+    watcher.destroy()
+    cache.clear()
+    for (const mock of mocks) mock.mockRestore()
+  }
 })
 
 it('restores the rendered SVG and misses after a source or theme change', () => {

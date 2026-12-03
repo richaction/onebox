@@ -8,14 +8,14 @@ import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
-import { mediaResourceAt, type MediaResource } from '../core/attachmentLinks'
+import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
 import type { LinkPreviewOptions } from '../core/footnoteNavigation'
-import { caretAtEditorPoint, nearestCaret } from '../core/editorCaret'
+import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
 import { openSourceDialog } from '../core/sourceDialog'
@@ -33,23 +33,22 @@ interface Popup {
   searchHint?: { x: number; y: number }
   inTable: boolean
   contextMenu?: { range?: Range; kind?: 'selection' | 'block' }
-  media?: MediaResource
+  media?: MediaTarget
   selection: Selection
 }
 
 
 type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | (MenuItem & { children: true }) | (MenuItem & { mediaAction: 'open' | 'copy' })
+  (MenuItem & { mark: string }) | (MenuItem & { children: true }) | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Action = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: true }
-const openImageAction: Action = { label: '打开原图', search: '', icon: '↗', mediaAction: 'open' }
-const openVideoAction: Action = { label: '打开源文件', search: '', icon: '↗', mediaAction: 'open' }
-const copyImageAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
-const copyVideoAction: Action = { ...copyImageAction, label: '复制文件' }
+const openMediaAction: Action = { label: '打开', search: '', icon: '↗', mediaAction: 'open' }
+const copyMediaAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
+const removeMediaAction: Action = { label: '删除', search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
   return query.split(' ').every((word) => keys.includes(word))
@@ -94,6 +93,7 @@ export default function EditorShell(props: {
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
   onCopyMedia?: (media: MediaResource) => void
+  onCopyChart?: (snapshot: () => Promise<Blob>) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
 }) {
   let linkDialog: HTMLDialogElement | undefined
@@ -128,15 +128,19 @@ export default function EditorShell(props: {
   const getCharts = (search: string) => matchesQuery(chartsAction, search)
     ? chartCommands : chartCommands.filter((item) => matchesQuery(item, search))
   const charts = createMemo(() => getCharts(query()))
+  const mediaActions = ({ href, openPreview, snapshot, pos }: MediaTarget) => {
+    const actions: Action[] = []
+    if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
+    if ((href && props.onCopyMedia) || (snapshot && props.onCopyChart)) actions.push(copyMediaAction)
+    if (pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
+    return actions
+  }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
     if (current.media) {
-      const image = current.media.kind === 'image'
-      const actions: Action[] = []
-      if (props.openResource) actions.push(image ? openImageAction : openVideoAction)
-      if (props.onCopyMedia) actions.push(image ? copyImageAction : copyVideoAction)
-      return [{ label: image ? '图片' : '视频', layout: undefined,
-        items: actions.map((item, index) => ({ item, index, applied: false, current: false })) }]
+      const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts' }
+      return [{ label: labels[current.media.kind], layout: undefined,
+        items: mediaActions(current.media).map((item, index) => ({ item, index, applied: false, current: false })) }]
     }
     const sections: [string, readonly Action[], 'inline'?][] = current.inTable
       ? [['表格操作', tableCommands]]
@@ -295,8 +299,16 @@ export default function EditorShell(props: {
     if (!current || !item || !editor || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
     if ('mediaAction' in item && current.media) {
       closeMenu()
-      if (item.mediaAction === 'open') props.openResource?.(current.media.href)
-      else props.onCopyMedia?.(current.media)
+      const { kind, href, pos, openPreview, snapshot } = current.media
+      if (item.mediaAction === 'remove') {
+        if (pos !== undefined) removeMediaReference(editor.view, pos)
+      } else if (item.mediaAction === 'open') {
+        if (openPreview) openPreview()
+        else if (href) props.openResource?.(href)
+      } else if (snapshot) props.onCopyChart?.(snapshot)
+      else if (href && (kind === 'image' || kind === 'video')) {
+        props.onCopyMedia?.({ kind, href })
+      }
       return
     }
     if (!editor.isEditable || 'mediaAction' in item) return
@@ -513,13 +525,14 @@ export default function EditorShell(props: {
       // Keep the original media target if a compatibility event arrives at the same point.
       const followsMediaPress = event.type !== 'pointerdown' && currentPopup?.media &&
         Math.abs(currentPopup.x - x) < 1 && Math.abs(currentPopup.y - y) < 1
-      const media = view.dom.contains(target) && (props.openResource || props.onCopyMedia) ? mediaResourceAt(target) : undefined
-      if (!media && !followsMediaPress && !view.editable) return
+      const media = view.dom.contains(target) ? mediaTargetAt(target) : undefined
+      const hasMediaActions = media && mediaActions(media).length > 0
+      if (!hasMediaActions && !followsMediaPress && !view.editable) return
       // Handle the secondary press before WebKit can select the empty line.
       event.preventDefault()
       event.stopPropagation()
       if (followsMediaPress) return
-      if (media) {
+      if (hasMediaActions) {
         // Refocusing the editor can scroll its existing selection into view and dismiss the menu.
         showMenu({ x, y, above: y, media, inTable: false })
         return

@@ -52,27 +52,27 @@ function mediaGutter(media: string) {
   return { view, tap }
 }
 
-it.each([IMAGE, VIDEO])('places the right-gutter caret at the start of the next paragraph after %s', (media) => {
+it.each([IMAGE, VIDEO])('blurs without moving the selection or scrolling when tapping the right gutter of %s', (media) => {
   const source = `前文\n\n---\n\n${media}\n\n后文`
   open(source)
   const { view, tap } = mediaGutter(media)
-  tap('pointerdown', 100, 80)
-  tap('pointerup', 120, 80)
-  expect(view.state.selection.$head.parent.textContent).toBe('前文')
+  view.focus()
+  expect(view.hasFocus()).toBe(true)
+  const selection = view.state.selection
+  mount!.scrollTop = 120
   tap('pointerdown', 150)
   tap('pointerup', 170)
-  expect(view.state.selection).toBeInstanceOf(TextSelection)
-  expect(view.state.selection.$head.parent.textContent).toBe('后文')
-  expect(view.state.selection.$head.parentOffset).toBe(0)
+  expect(view.hasFocus()).toBe(false)
+  expect(view.state.selection.eq(selection)).toBe(true)
+  expect(mount!.scrollTop).toBe(120)
   expect(markdown()).toBe(source)
 })
 
-it.each([IMAGE, VIDEO])('shows a non-mutating gap after %s and inserts typed text there', (media) => {
+it.each([IMAGE, VIDEO])('inserts typed text at a gap cursor after %s', (media) => {
   const source = `前文\n\n---\n\n${media}\n\n## 下个标题`
   open(source)
-  const { view, tap } = mediaGutter(media)
-  tap('pointerup', 120)
-  tap('pointerdown', 100)
+  const { view } = mediaGutter(media)
+  view.dispatch(view.state.tr.setSelection(new GapCursor(view.state.doc.resolve(blockStart(3)))))
   expect(view.state.selection).toBeInstanceOf(GapCursor)
   expect(view.state.selection.from).toBe(blockStart(3))
   expect(view.dom.querySelector('.ProseMirror-gapcursor')).toBeTruthy()
@@ -86,7 +86,7 @@ it.each([IMAGE, VIDEO])('shows a non-mutating gap after %s and inserts typed tex
   expect(markdown()).toBe(`前文\n\n---\n\n${media}\n\n正文\n\n## 下个标题`)
 })
 
-it('pastes after a terminal video and leaves a read-only media gutter untouched', () => {
+it('pastes at a gap cursor after a terminal video and leaves the document untouched on a read-only gutter click', () => {
   open(`前文\n\n${VIDEO}`)
   const { view, tap } = mediaGutter(VIDEO)
   handle!.editor.setEditable(false, false)
@@ -95,7 +95,7 @@ it('pastes after a terminal video and leaves a read-only media gutter untouched'
   expect(view.state.selection.eq(before)).toBe(true)
 
   handle!.editor.setEditable(true, false)
-  tap('click', 200)
+  view.dispatch(view.state.tr.setSelection(new GapCursor(view.state.doc.resolve(view.state.doc.content.size))))
   expect(view.state.selection).toBeInstanceOf(GapCursor)
   expect(view.pasteText('粘贴的正文')).toBe(true)
   expect(markdown()).toBe(`前文\n\n${VIDEO}\n\n粘贴的正文`)
@@ -134,6 +134,24 @@ it('selects the whole video instead of placing a caret inside it', () => {
   open(`前文\n\n${VIDEO}\n\n后文`)
   caretAt(blockStart(1) + 1)
   expect(selectedVideo()).toBe(true)
+})
+
+it('selects the video on the first click and removes it with Delete', async () => {
+  const source = `前文\n\n${VIDEO}\n\n后文`
+  const { view } = open(source)
+  const frame = await vi.waitFor(() => {
+    const element = view.dom.querySelector('.video-frame')
+    expect(element).toBeTruthy()
+    return element!
+  })
+  frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+  expect(selectedVideo()).toBe(true)
+  expect(view.hasFocus()).toBe(true)
+  view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }))
+  expect(markdown()).toBe('前文\n\n后文')
+  expect(view.state.selection).not.toBeInstanceOf(NodeSelection)
+  expect(handle!.editor.commands.undo()).toBe(true)
+  expect(markdown()).toBe(source)
 })
 
 it('continues writing below a video that was just inserted', () => {

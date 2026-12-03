@@ -45,7 +45,8 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   const isSelected = () => {
     const view = actions.view()
     const { selection } = view.state
-    return !view.isDestroyed && selection instanceof NodeSelection && selection.from === actions.getPos()
+    return !view.isDestroyed && (!view.editable || view.hasFocus()) &&
+      selection instanceof NodeSelection && selection.from === actions.getPos()
   }
   const editOrPreview = () => {
     if (actions.edit && actions.view().editable) actions.edit()

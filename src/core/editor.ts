@@ -17,7 +17,7 @@ import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
 import {
   caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress,
-  mediaGutterAt, nearestCaret, openMediaGap, placeCaretAfterMedia, placeCaretInGutter, taskCaretAtPoint,
+  mediaGutterAt, nearestCaret, openMediaGap, placeCaretInGutter, releaseDocumentFocus, removeMediaReference, taskCaretAtPoint,
 } from './editorCaret'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
@@ -226,9 +226,12 @@ export function createEditor(opts: {
         if (opts.handleKeyDown?.(view, event)) return true
         if (previewSelectedObject(view, event)) return true
         if (!view.editable || view.composing || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
-          event.shiftKey || (event.key !== 'Escape' && event.key !== 'Enter')) return false
-        if (event.key === 'Enter' && openMediaGap(view)) return true
+          event.shiftKey) return false
         const { selection } = view.state
+        if ((event.key === 'Backspace' || event.key === 'Delete') && selection instanceof NodeSelection &&
+          removeMediaReference(view, selection.from)) return true
+        if (event.key !== 'Escape' && event.key !== 'Enter') return false
+        if (event.key === 'Enter' && openMediaGap(view)) return true
         if (!isBlockSelection(selection)) return false
         const caret = Selection.findFrom(selection.$from, 1, true)
         if (caret && caret.from < selection.to) view.dispatch(view.state.tr.setSelection(caret))
@@ -401,8 +404,9 @@ export function createEditor(opts: {
     const view = editor.view
     const row = mediaGutterAt(view, down)
     if (!row || row !== mediaGutterAt(view, up) || mousePress?.dragged ||
-      reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY) || !placeCaretAfterMedia(view, row)) return false
+      reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return false
     handledMediaRelease = up
+    releaseDocumentFocus(view.dom)
     return true
   }
   const startSelectionTap = (event: PointerEvent) => {
@@ -608,10 +612,9 @@ export function createEditor(opts: {
       event.stopPropagation()
     }, listen)
     editor.view.dom.addEventListener('click', (event) => {
-      const row = mediaGutterAt(editor.view, event)
-      if (row) {
+      if (mediaGutterAt(editor.view, event)) {
         if (!mousePress?.dragged && !(handledMediaRelease && isClickFromRelease(event, handledMediaRelease))) {
-          placeCaretAfterMedia(editor.view, row)
+          releaseDocumentFocus(editor.view.dom)
         }
         mousePress = undefined
         event.preventDefault()

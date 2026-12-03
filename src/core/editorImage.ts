@@ -1,7 +1,7 @@
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
-import { isRelativeResource } from './attachmentLinks'
+import { isRelativeResource, registerMediaTarget } from './attachmentLinks'
 import { bindResizeHandles } from './resizeHandles'
 import { defaultImageWidth, imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
 import { showExpandedPreview } from './expandedPreview'
@@ -22,6 +22,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   const image = document.createElement('img')
   const { src, alt, title } = node.attrs
   if (isRelativeResource(src) || /^https?:\/\//i.test(src)) dom.dataset.imageHref = src
+  registerMediaTarget(dom, { kind: 'image', href: dom.dataset.imageHref }, getPos)
   image.alt = alt
   if (title) image.title = title
   image.decoding = 'async'

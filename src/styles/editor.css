@@ -2211,9 +2211,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   border-color: var(--ob-media-border-hover);
 }
 
-.editor-image.ProseMirror-selectednode,
-:is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface,
-:is(.document-video.ProseMirror-selectednode, .ProseMirror-selectednode > .document-video) > .video-card {
+.ProseMirror:is(:focus-within, [contenteditable='false']) :is(
+  .editor-image.ProseMirror-selectednode,
+  :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface,
+  :is(.document-video.ProseMirror-selectednode, .ProseMirror-selectednode > .document-video) > .video-card
+) {
   border-color: var(--ob-media-border-selected);
 }
 
@@ -2311,7 +2313,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   user-select: none;
 }
 
-.ProseMirror[contenteditable='true'] p[data-standalone-image] > .editor-image.ProseMirror-selectednode > .editor-image-controls {
+.ProseMirror[contenteditable='true']:focus-within p[data-standalone-image] > .editor-image.ProseMirror-selectednode > .editor-image-controls {
   display: flex;
 }
 
@@ -2343,7 +2345,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: rgb(0 0 0 / 0.64);
 }
 
-.ProseMirror[contenteditable='true'] .editor-image:is(.ProseMirror-selectednode, [data-resizing]) .editor-image-resize,
+.ProseMirror[contenteditable='true']:focus-within .editor-image.ProseMirror-selectednode .editor-image-resize,
+.ProseMirror[contenteditable='true'] .editor-image[data-resizing] .editor-image-resize,
 .ProseMirror[contenteditable='true'] :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .editor-chart-resize,
 .ProseMirror[contenteditable='true'] .chart-surface[data-resizing] > .editor-chart-resize { display: grid; }
 
@@ -3208,7 +3211,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   margin-inline: auto;
   inline-size: var(--editor-video-width, min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
 }
-.ProseMirror[contenteditable='true'] :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
+.ProseMirror[contenteditable='true']:focus-within :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
   > .video-card:not([data-playing]) > .editor-video-resize,
 .ProseMirror[contenteditable='true'] .video-card[data-resizing]:not([data-playing]) > .editor-video-resize { display: grid; }
 .video-frame {

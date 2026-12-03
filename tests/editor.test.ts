@@ -118,11 +118,11 @@ it.each(['![山雾](assets/mountain.jpg)', '[![山雾](assets/mountain.jpg)](els
 
 it.each([
   { markdown: '[![图](assets/image.png)](elsewhere.md)', target: '.editor-image img',
-    kind: 'image', href: 'assets/image.png', label: '打开原图', editable: true },
+    kind: 'image', href: 'assets/image.png', editable: true },
   { markdown: '![图](https://example.org/image.jpg)', target: '.editor-image img',
-    kind: 'image', href: 'https://example.org/image.jpg', label: '打开原图', editable: false },
+    kind: 'image', href: 'https://example.org/image.jpg', editable: false },
   { markdown: '[![封面](assets/cover.png)](assets/video.mp4 "onebox-video")', target: '.video-cover',
-    kind: 'video', href: 'assets/video.mp4', label: '打开源文件', editable: false },
+    kind: 'video', href: 'assets/video.mp4', editable: false },
 ])('offers media actions for $href and keeps the document selection', async (media) => {
   const host = document.body.appendChild(document.createElement('div'))
   const openResource = vi.fn()
@@ -149,7 +149,7 @@ it.each([
 
     rightClick()
     expect(options().map((button) => button.textContent?.trim())).toEqual([
-      `↗${media.label}`, media.kind === 'video' ? '复制文件' : '复制',
+      '↗打开', '复制', ...(media.editable ? ['删除'] : []),
     ])
     afterUiEvent(() => options()[0].click())
     expect(openResource).toHaveBeenCalledExactlyOnceWith(media.href)
@@ -165,6 +165,78 @@ it.each([
     expect(options()).toHaveLength(0)
     expect(view.state.selection.eq(selection)).toBe(true)
     expect(onUpdate).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+it.each([
+  { source: '前文\n\n[![图](assets/image.png)](elsewhere.md)\n\n[保留](assets/image.png)',
+    selector: '.editor-image img', remaining: '前文\n\n[保留](assets/image.png)' },
+  { source: '[开头 ![图](assets/image.png) 结尾](elsewhere.md)',
+    selector: '.editor-image img', remaining: '[开头  结尾](elsewhere.md)' },
+  { source: '前文\n\n[![封面](assets/cover.png)](assets/video.mp4 "onebox-video")\n\n[保留](assets/video.mp4)',
+    selector: '.video-frame', remaining: '前文\n\n[保留](assets/video.mp4)' },
+  { source: '前文\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n后文',
+    selector: '[data-engine="mermaid"]', remaining: '前文\n\n后文' },
+  { source: '前文\n\n```echarts\n{"series":[]}\n```\n\n后文',
+    selector: '[data-engine="echarts"]', remaining: '前文\n\n后文' },
+])('removes only the clicked media reference and supports undo for $selector in $source', async ({ source, selector, remaining }) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const onUpdate = vi.fn()
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: source, onReady: (value) => { mounted = value }, onUpdate,
+    resolveVideo: () => new Promise(() => {}),
+  }), host)
+  try {
+    const target = await vi.waitFor(() => {
+      const element = mounted.editor.view.dom.querySelector(selector)
+      expect(element).toBeTruthy()
+      return element!
+    })
+    const original = mounted.toMarkdown()
+    afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60,
+    })))
+    const menu = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+      .find((option) => option.textContent === '删除')
+    expect(menu).toBeDefined()
+    afterUiEvent(() => menu!.click())
+    expect(mounted.toMarkdown().trim()).toBe(remaining)
+    expect(onUpdate).toHaveBeenCalledOnce()
+    expect(mounted.editor.commands.undo()).toBe(true)
+    expect(mounted.toMarkdown()).toBe(original)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
+it.each(['mermaid', 'echarts'])('opens and copies the %s preview from the chart context menu', (kind) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const onCopyChart = vi.fn()
+  const source = kind === 'mermaid' ? 'flowchart LR\nA --> B' : '{"series":[]}'
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: ['```' + kind, source, '```'].join('\n'), onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onCopyChart,
+  }), host)
+  try {
+    const preview = host.querySelector('.rich-preview')!
+    const rightClick = () => afterUiEvent(() => preview.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60,
+    })))
+    const options = () => [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+    rightClick()
+    expect(options().map((item) => item.textContent)).toEqual(['↗打开', '复制', '删除'])
+    afterUiEvent(() => options()[0].click())
+    expect(mounted.editor.state.selection).toBeInstanceOf(NodeSelection)
+    expect(options()).toHaveLength(0)
+    rightClick()
+    afterUiEvent(() => options()[1].click())
+    expect(onCopyChart).toHaveBeenCalledExactlyOnceWith(expect.any(Function))
+    expect(document.querySelector('.block-menu-popup')).toBeNull()
   } finally {
     dispose()
     host.remove()
@@ -204,11 +276,11 @@ it('opens a video menu without moving focus or scrolling to the editor selection
     const context = new MouseEvent('contextmenu', point)
     afterUiEvent(() => view.dom.dispatchEvent(context))
     expect(context.defaultPrevented).toBe(true)
-    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制文件')
+    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')
 
     const end = view.state.doc.content.size - 1
     afterUiEvent(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end))))
-    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制文件')
+    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')
     afterUiEvent(() => previousFocus.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'Enter', bubbles: true, cancelable: true,
     })))
@@ -230,18 +302,22 @@ it.each(['ordered', 'release first', 'click only'])('dismisses the video menu fr
   }), host)
   try {
     const { view } = mounted.editor
+    const scroller = host.querySelector<HTMLElement>('.editor-scroll')!
     const row = await vi.waitFor(() => {
       const target = view.dom.querySelector('.document-video')
       expect(target).toBeTruthy()
       return target!
     })
+    view.focus()
+    const selection = view.state.selection
+    scroller.scrollTop = 120
     const card = row.querySelector('.video-card')!
     vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 60, 200, 140))
     afterUiEvent(() => card.dispatchEvent(new MouseEvent('contextmenu', {
       button: 2, clientX: 150, clientY: 100, bubbles: true, cancelable: true,
     })))
     const menu = () => document.querySelector('.block-menu-popup')
-    expect(menu()?.textContent).toContain('复制文件')
+    expect(menu()?.textContent).toContain('复制')
 
     const gutter = { clientX: 325, clientY: 100, button: 0, bubbles: true, cancelable: true }
     const tap = (type: string, timeStamp: number) => {
@@ -260,8 +336,9 @@ it.each(['ordered', 'release first', 'click only'])('dismisses the video menu fr
       tap('pointerup', 120)
     }
     expect(menu()).toBeNull()
-    expect(view.state.selection.$head.parent.textContent).toBe('后文')
-    expect(view.state.selection.$head.parentOffset).toBe(0)
+    expect(view.hasFocus()).toBe(false)
+    expect(view.state.selection.eq(selection)).toBe(true)
+    expect(scroller.scrollTop).toBe(120)
     expect(onCopyMedia).not.toHaveBeenCalled()
   } finally {
     dispose()

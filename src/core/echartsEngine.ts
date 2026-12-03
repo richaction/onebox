@@ -137,6 +137,7 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
   })
   size.observe(target)
   return {
+    snapshot: () => canvas.renderToCanvas(),
     suspend() {
       cancelHover()
       size.disconnect()

@@ -3,7 +3,7 @@ import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
-import { isRelativeResource } from './attachmentLinks'
+import { isRelativeResource, registerMediaTarget } from './attachmentLinks'
 import { OWN_INPUT_ATTRIBUTE } from './buttonClickTolerance'
 import { imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
@@ -242,6 +242,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const card = doc.createElement('div')
   card.className = 'video-card'
   card.dataset.videoHref = asset.href
+  if (editor) registerMediaTarget(card, { kind: 'video', href: asset.href }, editor.getPos)
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
   // Keeps the layout and shows the cover until the player is ready (or after it fails).

@@ -134,6 +134,7 @@ pub fn run() {
             attachments::video_asset_path,
             attachments::import_inline_attachment,
             attachments::read_image,
+            attachments::copy_image_to_clipboard,
             attachments::copy_media_to_clipboard,
             attachments::image_version,
             attachments::open_relative_attachment,

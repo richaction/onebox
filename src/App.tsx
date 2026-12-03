@@ -10,7 +10,7 @@ import { render } from '@solidjs/web'
 import { relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
 import { blockInsertionRange } from './core/blockCommands'
-import { closeEmptyContinuation, documentWithoutEmptyContinuation } from './core/editorCaret'
+import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
 import { EditorState, Selection } from '@tiptap/pm/state'
@@ -53,21 +53,11 @@ function setEditable(handle: EditorHandle, editable: boolean) {
   handle.editor.view.dom.setAttribute('aria-readonly', String(!editable))
 }
 
-function releaseDocumentFocus(editor: HTMLElement) {
-  const document = editor.ownerDocument
-  const focused = document.activeElement
-  if (focused instanceof HTMLElement && editor.contains(focused)) focused.blur()
-  // WebKit can retain a native range even after the file picker has taken focus.
-  const selection = document.getSelection()
-  if (selection && (editor.contains(selection.anchorNode) || editor.contains(selection.focusNode))) {
-    selection.removeAllRanges()
-  }
-}
-
 export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
+  const canCopyChart = mac || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
   let handle: EditorHandle | undefined
   let workspaceSlot: HTMLDivElement | undefined
   let sidebarToggle: HTMLButtonElement | undefined
@@ -454,21 +444,33 @@ export default function App() {
     }
   }
 
-  const copyMedia = async (media: MediaResource) => {
+  const reportMediaCopy = async (label: string, copy: () => Promise<void>) => {
     const source = path()
-    if (!source || source !== activeFile()) return
     let message: string
     try {
-      await desktopAttachments.copyMedia(source, media)
-      message = media.kind === 'image' ? '已复制图片' : '已复制视频文件'
+      await copy()
+      message = `已复制${label}`
     } catch {
-      message = media.kind === 'image' ? '复制图片失败' : '复制视频文件失败'
+      message = `复制${label}失败`
     }
     if (disposed || path() !== source) return
     clearTimeout(mediaCopyTimer)
     setMediaCopyMessage(message)
     mediaCopyTimer = setTimeout(() => setMediaCopyMessage(undefined), 2500)
   }
+
+  const copyMedia = (media: MediaResource) => {
+    const source = path()
+    if (!source || source !== activeFile()) return
+    return reportMediaCopy(media.kind === 'image' ? '图片' : '视频文件', () => desktopAttachments.copyMedia(source, media))
+  }
+
+  const copyChart = (snapshot: () => Promise<Blob>) => reportMediaCopy('图表图片', () => {
+    const image = snapshot()
+    if (mac) return image.then(desktopAttachments.copyImage)
+    // Start the clipboard write while the click's user activation is still active.
+    return navigator.clipboard.write([new ClipboardItem({ 'image/png': image })])
+  })
 
   const followLink = (href: string) => {
     if (/^https?:\/\//i.test(href)) {
@@ -1476,6 +1478,7 @@ export default function App() {
                     ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}
                   onCopyMedia={mac ? copyMedia : undefined}
+                  onCopyChart={canCopyChart ? copyChart : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
                 />

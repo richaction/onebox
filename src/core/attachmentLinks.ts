@@ -11,14 +11,24 @@ export interface MediaResource {
   href: string
 }
 
-export const mediaLinkSelector = '[data-image-href], [data-video-href]'
+type MediaTargetData =
+  | { kind: MediaResource['kind']; href?: string; openPreview?: never; snapshot?: never }
+  | { kind: 'mermaid' | 'echarts'; openPreview: () => void; snapshot: () => Promise<Blob>; href?: never }
 
-export function mediaResourceAt(target: Element | null): MediaResource | undefined {
-  const media = target?.closest<HTMLElement>(mediaLinkSelector)
-  const image = media?.dataset.imageHref
-  const video = media?.dataset.videoHref
-  if (image) return { kind: 'image', href: image }
-  if (video) return { kind: 'video', href: video }
+export type MediaTarget = MediaTargetData & { pos?: number }
+
+export const mediaLinkSelector = '[data-image-href], [data-video-href]'
+const mediaTargets = new WeakMap<Element, { target: MediaTargetData; getPos: () => number | undefined }>()
+
+export function registerMediaTarget(element: Element, target: MediaTargetData, getPos: () => number | undefined) {
+  mediaTargets.set(element, { target, getPos })
+}
+
+export function mediaTargetAt(target: Element | null): MediaTarget | undefined {
+  for (let element = target; element; element = element.parentElement) {
+    const media = mediaTargets.get(element)
+    if (media) return { ...media.target, pos: media.getPos() }
+  }
 }
 
 export function isRelativeResource(href: string) {

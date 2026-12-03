@@ -262,6 +262,36 @@ pub(crate) enum MediaKind {
 }
 
 #[tauri::command]
+pub(crate) async fn copy_image_to_clipboard(request: Request<'_>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::clipboard::write_image_to_pasteboard;
+        use objc2_app_kit::NSPasteboard;
+
+        let InvokeBody::Raw(bytes) = request.body() else {
+            return Err("缺少图表图片数据".into());
+        };
+        if bytes.len() > 68 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("无法读取图表 PNG 图片".into());
+        }
+        let bytes = bytes.clone();
+        tokio::task::spawn_blocking(move || {
+            objc2::rc::autoreleasepool(|_| {
+                let board = NSPasteboard::generalPasteboard();
+                write_image_to_pasteboard(&board, &bytes, board.changeCount())
+            })
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        Err("当前平台不支持通过原生剪贴板复制图片".into())
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn copy_media_to_clipboard(
     app: AppHandle,
     document: String,

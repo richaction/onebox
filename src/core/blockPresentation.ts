@@ -1,4 +1,5 @@
 import { markedVideo, videoPreview } from './video'
+import { registerMediaTarget } from './attachmentLinks'
 import type { WatchImage } from './imageAssetCache'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
@@ -9,7 +10,7 @@ import { applyDiagramSize, chartFenceSizing, defaultChartScale, maxChartScale, m
 import type { createCodeHighlight } from './codeHighlight'
 import { richLanguage, watchRichBlock } from './richBlock'
 import { RichPreviewCache } from './richPreviewCache'
-import { continueAfterBlock, isDisplayMath, registerMediaRow } from './editorCaret'
+import { continueAfterBlock, isDisplayMath } from './editorCaret'
 import { unwrapMermaidFence } from './mermaidFence'
 import { openSourceDialog, sourceEditButton } from './sourceDialog'
 import { bindSourceCopy } from './sourceCopy'
@@ -78,16 +79,13 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     if (node.type.name === 'paragraph') {
       const asset = resolveVideo && markedVideo(node)
       if (asset && resolveVideo) {
-        const preview = videoPreview(document, asset, resolveVideo, {
+        return videoPreview(document, asset, resolveVideo, {
           view, getPos, document: documentContext?.(), watchImage,
         })
-        registerMediaRow(preview.dom, getPos)
-        return preview
       }
       const updateContent = (paragraph: typeof node) => {
         dom.toggleAttribute('data-display-math', isDisplayMath(paragraph))
         dom.toggleAttribute('data-standalone-image', paragraph.childCount === 1 && paragraph.firstChild?.type.name === 'image')
-        if (dom.hasAttribute('data-standalone-image')) registerMediaRow(dom, getPos)
       }
       updateContent(node)
       return { ...rendered, updateContent }
@@ -356,6 +354,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         },
       }, previewCache, () => current.content, source => documentId && position !== undefined
         ? JSON.stringify([documentId, position, rich, source]) : undefined)
+      registerMediaTarget(surface, { kind: rich, openPreview: showPreview, snapshot: richPreview.snapshot }, getPos)
       chartThemeRefreshers.add(richPreview.refreshTheme)
       disposeActivation = bindPreviewActivation(preview, {
         view: () => view,

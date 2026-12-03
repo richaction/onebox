@@ -3,6 +3,7 @@ import { GapCursor } from '@tiptap/pm/gapcursor'
 import type { Node, ResolvedPos } from '@tiptap/pm/model'
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
+import { richLanguage } from './richBlock'
 import { markedVideo } from './video'
 
 export function isDisplayMath(node: import('@tiptap/pm/model').Node) {
@@ -11,23 +12,29 @@ export function isDisplayMath(node: import('@tiptap/pm/model').Node) {
 }
 
 const emptyContinuation = new PluginKey<number | null>('onebox-empty-continuation')
-const mediaRows = new WeakMap<HTMLElement, () => number | undefined>()
 
 function isStandaloneMedia(node: Node | null) {
   return node?.type.name === 'paragraph' && node.childCount === 1 &&
     (node.firstChild?.type.name === 'image' || !!markedVideo(node))
 }
 
-export function registerMediaRow(row: HTMLElement, getPos: () => number | undefined) {
-  mediaRows.set(row, getPos)
+export function releaseDocumentFocus(editor: HTMLElement) {
+  const document = editor.ownerDocument
+  const focused = document.activeElement
+  if (focused instanceof HTMLElement && editor.contains(focused)) focused.blur()
+  // WebKit can retain a native range after the editor loses focus.
+  const selection = document.getSelection()
+  if (selection && (editor.contains(selection.anchorNode) || editor.contains(selection.focusNode))) {
+    selection.removeAllRanges()
+  }
 }
 
 export function mediaGutterAt(view: EditorView, event: MouseEvent) {
   const target = event.target
   const row = target instanceof HTMLElement ? target.closest<HTMLElement>('p[data-standalone-image], .document-video') : null
-  if (!view.editable || view.composing || event.defaultPrevented || event.button !== 0 ||
+  if (view.composing || event.defaultPrevented || event.button !== 0 ||
     event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
-    !row || !view.dom.contains(row) || !mediaRows.has(row) ||
+    !row || !view.dom.contains(row) ||
     (row !== target && !(target instanceof HTMLElement && target.parentElement === row && target.matches('a[href]')))) return
   const surface = row.querySelector(':scope > .editor-image, :scope > a > .editor-image, :scope > .video-card')
   if (!surface) return
@@ -45,19 +52,31 @@ function paragraphAfter(after: ResolvedPos, accepts: (node: Node | null) => bool
   }
 }
 
-export function placeCaretAfterMedia(view: EditorView, row: HTMLElement) {
-  const pos = mediaRows.get(row)?.()
-  if (pos === undefined || !view.editable || view.composing || !view.dom.contains(row)) return false
-  const { doc, schema } = view.state
-  const block = doc.nodeAt(pos)
-  if (!block || !isStandaloneMedia(block)) return false
-  const after = doc.resolve(pos + block.nodeSize)
-  const paragraph = schema.nodes.paragraph
-  const caret = paragraphAfter(after, next => next?.type === paragraph && !isDisplayMath(next) && !isStandaloneMedia(next))
-  if (caret === undefined && !after.parent.canReplaceWith(after.index(), after.index(), paragraph)) return false
-  const selection = caret === undefined ? new GapCursor(after) : TextSelection.create(doc, caret)
-  if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true).scrollIntoView())
-  view.focus()
+export function removeMediaReference(view: EditorView, pos: number) {
+  if (!view.editable || view.composing) return false
+  const { doc } = view.state
+  const $pos = doc.resolve(pos)
+  const media = $pos.nodeAfter
+  if (!media) return false
+  const image = media.type.name === 'image'
+  const video = !!markedVideo(media)
+  const chart = media.type.name === 'codeBlock' && richLanguage(media.attrs.language ?? '')
+  if (!image && !video && !chart) return false
+
+  let from = pos
+  let to = pos + media.nodeSize
+  if (image && $pos.parent.type.name === 'paragraph' && $pos.parent.childCount === 1) {
+    const $paragraph = doc.resolve($pos.before())
+    if ($paragraph.parent.canReplace($paragraph.index(), $paragraph.index() + 1)) {
+      from = $paragraph.pos
+      to = $pos.after()
+    }
+  } else if (video && !$pos.parent.canReplace($pos.index(), $pos.index() + 1)) {
+    // Keep an empty paragraph when it is required by the enclosing block.
+    from++
+    to--
+  }
+  view.dispatch(closeHistory(view.state.tr.delete(from, to)))
   return true
 }
 

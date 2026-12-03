@@ -133,6 +133,22 @@ async function diagram(source: string, isCurrent: () => boolean, target: HTMLEle
   return task
 }
 
+function chartPng(document: Document, image: CanvasImageSource, width: number, height: number, background: string) {
+  if (!width || !height) throw new Error('图表预览尚未就绪')
+  const scale = Math.min(1, 4096 / Math.max(width, height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('无法生成图表图片')
+  context.fillStyle = background
+  context.fillRect(0, 0, canvas.width, canvas.height)
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('无法生成图表图片')), 'image/png')
+  })
+}
+
 export function watchRichBlock(target: HTMLElement, language: RichLanguage, initial: string, actions: {
   restoreSelection: () => void
   report: (message: string) => void
@@ -169,6 +185,24 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       closeExpanded = undefined
       actions.restoreSelection()
     })
+  }
+  const snapshot = async () => {
+    const document = target.ownerDocument
+    const background = getComputedStyle(document.body).backgroundColor
+    if (chart) {
+      const canvas = chart.renderer.snapshot()
+      return chartPng(document, canvas, canvas.width, canvas.height, background)
+    }
+    const svg = target.firstElementChild
+    const prepared = svg instanceof SVGSVGElement && prepareDiagramImage(svg)
+    if (!prepared) throw new Error('图表预览尚未就绪')
+    try {
+      if (!await prepared.decoded) throw new Error('无法读取 Mermaid 预览')
+      const { image } = prepared
+      return await chartPng(document, image, image.naturalWidth * 2, image.naturalHeight * 2, background)
+    } finally {
+      prepared.destroy()
+    }
   }
   const preparePreview = () => {
     if (language !== 'mermaid' || !drawExpanded || diagramImage) return
@@ -324,6 +358,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   observer.observe(target)
   return {
     openExpanded,
+    snapshot,
     preparePreview,
     refreshTheme() { schedule(0) },
     update(next: string) {
