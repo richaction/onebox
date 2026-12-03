@@ -15,15 +15,16 @@ const directory = join(tmpdir(), 'onebox-dev-' + key)
 const socket = process.platform === 'win32' ? '\\\\.\\pipe\\onebox-dev-' + key : join(directory, 'control.sock')
 const log = join(directory, 'development.log')
 const command = process.argv[2] ?? 'start'
-const token = process.env.ONEBOX_DEV_TOKEN ?? randomBytes(24).toString('hex')
 const cli = join(root, 'node_modules/@tauri-apps/cli/tauri.js')
 const frontendPort = 1420
+const startupTimeout = 120000
 
 async function control(action) {
   return new Promise((resolve, reject) => {
     const connection = createConnection(socket)
     let data = ''
-    connection.setTimeout(45000, () => connection.destroy(new Error('Development request timed out')))
+    const timeout = action === 'status' ? 5000 : 360000
+    connection.setTimeout(timeout, () => connection.destroy(new Error('Development request timed out')))
     connection.once('connect', () => connection.end(JSON.stringify({ action }) + '\n'))
     connection.on('data', (chunk) => { data += chunk })
     connection.once('error', reject)
@@ -33,7 +34,7 @@ async function control(action) {
   })
 }
 
-async function frontend(action, method = 'GET') {
+async function frontend(token, action, method = 'GET') {
   const response = await fetch('http://localhost:' + frontendPort + '/__onebox_dev/' + action, {
     method, headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(35000),
   })
@@ -78,12 +79,14 @@ async function launch() {
     const output = await open(log, 'a')
     const daemon = spawn(process.execPath, [script, 'serve'], {
       cwd: root, detached: true, stdio: ['ignore', output.fd, output.fd],
-      env: { ...process.env, ONEBOX_DEV_TOKEN: token },
     })
     daemon.unref()
     await output.close()
     for (let attempt = 0; attempt < 100; attempt++) {
-      try { return await control('status') } catch { await delay(100) }
+      try { return await control('start') } catch (error) {
+        if (!['ECONNREFUSED', 'ENOENT'].includes(error.code)) throw error
+        await delay(100)
+      }
     }
     throw new Error('Could not start development process. Check ' + log)
   } finally {
@@ -94,6 +97,7 @@ async function launch() {
 
 async function serve() {
   let child
+  let frontendToken
   let state = 'starting'
   let failure
   let stopping = false
@@ -103,11 +107,14 @@ async function serve() {
   let readiness
   let windows = 0
   const status = () => ({ state, pid: child?.pid, windows, log, error: failure })
+  const commandFrontend = (action, method) => frontend(frontendToken, action, method)
 
   const start = () => {
     failure = undefined
     state = 'starting'
     windows = 0
+    // A previous Vite instance must never mark this native process ready.
+    const token = frontendToken = randomBytes(24).toString('hex')
     const current = spawn(process.execPath, [cli, 'dev', '--no-watch'], {
       cwd: root,
       env: { ...process.env, ONEBOX_DEV_TOKEN: token },
@@ -122,6 +129,7 @@ async function serve() {
     current.once('exit', (code, signal) => {
       if (child !== current) return
       child = undefined
+      windows = 0
       clearInterval(readiness)
       if (!restarting && !stopping) {
         state = code === 0 ? 'stopped' : 'failed'
@@ -130,17 +138,28 @@ async function serve() {
       console.log('[onebox] Process exited', code, signal ?? '')
     })
     readiness = setInterval(async () => {
-      if (child !== current || restarting) return
+      if (child !== current) return
       try {
-        const health = await frontend('status')
+        const health = await frontend(token, 'status')
+        if (child !== current) return
         windows = health.windows
-        if (health.ready) {
-          if (state !== 'running') console.log('[onebox] One window ready, frontend hot updates enabled')
+        if (windows === 1 && state === 'starting') {
+          console.log('[onebox] One window ready, frontend hot updates enabled')
+          failure = undefined
           state = 'running'
         }
       } catch { /* The frontend may still be starting or compiling. */ }
     }, 1500)
     readiness.unref()
+  }
+
+  const waitForWindow = async () => {
+    const deadline = Date.now() + startupTimeout
+    while (child && (state === 'starting' || (state === 'running' && windows !== 1))
+      && Date.now() < deadline) await delay(250)
+    if (!child || state !== 'running' || windows !== 1) {
+      throw new Error(failure ?? 'Onebox did not open a ready window. Check ' + log)
+    }
   }
 
   const stopChild = async () => {
@@ -160,13 +179,21 @@ async function serve() {
 
   const prepare = async () => {
     if (!child) return
-    const deadline = Date.now() + 120000
+    const deadline = Date.now() + startupTimeout
+    let retry = true
     while (Date.now() < deadline && child) {
       let health
-      try { health = await frontend('status') } catch { /* Wait for the build and WebView. */ }
+      try { health = await commandFrontend('status') } catch { /* Wait for the build and WebView. */ }
       if (health?.ready) {
-        await frontend('prepare', 'POST')
-        return
+        try {
+          await commandFrontend('prepare', 'POST')
+          return
+        } catch (error) {
+          if (!retry || !['Timed out while saving the current document', 'Waiting for one ready Onebox window',
+            'Development server closed'].includes(error.message)) throw error
+          retry = false
+          console.log('[onebox] Save confirmation interrupted, retrying')
+        }
       }
       await delay(500)
     }
@@ -175,23 +202,24 @@ async function serve() {
 
   const restart = () => {
     if (stopping) return Promise.resolve()
-    if (restarting) {
-      restartAgain = true
-      return restarting
-    }
+    if (restarting) return restarting
     restarting = (async () => {
       do {
         restartAgain = false
+        state = 'saving'
         await prepare()
         state = 'restarting'
         console.log('[onebox] Saved session, restarting the native process')
         await stopChild()
-        if (!stopping) start()
+        if (!stopping) {
+          start()
+          await waitForWindow()
+        }
       } while (restartAgain && !stopping)
     })().catch(async (error) => {
-      await frontend('resume', 'POST').catch(() => {})
+      await commandFrontend('resume', 'POST').catch(() => {})
       failure = error.message
-      state = child ? 'running' : 'failed'
+      if (state !== 'starting') state = child ? 'restart-failed' : 'failed'
       console.error('[onebox]', failure)
       throw error
     }).finally(() => { restarting = undefined })
@@ -210,8 +238,11 @@ async function serve() {
         const { action } = JSON.parse(data)
         if (action === 'restart') await restart()
         if (action === 'start') {
-          if (!child && !restarting) start()
-          else await frontend('focus', 'POST').catch(() => {})
+          if (restarting) await restarting
+          else if (state === 'restart-failed') await restart()
+          else if (!child) start()
+          await waitForWindow()
+          await commandFrontend('focus', 'POST').catch(() => {})
         }
         if (action === 'stop') {
           if (restarting) await restarting
@@ -241,7 +272,10 @@ async function serve() {
     if (!(normalized.endsWith('.rs') || normalized.endsWith('.toml') || normalized.endsWith('.json') ||
           normalized.endsWith('.lock') || normalized.endsWith('.m') || normalized.startsWith('icons/'))) return
     clearTimeout(timer)
-    timer = setTimeout(() => void restart().catch(() => {}), 600)
+    timer = setTimeout(() => {
+      if (restarting) restartAgain = true
+      else void restart().catch(() => {})
+    }, 600)
   }
   const watchers = ['src-tauri', 'crates/onebox-video'].map(directory =>
     watch(join(root, directory), { recursive: true }, nativeChanged))

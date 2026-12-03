@@ -191,7 +191,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     actions.className = 'code-actions'
     const copy = document.createElement('button')
     let current = node
-    const disposeCopy = bindSourceCopy(copy, () => current.textContent)
+    const disposeCopy = bindSourceCopy(copy, () => current.textContent, rich ? '复制源码' : '复制代码')
     actions.append(copy)
     toolbar.append(actions)
     const continueButton = document.createElement('button')

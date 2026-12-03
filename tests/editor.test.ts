@@ -171,6 +171,82 @@ it.each([
   }
 })
 
+it('keeps the image menu command when WebKit retargets a release inside it', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const openResource = vi.fn()
+  const stopTolerance = enableButtonClickTolerance(document)
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '![Image](assets/image.png)', onReady: vi.fn(), onUpdate: vi.fn(), openResource,
+  }), host)
+  const hit = vi.spyOn(document, 'elementFromPoint')
+  try {
+    const image = host.querySelector('.editor-image img')!
+    const point = { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }
+    const menu = () => document.querySelector<HTMLButtonElement>('.block-menu-popup [role="option"]')
+    const rightClick = () => afterUiEvent(() => image.dispatchEvent(new MouseEvent('contextmenu', { ...point, button: 2 })))
+    const tap = (type: string, target: EventTarget) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, {
+      ...point, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true,
+    })))
+
+    rightClick()
+    const open = menu()!
+    vi.spyOn(open, 'setPointerCapture').mockImplementation(() => { throw new DOMException('', 'NotFoundError') })
+    hit.mockReturnValue(open)
+    tap('pointerdown', open)
+    tap('pointerup', image)
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/image.png')
+    expect(menu()).toBeNull()
+
+    rightClick()
+    hit.mockReturnValue(image)
+    tap('pointerdown', menu()!)
+    tap('pointerup', image)
+    expect(menu()).toBeNull()
+    expect(openResource).toHaveBeenCalledOnce()
+  } finally {
+    hit.mockRestore()
+    stopTolerance()
+    dispose()
+    host.remove()
+  }
+})
+
+it.each([
+  { markdown: 'Mass: $E=mc^2$.', source: 'E=mc^2', editable: true },
+  { markdown: '$$\n\\frac{1}{x}\n$$', source: '\\frac{1}{x}', editable: false },
+])('copies a formula from its context menu (editable: $editable)', ({ markdown, source, editable }) => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const onCopyPreview = vi.fn()
+  let mounted!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown, onReady: (editor) => { mounted = editor }, onUpdate: vi.fn(), onCopyPreview,
+  }), host)
+  try {
+    mounted.editor.setEditable(editable, false)
+    const { selection } = mounted.editor.state
+    const formula = host.querySelector('.math-preview')!
+    afterUiEvent(() => formula.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 60,
+    })))
+    const options = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+    expect(options.map((button) => button.textContent)).toEqual(['复制'])
+    afterUiEvent(() => options[0].click())
+    expect(onCopyPreview).toHaveBeenCalledExactlyOnceWith('math', expect.any(Function))
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    try {
+      host.querySelector<HTMLButtonElement>('.code-copy')!.click()
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(source)
+      expect(onCopyPreview).toHaveBeenCalledOnce()
+    } finally {
+      writeText.mockRestore()
+    }
+    expect(mounted.editor.state.selection.eq(selection)).toBe(true)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})
+
 it.each([
   { source: '前文\n\n[![图](assets/image.png)](elsewhere.md)\n\n[保留](assets/image.png)',
     selector: '.editor-image img', remaining: '前文\n\n[保留](assets/image.png)' },
@@ -216,11 +292,11 @@ it.each([
 
 it.each(['mermaid', 'echarts'])('opens and copies the %s preview from the chart context menu', (kind) => {
   const host = document.body.appendChild(document.createElement('div'))
-  const onCopyChart = vi.fn()
+  const onCopyPreview = vi.fn()
   const source = kind === 'mermaid' ? 'flowchart LR\nA --> B' : '{"series":[]}'
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: ['```' + kind, source, '```'].join('\n'), onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onCopyChart,
+    markdown: ['```' + kind, source, '```'].join('\n'), onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onCopyPreview,
   }), host)
   try {
     const preview = host.querySelector('.rich-preview')!
@@ -235,7 +311,15 @@ it.each(['mermaid', 'echarts'])('opens and copies the %s preview from the chart 
     expect(options()).toHaveLength(0)
     rightClick()
     afterUiEvent(() => options()[1].click())
-    expect(onCopyChart).toHaveBeenCalledExactlyOnceWith(expect.any(Function))
+    expect(onCopyPreview).toHaveBeenCalledExactlyOnceWith(kind, expect.any(Function))
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    try {
+      host.querySelector<HTMLButtonElement>('.code-copy')!.click()
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(source)
+      expect(onCopyPreview).toHaveBeenCalledOnce()
+    } finally {
+      writeText.mockRestore()
+    }
     expect(document.querySelector('.block-menu-popup')).toBeNull()
   } finally {
     dispose()
@@ -2454,7 +2538,7 @@ describe('createEditor', () => {
     const source = frame.querySelector<HTMLPreElement>('pre')!
     const edit = frame.querySelector<HTMLButtonElement>('.code-edit')!
     expect([...frame.querySelectorAll('.code-toolbar button')].map(button => button.getAttribute('aria-label')))
-      .toEqual(label === 'ECharts' ? ['复制代码', '展开 ECharts 图表', '编辑 ECharts 源码'] : ['复制代码', `编辑 ${label} 源码`])
+      .toEqual(label === 'ECharts' ? ['复制源码', '展开 ECharts 图表', '编辑 ECharts 源码'] : ['复制源码', `编辑 ${label} 源码`])
     expect(preview.querySelector('[role="status"]')?.textContent).toBe('正在渲染图表…')
     const dialog = () => document.querySelector<HTMLDialogElement>('dialog.rich-source-editor')!
     const input = () => dialog().querySelector<HTMLTextAreaElement>('textarea')!

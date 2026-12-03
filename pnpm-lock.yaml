@@ -56,6 +56,9 @@ importers:
       highlight.js:
         specifier: 11.11.1
         version: 11.11.1
+      html2canvas-pro:
+        specifier: 2.6.6
+        version: 2.6.6
       katex:
         specifier: 0.18.10
         version: 0.18.10
@@ -1646,6 +1649,10 @@ packages:
 
   hls.js@1.7.4:
     resolution: {integrity: sha512-3GlxGdPvT2YHvQYOt+yOzT/DEior/qJVNIylHA77kgeoBTdQQqi70GwefNEUmHQeNGyjC8U62+bruqW/Tpm+tg==}
+
+  html2canvas-pro@2.6.6:
+    resolution: {integrity: sha512-NW1h46+StCYjK/nw0NQknROR6SfYbOUOyK1DYODFeK6lHNZpIZp4bZYuVaBTEmG7nNcM7qmeixV4coFfrBjhMg==}
+    engines: {node: '>=24.0.0'}
 
   htmlparser2@12.0.0:
     resolution: {integrity: sha512-Tz7u1i95/g2x2jz81+x0FBVhBhY5aRTvD3tXXdFaljuNdzDLJ8UGNRrTcj2cgQvAg3iW/h77Fz15nLW0L0CrZw==}
@@ -4006,6 +4013,8 @@ snapshots:
   highlight.js@11.11.1: {}
 
   hls.js@1.7.4: {}
+
+  html2canvas-pro@2.6.6: {}
 
   htmlparser2@12.0.0:
     dependencies:

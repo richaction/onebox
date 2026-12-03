@@ -99,6 +99,9 @@ pub fn run() {
         }
     }));
 
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
+
     let builder = builder
         .manage(std::sync::Mutex::new(markdown::PendingDocument::default()))
         .manage(ai::Ai::default())

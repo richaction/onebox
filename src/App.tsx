@@ -31,6 +31,9 @@ import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
 import WorkspaceResizeHandle, { initialSidebarWidth } from './ui/WorkspaceResizeHandle'
 
 const SAVE_DEBOUNCE_MS = 800
+const LARGE_DOC_SIZE = 100_000 // ProseMirror content size, available without serializing.
+const LARGE_DOC_SAVE_DELAY_MS = 2_000
+const LARGE_DOC_MAX_WAIT_MS = 15_000
 const TITLE_SAVE_DELAY_MS = 700
 const AUTO_SAVE_HINT_MS = 2200
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
@@ -57,13 +60,14 @@ export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
-  const canCopyChart = mac || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
+  const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
   let handle: EditorHandle | undefined
   let workspaceSlot: HTMLDivElement | undefined
   let sidebarToggle: HTMLButtonElement | undefined
   let aiToggle: HTMLButtonElement | undefined
   const aiHistoryByDocument = new Map<string, AiConversationHistory>()
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let saveDeadlineTimer: ReturnType<typeof setTimeout> | undefined
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
   let mediaCopyTimer: ReturnType<typeof setTimeout> | undefined
   let savedDoc: Node | undefined = restored?.savedDoc
@@ -204,9 +208,11 @@ export default function App() {
 
   const editorIsEditable = () => !developmentPreparing && !emptyAfterDeletion() && (!desktop || (!!path() && !readonly()))
 
-  const clearSaveTimer = () => {
-    clearTimeout(timer)
-    timer = undefined
+  const clearSaveTimers = () => {
+    clearTimeout(saveTimer)
+    clearTimeout(saveDeadlineTimer)
+    saveTimer = undefined
+    saveDeadlineTimer = undefined
   }
 
   const knownVersion = (target: string) => diskVersion?.path === target ? diskVersion.version : undefined
@@ -232,7 +238,7 @@ export default function App() {
   }
 
   const flush = async (): Promise<boolean> => {
-    clearSaveTimer()
+    clearSaveTimers()
     // Waiting callers re-check the writer and the current document before starting a write.
     while (writer) {
       if (!await writer) return false
@@ -252,10 +258,14 @@ export default function App() {
     }
   }
 
-  const onUpdate = () => {
+  const onUpdate = (doc: Node) => {
     if (!path() || readonly()) return
-    clearSaveTimer()
-    timer = setTimeout(() => void flush(), SAVE_DEBOUNCE_MS)
+    const large = doc.content.size >= LARGE_DOC_SIZE
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => void flush(), large ? LARGE_DOC_SAVE_DELAY_MS : SAVE_DEBOUNCE_MS)
+    if (large && saveDeadlineTimer === undefined) {
+      saveDeadlineTimer = setTimeout(() => void flush(), LARGE_DOC_MAX_WAIT_MS)
+    }
   }
 
   const runFileAction = async (
@@ -358,7 +368,7 @@ export default function App() {
     const scroller = view.dom.closest('.editor-scroll')
     const scrollTop = scroller?.scrollTop ?? 0
     const selection = view.state.selection.toJSON()
-    clearSaveTimer()
+    clearSaveTimers()
     while (writer) await writer
     // Mark the current content as saved so loading does not write it back first.
     savedDoc = documentWithoutEmptyContinuation(view.state)
@@ -373,7 +383,7 @@ export default function App() {
 
   const keepLocalVersion = (target: string) => runFileAction(async (editor) => {
     if (path() !== target) return true
-    clearSaveTimer()
+    clearSaveTimers()
     while (writer) await writer
     return writeDocument(target, documentWithoutEmptyContinuation(editor.editor.state), true)
   }, '保存失败')
@@ -402,7 +412,7 @@ export default function App() {
       // The editor's own save may still be finishing; look again once it settles.
       if (busy || writer || loading()) return scheduleDiskCheck(400)
       const doc = handle && documentWithoutEmptyContinuation(handle.editor.state)
-      const unsaved = timer !== undefined || !doc || !savedDoc || !doc.eq(savedDoc)
+      const unsaved = saveTimer !== undefined || !doc || !savedDoc || !doc.eq(savedDoc)
       if (unsaved) markExternalChange(target)
       else await reloadFromDisk(target)
     } catch { /* Checked again on the next file event or window focus. */ } finally {
@@ -446,6 +456,8 @@ export default function App() {
 
   const reportMediaCopy = async (label: string, copy: () => Promise<void>) => {
     const source = path()
+    clearTimeout(mediaCopyTimer)
+    setMediaCopyMessage(undefined)
     let message: string
     try {
       await copy()
@@ -465,12 +477,12 @@ export default function App() {
     return reportMediaCopy(media.kind === 'image' ? '图片' : '视频文件', () => desktopAttachments.copyMedia(source, media))
   }
 
-  const copyChart = (snapshot: () => Promise<Blob>) => reportMediaCopy('图表图片', () => {
-    const image = snapshot()
-    if (mac) return image.then(desktopAttachments.copyImage)
-    // Start the clipboard write while the click's user activation is still active.
-    return navigator.clipboard.write([new ClipboardItem({ 'image/png': image })])
-  })
+  const copyPreview = (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) =>
+    reportMediaCopy(kind === 'math' ? '公式图片' : '图表图片', () => {
+      if (desktop) return snapshot().then(desktopAttachments.copyImage)
+      // Keep the user gesture active while the PNG is being rendered.
+      return navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshot() })])
+    })
 
   const followLink = (href: string) => {
     if (/^https?:\/\//i.test(href)) {
@@ -1008,7 +1020,7 @@ export default function App() {
     const picked = await save({ defaultPath: nameOf(source), filters: MARKDOWN_FILTERS })
     if (typeof picked !== 'string') return true
 
-    clearSaveTimer()
+    clearSaveTimers()
     while (writer) await writer
     if (source === picked) {
       if (!await writeDocument(picked, editor.editor.state.doc)) return false
@@ -1268,7 +1280,7 @@ export default function App() {
           ? old.reconfigure({ plugins })
           : EditorState.fromJSON({ schema: view.state.schema, plugins }, old.toJSON()))
         if (clean) savedDoc = view.state.doc
-        else if (path() && !readonly()) onUpdate()
+        else if (path() && !readonly()) onUpdate(view.state.doc)
         const scroller = view.dom.closest('.editor-scroll')
         requestAnimationFrame(() => {
           if (editor.editor.isDestroyed) return
@@ -1311,7 +1323,7 @@ export default function App() {
   }
 
   onCleanup(() => disposeEditorMetrics?.())
-  onCleanup(clearSaveTimer)
+  onCleanup(clearSaveTimers)
   onCleanup(() => clearTimeout(diskCheckTimer))
   onCleanup(() => clearTimeout(autoSaveHintTimer))
   onCleanup(() => clearTimeout(mediaCopyTimer))
@@ -1349,9 +1361,10 @@ export default function App() {
       } satisfies DevelopmentSnapshot
     }
     const prepare = async ({ id }: { id: string }) => {
-      developmentPreparing = id
-      if (handle) setEditable(handle, false)
       try {
+        if ((titleDraft() || titleWrite) && !await saveTitle()) throw new Error('文件名保存失败，已保留当前窗口')
+        developmentPreparing = id
+        if (handle && !handle.editor.isDestroyed) setEditable(handle, false)
         // Give up before the dev bridge's 30 s timeout so the script reports why instead of a bare timeout.
         const deadline = Date.now() + 20000
         while (busy && !disposed && developmentPreparing === id && Date.now() < deadline) {
@@ -1370,11 +1383,15 @@ export default function App() {
           scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
           sidebarVisible: sidebarVisible(),
         }))
-        sendDevelopment('onebox:prepared', { id })
       } catch (error) {
-        resume({ id })
-        sendDevelopment('onebox:prepared', { id, error: String(error) })
+        try {
+          resume({ id })
+        } finally {
+          sendDevelopment('onebox:prepared', { id, error: String(error) })
+        }
+        return
       }
+      sendDevelopment('onebox:prepared', { id })
     }
     const resume = ({ id }: { id?: string }) => {
       if (id && developmentPreparing !== id) return
@@ -1478,7 +1495,7 @@ export default function App() {
                     ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}
                   onCopyMedia={mac ? copyMedia : undefined}
-                  onCopyChart={canCopyChart ? copyChart : undefined}
+                  onCopyPreview={canCopyImage ? copyPreview : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
                 />

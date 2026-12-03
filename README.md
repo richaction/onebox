@@ -1,6 +1,6 @@
 # Onebox
 
-**English** · [简体中文](README.zh-CN.md)
+**English** · [Simplified Chinese](README.zh-CN.md)
 
 [![In development](https://img.shields.io/badge/status-in_development-B56A18?style=flat-square)](#project-status)
 [![MIT license](https://img.shields.io/badge/license-MIT-2563EB?style=flat-square)](LICENSE)
@@ -10,7 +10,7 @@ Onebox is a desktop Markdown editor and local file workspace. Write notes, organ
 
 [Project status](#project-status) · [Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Connect AI](#connect-ai) · [Development](#development)
 
-![Onebox demo workspace with a file tree on the left and a Markdown table in the editor](docs/screenshots/editor-workspace.png)
+![Onebox demo workspace with a file tree on the left and a Markdown table in the editor](docs/screenshots/editor-workspace-en.png)
 
 ## Project status
 
@@ -22,11 +22,11 @@ Onebox is a desktop Markdown editor and local file workspace. Write notes, organ
 
 - **Text and blocks.** Drag to select text. Type `/` or right-click to open the block menu for headings, tasks, quotes, code blocks, tables, and attachments. Edit table rows and columns, and use footnotes, nested lists, and common inline formatting.
 - **Code blocks.** Hover over a code block to choose a language, copy the code, or continue writing below it. The language picker is searchable and the editor highlights the code as you work.
-- **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. The demo includes matrices, multiline derivations, piecewise functions, and equations mixed with prose.
+- **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. Right-click an equation and choose **Copy** to paste it as an image. Use the small copy button beside the equation to copy its LaTeX source. The demo includes matrices, multiline derivations, piecewise functions, and equations mixed with prose.
 - **Mermaid and ECharts.** Edit Mermaid source alongside a live preview. Onebox displays syntax diagnostics and keeps the last successful preview visible. Edit ECharts configurations and see the charts in the document. Select a chart and click it again for a larger preview.
 - **Images, videos, and attachments.** Insert, drag in, or paste local attachments. Standalone images and Mermaid diagrams default to 90% of the content width. Drag an image edge to resize it and save its width with the document. Click an image to select it and click again to enlarge it. Insert and play local videos or videos from supported online links. Imported attachments live in an `assets/` directory next to the document and are referenced with relative paths.
 - **Media context menus.** Right-click an image or video to open its source or remove it from the document. Local source files stay on disk, and you can undo the edit. On macOS, images copy as image data and videos copy as files. Clicking the space to the right of a standalone image or video releases editor focus in place.
-- **Select, delete, and copy previews.** Click an image, video, Mermaid diagram, or ECharts chart to select it, then press Delete to remove it. The right-click menu also supports removal. Copy a Mermaid or ECharts preview as a PNG to paste the currently displayed diagram or chart into another app.
+- **Select, delete, and copy previews.** Click an image, video, Mermaid diagram, or ECharts chart to select it, then press Delete to remove it. The right-click menu also supports removal. Right-click a Mermaid diagram or ECharts chart and choose **Copy** to paste its rendered image into another app. The small copy button copies the Mermaid source or ECharts configuration.
 - **Local saving.** Existing documents autosave and can be saved as a new file. Onebox opens documents in read-only mode when it encounters syntax it cannot safely write back. Long documents load in batches and render around the viewport. The demo includes documents with 100,000 and 1,000,000 characters.
 
 ### File workspace
@@ -50,38 +50,38 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 
 ### AI writing sidebar
 
-- **Edit inline.** Select text or a block and choose **AI → Edit inline** (`正文编辑`) from the context menu. Enter your revision request in the document.
-- **Send a reference to the sidebar.** Choose **Send to AI Sidebar** (`发送到 AI 侧栏`) to use the selection as context. With an empty selection, the same action clears the current reference. The plus button next to the prompt also lets you change the reference.
+- **Edit inline.** Select text or a block and choose **AI → Edit inline** from the context menu. Enter your revision request in the document.
+- **Send a reference to the sidebar.** Choose **Send to AI Sidebar** to use the selection as context. With an empty selection, the same action clears the current reference. The plus button next to the prompt also lets you change the reference.
 - **Review suggestions.** Preview a suggested replacement or insertion in the document. Dismiss it, revise the suggestion and preview it again, or confirm it to apply the edit. Applied changes can be undone.
 - **Switch conversations.** Use the plus button at the top of the sidebar to start a conversation. Open the title dropdown to browse, search, and switch conversations for the current document. Conversations persist until Onebox quits, and the app remembers the sidebar width.
 
 ## Screenshots
 
-### Mermaid source and live preview
+### Mermaid diagrams
 
-![A split view with Mermaid source on the left and a live nested state diagram on the right](docs/screenshots/mermaid-editor.png)
+![A nested Mermaid state diagram rendered in a Markdown document](docs/screenshots/mermaid-editor-en.png)
 
-Click **Edit** above the diagram to open the split view. In a narrow window, switch between **Source** and **Preview**. The demo also includes sequence diagrams, entity relationships, and a release schedule.
+Click **Edit** above a diagram to open its source editor and live preview. The demo also includes sequence diagrams, entity relationships, and a release schedule.
 
 ### Equations
 
-![A matrix quadratic form, a piecewise function, and a Bayesian posterior in the equation demo](docs/screenshots/formula-editor.png)
+![A matrix quadratic form, a piecewise function, and a Bayesian posterior in the equation demo](docs/screenshots/formula-editor-en.png)
 
 The demo has inline equations, matrices, piecewise functions, and multiline derivations. Click an equation to try selection and in-place editing.
 
 ### AI writing and revisions
 
-![A Markdown document next to the AI sidebar with a reference, original and suggested text, and Replace and Insert actions](docs/screenshots/ai-revision.jpg)
+![A Markdown document next to the AI sidebar with a quoted selection and an inline revision preview](docs/screenshots/ai-revision-en.png)
 
 The screenshot shows a sample document and conversation. The model picker is at the bottom of the sidebar, next to the usage indicator.
 
 ### PDF preview and outline
 
-![The workspace tree beside a PDF preview with a navigable outline on the right](docs/screenshots/file-preview.png)
+![The workspace tree beside a PDF preview with a navigable outline on the right](docs/screenshots/file-preview-en.png)
 
 ### File selection and thumbnails
 
-![Six files selected in the workspace tree with file types, thumbnails, and cut and copy buttons on the right](docs/screenshots/selection-preview.png)
+![Six files selected in the workspace tree with file types, thumbnails, and cut and copy buttons on the right](docs/screenshots/selection-preview-en.png)
 
 ## Quick start
 
@@ -97,12 +97,12 @@ pnpm dev:app
 
 The FFmpeg script builds `ffmpeg` and `ffprobe` into `src-tauri/binaries/` and downloads their source on the first run. On other platforms, install the Tauri system dependencies and provide those two executables for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
 
-In the sidebar, choose **Open Folder…** (`打开文件夹…`) to open a local directory. Choose **Open Demo** (`打开调试样例`) to try equations, Mermaid, file previews, and large documents in a separate editable copy.
+In the sidebar, choose **Open Folder…** to open a local directory. Choose **Open Demo** to try equations, Mermaid, file previews, and large documents in a separate editable copy.
 
 ### Connect AI
 
 1. Install the official Codex CLI, or on macOS install the Codex desktop app or a ChatGPT desktop app that includes Codex. The sidebar connects to Codex through the local app server.
-2. Open a Markdown file and click **✨ AI** at the right of the title bar. In the model menu next to the prompt, choose **Sign in with ChatGPT** (`使用 ChatGPT 登录`) and finish signing in through your browser.
+2. Open a Markdown file and click **✨ AI** at the right of the title bar. In the model menu next to the prompt, choose **Sign in with ChatGPT** and finish signing in through your browser.
 3. Choose a model available to your account and a reasoning level supported by the model. Hover over the usage indicator to see the limits and reset time reported by Codex.
 
 AI uses the system proxy settings by default. When you submit a request, Onebox sends your prompt and attached references to Codex. Local editing, file management, and standard previews are available without AI sign-in.
@@ -153,9 +153,9 @@ The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap
 
 ### Design and verification
 
-- [Demo files and manual test checklist](examples/manual-testing/00%20开始测试.md)
-- [Mermaid editing samples](examples/manual-testing/01%20编辑器/Mermaid%20多场景编辑.md) · [Mermaid integration and stress samples](examples/manual-testing/01%20编辑器/Mermaid%20联调与压力样张.md) · [Equation verification](examples/manual-testing/01%20编辑器/公式专项验收.md)
-- [Original requirements and technical design](docs/高性能块式Markdown编辑器技术方案.md)
+- [Demo files and manual test checklist](examples/manual-testing/00%20%E5%BC%80%E5%A7%8B%E6%B5%8B%E8%AF%95.md)
+- [Mermaid editing samples](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/Mermaid%20%E5%A4%9A%E5%9C%BA%E6%99%AF%E7%BC%96%E8%BE%91.md) · [Mermaid integration and stress samples](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/Mermaid%20%E8%81%94%E8%B0%83%E4%B8%8E%E5%8E%8B%E5%8A%9B%E6%A0%B7%E5%BC%A0.md) · [Equation verification](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E5%85%AC%E5%BC%8F%E4%B8%93%E9%A1%B9%E9%AA%8C%E6%94%B6.md)
+- [Original requirements and technical design](docs/%E9%AB%98%E6%80%A7%E8%83%BD%E5%9D%97%E5%BC%8FMarkdown%E7%BC%96%E8%BE%91%E5%99%A8%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88.md)
 - [Phase one verification](docs/superpowers/plans/2026-11-15-onebox-foundation-verification.md)
 - [Phase two plan and verification](docs/superpowers/plans/2026-11-15-onebox-phase-two.md)
 - [Workspace design and verification](docs/superpowers/plans/2026-11-15-onebox-workspace.md)

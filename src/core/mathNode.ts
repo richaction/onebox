@@ -5,6 +5,7 @@ import { paintPreview } from './previewPaint'
 import { openSourceDialog, sourceEditButton } from './sourceDialog'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
 import { bindSourceCopy } from './sourceCopy'
+import { registerMediaTarget } from './attachmentLinks'
 
 const formulaCache = new Map<string, string>()
 
@@ -51,8 +52,15 @@ export const MarkdownMath = Node.create({
       preview.title = '单击选中公式'
       preview.setAttribute('aria-label', '选中公式')
       preview.textContent = mathSource(node.attrs.latex, node.attrs.display)
+      const source = () => node.attrs.latex.trim()
+      registerMediaTarget(preview, { kind: 'math', snapshot: async () => {
+        if (!preview.firstElementChild) await render()
+        if (disposed || !preview.firstElementChild) throw new Error('公式预览尚未就绪')
+        const { formulaImage } = await import('./formulaImage')
+        return formulaImage(preview)
+      } }, getPos)
       const copy = document.createElement('button')
-      const disposeCopy = bindSourceCopy(copy, () => node.attrs.latex.trim())
+      const disposeCopy = bindSourceCopy(copy, source, '复制 LaTeX 源码')
       const toolbar = document.createElement('span')
       toolbar.className = 'object-toolbar math-object-toolbar code-actions'
       toolbar.contentEditable = 'false'
@@ -60,7 +68,7 @@ export const MarkdownMath = Node.create({
       toolbar.append(copy, sourceEditButton(document, '编辑 LaTeX', editSource))
       dom.append(preview, toolbar)
       let disposed = false
-      let rendering = false
+      let rendering: Promise<void> | undefined
       let sourceEditor: ReturnType<typeof openSourceDialog> | undefined
 
       const canRenderVisually = () => node.attrs.latex.length < 4_000 && !richCommands.test(node.attrs.latex)
@@ -81,12 +89,11 @@ export const MarkdownMath = Node.create({
         return true
       }
 
-      async function render() {
-        if (rendering || disposed || node.attrs.latex.length > 20_000) return
-        rendering = true
+      function render(): Promise<void> | undefined {
+        if (rendering || disposed || node.attrs.latex.length > 20_000) return rendering
         const key = keyOf()
         const { latex, display } = node.attrs
-        try {
+        rendering = (async () => {
           const cached = formulaCache.get(key)
           if (cached !== undefined) {
             preview.innerHTML = cached
@@ -101,20 +108,21 @@ export const MarkdownMath = Node.create({
           await paintPreview(() => paint(key, () => katex.renderToString(latex, {
             displayMode: display, throwOnError: false, trust: false, maxExpand: 100, maxSize: 25,
           })))
-        } finally {
-          rendering = false
-          if (!disposed && key !== keyOf()) void render().catch(() => {})
-        }
+        })().finally(() => {
+          rendering = undefined
+          if (!disposed && key !== keyOf()) return render()
+        })
+        return rendering
       }
 
       const observer = typeof IntersectionObserver === 'undefined' || formulaCache.has(keyOf()) ? undefined
         : new IntersectionObserver((entries) => {
           if (!entries.some((entry) => entry.isIntersecting)) return
           observer?.disconnect()
-          void render().catch(() => {})
+          void render()?.catch(() => {})
         }, { rootMargin: '240px' })
       if (observer) observer.observe(dom)
-      else void render().catch(() => {})
+      else void render()?.catch(() => {})
 
       const select = () => selectPreviewObject(editor.view, getPos)
 
@@ -166,7 +174,7 @@ export const MarkdownMath = Node.create({
           if (sourceEditor?.dialog.open) return false
           node = next
           preview.textContent = mathSource(node.attrs.latex, node.attrs.display)
-          void render().catch(() => {})
+          void render()?.catch(() => {})
           return true
         },
         destroy() {

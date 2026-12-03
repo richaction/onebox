@@ -2971,11 +2971,14 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font: inherit;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   /* The ink can extend past the line box at the top and bottom. */
   padding: var(--ob-math-ink-inset) 2px;
   cursor: default;
 }
 
+.markdown-math > .math-preview::-webkit-scrollbar { display: none; }
 .markdown-math > .math-preview { -webkit-user-select: none; user-select: none; }
 
 .editor-image.ProseMirror-selectednode > img,

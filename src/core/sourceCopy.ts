@@ -1,6 +1,5 @@
-export function bindSourceCopy(button: HTMLButtonElement, source: () => string) {
+export function bindSourceCopy(button: HTMLButtonElement, source: () => string, label = '复制代码') {
   const clipboard = button.ownerDocument.defaultView?.navigator.clipboard
-  const label = '复制代码'
   button.type = 'button'
   button.className = 'code-copy'
   button.title = label

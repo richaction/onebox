@@ -10,7 +10,10 @@ export function trackMenuPress(document: Document, onCancel: (menu: HTMLElement)
   function release(event: PointerEvent) {
     if (!press || press.released || event.pointerId !== press.pointer) return
     const { menu } = press
-    if (event.type === 'pointercancel' || !event.composedPath().includes(menu)) {
+    // WebKit can report an underlying target when it cannot capture the press.
+    const overMenu = event.composedPath().includes(menu) ||
+      menu.contains(document.elementFromPoint(event.clientX, event.clientY))
+    if (event.type === 'pointercancel' || !overMenu) {
       clear()
       onCancel(menu)
       return

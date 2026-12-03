@@ -14,6 +14,7 @@ export interface MediaResource {
 type MediaTargetData =
   | { kind: MediaResource['kind']; href?: string; openPreview?: never; snapshot?: never }
   | { kind: 'mermaid' | 'echarts'; openPreview: () => void; snapshot: () => Promise<Blob>; href?: never }
+  | { kind: 'math'; snapshot: () => Promise<Blob>; href?: never; openPreview?: never }
 
 export type MediaTarget = MediaTargetData & { pos?: number }
 

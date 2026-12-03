@@ -93,7 +93,7 @@ export default function EditorShell(props: {
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
   onCopyMedia?: (media: MediaResource) => void
-  onCopyChart?: (snapshot: () => Promise<Blob>) => void
+  onCopyPreview?: (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
 }) {
   let linkDialog: HTMLDialogElement | undefined
@@ -128,17 +128,19 @@ export default function EditorShell(props: {
   const getCharts = (search: string) => matchesQuery(chartsAction, search)
     ? chartCommands : chartCommands.filter((item) => matchesQuery(item, search))
   const charts = createMemo(() => getCharts(query()))
-  const mediaActions = ({ href, openPreview, snapshot, pos }: MediaTarget) => {
+  const mediaActions = ({ kind, href, openPreview, snapshot, pos }: MediaTarget) => {
     const actions: Action[] = []
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
-    if ((href && props.onCopyMedia) || (snapshot && props.onCopyChart)) actions.push(copyMediaAction)
-    if (pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
+    if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
+      actions.push(copyMediaAction)
+    }
+    if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
     if (current.media) {
-      const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts' }
+      const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts', math: '公式' }
       return [{ label: labels[current.media.kind], layout: undefined,
         items: mediaActions(current.media).map((item, index) => ({ item, index, applied: false, current: false })) }]
     }
@@ -305,7 +307,7 @@ export default function EditorShell(props: {
       } else if (item.mediaAction === 'open') {
         if (openPreview) openPreview()
         else if (href) props.openResource?.(href)
-      } else if (snapshot) props.onCopyChart?.(snapshot)
+      } else if (snapshot) props.onCopyPreview?.(kind, snapshot)
       else if (href && (kind === 'image' || kind === 'video')) {
         props.onCopyMedia?.({ kind, href })
       }

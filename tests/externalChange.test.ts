@@ -80,6 +80,77 @@ it('reloads the open document when it changes on disk without local edits', asyn
   expect(write).not.toHaveBeenCalled()
 })
 
+it('saves large documents on a pause or after 15 seconds of typing, including edits during a write', async () => {
+  const { disk, write } = setup('第一版')
+  const editor = await openDocument(mount())
+  const append = (text: string) => editor.view.dispatch(editor.state.tr.insertText(text, editor.state.doc.content.size - 1))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.stubGlobal('Worker', undefined)
+  try {
+    append('a')
+    await vi.advanceTimersByTimeAsync(799)
+    expect(write).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(write).toHaveBeenCalledTimes(1)
+
+    append('x'.repeat(100_000))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(write).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(write).toHaveBeenCalledTimes(2)
+
+    let finishWrite!: () => void
+    const writeToDisk = write.getMockImplementation()!
+    write.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { finishWrite = resolve })
+      return writeToDisk(...args)
+    })
+    for (let i = 0; i < 15; i++) {
+      append('b')
+      expect(write).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(write).toHaveBeenCalledTimes(3)
+    append('c')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(write).toHaveBeenCalledTimes(3)
+    finishWrite()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(write).toHaveBeenCalledTimes(4)
+    expect(disk.text.endsWith('b'.repeat(15) + 'c')).toBe(true)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(write).toHaveBeenCalledTimes(4)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('flushes a pending large document before opening the next file', async () => {
+  const { write } = setup('第一版')
+  const next = { ...doc, name: 'next.md', path: root + '/next.md' }
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: [doc, next] })
+  const element = mount()
+  const editor = await openDocument(element)
+  vi.mocked(desktopDocuments.open).mockImplementationOnce(async (path) => {
+    expect(path).toBe(next.path)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write.mock.calls[0][0]).toBe(doc.path)
+    expect(write.mock.calls[0][1].trim().endsWith('x'.repeat(100_000))).toBe(true)
+    return { id: 2, total: 1, readonly: false, version: 'next',
+      blocks: [{ type: 'paragraph', content: [{ type: 'text', text: '下一篇' }] }] }
+  })
+  vi.stubGlobal('Worker', undefined)
+  try {
+    editor.view.dispatch(editor.state.tr.insertText('x'.repeat(100_000), editor.state.doc.content.size - 1))
+    expect(write).not.toHaveBeenCalled()
+    afterUiEvent(() => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${next.path}"] .workspace-row-button`)!.click())
+    await vi.waitFor(() => expect(editor.state.doc.textContent === '下一篇').toBe(true))
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('clears the native image selection when opening another file and leaves editing unfocused', async () => {
   const { disk } = setup('v1')
   const next = { ...doc, path: root + '/next.md', name: 'next.md' }
