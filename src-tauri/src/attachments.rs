@@ -952,7 +952,7 @@ pub(crate) struct VideoAttachment {
 }
 
 #[derive(Default)]
-pub(crate) struct VideoJobs(Mutex<BTreeMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
+pub(crate) struct MediaJobs(Mutex<BTreeMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
 
 #[derive(Clone, Serialize)]
 pub(crate) struct DownloadProgress {
@@ -960,12 +960,28 @@ pub(crate) struct DownloadProgress {
     total: Option<u64>,
 }
 
-struct VideoTask {
+struct DownloadTask {
+    network: std::sync::OnceLock<crate::ai_network::Network>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     updates: tauri::ipc::Channel<DownloadProgress>,
 }
 
-impl onebox_video::Task for VideoTask {
+impl DownloadTask {
+    fn destination(&self, document: &Path) -> Result<PathBuf, String> {
+        if self.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        if !document.is_file() {
+            return Err("原文档已移动或删除，请在目标文档重试".into());
+        }
+        parent(document)
+    }
+}
+
+impl onebox_video::Task for DownloadTask {
+    fn x_proxy(&self) -> Option<(&str, &str)> {
+        self.network.get_or_init(crate::ai_network::Network::resolve).https_proxy()
+    }
     fn cancelled(&self) -> bool {
         self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -1030,7 +1046,7 @@ pub(crate) async fn import_video(
     use tauri::Manager;
     let document = selected_path(&app, document)?;
     let source = selected_path(&app, source)?;
-    let jobs = app.state::<VideoJobs>();
+    let jobs = app.state::<MediaJobs>();
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
@@ -1077,9 +1093,9 @@ pub(crate) async fn import_video(
 }
 
 #[tauri::command]
-pub(crate) fn cancel_video(app: AppHandle, id: String) {
+pub(crate) fn cancel_media_import(app: AppHandle, id: String) {
     use tauri::Manager;
-    if let Ok(jobs) = app.state::<VideoJobs>().0.lock() {
+    if let Ok(jobs) = app.state::<MediaJobs>().0.lock() {
         if let Some(cancel) = jobs.get(&id) {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed)
         }
@@ -1094,10 +1110,65 @@ pub(crate) async fn download_video(
     id: String,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<VideoAttachment, String> {
-    use onebox_video::Task;
+    download_media(
+        app,
+        document,
+        id,
+        updates,
+        move |document, scratch, task| {
+            let media = onebox_video::download(&text, scratch, task)?;
+            let base = task.destination(document)?;
+            let attachment = import(&base, media.video, &format!("video.{}", media.extension))?;
+            let poster = media
+                .cover
+                .and_then(|(file, ext)| import(&base, file, &format!("cover.{ext}")).ok())
+                .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
+                .map(|v| v.href);
+            Ok(VideoAttachment {
+                href: attachment.href,
+                name: media.title,
+                poster,
+            })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn download_images(
+    app: AppHandle,
+    document: String,
+    text: String,
+    id: String,
+    updates: tauri::ipc::Channel<DownloadProgress>,
+) -> Result<Vec<Attachment>, String> {
+    download_media(
+        app,
+        document,
+        id,
+        updates,
+        move |document, scratch, task| {
+            let images = onebox_video::images::download(&text, scratch, task)?;
+            let base = task.destination(document)?;
+            images
+                .into_iter()
+                .map(|image| import(&base, image.file, &image.name))
+                .collect()
+        },
+    )
+    .await
+}
+
+async fn download_media<T: Send + 'static>(
+    app: AppHandle,
+    document: String,
+    id: String,
+    updates: tauri::ipc::Channel<DownloadProgress>,
+    download: impl FnOnce(&Path, &Path, &DownloadTask) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     use tauri::Manager;
     let document = selected_path(&app, document)?;
-    let jobs = app.state::<VideoJobs>();
+    let jobs = app.state::<MediaJobs>();
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
@@ -1107,27 +1178,13 @@ pub(crate) async fn download_video(
         active.insert(id.clone(), cancelled.clone());
     }
     let result = tokio::task::spawn_blocking(move || {
-        let task = VideoTask { cancelled, updates };
+        let task = DownloadTask {
+            cancelled,
+            updates,
+            network: Default::default(),
+        };
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let media = onebox_video::download(&text, scratch.path(), &task)?;
-        if !document.is_file() {
-            return Err("原文档已移动或删除，请在目标文档重试".into());
-        }
-        let base = parent(&document)?;
-        if task.cancelled() {
-            return Err("已取消".into());
-        }
-        let attachment = import(&base, media.video, &format!("video.{}", media.extension))?;
-        let poster = media
-            .cover
-            .and_then(|(file, ext)| import(&base, file, &format!("cover.{ext}")).ok())
-            .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
-            .map(|v| v.href);
-        Ok(VideoAttachment {
-            href: attachment.href,
-            name: media.title,
-            poster,
-        })
+        download(&document, scratch.path(), &task)
     })
     .await;
     jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);

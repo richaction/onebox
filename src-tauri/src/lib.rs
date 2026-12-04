@@ -105,7 +105,7 @@ pub fn run() {
     let builder = builder
         .manage(std::sync::Mutex::new(markdown::PendingDocument::default()))
         .manage(ai::Ai::default())
-        .manage(attachments::VideoJobs::default())
+        .manage(attachments::MediaJobs::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -133,7 +133,8 @@ pub fn run() {
             attachments::import_attachment,
             attachments::import_video,
             attachments::download_video,
-            attachments::cancel_video,
+            attachments::download_images,
+            attachments::cancel_media_import,
             attachments::video_asset_path,
             attachments::import_inline_attachment,
             attachments::read_image,

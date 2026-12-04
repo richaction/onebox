@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+infer = { version = "0.22", default-features = false }
 curl = "0.4"
 url = "2"
 serde_json = "1"

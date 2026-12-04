@@ -69,6 +69,10 @@ impl Network {
         }
     }
 
+    pub fn https_proxy(&self) -> Option<(&str, &str)> {
+        Some((self.https.as_deref().or(self.all.as_deref())?, &self.bypass))
+    }
+
     pub fn apply(&self, command: &mut Command) {
         for (upper, lower, value) in [
             ("HTTP_PROXY", "http_proxy", &self.http),

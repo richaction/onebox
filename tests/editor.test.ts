@@ -826,8 +826,8 @@ it('identifies the current heading independently of right-click menu navigation'
     afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
     const headings = Array.from(document.querySelectorAll('[role="option"]'))
       .filter((option) => /^H[1-6]/u.test(option.textContent ?? ''))
-    expect(headings.map((option) => option.querySelector('.block-menu-icon')?.textContent)).toEqual(['H1', 'H2', 'H3', 'H4', 'H5'])
-    expect(headings.map((option) => option.querySelector('kbd')?.textContent)).toEqual(['#', '##', '###', '####', '#####'])
+    expect(headings.map((option) => option.querySelector('.block-menu-icon')?.textContent)).toEqual(['H1', 'H2', 'H3', 'H4'])
+    expect(headings.map((option) => option.querySelector('kbd')?.textContent)).toEqual(['#', '##', '###', '####'])
     const current = document.querySelector('[role="option"][aria-current="true"]')!
     expect(current.textContent).toContain('三级标题')
     expect(current.querySelector('.block-menu-check')?.textContent).toBe('✓')
@@ -835,6 +835,9 @@ it('identifies the current heading independently of right-click menu navigation'
     afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
     expect(current.getAttribute('aria-current')).toBe('true')
     expect(current.getAttribute('aria-selected')).toBe('false')
+    mounted.loadMarkdown('##### 已有标题')
+    expect(view.dom.querySelector('h5')?.textContent).toBe('已有标题')
+    expect(mounted.toMarkdown()).toBe('##### 已有标题')
   } finally {
     dispose()
     host.remove()
@@ -948,7 +951,7 @@ it('keeps AI commands out of slash search and sends only the active selection fr
       input(view, from, from, '/', () => view.state.tr.insertText('/'))))
     expect(buttons().map(button => button.textContent)).toEqual(entries)
     afterUiEvent(() => view.dispatch(view.state.tr.insertText('标题')))
-    expect(buttons().map(button => button.querySelector('kbd')?.textContent)).toEqual(['#', '##', '###', '####', '#####'])
+    expect(buttons().map(button => button.querySelector('kbd')?.textContent)).toEqual(['#', '##', '###', '####'])
     afterUiEvent(() => document.querySelector<HTMLButtonElement>('.block-menu-footer button')!.click())
     expect(buttons()).toHaveLength(0)
 
@@ -1102,7 +1105,8 @@ it('keeps the slash menu open while browsing and selecting a chart', () => {
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
     afterUiEvent(() => view.someProp('handleTextInput', (input) => input(view, 1, 1, '/', () => view.state.tr.insertText('/'))))
     const parent = document.querySelector('[aria-label="区块命令"]')!
-    const openGroup = () => afterUiEvent(() => parent.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!.click())
+    const openGroup = () => afterUiEvent(() => Array.from(parent.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]'))
+      .find(item => item.textContent?.includes('ECharts'))!.click())
     const menu = () => document.querySelector('[role="listbox"][aria-label="ECharts 图表"]')
     const press = (key: string) => afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
     openGroup()

@@ -22,7 +22,7 @@ export default function BlockMenu(props: {
     items: { item: MenuItem; index: number; applied: boolean; current: boolean }[]
   }[]
   active: number
-  submenu?: { items: readonly MenuItem[]; active: number }
+  submenu?: { label: string; items: readonly MenuItem[]; active: number }
   keyboardHighlight: boolean
   isPressing: () => boolean
   onHighlight: (index: number) => void
@@ -35,6 +35,23 @@ export default function BlockMenu(props: {
   const [viewport, setViewport] = createSignal(viewportBounds())
   let results!: HTMLDivElement
   let children: HTMLDivElement | undefined
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined
+  const cancelHover = () => clearTimeout(hoverTimer)
+  onCleanup(cancelHover)
+
+  const hoverRow = (event: PointerEvent, index: number, hasChildren: boolean) => {
+    if (event.pointerType !== 'mouse' || event.buttons !== 0) return
+    cancelHover()
+    const open = props.submenu
+    if (!open || hasChildren) {
+      props.onHighlight(index)
+      return
+    }
+    // Allow a diagonal move across a neighboring row on the way to the submenu.
+    hoverTimer = setTimeout(() => {
+      if (props.submenu === open) props.onHighlight(index)
+    }, 150)
+  }
 
   const layout = createMemo(() => {
     const { left, top, width, height } = viewport()
@@ -128,13 +145,14 @@ export default function BlockMenu(props: {
                       aria-selected={index === props.active ? 'true' : 'false'}
                       aria-current={current ? 'true' : undefined}
                       aria-haspopup={'children' in item ? 'listbox' : undefined}
-                      aria-expanded={'children' in item ? (props.submenu ? 'true' : 'false') : undefined}
+                      aria-expanded={'children' in item ? (props.submenu?.label === item.label ? 'true' : 'false') : undefined}
                       aria-label={group.layout === 'inline' ? (applied ? `${item.label}，已应用` : item.label) : undefined}
                       title={group.layout === 'inline' ? item.label : undefined}
                       data-action={group.layout === 'inline' ? item.label : undefined}
                       data-applied={applied ? '' : undefined}
                       class={{ 'block-menu-item': true, highlighted: index === props.active }}
-                      onPointerEnter={(event) => { if (event.pointerType === 'mouse') props.onHighlight(index) }}
+                      onPointerEnter={(event) => hoverRow(event, index, 'children' in item)}
+                      onPointerLeave={cancelHover}
                       onClick={() => props.onChoose(index)}
                     >
                       <Show when={group.layout === 'inline'} fallback={
@@ -165,14 +183,15 @@ export default function BlockMenu(props: {
         {(submenu) => (
           <div class="block-menu block-menu-submenu" data-side={layout().submenuSide} data-above={layout().openUp}>
             <div class="block-menu-results" ref={(list) => { children = list }}
-              id={`${props.id}-charts`} role="listbox" aria-label="ECharts 图表">
+              id={`${props.id}-submenu`} role="listbox" aria-label={submenu().label}>
               <For each={submenu().items}>{(item, index) => (
-                <button type="button" role="option" tabindex={-1} id={`${props.id}-charts-${index()}`}
+                <button type="button" role="option" tabindex={-1} id={`${props.id}-submenu-${index()}`}
                    class={['block-menu-item', { highlighted: index() === submenu().active }]}
                   data-index={index()} data-activate-on-release aria-selected={index() === submenu().active ? 'true' : 'false'}
                   onPointerEnter={(event) => { if (event.pointerType === 'mouse') props.onHighlightSubmenu(index()) }}
                   onClick={() => props.onChooseSubmenu(index())}>
                   <BlockMenuIcon name={item.icon} /><span>{item.label}</span>
+                  <Show when={item.shortcut}><kbd>{item.shortcut}</kbd></Show>
                 </button>
               )}</For>
             </div>

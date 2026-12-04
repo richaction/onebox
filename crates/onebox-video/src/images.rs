@@ -1,0 +1,156 @@
+use super::{fetch, prefix, x, Task};
+use serde_json::Value;
+use std::path::Path;
+use tempfile::NamedTempFile;
+use url::Url;
+
+const MAX_IMAGE: u64 = 32 * 1024 * 1024;
+pub struct Image {
+    pub file: NamedTempFile,
+    pub name: String,
+}
+
+fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, String> {
+    let mut urls = Vec::new();
+    for (i, media) in value["mediaDetails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(4)
+        .enumerate()
+    {
+        if selected.is_some_and(|index| index != i + 1) || media["type"] != "photo" {
+            continue;
+        }
+        let mut url = media["media_url_https"]
+            .as_str()
+            .and_then(|s| Url::parse(s).ok())
+            .filter(|url| {
+                url.scheme() == "https"
+                    && url.host_str() == Some("pbs.twimg.com")
+                    && url.path().starts_with("/media/")
+            })
+            .ok_or("X 返回了无效的图片地址")?;
+        url.query_pairs_mut().append_pair("name", "orig");
+        urls.push(url);
+    }
+    if urls.is_empty() {
+        return Err("这条 X 链接没有可下载的公开图片".into());
+    }
+    Ok(urls)
+}
+
+fn image_extension(data: &[u8]) -> Option<&'static str> {
+    infer::get(data).map(|kind| kind.extension()).filter(|ext| {
+        matches!(
+            *ext,
+            "jpg" | "png" | "gif" | "webp" | "bmp" | "ico" | "avif"
+        )
+    })
+}
+
+pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Vec<Image>, String> {
+    let url = Url::parse(link).map_err(|_| "图片链接无效")?;
+    if url.scheme() != "https"
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("仅支持公共 HTTPS 图片链接".into());
+    }
+    let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
+    let sources = if let Some((id, selected)) = x::post(&url, "photo")? {
+        let mut metadata = temp()?;
+        let value = x::metadata(id, metadata.as_file_mut(), task)?;
+        post_photos(&value, selected)?
+    } else {
+        vec![url]
+    };
+    sources
+        .into_iter()
+        .map(|url| {
+            let mut file = temp()?;
+            let resolved = fetch(url, None, file.as_file_mut(), MAX_IMAGE, task, true)?;
+            let ext = image_extension(&prefix(file.as_file_mut())?)
+                .ok_or("链接未返回支持的图片，请使用图片直链或公开 X 图帖")?;
+            let stem = resolved
+                .path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .and_then(|name| Path::new(name).file_stem())
+                .and_then(|name| name.to_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("image");
+            let stem = percent_encoding::percent_decode_str(stem).decode_utf8_lossy();
+            Ok(Image {
+                file,
+                name: format!("{stem}.{ext}"),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_x_and_twitter_photo_links() {
+        for (link, index) in [
+            ("https://x.com/one/status/42", None),
+            ("https://twitter.com/one/status/42/photo/3?s=20", Some(3)),
+            ("https://x.com/i/web/status/42", None),
+        ] {
+            let url = Url::parse(link).unwrap();
+            assert_eq!(x::post(&url, "photo").unwrap(), Some(("42", index)));
+        }
+        assert!(x::post(
+            &Url::parse("https://x.com/one/status/42/photo/0").unwrap(),
+            "photo"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn selects_original_photos_by_media_position_and_ignores_video_thumbnails() {
+        let tweet = serde_json::json!({"id_str":"42","mediaDetails":[
+            {"type":"photo","media_url_https":"https://pbs.twimg.com/media/A.jpg"},
+            {"type":"video","media_url_https":"https://pbs.twimg.com/media/preview.jpg"},
+            {"type":"photo","media_url_https":"https://pbs.twimg.com/media/B.png"}
+        ]});
+        let all = post_photos(&tweet, None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all[0].as_str(),
+            "https://pbs.twimg.com/media/A.jpg?name=orig"
+        );
+        assert_eq!(post_photos(&tweet, Some(3)).unwrap(), all[1..]);
+        assert!(post_photos(&tweet, Some(2)).is_err());
+        assert!(image_extension(b"<!doctype html>").is_none());
+    }
+
+    #[test]
+    #[ignore = "downloads a public X photo over the network"]
+    fn downloads_public_x_photo() {
+        struct Live(Option<String>);
+        impl Task for Live {
+            fn cancelled(&self) -> bool {
+                false
+            }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+            fn x_proxy(&self) -> Option<(&str, &str)> {
+                Some((self.0.as_deref()?, ""))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let task = Live(std::env::var("HTTPS_PROXY").ok());
+        let photos = download(
+            "https://x.com/TheEllenShow/status/440322224407314432/photo/1",
+            dir.path(),
+            &task,
+        )
+        .unwrap();
+        assert_eq!(photos.len(), 1);
+        assert!(photos[0].name.ends_with(".jpg"));
+        assert!(photos[0].file.as_file().metadata().unwrap().len() > 10000);
+    }
+}

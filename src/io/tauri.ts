@@ -130,7 +130,7 @@ const imageMimes: Readonly<Record<string, string>> = {
   ico: 'image/x-icon',
 }
 
-export interface VideoProgress { bytes: number; total?: number }
+export interface DownloadProgress { bytes: number; total?: number }
 export const desktopAttachments = {
   copyMedia: (document: string, { href, kind }: MediaResource) =>
     invoke<void>('copy_media_to_clipboard', { document, href, kind }),
@@ -140,9 +140,11 @@ export const desktopAttachments = {
   /** Imports a local video; formats WebKit cannot play are converted to MP4, reporting progress 0–1. */
   localVideo: (document: string, source: string, id: string, onProgress: (fraction: number) => void = () => {}) =>
     invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),
-  downloadVideo: (document: string, text: string, id: string, onProgress: (progress: VideoProgress) => void) =>
+  downloadVideo: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void) =>
     invoke<VideoAttachment>('download_video', { document, text, id, updates: new Channel(onProgress) }),
-  cancelVideo: (id: string) => invoke<void>('cancel_video', { id }),
+  downloadImages: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void) =>
+    invoke<Attachment[]>('download_images', { document, text, id, updates: new Channel(onProgress) }),
+  cancelMediaImport: (id: string) => invoke<void>('cancel_media_import', { id }),
   async videoUrl(document: string, href: string) {
     return convertFileSrc(await invoke<string>('video_asset_path', { document, href }))
   },

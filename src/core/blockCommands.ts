@@ -10,7 +10,7 @@ export interface MenuItem {
   search: string
   icon: string
   shortcut?: string
-  headingLevel?: 1 | 2 | 3 | 4 | 5
+  headingLevel?: 1 | 2 | 3 | 4
 }
 
 export interface CommandItem extends MenuItem {
@@ -18,16 +18,18 @@ export interface CommandItem extends MenuItem {
   run: (chain: ChainedCommands, source?: string) => ChainedCommands
 }
 
-export const blockCommands: readonly CommandItem[] = [
-  {
-    label: '正文', search: 'text plain paragraph 文本', icon: 'T',
-    run: (chain) => chain.setParagraph(),
-  },
-  ...([1, 2, 3, 4, 5] as const).map((level): CommandItem => ({
-    label: `${'一二三四五'[level - 1]}级标题`, search: `heading h${level} 标题${level}`,
-    icon: `H${level}`, headingLevel: level, shortcut: '#'.repeat(level),
-    run: (chain) => chain.setHeading({ level }),
-  })),
+export const paragraphCommand: CommandItem = {
+  label: '正文', search: 'text plain paragraph 文本', icon: 'T',
+  run: (chain) => chain.setParagraph(),
+}
+
+export const headingCommands = ([1, 2, 3, 4] as const).map((level): CommandItem => ({
+  label: `${'一二三四'[level - 1]}级标题`, search: `heading h${level} 标题${level}`,
+  icon: `H${level}`, headingLevel: level, shortcut: '#'.repeat(level),
+  run: (chain) => chain.setHeading({ level }),
+}))
+
+export const listCommands: readonly CommandItem[] = [
   {
     label: '无序列表', search: 'bullet list 项目符号', icon: '☷', shortcut: '-',
     run: (chain) => chain.toggleBulletList(),
@@ -43,6 +45,9 @@ export const blockCommands: readonly CommandItem[] = [
       commands.updateAttributes('listItem', { checked: false }),
     ),
   },
+]
+
+export const otherBlockCommands: readonly CommandItem[] = [
   {
     label: '引用', search: 'quote blockquote', icon: '❝', shortcut: '>',
     run: (chain) => chain.toggleBlockquote(),
@@ -52,6 +57,8 @@ export const blockCommands: readonly CommandItem[] = [
     run: (chain) => chain.toggleCodeBlock(),
   },
 ]
+
+export const blockCommands = [paragraphCommand, ...headingCommands, ...listCommands, ...otherBlockCommands]
 
 function insertFence(chain: ChainedCommands, language: string, source: string) {
   return chain.insertContent({
@@ -81,7 +88,7 @@ export const insertCommands: readonly CommandItem[] = [
     }),
   },
   {
-    label: '分隔线', search: 'div divider rule', icon: '―', shortcut: '---',
+    label: '分割线', search: '分隔线 div divider rule', icon: '―', shortcut: '---',
     run: (chain) => chain.setHorizontalRule(),
   },
   {

@@ -1,3 +1,4 @@
+import { IMAGE_EXTENSIONS } from './core/mediaLinks'
 import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -37,7 +38,7 @@ const LARGE_DOC_MAX_WAIT_MS = 15_000
 const TITLE_SAVE_DELAY_MS = 700
 const AUTO_SAVE_HINT_MS = 2200
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
-const IMAGE_FILTERS = [{ name: '图片', extensions: ['png', 'apng', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp', 'svg', 'ico'] }]
+const IMAGE_FILTERS = [{ name: '图片', extensions: IMAGE_EXTENSIONS }]
 
 type Failure = '打开失败' | '保存失败' | '附件操作失败' | '读取工作区失败' | '复制失败' | '移动失败' | '移动已完成，请重新打开文档' | '导入失败' | '删除失败' | '重命名失败' | '重命名已完成，请重新打开文档'
 

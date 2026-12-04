@@ -8,7 +8,7 @@ import { slashTrigger } from '../src/core/blockCommands'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { serializeMarkdown } from '../src/core/markdown'
 import { desktopAttachments } from '../src/io/tauri'
-import { videoInsertion } from '../src/ui/videoInsertion'
+import { mediaInsertion } from '../src/ui/mediaInsertion'
 
 const pick = vi.hoisted(() => ({ file: '/movies/clip.mkv' as string | null }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => pick.file, save: async () => null }))
@@ -24,17 +24,22 @@ it.each([
   const tray = document.body.appendChild(document.createElement('div'))
   const handle: EditorHandle = createEditor({ element: mount, scrollRoot: mount, markdown, onUpdate() {} })
   const { editor } = handle
-  const controller = videoInsertion(editor, () => '/vault/doc.md', tray)
+  const controller = mediaInsertion('video', editor, () => '/vault/doc.md', tray)
   cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
   vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
   let resolve!: (asset: { href: string; name: string }) => void
-  vi.spyOn(desktopAttachments, 'downloadVideo').mockImplementation(() => new Promise(done => { resolve = done }))
-  vi.spyOn(desktopAttachments, 'cancelVideo').mockResolvedValue(undefined)
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockImplementation(() => new Promise(done => { resolve = done }))
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
 
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)))
   const trigger = slashTrigger(editor.state)!
   expect(trigger).toBeTruthy()
   expect(controller.begin(trigger, 'https://example.org/video.mp4')).toBe(true)
+  const picker = document.querySelector<HTMLDialogElement>('dialog.video-picker[open]')!
+  expect(picker.querySelector('input')!.value).toBe('https://example.org/video.mp4')
+  expect(download).not.toHaveBeenCalled()
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  expect(picker.querySelector('.preview-spinner')).toBeTruthy()
   resolve({ href: 'assets/file.mp4', name: '样片' })
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('onebox-video'))
   expect(serializeMarkdown(editor.state.doc).trim()).toBe(expected)
@@ -68,11 +73,10 @@ it.each([
   afterUiEvent(() => view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
 
   expect(mounted.toMarkdown().trim()).toBe('前文')
-  if (kind === 'video') expect(document.querySelector('dialog.video-picker')).not.toBeNull()
-  else expect(onInsertAttachment).toHaveBeenCalledExactlyOnceWith('image', { from: end, to: end })
+  expect(document.querySelector('dialog.' + kind + '-picker')).not.toBeNull()
 })
 
-it('lists the everyday inserts above diagrams, formulas and attachments', () => {
+it('orders inserts and opens nested commands on mouse hover', async () => {
   const host = document.body.appendChild(document.createElement('div'))
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
@@ -84,11 +88,36 @@ it('lists the everyday inserts above diagrams, formulas and attachments', () => 
   view.focus()
   vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
   afterUiEvent(() => view.someProp('handleTextInput', (input) => input(view, 1, 1, '/', () => view.state.tr.insertText('/'))))
-  const order = ['分隔线', '表格', '超链接', '插入视频', '图片', 'Mermaid 图', 'ECharts 图表', '公式', '附件']
-  const items = [...document.querySelectorAll('.block-menu-popup [role="option"]')].map((item) => item.textContent ?? '')
-  const positions = order.map((label) => items.findIndex((text) => text.includes(label)))
-  expect(positions.every((position) => position >= 0), items.join(' | ')).toBe(true)
-  expect(positions).toEqual([...positions].sort((a, b) => a - b))
+  const rows = (selector: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)]
+  const labels = (buttons: HTMLButtonElement[]) => buttons.map(row => row.querySelector('.block-menu-icon + span')?.textContent)
+  const inserts = rows('[role="group"][aria-label="插入"] [role="option"]')
+  expect(labels(inserts)).toEqual(['图片', '视频', '表格', '超链', '分割线'])
+  const blocks = rows('[role="group"][aria-label="转换区块"] [role="option"]')
+  expect(labels(blocks)).toEqual(['正文', '一级标题', '二级标题', '三级标题', '四级标题', '列表', '引用', '代码块'])
+  const hover = (row: HTMLElement, pointerType = 'mouse') => afterUiEvent(() =>
+    row.dispatchEvent(new PointerEvent('pointerenter', { pointerType })))
+  const list = blocks[5]
+  hover(list, 'touch')
+  expect(list.getAttribute('aria-expanded')).toBe('false')
+  hover(list)
+  expect(list.getAttribute('aria-expanded')).toBe('true')
+  afterUiEvent(() => list.click())
+  expect(list.getAttribute('aria-expanded')).toBe('true')
+  const chart = rows('[aria-haspopup="listbox"]').find(row => row.textContent?.includes('ECharts'))!
+  hover(chart)
+  expect(chart.getAttribute('aria-expanded')).toBe('true')
+  hover(blocks[0])
+  await vi.waitFor(() => expect(chart.getAttribute('aria-expanded')).toBe('false'))
+  hover(list)
+  expect(list.getAttribute('aria-expanded')).toBe('true')
+  const lists = rows('[role="listbox"][aria-label="列表"] [role="option"]')
+  expect(labels(lists)).toEqual(['无序列表', '有序列表', '任务列表'])
+  hover(blocks[3])
+  afterUiEvent(() => blocks[3].dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })))
+  hover(lists[1])
+  expect(lists[1].getAttribute('aria-selected')).toBe('true')
+  afterUiEvent(() => lists[1].click())
+  expect(mounted.editor.isActive('orderedList')).toBe(true)
 })
 
 it('replaces the slash command with a local video picked from the dialog', async () => {
@@ -96,7 +125,7 @@ it('replaces the slash command with a local video picked from the dialog', async
   const tray = document.body.appendChild(document.createElement('div'))
   const handle: EditorHandle = createEditor({ element: mount, scrollRoot: mount, markdown: '前文\n\n/视频', onUpdate() {} })
   const { editor } = handle
-  const controller = videoInsertion(editor, () => '/vault/doc.md', tray)
+  const controller = mediaInsertion('video', editor, () => '/vault/doc.md', tray)
   cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
   vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
   const local = vi.spyOn(desktopAttachments, 'localVideo').mockResolvedValue({ href: 'assets/clip.mp4', name: 'clip.mkv' })
@@ -105,7 +134,102 @@ it('replaces the slash command with a local video picked from the dialog', async
   expect(controller.begin(slashTrigger(editor.state)!)).toBe(true)
   const button = document.querySelector<HTMLButtonElement>('dialog.video-picker button[aria-label="选择本地文件…"]')!
   button.click()
-  await vi.waitFor(() => expect(local).toHaveBeenCalled())
+  const picker = document.querySelector<HTMLDialogElement>('dialog.video-picker[open]')!
+  await vi.waitFor(() => expect(picker.querySelector('strong')?.textContent).toBe('clip.mkv'))
+  expect(local).not.toHaveBeenCalled()
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  expect(local).toHaveBeenCalledTimes(1)
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('onebox-video'))
   expect(serializeMarkdown(editor.state.doc).trim()).toBe('前文\n\n[clip.mkv](assets/clip.mp4 "onebox-video")')
+})
+
+it('downloads a pasted X post from the image picker and inserts its local photos in order', async () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const tray = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '/图片', onUpdate() {} })
+  const { editor } = handle
+  const controller = mediaInsertion('image', editor, () => '/vault/doc.md', tray)
+  cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
+  vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
+  const download = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([
+    { name: 'first.jpg', href: 'assets/a.jpg', image: true },
+    { name: 'second.png', href: 'assets/b.png', image: true },
+  ])
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)))
+  expect(controller.begin(slashTrigger(editor.state)!)).toBe(true)
+  const clipboardData = new DataTransfer()
+  const url = 'https://x.com/example/status/123456'
+  clipboardData.setData('text/plain', url)
+  const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
+  const input = picker.querySelector('input')!
+  const confirm = picker.querySelector<HTMLButtonElement>('.ob-button-primary')!
+  const paste = new ClipboardEvent('paste', { clipboardData, cancelable: true })
+  input.dispatchEvent(paste)
+  expect(paste.defaultPrevented).toBe(false)
+  // Emulate the browser's native paste and subsequent input event.
+  input.value = url
+  input.dispatchEvent(new Event('input'))
+  expect(download).not.toHaveBeenCalled()
+  expect(confirm.disabled).toBe(false)
+  vi.useFakeTimers()
+  try {
+    confirm.click()
+    expect(picker.querySelector('.preview-spinner')).toBeTruthy()
+    expect(download).toHaveBeenCalledExactlyOnceWith('/vault/doc.md', url, expect.any(String), expect.any(Function))
+    await vi.advanceTimersByTimeAsync(399)
+    expect(picker.open).toBe(true)
+    expect(handle.toMarkdown()).not.toContain('assets/')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(picker.open).toBe(false)
+    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![second.png](assets/b.png)')
+  } finally { vi.useRealTimers() }
+})
+
+it.each(['image', 'video'] as const)('prefills a pasted %s link and cancels during feedback', async (kind) => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const tray = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: 'hello', onUpdate() {} })
+  const controller = mediaInsertion(kind, handle.editor, () => '/vault/doc.md', tray)
+  cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
+  vi.spyOn(handle.editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const download = kind === 'image'
+    ? vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([{ name: 'a.png', href: 'assets/a.png', image: true }])
+    : vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({ name: 'a.mp4', href: 'assets/a.mp4' })
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
+  const url = kind === 'image' ? 'https://example.org/a.png' : 'https://example.org/a.mp4'
+  controller.begin({ from: 1, to: 1 }, url)
+  const picker = document.querySelector<HTMLDialogElement>(`dialog.${kind}-picker[open]`)!
+  expect(picker.querySelector('input')!.value).toBe(url)
+  expect(download).not.toHaveBeenCalled()
+  vi.useFakeTimers()
+  try {
+    picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+    await vi.advanceTimersByTimeAsync(50)
+    picker.querySelector<HTMLButtonElement>('.ob-dialog-footer button')!.click()
+    expect(picker.open).toBe(false)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(handle.toMarkdown().trim()).toBe('hello')
+  } finally { vi.useRealTimers() }
+})
+
+it('waits for confirmation after choosing a local image', async () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const tray = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '', onUpdate() {} })
+  const controller = mediaInsertion('image', handle.editor, () => '/vault/doc.md', tray)
+  const previous = pick.file
+  cleanup = () => { pick.file = previous; controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
+  vi.spyOn(handle.editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const local = vi.spyOn(desktopAttachments, 'import').mockResolvedValue({ href: 'assets/a.png', name: 'a.png', image: true })
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
+  controller.begin({ from: 1, to: 1 })
+  const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
+  pick.file = '/images/a.png'
+  picker.querySelector<HTMLButtonElement>('.ob-file-tile')!.click()
+  await vi.waitFor(() => expect(picker.querySelector('strong')?.textContent).toBe('a.png'))
+  expect(local).not.toHaveBeenCalled()
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  expect(picker.querySelector('.preview-spinner')).toBeTruthy()
+  await vi.waitFor(() => expect(handle.toMarkdown().trim()).toBe('![a.png](assets/a.png)'))
 })

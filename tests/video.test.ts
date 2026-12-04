@@ -24,7 +24,7 @@ describe('video attachments', () => {
 it('maps a pending import through edits and keeps completion out of a different document', async () => {
   const { vi } = await import('vitest')
   const { createEditor } = await import('../src/core/editor')
-  const { videoInsertion } = await import('../src/ui/videoInsertion')
+  const { mediaInsertion } = await import('../src/ui/mediaInsertion')
   const { desktopAttachments } = await import('../src/io/tauri')
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))
@@ -33,19 +33,21 @@ it('maps a pending import through edits and keeps completion out of a different 
   let path = '/vault/原文.md'
   let resolve!: (asset: { href: string; name: string }) => void
   const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockImplementation(() => new Promise(done => { resolve = done }))
-  vi.spyOn(desktopAttachments, 'cancelVideo').mockResolvedValue(undefined)
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
   vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
-  const controller = videoInsertion(editor, () => path, tray)
+  const controller = mediaInsertion('video', editor, () => path, tray)
   const url = 'https://example.org/video.mp4'
   const asset = { href: 'assets/file.mp4', name: '样片' }
   try {
     expect(controller.begin({ from: 5, to: 7 }, url)).toBe(true)
+    document.querySelector<HTMLButtonElement>('dialog.video-picker[open] .ob-button-primary')!.click()
     editor.view.dispatch(editor.state.tr.insertText('新', 1))
     resolve(asset)
     await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('onebox-video'))
     expect(editor.state.doc.textContent).toBe('新开始样片')
     handle.loadMarkdown('原文')
     controller.begin({ from: 1, to: 1 }, url)
+    document.querySelector<HTMLButtonElement>('dialog.video-picker[open] .ob-button-primary')!.click()
     path = '/vault/另一份.md'
     handle.loadMarkdown('不能写入这里')
     resolve(asset)
@@ -58,5 +60,23 @@ it('maps a pending import through edits and keeps completion out of a different 
     vi.restoreAllMocks()
     mount.remove()
     tray.remove()
+  }
+})
+
+it('auto-imports explicit image links and preserves ordinary X links pasted into prose', async () => {
+  const { pastedImageLink } = await import('../src/core/mediaLinks')
+  for (const url of ['https://pbs.twimg.com/media/sample?format=png&name=large', 'https://example.org/a.JPG?q=1',
+    'https://twitter.com/example/status/42/photo/2']) expect(pastedImageLink(url)).toBe(url)
+  for (const text of ['https://x.com/example/status/42', 'a photo https://example.org/a.jpg',
+    'https://example.org/a.jpg https://example.org/b.jpg']) expect(pastedImageLink(text)).toBeUndefined()
+})
+
+it('accepts X posts in the video picker and recognizes video-specific links on an empty line', () => {
+  const post = 'https://x.com/example/status/12345'
+  expect(sharedVideoLink(post)).toBe(post)
+  expect(sharedVideoLink(post, true)).toBeUndefined()
+  expect(sharedVideoLink(post + '/photo/1', true)).toBeUndefined()
+  for (const url of [post + '/video/2?s=20', 'https://video.twimg.com/media/example.mp4?tag=1']) {
+    expect(sharedVideoLink(url, true)).toBe(url)
   }
 })

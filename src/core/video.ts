@@ -1,3 +1,4 @@
+import { explicitXMedia, sharedHttpsLink } from './mediaLinks'
 import type { JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
@@ -98,17 +99,14 @@ export function videoBlockPlugin() {
 }
 
 export function sharedVideoLink(text: string, automatic = false): string | undefined {
+  const link = sharedHttpsLink(text)
+  if (!link || !automatic) return link
+  const url = new URL(link)
   const normalized = text.trim().replaceAll('\\:', ':')
-  const links = normalized.match(/https?:\/\/[^\s<>"]+/gi)
-  if (links?.length !== 1) return
-  try {
-    const url = new URL(links[0].replace(/[。，！）】]+$/u, ''))
-    if (url.protocol !== 'https:') return
-    if (!automatic) return url.href
-    if ((url.hostname === 'v.douyin.com' || /^(?:www\.)?(?:ies)?douyin\.com$/.test(url.hostname) && /\/video\/\d+/.test(url.pathname)) &&
-        (normalized === links[0] || normalized.includes('复制打开抖音'))) return url.href
-    if (normalized === links[0] && /\.(mp4|mov|webm)$/i.test(url.pathname)) return url.href
-  } catch { return }
+  const standalone = /^https:\/\/[^\s<>"]+$/iu.test(normalized)
+  if ((url.hostname === 'v.douyin.com' || /^(?:www\.)?(?:ies)?douyin\.com$/.test(url.hostname) && /\/video\/\d+/.test(url.pathname)) &&
+      (standalone || normalized.includes('复制打开抖音'))) return link
+  if (standalone && (explicitXMedia(url) === 'video' || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
 }
 
 // Not needed in the editor for now: fullscreen, picture-in-picture and casting (AirPlay / Google Cast).

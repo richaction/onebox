@@ -1,6 +1,7 @@
 import { insertLinkDialog } from './insertLinkDialog'
 import { sharedVideoLink } from '../core/video'
-import { videoInsertion } from './videoInsertion'
+import { pastedImageLink } from '../core/mediaLinks'
+import { mediaInsertion } from './mediaInsertion'
 import type { Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as DocumentNode } from '@tiptap/pm/model'
@@ -10,7 +11,7 @@ import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
 import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
-  blockCommands, chartCommands, insertCommands, mermaidCommand, slashTrigger, tableCommands,
+  blockCommands, chartCommands, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
@@ -38,14 +39,17 @@ interface Popup {
 }
 
 
+type Submenu = MenuItem & { children: readonly CommandItem[] }
 type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | (MenuItem & { children: true }) | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
-const chartsAction: Action = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: true }
+const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
+const listsAction: Submenu = { label: '列表', search: 'list', icon: '☷', children: listCommands }
+const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands]
 const openMediaAction: Action = { label: '打开', search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
 const removeMediaAction: Action = { label: '删除', search: '', icon: 'trash', mediaAction: 'remove' }
@@ -58,10 +62,10 @@ const typedSlash = 'onebox-typed-slash'
 const contextMenuFormat = 'onebox:context-menu-format'
 
 const attachmentItems: readonly Action[] = [
-  { label: '超链接', search: '链接 link url', icon: '↗', attachment: 'link' },
-  { label: '插入视频', search: '视频 video', icon: '▷', attachment: 'video' },
+  { label: '超链', search: '超链接 链接 link url', icon: '↗', attachment: 'link' },
+  { label: '视频', search: '插入视频 video', icon: '▷', attachment: 'video' },
   {
-    label: '图片', search: 'image photo', icon: '▧',
+    label: '图片', search: '插入图片 image photo', icon: '▧',
     attachment: 'image',
   },
   {
@@ -70,11 +74,13 @@ const attachmentItems: readonly Action[] = [
   },
 ]
 
-const COMMON_LABELS = new Set(['分隔线', '表格', '超链接', '插入视频', '图片'])
-const commonInserts = insertCommands.filter((item) => COMMON_LABELS.has(item.label))
-const otherInserts = insertCommands.filter((item) => !COMMON_LABELS.has(item.label))
-const commonAttachments = attachmentItems.filter((item) => COMMON_LABELS.has(item.label))
-const otherAttachments = attachmentItems.filter((item) => !COMMON_LABELS.has(item.label))
+const insertOrder = ['图片', '视频', '表格', '超链', '分割线']
+const commonInserts = [...insertCommands, ...attachmentItems].filter(item => insertOrder.includes(item.label))
+  .sort((a, b) => insertOrder.indexOf(a.label) - insertOrder.indexOf(b.label))
+const otherInserts = insertCommands.filter(item => !insertOrder.includes(item.label))
+const otherAttachments = attachmentItems.filter(item => !insertOrder.includes(item.label))
+const matchingChildren = (menu: Submenu, query: string) => matchesQuery(menu, query)
+  ? menu.children : menu.children.filter(item => matchesQuery(item, query))
 
 export default function EditorShell(props: {
   markdown: string
@@ -98,7 +104,8 @@ export default function EditorShell(props: {
 }) {
   let linkDialog: HTMLDialogElement | undefined
   let videoTray!: HTMLDivElement
-  let videoImport: ReturnType<typeof videoInsertion> | undefined
+  let imageImport: ReturnType<typeof mediaInsertion> | undefined
+  let videoImport: ReturnType<typeof mediaInsertion> | undefined
   let scrollRoot!: HTMLDivElement
   let element!: HTMLDivElement
   let popupElement: HTMLDivElement | undefined
@@ -121,13 +128,21 @@ export default function EditorShell(props: {
   }>()
   const [inlineEdit, setInlineEdit] = createSignal<AiReference & { anchor: number }>()
   const [highlighted, setHighlighted] = createSignal(0)
-  const [chartChoice, setChartChoice] = createSignal<number>()
+  const [submenu, setSubmenu] = createSignal<{ menu: Submenu; active: number }>()
   const [keyboardHighlight, setKeyboardHighlight] = createSignal(true)
   const menuId = createUniqueId()
   const query = () => commandQuery(popup()?.trigger)
-  const getCharts = (search: string) => matchesQuery(chartsAction, search)
-    ? chartCommands : chartCommands.filter((item) => matchesQuery(item, search))
-  const charts = createMemo(() => getCharts(query()))
+  const children = createMemo(() => {
+    const open = submenu()
+    return open ? matchingChildren(open.menu, query()) : []
+  })
+  const currentHeading = (item: MenuItem) => !!item.headingLevel && !!handle?.editor.isActive('heading', { level: item.headingLevel })
+  const highlightChild = (active: number) => setSubmenu(open => open && { ...open, active })
+  const submenuView = createMemo(() => {
+    const open = submenu()
+    if (!open) return
+    return { label: open.menu.label, items: children(), active: open.active }
+  })
   const mediaActions = ({ kind, href, openPreview, snapshot, pos }: MediaTarget) => {
     const actions: Action[] = []
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
@@ -144,12 +159,13 @@ export default function EditorShell(props: {
       return [{ label: labels[current.media.kind], layout: undefined,
         items: mediaActions(current.media).map((item, index) => ({ item, index, applied: false, current: false })) }]
     }
+    const search = commandQuery(current.trigger)
     const sections: [string, readonly Action[], 'inline'?][] = current.inTable
       ? [['表格操作', tableCommands]]
       : [
-        ['转换区块', blockCommands],
+        ['转换区块', search ? blockCommands : compactBlocks],
         // The everyday inserts first; diagrams, formulas and file attachments below.
-        ['插入', [...commonInserts, ...(props.onInsertAttachment ? commonAttachments : [])]],
+        ['插入', commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)],
         ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
@@ -160,18 +176,15 @@ export default function EditorShell(props: {
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
     if (actions.length) sections.unshift(['AI', actions])
-    const search = commandQuery(current.trigger)
-    const hasCharts = getCharts(search).length > 0
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
-      const matches = commands.filter((item) => 'children' in item ? hasCharts : matchesQuery(item, search))
+      const matches = commands.filter((item) => 'children' in item ? matchingChildren(item, search).length > 0 : matchesQuery(item, search))
       const exact = matches.findIndex((item) => item.shortcut === search)
       if (exact > 0) matches.unshift(...matches.splice(exact, 1))
       return matches.length ? [{
         label, layout, items: matches.map((item) => ({
           item, index: index++, applied: 'mark' in item && !!handle?.editor.isActive(item.mark),
-          current: !current.trigger && !!item.headingLevel &&
-            !!handle?.editor.isActive('heading', { level: item.headingLevel }),
+          current: !current.trigger && currentHeading(item),
         })),
       }] : []
     })
@@ -181,7 +194,7 @@ export default function EditorShell(props: {
 
   const closeMenu = () => {
     if (menuPress?.active(popupElement)) menuPress.clear()
-    setChartChoice(undefined)
+    setSubmenu(undefined)
     updatePopup(undefined)
   }
 
@@ -282,7 +295,7 @@ export default function EditorShell(props: {
     if (!editor) return
     closeSelectionMenu()
     if (!next.trigger || currentPopup?.trigger?.query !== next.trigger.query) {
-      setChartChoice(undefined)
+      setSubmenu(undefined)
       setKeyboardHighlight(true)
       setHighlighted(0)
     }
@@ -294,9 +307,22 @@ export default function EditorShell(props: {
     }
   }
 
-  const runItem = (index: number, submenu = false) => {
+  const openSubmenu = (menu: Submenu) => {
+    if (submenu()?.menu === menu) return
+    setSubmenu({ menu, active: 0 })
+  }
+
+  const hoverItem = (index: number) => {
+    setKeyboardHighlight(false)
+    setHighlighted(index)
+    const item = items()[index]?.item
+    if (item && 'children' in item) openSubmenu(item)
+    else setSubmenu(undefined)
+  }
+
+  const runItem = (index: number, child = false) => {
     const current = currentPopup
-    const item = submenu ? charts()[index] : items()[index]?.item
+    const item = child ? children()[index] : items()[index]?.item
     const editor = handle?.editor
     if (!current || !item || !editor || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
     if ('mediaAction' in item && current.media) {
@@ -316,7 +342,7 @@ export default function EditorShell(props: {
     if (!editor.isEditable || 'mediaAction' in item) return
     if ('children' in item) {
       setHighlighted(index)
-      setChartChoice((choice) => choice === undefined ? 0 : undefined)
+      openSubmenu(item)
       return
     }
     if ('mark' in item) {
@@ -355,6 +381,7 @@ export default function EditorShell(props: {
         if (removed) target = { from: current.trigger.from, to: current.trigger.from }
       }
       if (item.attachment === 'video') videoImport?.begin(target)
+      else if (item.attachment === 'image' && imageImport) imageImport.begin(target)
       else props.onInsertAttachment?.(item.attachment, target)
       return
     }
@@ -433,8 +460,11 @@ export default function EditorShell(props: {
         const { from, to, $from } = view.state.selection
         if (!files.length) {
           const text = event.clipboardData.getData('text/plain')
-          return from === to && $from.parent.type.name === 'paragraph' && !$from.parent.content.size &&
-            !!sharedVideoLink(text, true) && !!videoImport?.begin({ from, to }, text)
+          if (from !== to || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return false
+          const image = pastedImageLink(text)
+          if (image) return !!imageImport?.begin({ from, to }, image)
+          const video = sharedVideoLink(text, true)
+          return !!video && !!videoImport?.begin({ from, to }, video)
         }
         props.onInsertFiles(files, { from, to })
         return true
@@ -474,21 +504,21 @@ export default function EditorShell(props: {
         if (event.key === '/' && !event.altKey &&
           confirmLiteralSlash(view.state.selection.from, view.state.selection.to)) return true
         if (!currentPopup) return false
-        const chart = chartChoice()
-        if (chart !== undefined) {
+        const open = submenu()
+        if (open) {
           switch (event.key) {
             case 'Escape':
             case 'ArrowLeft':
-              setChartChoice(undefined)
+              setSubmenu(undefined)
               return true
             case 'ArrowDown':
             case 'ArrowUp': {
-              const count = charts().length
-              setChartChoice((chart + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
+              const count = children().length
+              highlightChild((open.active + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
               return true
             }
             case 'Enter':
-              runItem(chart, true)
+              runItem(open.active, true)
               return true
           }
         }
@@ -497,7 +527,7 @@ export default function EditorShell(props: {
           case 'ArrowRight': {
             const current = items()[highlighted()]?.item
             if (current && 'children' in current && event.key === 'ArrowRight') {
-              if (chartChoice() === undefined) runItem(highlighted())
+              if (!submenu()) runItem(highlighted())
               return true
             }
             if (!current || !('mark' in current)) return false
@@ -516,7 +546,10 @@ export default function EditorShell(props: {
     })
 
     const { editor } = handle
-    if (props.resolveVideo && props.imageContext) videoImport = videoInsertion(editor, props.imageContext, videoTray)
+    if (props.resolveVideo && props.imageContext) {
+      videoImport = mediaInsertion('video', editor, props.imageContext, videoTray)
+      imageImport = mediaInsertion('image', editor, props.imageContext, videoTray)
+    }
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
       const target = event.target instanceof Element ? event.target : null
@@ -681,6 +714,7 @@ export default function EditorShell(props: {
   })
   onCleanup(() => {
     linkDialog?.close()
+    imageImport?.destroy()
     videoImport?.destroy()
     sourceInsert?.destroy()
     if (!handle) return
@@ -711,13 +745,13 @@ export default function EditorShell(props: {
 
   createEffect(() => {
     const index = highlighted()
-    return { current: popup(), active: items()[index], chart: chartChoice(), index }
-  }, ({ current, active, chart, index }) => {
+    return { current: popup(), active: items()[index], child: submenu()?.active, index }
+  }, ({ current, active, child, index }) => {
     const dom = handle?.editor.view.dom
     if (!dom) return
-    if (current) dom.setAttribute('aria-controls', chart === undefined ? menuId : `${menuId}-charts`)
+    if (current) dom.setAttribute('aria-controls', child === undefined ? menuId : `${menuId}-submenu`)
     else dom.removeAttribute('aria-controls')
-    if (chart !== undefined) dom.setAttribute('aria-activedescendant', `${menuId}-charts-${chart}`)
+    if (child !== undefined) dom.setAttribute('aria-activedescendant', `${menuId}-submenu-${child}`)
     else if (active) dom.setAttribute('aria-activedescendant', `${menuId}-${index}`)
     else dom.removeAttribute('aria-activedescendant')
     if (current?.searchHint) dom.setAttribute('aria-describedby', `${menuId}-search-hint`)
@@ -771,14 +805,14 @@ export default function EditorShell(props: {
             query={current().trigger ? commandQuery(current().trigger) : undefined}
             groups={groups()}
             active={highlighted()}
-            submenu={chartChoice() === undefined ? undefined : { items: charts(), active: chartChoice()! }}
+            submenu={submenuView()}
             keyboardHighlight={keyboardHighlight()}
             isPressing={() => menuPress.active(popupElement)}
-            onHighlight={(index) => { setKeyboardHighlight(false); setHighlighted(index) }}
+            onHighlight={hoverItem}
             onChoose={(index) => runItem(index)}
             onDismiss={current().media ? undefined : closeMenu}
             onChooseSubmenu={(index) => runItem(index, true)}
-            onHighlightSubmenu={setChartChoice}
+            onHighlightSubmenu={highlightChild}
             ref={(el) => { popupElement = el }}
           /></Portal>
         )}

@@ -1,6 +1,8 @@
-//! Resolve a single shared video and stream its media into caller-owned staging.
+//! Resolve shared media and stream it into caller-owned staging.
+pub mod images;
 #[cfg(target_os = "macos")]
 mod public_player;
+mod x;
 
 use curl::easy::{Easy, List};
 use serde_json::Value;
@@ -27,6 +29,9 @@ pub struct Media {
 
 pub trait Task {
     fn cancelled(&self) -> bool;
+    fn x_proxy(&self) -> Option<(&str, &str)> {
+        None
+    }
     fn progress(&self, received: u64, total: Option<u64>);
 }
 
@@ -66,40 +71,30 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-fn request(url: &Url, referer: Option<&str>) -> Result<Easy, String> {
+fn request(url: &Url, referer: Option<&str>, task: &dyn Task) -> Result<Easy, String> {
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("仅支持公共 HTTPS 视频地址".into());
+        return Err("仅支持公共 HTTPS 地址".into());
     }
     let host = url.host_str().ok_or("链接缺少域名")?;
-    let addresses: Vec<_> = (host.trim_matches(['[', ']']), 443)
-        .to_socket_addrs()
-        .map_err(|_| "无法解析视频域名")?
-        .map(|addr| addr.ip())
-        .filter(|ip| public(*ip))
-        .collect();
-    let ip = addresses
-        .iter()
-        .find(|ip| ip.is_ipv4())
-        .or(addresses.first())
-        .ok_or("链接必须指向公网服务器")?;
+    // Only the fixed X metadata and media hosts may delegate DNS to a configured proxy.
+    let proxy = match host {
+        "cdn.syndication.twimg.com" | "pbs.twimg.com" | "video.twimg.com" => task.x_proxy(),
+        _ => None,
+    };
     let mut easy = Easy::new();
+    if let Some((proxy, bypass)) = proxy {
+        easy.proxy(proxy).map_err(|e| e.to_string())?;
+        easy.noproxy(bypass).map_err(|e| e.to_string())?;
+    } else {
+        easy.proxy("").map_err(|e| e.to_string())?;
+        pin_public_host(&mut easy, host)?;
+    }
     let setup = || -> Result<Easy, curl::Error> {
-        if host.parse::<std::net::Ipv4Addr>().is_err() && !host.starts_with('[') {
-            let address = if ip.is_ipv6() {
-                format!("[{ip}]")
-            } else {
-                ip.to_string()
-            };
-            let mut resolve = List::new();
-            resolve.append(&format!("{host}:443:{address}"))?;
-            easy.resolve(resolve)?;
-        }
         easy.url(url.as_str())?;
-        easy.proxy("")?;
         easy.useragent(MOBILE)?;
         easy.connect_timeout(Duration::from_secs(12))?;
         easy.timeout(Duration::from_secs(300))?;
@@ -114,6 +109,33 @@ fn request(url: &Url, referer: Option<&str>) -> Result<Easy, String> {
     setup().map_err(|e| e.to_string())
 }
 
+fn pin_public_host(easy: &mut Easy, host: &str) -> Result<(), String> {
+    let addresses: Vec<_> = (host.trim_matches(['[', ']']), 443)
+        .to_socket_addrs()
+        .map_err(|_| "无法解析媒体域名")?
+        .map(|addr| addr.ip())
+        .filter(|ip| public(*ip))
+        .collect();
+    let ip = addresses
+        .iter()
+        .find(|ip| ip.is_ipv4())
+        .or(addresses.first())
+        .ok_or("链接必须指向公网服务器")?;
+    if host.parse::<std::net::Ipv4Addr>().is_err() && !host.starts_with('[') {
+        let address = if ip.is_ipv6() {
+            format!("[{ip}]")
+        } else {
+            ip.to_string()
+        };
+        let mut resolve = List::new();
+        resolve
+            .append(&format!("{host}:443:{address}"))
+            .map_err(|e| e.to_string())?;
+        easy.resolve(resolve).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn fetch(
     mut url: Url,
     referer: Option<&str>,
@@ -126,7 +148,7 @@ fn fetch(
         if task.cancelled() {
             return Err("已取消".into());
         }
-        let mut easy = request(&url, referer)?;
+        let mut easy = request(&url, referer, task)?;
         file.set_len(0)
             .and_then(|_| file.seek(SeekFrom::Start(0)))
             .map_err(|e| e.to_string())?;
@@ -192,7 +214,7 @@ fn fetch(
         file.rewind().map_err(|e| e.to_string())?;
         return Ok(url);
     }
-    Err("视频链接重定向过多".into())
+    Err("链接重定向过多".into())
 }
 
 fn douyin(url: &Url) -> bool {
@@ -387,7 +409,10 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
     let mut referer = None;
-    let source = if douyin(&url) {
+    let source = if let Some((id, index)) = x::post(&url, "video")? {
+        let post = x::metadata(id, file.as_file_mut(), task)?;
+        x::video(&post, index)?
+    } else if douyin(&url) {
         let (source, origin) = douyin_source(url, file.as_file_mut(), task)?;
         referer = Some(origin);
         source
@@ -489,8 +514,11 @@ mod tests {
     #[test]
     #[ignore = "requires an explicitly supplied live video URL"]
     fn live_download() {
-        struct Probe;
+        struct Probe(Option<String>);
         impl Task for Probe {
+            fn x_proxy(&self) -> Option<(&str, &str)> {
+                Some((self.0.as_deref()?, ""))
+            }
             fn cancelled(&self) -> bool {
                 false
             }
@@ -498,7 +526,12 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let sample = std::env::var("ONEBOX_TEST_VIDEO_URL").unwrap();
-        let media = download(&sample, dir.path(), &Probe).unwrap();
+        let media = download(
+            &sample,
+            dir.path(),
+            &Probe(std::env::var("HTTPS_PROXY").ok()),
+        )
+        .unwrap();
         println!(
             "{} · {} · {} bytes",
             media.title,
