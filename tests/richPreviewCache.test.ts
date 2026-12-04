@@ -98,6 +98,50 @@ it.each(['echarts', 'mermaid'] as const)('exports the displayed %s preview as PN
   }
 })
 
+it('completes the first Mermaid copy requested while its preview is loading', async () => {
+  const { default: mermaid } = await import('mermaid')
+  const renderCount = vi.mocked(mermaid.render).mock.calls.length
+  vi.mocked(mermaid.render).mockImplementationOnce(async (id) => ({
+    svg: `<svg id="${id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"></svg>`,
+    diagramType: 'flowchart',
+  }))
+  const png = new Blob(['snapshot'], { type: 'image/png' })
+  const drawImage = vi.fn()
+  const context = { fillRect: vi.fn(), drawImage } as unknown as CanvasRenderingContext2D
+  const mocks = [
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context),
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => callback(png)),
+    vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined),
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(120),
+    vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(80),
+  ]
+  const cache = new RichPreviewCache()
+  const target = document.createElement('div')
+  const node = block('flowchart LR\nFirstCopy --> ReadyPreview')
+  let showPreview!: () => void
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) {
+      showPreview = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+    }
+    observe() {}
+    disconnect() {}
+  })
+  const watcher = watchRichBlock(target, 'mermaid', node.textContent, actions, cache, () => node.content)
+  try {
+    expect(target.querySelector('.rich-preview-loading')).toBeTruthy()
+    const copy = watcher.snapshot()
+    showPreview()
+    expect(await copy).toBe(png)
+    expect(mermaid.render).toHaveBeenCalledTimes(renderCount + 1)
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(expect.any(HTMLImageElement), 0, 0, 240, 160)
+  } finally {
+    watcher.destroy()
+    cache.clear()
+    vi.unstubAllGlobals()
+    for (const mock of mocks) mock.mockRestore()
+  }
+})
+
 it('restores the rendered SVG and misses after a source or theme change', () => {
   const cache = new RichPreviewCache()
   const node = block('flowchart LR\nA --> B')

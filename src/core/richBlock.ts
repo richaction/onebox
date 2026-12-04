@@ -158,6 +158,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   let visible = false
   let revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let rendering: Promise<void> | undefined
   let chart: CanvasPreview | undefined
   let finished: { source: string; dark: boolean } | undefined
   let lastDiagram: string | undefined
@@ -193,6 +194,11 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       const canvas = chart.renderer.snapshot()
       return chartPng(document, canvas, canvas.width, canvas.height, background)
     }
+    if (language === 'mermaid' && loading.parentElement === target) {
+      const expected = revision
+      await startRender()
+      if (expected !== revision) throw new Error('Mermaid 预览已更新')
+    }
     const svg = target.firstElementChild
     const prepared = svg instanceof SVGSVGElement && prepareDiagramImage(svg)
     if (!prepared) throw new Error('图表预览尚未就绪')
@@ -214,6 +220,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   const stop = () => {
     revision++
     clearTimeout(timer)
+    rendering = undefined
   }
   const clear = () => {
     discardDiagramImage()
@@ -315,17 +322,19 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
       target.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
     }
   }
+  function startRender() {
+    clearTimeout(timer)
+    const expected = revision
+    const input = source
+    return rendering ??= render(expected).then(() => {
+      if (expected === revision) renderedSource = input
+    })
+  }
   const schedule = (delay: number) => {
     stop()
     if (visible && (source !== renderedSource || (finished && finished.dark !== darkChartTheme()))) {
       if (source.trim()) showLoading()
-      const expected = revision
-      const input = source
-      timer = setTimeout(() => {
-        void render(expected).then(() => {
-          if (expected === revision) renderedSource = input
-        })
-      }, delay)
+      timer = setTimeout(startRender, delay)
     }
   }
   const dark = darkChartTheme()
@@ -351,6 +360,8 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   const observer = new IntersectionObserver(([entry]) => {
     if (visible === entry.isIntersecting) return
     visible = entry.isIntersecting
+    // A copy can start the first render before the visibility callback arrives.
+    if (visible && rendering) return
     // Leave the finished preview mounted. The editor tears down the node view
     // when it leaves the viewport of a large document or the document closes.
     schedule(0)

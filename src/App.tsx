@@ -70,6 +70,7 @@ export default function App() {
   let saveDeadlineTimer: ReturnType<typeof setTimeout> | undefined
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
   let mediaCopyTimer: ReturnType<typeof setTimeout> | undefined
+  let mediaCopyId = 0
   let savedDoc: Node | undefined = restored?.savedDoc
   let writer: Promise<boolean> | undefined = restored?.writer
   // Version of the open file as last read or written by the editor; anything else on disk is an external edit.
@@ -454,10 +455,16 @@ export default function App() {
     }
   }
 
-  const reportMediaCopy = async (label: string, copy: () => Promise<void>) => {
-    const source = path()
+  createEffect(path, () => {
+    mediaCopyId++
     clearTimeout(mediaCopyTimer)
     setMediaCopyMessage(undefined)
+  }, { defer: true })
+
+  const reportMediaCopy = async (label: string, copy: () => Promise<void>) => {
+    const id = ++mediaCopyId
+    clearTimeout(mediaCopyTimer)
+    setMediaCopyMessage(`正在复制${label}…`)
     let message: string
     try {
       await copy()
@@ -465,8 +472,7 @@ export default function App() {
     } catch {
       message = `复制${label}失败`
     }
-    if (disposed || path() !== source) return
-    clearTimeout(mediaCopyTimer)
+    if (disposed || id !== mediaCopyId) return
     setMediaCopyMessage(message)
     mediaCopyTimer = setTimeout(() => setMediaCopyMessage(undefined), 2500)
   }
