@@ -3,7 +3,8 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { open } from '@tauri-apps/plugin-dialog'
 import { desktopAttachments, type DownloadProgress } from '../io/tauri'
-import { blockInsertionRange } from '../core/blockCommands'
+import { withEditorScrollPreserved } from '../core/editorScroll'
+import { insertAttachmentBlocks } from '../core/blockCommands'
 import { IMAGE_EXTENSIONS, sharedHttpsLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
@@ -92,11 +93,15 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const content = asLink && href ? { type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }
       : job.content
     if (!content) return false
-    // Preserve the reader's current selection while an asynchronous download finishes.
-    const target = asLink ? { from: range.from, to: range.to } : blockInsertionRange(editor.state.doc, range)
-    const ok = editor.commands.insertContentAt(target, content, { updateSelection: false })
-    if (ok) finish()
-    return ok
+    return withEditorScrollPreserved(editor.view.dom, () => {
+      const ok = Array.isArray(content) ? insertAttachmentBlocks(editor, range, content)
+        : editor.commands.insertContentAt(range, content, { updateSelection: false })
+      if (ok) {
+        finish()
+        editor.view.focus()
+      }
+      return ok
+    })
   }
   const pending = (asLink: boolean) => {
     dialog?.close()

@@ -1,7 +1,8 @@
-import { Extension, InputRule, isNodeActive, type ChainedCommands } from '@tiptap/core'
+import { Extension, InputRule, isNodeActive, type Editor, type JSONContent, type ChainedCommands } from '@tiptap/core'
 import { NodeSelection, Plugin, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { markedVideo } from './video'
 import { chartTemplates } from './chartTemplates'
 import { unwrapMermaidFence } from './mermaidFence'
 
@@ -156,6 +157,24 @@ export function blockInsertionRange(doc: EditorState['doc'], range: { from: numb
   const before = parent.textBetween(0, $from.parentOffset, undefined, '￼')
   const spaces = before.length - before.trimEnd().length
   return spaces ? { from: range.from - spaces, to: range.to } : range
+}
+
+export function insertAttachmentBlocks(editor: Editor, range: { from: number; to: number }, content: JSONContent[]) {
+  return editor.chain().insertContentAt(blockInsertionRange(editor.state.doc, range), content)
+    .command(({ tr }) => {
+      // Splitting a paragraph can move the insertion start. Select the first
+      // imported object using the fitted replacement, including multi-photo posts.
+      const map = tr.mapping.maps.at(-1)
+      let first: number | undefined
+      map?.forEach((_oldFrom, _oldTo, from, to) => {
+        tr.doc.nodesBetween(from, to, (node, pos) => {
+          if (first !== undefined) return false
+          if (pos >= from && (markedVideo(node) || node.type.name === 'image')) first = pos
+        })
+      })
+      if (first !== undefined) tr.setSelection(NodeSelection.create(tr.doc, first))
+      return true
+    }).run()
 }
 
 export function slashTrigger(state: EditorState, activeFrom?: number) {

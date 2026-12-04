@@ -10,7 +10,7 @@ import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, 
 import { render } from '@solidjs/web'
 import { relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
-import { blockInsertionRange } from './core/blockCommands'
+import { insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
@@ -1064,8 +1064,11 @@ export default function App() {
       }
     }
     const blocks = hasImages || content.some((node) => node.type === 'paragraph')
-    if (range) editor.editor.chain().focus().insertContentAt(blocks ? blockInsertionRange(editor.editor.state.doc, range) : range, content).run()
-    else editor.editor.chain().focus().insertContent(content).run()
+    const target = range ?? editor.editor.state.selection
+    if (blocks) {
+      insertAttachmentBlocks(editor.editor, target, content)
+      editor.editor.commands.focus(null, { scrollIntoView: false })
+    } else editor.editor.chain().focus().insertContentAt(target, content).run()
   }
 
   const pickAttachment = (kind: AttachmentKind, range?: Range) => {

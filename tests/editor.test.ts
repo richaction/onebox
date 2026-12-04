@@ -48,7 +48,10 @@ it.each(['Backspace', 'Delete'])('selects a divider on click and removes it with
   expect(selection).toBeInstanceOf(NodeSelection)
   expect((selection as NodeSelection).node.type.name).toBe('horizontalRule')
   expect(divider.closest('.ProseMirror-selectednode')).toBeTruthy()
+  const scrollRequests = vi.fn(() => true)
+  view.setProps({ handleScrollToSelection: scrollRequests })
   view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  expect(scrollRequests).not.toHaveBeenCalled()
   expect(view.state.doc.childCount).toBe(2)
   expect(view.state.doc.textContent).toBe('前文后文')
   expect(handle.editor.commands.undo()).toBe(true)
@@ -393,7 +396,6 @@ it.each(['ordered', 'release first', 'click only'])('dismisses the video menu fr
       return target!
     })
     view.focus()
-    const selection = view.state.selection
     scroller.scrollTop = 120
     const card = row.querySelector('.video-card')!
     vi.spyOn(card, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 60, 200, 140))
@@ -420,8 +422,8 @@ it.each(['ordered', 'release first', 'click only'])('dismisses the video menu fr
       tap('pointerup', 120)
     }
     expect(menu()).toBeNull()
-    expect(view.hasFocus()).toBe(false)
-    expect(view.state.selection.eq(selection)).toBe(true)
+    expect(view.hasFocus()).toBe(true)
+    expect(view.dom.querySelector('.video-end-caret')).toBeTruthy()
     expect(scroller.scrollTop).toBe(120)
     expect(onCopyMedia).not.toHaveBeenCalled()
   } finally {
@@ -1418,7 +1420,7 @@ describe('createEditor', () => {
     expect(next).not.toBe(original)
     expect(next.getAttribute('width')).toBe('1200')
     expect(next.getAttribute('height')).toBe('680')
-    expect(handle.toMarkdown()).toContain('<!--onebox-image-width:95-->')
+    expect(handle.toMarkdown()).toContain('<!--onebox-image-width:85-->')
     expect(onUpdate).toHaveBeenCalledOnce()
   })
 
@@ -1442,7 +1444,7 @@ describe('createEditor', () => {
     expect(image.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))).toBe(false)
     pointer('pointermove', 250)
     expect(picture.hasAttribute('data-resizing')).toBe(false)
-    expect(picture.querySelector('.editor-image-controls')?.textContent).toBe('90%')
+    expect(picture.querySelector('.editor-image-controls')?.textContent).toBe('80%')
     pointer('pointerup', 250)
     expect(capture).not.toHaveBeenCalled()
     expect(view.state.selection).toBeInstanceOf(NodeSelection)
@@ -1476,7 +1478,7 @@ describe('createEditor', () => {
     expect(document.activeElement).toBe(handle.editor.view.dom)
     expect(handle.editor.state.selection).toBeInstanceOf(NodeSelection)
     expect(wrapper.classList.contains('ProseMirror-selectednode')).toBe(true)
-    expect(wrapper.style.getPropertyValue('--editor-image-width')).toBe('90%')
+    expect(wrapper.style.getPropertyValue('--editor-image-width')).toBe('80%')
     expect(handle.toMarkdown()).toBe(markdown)
     expect(onUpdate).not.toHaveBeenCalled()
   })
@@ -1499,7 +1501,7 @@ describe('createEditor', () => {
   it.each([
     ['mermaid', 'flowchart LR\nA --> B'],
     ['echarts', '{"series":[]}'],
-  ])('resizes %s from either edge and saves one undoable scale change', (kind, source) => {
+  ])('resizes %s from either edge and saves one undoable scale change', async (kind, source) => {
     const { handle, element, onUpdate } = mount()
     const fence = (scale = '') => `~~~${kind}${scale}\n${source}\n~~~`
     handle.loadMarkdown(fence())
@@ -1516,8 +1518,10 @@ describe('createEditor', () => {
     Object.defineProperty(right, 'setPointerCapture', { value: vi.fn() })
     afterUiEvent(() => right.dispatchEvent(new MouseEvent('mousemove', { clientX: 400, bubbles: true })))
     afterUiEvent(() => right.dispatchEvent(new MouseEvent('mousemove', { clientX: 394, buttons: 1, bubbles: true })))
+    await new Promise(requestAnimationFrame)
     expect(frame.style.getPropertyValue('--chart-scale')).toBe('0.97')
     afterUiEvent(() => window.dispatchEvent(new MouseEvent('mousemove', { clientX: 360, buttons: 1 })))
+    await new Promise(requestAnimationFrame)
     expect(frame.style.getPropertyValue('--chart-scale')).toBe('0.8')
     expect(onUpdate).not.toHaveBeenCalled()
     afterUiEvent(() => window.dispatchEvent(new MouseEvent('mouseup', { clientX: 360 })))
@@ -1550,37 +1554,44 @@ describe('createEditor', () => {
     expect(handle.toMarkdown()).toBe(original)
   })
 
-  it('resizes a standalone image from its edges and stores one undoable width change', () => {
+  it.each([
+    ['right', -50, 0], ['left', 50, 0], ['top', 0, 50], ['bottom', 0, -50],
+    ['top-left', 50, 50], ['top-right', -50, 50], ['bottom-left', 50, -50], ['bottom-right', -50, -50],
+  ] as const)('resizes a standalone image from its %s edge and stores one undoable width change', async (side, dx, dy) => {
     const { handle, element, onUpdate } = mount()
     handle.loadMarkdown('![山雾](assets/mountain.jpg)')
     const paragraph = element.querySelector('p[data-standalone-image]')!
     const image = paragraph.querySelector<HTMLElement>('.editor-image')!
     afterUiEvent(() => image.querySelector<HTMLImageElement>('img')!.click())
-    const grip = image.querySelector<HTMLButtonElement>('[data-side="right"]')!
+    const grip = image.querySelector<HTMLButtonElement>(`[data-side="${side}"]`)!
     vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 200))
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(25, 0, 450, 225))
     Object.defineProperty(grip, 'setPointerCapture', { value: vi.fn() })
-    const drag = (type: string, x: number) => afterUiEvent(() => grip.dispatchEvent(new PointerEvent(type, {
-      pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, cancelable: true, bubbles: true,
+    const drag = (type: string, x: number, y: number) => afterUiEvent(() => grip.dispatchEvent(new PointerEvent(type, {
+      pointerId: 1, button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, cancelable: true, bubbles: true,
     })))
-    expect(image.style.getPropertyValue('--editor-image-width')).toBe('90%')
-    drag('pointerdown', 475)
-    drag('pointermove', 425)
-    expect(image.style.getPropertyValue('--editor-image-width')).toBe('70%')
-    expect(image.querySelector('.editor-image-controls')?.textContent).toBe('70%')
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('80%')
+    drag('pointerdown', 100, 100)
+    drag('pointermove', 100 + dx / 2, 100 + dy / 2)
+    drag('pointermove', 100 + dx, 100 + dy)
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('80%')
+    await new Promise(requestAnimationFrame)
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('60%')
+    expect(image.querySelector('.editor-image-controls')?.textContent).toBe('60%')
     expect(onUpdate).not.toHaveBeenCalled()
-    drag('pointerup', 425)
-    expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:70-->')
+    drag('pointerup', 100 + dx, 100 + dy)
+    expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)<!--onebox-image-width:60-->')
     expect(onUpdate).toHaveBeenCalledOnce()
     expect(handle.editor.commands.undo()).toBe(true)
-    expect(image.style.getPropertyValue('--editor-image-width')).toBe('90%')
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('80%')
     expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)')
     expect(handle.editor.commands.redo()).toBe(true)
     const leftGrip = image.querySelector<HTMLButtonElement>('[data-side="left"]')!
     afterUiEvent(() => leftGrip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })))
     expect(handle.toMarkdown()).toBe('![山雾](assets/mountain.jpg)')
-    expect(image.style.getPropertyValue('--editor-image-width')).toBe('90%')
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('80%')
     expect(handle.editor.commands.undo()).toBe(true)
-    expect(image.style.getPropertyValue('--editor-image-width')).toBe('70%')
+    expect(image.style.getPropertyValue('--editor-image-width')).toBe('60%')
   })
 
   it.each([false, true])('resets a resized image from two trackpad taps without a dblclick (release first=%s)', (releaseFirst) => {
@@ -1609,7 +1620,7 @@ describe('createEditor', () => {
       expect(onUpdate).not.toHaveBeenCalled()
       tap(388, 260)
       expect(handle.toMarkdown()).toBe(markdown)
-      expect(image.style.getPropertyValue('--editor-image-width')).toBe('90%')
+      expect(image.style.getPropertyValue('--editor-image-width')).toBe('80%')
       expect(image.hasAttribute('data-resizing')).toBe(false)
       expect(capture).toHaveBeenCalledTimes(releaseFirst ? 0 : 2)
       expect(onUpdate).toHaveBeenCalledOnce()
@@ -1620,12 +1631,13 @@ describe('createEditor', () => {
     }
   })
 
-  it.each(['missing capture', 'mouse events', 'held move after reversed tap'])('resizes outside the left grip with %s', (gesture) => {
+  it.each(['missing capture', 'mouse events', 'held move after reversed tap'])('resizes outside the left grip with %s', async (gesture) => {
     const { handle, element, onUpdate } = mount()
     handle.loadMarkdown('![图](image.png)<!--onebox-image-width:50-->')
     const image = element.querySelector<HTMLElement>('.editor-image')!
     const grip = image.querySelector<HTMLButtonElement>('[data-side="left"]')!
     vi.spyOn(image.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 200))
+    vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(25, 0, 450, 225))
     Object.defineProperty(grip, 'setPointerCapture', { value: () => { throw new DOMException('', 'NotFoundError') } })
     const send = (target: EventTarget, type: string, x: number, time: number, buttons: number) => {
       const init = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons, clientX: x, bubbles: true, cancelable: true }
@@ -1643,6 +1655,7 @@ describe('createEditor', () => {
       send(grip, gesture === 'mouse events' ? 'mousedown' : 'pointerdown', 125, 200, 1)
     }
     send(document.body, 'mousemove', 105, 210, 1)
+    await new Promise(requestAnimationFrame)
     expect(image.style.getPropertyValue('--editor-image-width')).toBe('58%')
     send(document.body, 'mouseup', 100, 220, 0)
     expect(handle.toMarkdown()).toContain('onebox-image-width:60')

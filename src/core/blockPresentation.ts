@@ -3,7 +3,6 @@ import { registerMediaTarget } from './attachmentLinks'
 import type { WatchImage } from './imageAssetCache'
 import type { EditorView } from '@tiptap/pm/view'
 import { closeHistory } from '@tiptap/pm/history'
-import { NodeSelection } from '@tiptap/pm/state'
 import { codeLanguage, codeLanguageIds } from './codeLanguages'
 import { codeLanguageMenu } from './codeLanguageMenu'
 import { applyDiagramSize, chartFenceSizing, defaultChartScale, maxChartScale, minChartScale } from './chartSizing'
@@ -62,16 +61,13 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     const document = dom.ownerDocument
 
     if (node.type.name === 'horizontalRule') {
+      dom.onmousedown = event => {
+        if (view.editable && event.button === 0 && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) event.preventDefault()
+      }
       dom.onclick = (event) => {
         if (!view.editable || view.composing || event.defaultPrevented || event.button !== 0 ||
           event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-        const pos = getPos()
-        if (pos === undefined || view.state.doc.nodeAt(pos)?.type !== node.type) return
-        const selection = NodeSelection.create(view.state.doc, pos)
-        if (!selection.eq(view.state.selection)) {
-          view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true))
-        }
-        view.focus()
+        selectPreviewObject(view, getPos)
       }
       return rendered
     }
@@ -264,7 +260,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
             surface.style.removeProperty('--chart-scale')
           }
           return (delta) => {
-            const width = start + 2 * delta
+            const width = start + delta
             if (width <= fit) return defaultChartScale * width / fit
             if (column <= fit) return maxChartScale
             return defaultChartScale + (maxChartScale - defaultChartScale) * (width - fit) / (column - fit)
