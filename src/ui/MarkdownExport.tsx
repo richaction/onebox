@@ -1,17 +1,29 @@
-import { createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, Show } from 'solid-js'
 import { save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
-import { desktopDir, join } from '@tauri-apps/api/path'
+import { downloadDir, join } from '@tauri-apps/api/path'
 import type { Node } from '@tiptap/pm/model'
 import { desktopAttachments } from '../io/tauri'
 
 type Format = 'docx' | 'html' | 'pdf'
 export default function MarkdownExport(props: { path: string; snapshot: () => Node | undefined; disabled: boolean; status: (text: string) => void }) {
-  let menu!: HTMLDetailsElement
+  const menuId = createUniqueId()
+  let root!: HTMLDivElement
+  let trigger!: HTMLButtonElement
+  const [open, setOpen] = createSignal(false)
+  createEffect(() => [props.path, props.disabled] as const, () => { setOpen(false) })
+  createEffect(open, visible => {
+    if (!visible) return
+    const dismissOutside = (event: PointerEvent) => {
+      if (!event.composedPath().includes(root)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismissOutside, true)
+    return () => document.removeEventListener('pointerdown', dismissOutside, true)
+  })
   const [working, setWorking] = createSignal(false)
   let exporting = false
   async function run(format: Format) {
-    menu.open = false
+    setOpen(false)
     if (props.disabled || exporting) return
     const doc = props.snapshot()
     const source = props.path
@@ -21,11 +33,9 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
     props.status('')
     try {
       const title = source.split(/[\\/]/).pop()!.replace(/\.(md|markdown)$/i, '')
-      let defaultPath = source.replace(/\.(md|markdown)$/i, '.' + format)
-      if (format === 'html') {
-        const desktop = await desktopDir().catch(() => undefined)
-        defaultPath = desktop ? await join(desktop, title + '.html') : title + '.html'
-      }
+      const filename = title + '.' + format
+      const downloads = await downloadDir().catch(() => undefined)
+      const defaultPath = downloads ? await join(downloads, filename) : filename
       const path = await save({ defaultPath,
         filters: [{ name: format.toUpperCase(), extensions: [format] }] })
       if (!path) return
@@ -46,16 +56,31 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
     } catch (error) { props.status('导出失败 · ' + (error instanceof Error ? error.message : String(error))) }
     finally { exporting = false; setWorking(false) }
   }
-  return <details class="markdown-export" ref={menu}
-    onFocusOut={event => { if (!menu.contains(event.relatedTarget as globalThis.Node)) menu.open = false }}
-    onKeyDown={event => { if (event.key === 'Escape') { menu.open = false; menu.querySelector('summary')?.focus() } }}>
-    <summary aria-label="导出 Markdown" onClick={event => { if (props.disabled || exporting) event.preventDefault() }}>
+  return <div class="markdown-export" ref={root} data-activate-on-release
+    onFocusOut={event => { if (!root.contains(event.relatedTarget as globalThis.Node)) setOpen(false) }}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || !open()) return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      trigger.focus({ preventScroll: true })
+    }}>
+    <button type="button" class="markdown-export-trigger" ref={trigger} aria-label="导出 Markdown"
+      aria-expanded={open() ? 'true' : 'false'} aria-controls={menuId} disabled={props.disabled || working()}
+      onClick={() => {
+        trigger.focus({ preventScroll: true })
+        setOpen(visible => !visible)
+      }}>
       <Show when={working()} fallback="导出">正在导出…</Show>
-    </summary>
-    <div class="markdown-export-menu">{(['docx','html','pdf'] as const).map(format =>
-      <button type="button" disabled={props.disabled || working()}
-        onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
-        onClick={() => void run(format)}>{format.toUpperCase()}</button>
-    )}</div>
-  </details>
+    </button>
+    <Show when={open()}>
+      <div id={menuId} class="markdown-export-menu" role="group" aria-label="导出格式">
+        {(['docx','html','pdf'] as const).map(format =>
+          <button type="button" disabled={props.disabled || working()}
+            onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
+            onClick={() => void run(format)}>{format.toUpperCase()}</button>
+        )}
+      </div>
+    </Show>
+  </div>
 }

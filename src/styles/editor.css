@@ -3454,12 +3454,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .file-preview-toolbar:has(.markdown-export) { --file-header-actions: 112px; }
 .markdown-export { position: relative; }
-.markdown-export summary {
-  list-style: none; padding: 5px 8px; border: 1px solid var(--ob-border); border-radius: 6px;
-  cursor: pointer; white-space: nowrap; font: inherit;
-}
-.markdown-export summary::-webkit-details-marker { display: none; }
-.markdown-export[open] summary, .markdown-export summary:hover { background: var(--ob-bg-hover); }
+.markdown-export-trigger { white-space: nowrap; cursor: pointer; }
+.file-preview-toolbar .markdown-export-trigger[aria-expanded='true'] { background: var(--ob-bg-hover); }
 .markdown-export-menu {
   position: absolute; z-index: 15; inset-inline-end: 0; top: calc(100% + 4px);
   display: grid; min-width: 112px; padding: 4px; border: 1px solid var(--ob-border); border-radius: 8px;
