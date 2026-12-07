@@ -14,8 +14,29 @@ export function sharedHttpsLink(text: string): string | undefined {
 export function explicitXMedia(url: URL): 'video' | 'photo' | undefined {
   if (!/^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/u.test(url.hostname)) return
   if (/^\/i\/videos\/tweet\/\d+\/?$/u.test(url.pathname)) return 'video'
-  const match = /^\/(?:[^/]+|i\/web)\/status\/\d+\/(photo|video)\/[1-4]\/?$/u.exec(url.pathname)
+  const match = /^\/(?:[^/]+|i\/web)\/status\/\d+\/(photo|video)\/(?:[1-9]|1\d|20)\/?$/u.exec(url.pathname)
   if (match) return match[1] === 'photo' ? 'photo' : 'video'
+}
+
+/** An X post or photo link worth checking for multiple photos. */
+export function xPhotoPost(link: string): boolean {
+  try {
+    const url = new URL(link)
+    return xPostLink(link) && /^\/(?:[^/]+|i\/web)\/status\/\d+(?:\/photo\/(?:[1-9]|1\d|20))?\/?$/u.test(url.pathname)
+  } catch { return false }
+}
+
+/** The whole post for a `/photo/n` link, so every photo is imported. */
+export function wholeXPost(link: string): string | undefined {
+  if (!xPhotoPost(link)) return
+  const url = new URL(link)
+  url.pathname = url.pathname.replace(/\/photo\/(?:[1-9]|1\d|20)\/?$/u, '')
+  return url.href
+}
+
+/** Whether a link is on x.com or twitter.com; the desktop side checks the exact post form. */
+export function xPostLink(link: string): boolean {
+  try { return /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/u.test(new URL(link).hostname) } catch { return false }
 }
 
 /** A bare X status might be shared as text. Only explicit photo URLs auto-import outside the picker. */

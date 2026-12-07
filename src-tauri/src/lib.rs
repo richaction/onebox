@@ -138,6 +138,8 @@ pub fn run() {
             attachments::import_video,
             attachments::download_video,
             attachments::download_images,
+            attachments::download_x_article,
+            attachments::x_post_photos,
             attachments::cancel_media_import,
             attachments::video_asset_path,
             attachments::import_inline_attachment,

@@ -4,7 +4,7 @@ use std::path::Path;
 use tempfile::NamedTempFile;
 use url::Url;
 
-const MAX_IMAGE: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_IMAGE: u64 = 32 * 1024 * 1024;
 pub struct Image {
     pub file: NamedTempFile,
     pub name: String,
@@ -16,7 +16,7 @@ fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, Strin
         .as_array()
         .into_iter()
         .flatten()
-        .take(4)
+        .take(x::MAX_MEDIA)
         .enumerate()
     {
         if selected.is_some_and(|index| index != i + 1) || media["type"] != "photo" {
@@ -40,7 +40,33 @@ fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, Strin
     Ok(urls)
 }
 
-fn image_extension(data: &[u8]) -> Option<&'static str> {
+/// How many photos an X post has, and which one the link points at (`/photo/n`).
+#[derive(Debug, PartialEq)]
+pub struct PostPhotos {
+    pub total: usize,
+    pub selected: Option<usize>,
+}
+
+/// Looks up an X post link before downloading. Other links, and X links that are
+/// not photo posts, give `None` so the caller keeps its normal flow.
+pub fn post_photo_count(link: &str, dir: &Path, task: &dyn Task) -> Result<Option<PostPhotos>, String> {
+    let Ok(url) = Url::parse(link) else {
+        return Ok(None);
+    };
+    let Ok(Some((id, selected))) = x::post(&url, "photo") else {
+        return Ok(None);
+    };
+    let mut file = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let value = x::metadata(id, file.as_file_mut(), task)?;
+    Ok(count_photos(&value, selected))
+}
+
+fn count_photos(value: &Value, selected: Option<usize>) -> Option<PostPhotos> {
+    let total = post_photos(value, None).map_or(0, |urls| urls.len());
+    (total > 0).then_some(PostPhotos { total, selected })
+}
+
+pub(crate) fn image_extension(data: &[u8]) -> Option<&'static str> {
     infer::get(data).map(|kind| kind.extension()).filter(|ext| {
         matches!(
             *ext,
@@ -90,6 +116,17 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Vec<Image>, S
 }
 
 #[cfg(test)]
+pub(crate) mod tests_support {
+    pub(crate) fn photos(value: &serde_json::Value) -> Vec<String> {
+        super::post_photos(value, None)
+            .unwrap()
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -124,8 +161,39 @@ mod tests {
             "https://pbs.twimg.com/media/A.jpg?name=orig"
         );
         assert_eq!(post_photos(&tweet, Some(3)).unwrap(), all[1..]);
+        assert_eq!(
+            count_photos(&tweet, Some(3)),
+            Some(PostPhotos {
+                total: 2,
+                selected: Some(3)
+            })
+        );
+        assert_eq!(count_photos(&serde_json::json!({"mediaDetails": []}), None), None);
         assert!(post_photos(&tweet, Some(2)).is_err());
         assert!(image_extension(b"<!doctype html>").is_none());
+    }
+
+    #[test]
+    #[ignore = "requires ONEBOX_TEST_X_PHOTO, a live X photo link"]
+    fn counts_and_downloads_live_post() {
+        struct Live(Option<String>);
+        impl Task for Live {
+            fn cancelled(&self) -> bool {
+                false
+            }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+            fn x_proxy(&self) -> Option<(&str, &str)> {
+                Some((self.0.as_deref()?, ""))
+            }
+        }
+        let link = std::env::var("ONEBOX_TEST_X_PHOTO").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let task = Live(std::env::var("HTTPS_PROXY").ok());
+        let info = post_photo_count(&link, dir.path(), &task).unwrap().unwrap();
+        println!("photos: {} selected: {:?}", info.total, info.selected);
+        let one = download(&link, dir.path(), &task).unwrap();
+        assert_eq!(one.len(), usize::from(info.selected.is_some()).max(1).min(info.total));
+        println!("downloaded {} · {} bytes", one[0].name, one[0].file.as_file().metadata().unwrap().len());
     }
 
     #[test]

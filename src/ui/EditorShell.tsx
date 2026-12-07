@@ -45,7 +45,7 @@ interface Popup {
 
 
 type Submenu = MenuItem & { children: readonly CommandItem[] }
-type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
+type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -77,6 +77,7 @@ const attachmentItems: readonly Action[] = [
     label: '附件', search: 'attachment file', icon: '▤',
     attachment: 'file',
   },
+  { label: 'X 文章', search: '插入 x 文章 推特 twitter article 长文', icon: '𝕏', attachment: 'article' },
 ]
 
 const insertOrder = ['图片', '视频', '表格', '超链', '分割线']
@@ -113,6 +114,7 @@ export default function EditorShell(props: {
   let videoTray!: HTMLDivElement
   let imageImport: ReturnType<typeof mediaInsertion> | undefined
   let videoImport: ReturnType<typeof mediaInsertion> | undefined
+  let articleImport: ReturnType<typeof mediaInsertion> | undefined
   let scrollRoot!: HTMLDivElement
   let element!: HTMLDivElement
   let popupElement: HTMLDivElement | undefined
@@ -415,6 +417,7 @@ export default function EditorShell(props: {
       }
       if (item.attachment === 'video') videoImport?.begin(target)
       else if (item.attachment === 'image' && imageImport) imageImport.begin(target)
+      else if (item.attachment === 'article') articleImport?.begin(target)
       else props.onInsertAttachment?.(item.attachment, target)
       return
     }
@@ -587,6 +590,7 @@ export default function EditorShell(props: {
     if (props.resolveVideo && props.imageContext) {
       videoImport = mediaInsertion('video', editor, props.imageContext, videoTray)
       imageImport = mediaInsertion('image', editor, props.imageContext, videoTray)
+      articleImport = mediaInsertion('article', editor, props.imageContext, videoTray)
     }
     // Block ranges are stored in document order. Keep the actual first click
     // so extending a range backwards and then shrinking it keeps the anchor.
@@ -794,6 +798,7 @@ export default function EditorShell(props: {
     linkDialog?.close()
     imageImport?.destroy()
     videoImport?.destroy()
+    articleImport?.destroy()
     sourceInsert?.destroy()
     if (!handle) return
     props.onDispose?.(handle)

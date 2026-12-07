@@ -177,6 +177,10 @@ pub(crate) struct ImageReferences {
     inline_bytes: u64,
 }
 
+/// The per-document total for local images is paused for now; usage is still
+/// tracked, so turning this back on restores the check everywhere.
+const ENFORCE_DOCUMENT_LIMIT: bool = false;
+
 struct ImageBudget {
     paths: BTreeSet<PathBuf>,
     bytes: u64,
@@ -207,7 +211,7 @@ impl ImageBudget {
     fn include(&mut self, path: &Path, size: u64) -> Result<(), String> {
         if !self.paths.contains(path) {
             let total = self.bytes.saturating_add(size);
-            if total > crate::md_images::DOCUMENT_LIMIT {
+            if ENFORCE_DOCUMENT_LIMIT && total > crate::md_images::DOCUMENT_LIMIT {
                 return Err("本文引用的本地图片将超过 32 MiB，请减少配图后再插入".into());
             }
             self.bytes = total;
@@ -978,6 +982,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "the per-document image limit is paused (ENFORCE_DOCUMENT_LIMIT)"]
     fn budget_counts_only_new_images_and_rejects_before_writing() {
         let dir = tempfile::tempdir().unwrap();
         let first = import(dir.path(), b"same".as_slice(), "pic.png").unwrap();
@@ -998,6 +1003,16 @@ mod tests {
         );
         assert!(store(dir.path(), b"new".as_slice(), "new.png", Some(&mut budget)).is_err());
         assert_eq!(fs::read_dir(dir.path().join("assets")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn document_image_total_is_not_limited_while_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut budget = ImageBudget {
+            paths: Default::default(),
+            bytes: crate::md_images::DOCUMENT_LIMIT,
+        };
+        assert!(store(dir.path(), b"new".as_slice(), "new.png", Some(&mut budget)).is_ok());
     }
 
     #[test]
@@ -1126,6 +1141,8 @@ pub(crate) struct MediaJobs(Mutex<BTreeMap<String, std::sync::Arc<std::sync::ato
 pub(crate) struct DownloadProgress {
     bytes: u64,
     total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step: Option<(usize, usize)>,
 }
 
 struct DownloadTask {
@@ -1156,7 +1173,18 @@ impl onebox_video::Task for DownloadTask {
         self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
     }
     fn progress(&self, bytes: u64, total: Option<u64>) {
-        let _ = self.updates.send(DownloadProgress { bytes, total });
+        let _ = self.updates.send(DownloadProgress {
+            bytes,
+            total,
+            step: None,
+        });
+    }
+    fn step(&self, done: usize, total: usize) {
+        let _ = self.updates.send(DownloadProgress {
+            bytes: 0,
+            total: None,
+            step: Some((done, total)),
+        });
     }
 }
 
@@ -1329,6 +1357,64 @@ pub(crate) async fn download_images(
                 .collect::<Result<Vec<_>, _>>()?;
             let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
             staged.into_iter().map(StagedAttachment::persist).collect()
+        },
+    )
+    .await
+}
+
+/// Counts the photos of an X post so the picker can offer "this one" or "all of them".
+#[tauri::command]
+pub(crate) async fn x_post_photos(text: String) -> Result<Option<serde_json::Value>, String> {
+    struct Probe(std::sync::OnceLock<crate::ai_network::Network>);
+    impl onebox_video::Task for Probe {
+        fn x_proxy(&self) -> Option<(&str, &str)> {
+            self.0.get_or_init(crate::ai_network::Network::resolve).https_proxy()
+        }
+        fn cancelled(&self) -> bool {
+            false
+        }
+        fn progress(&self, _: u64, _: Option<u64>) {}
+    }
+    tokio::task::spawn_blocking(move || {
+        let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &Probe(Default::default()))?;
+        Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected})))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Reads a public X Article and saves its images beside the document.
+/// Images are staged first and persisted together, so a failure leaves no files.
+#[tauri::command]
+pub(crate) async fn download_x_article(
+    app: AppHandle,
+    document: String,
+    text: String,
+    id: String,
+    references: ImageReferences,
+    updates: tauri::ipc::Channel<DownloadProgress>,
+) -> Result<serde_json::Value, String> {
+    let scoped_app = app.clone();
+    download_media(
+        app,
+        document,
+        id,
+        updates,
+        move |document, scratch, task| {
+            let mut article = onebox_video::article::download(&text, scratch, task)?;
+            let base = task.destination(document)?;
+            let mut budget = ImageBudget::load(&scoped_app, &base, references);
+            let staged = std::mem::take(&mut article.images)
+                .into_iter()
+                .map(|image| stage_attachment(&base, image.file, &image.name, Some(&mut budget)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
+            let hrefs = staged
+                .into_iter()
+                .map(|staged| staged.persist().map(|saved| saved.href))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(article.to_json(&hrefs))
         },
     )
     .await

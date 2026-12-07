@@ -1,4 +1,5 @@
 //! Resolve shared media and stream it into caller-owned staging.
+pub mod article;
 pub mod images;
 #[cfg(target_os = "macos")]
 mod public_player;
@@ -33,6 +34,15 @@ pub trait Task {
         None
     }
     fn progress(&self, received: u64, total: Option<u64>);
+    /// Reports a multi-file job reaching item `done` of `total`.
+    fn step(&self, _done: usize, _total: usize) {}
+}
+
+/// Extra request options for JSON APIs; media downloads use the defaults.
+#[derive(Default)]
+struct Extra<'a> {
+    headers: &'a [String],
+    post: bool,
 }
 
 pub fn share_url(text: &str) -> Result<Url, String> {
@@ -71,7 +81,12 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-fn request(url: &Url, referer: Option<&str>, task: &dyn Task) -> Result<Easy, String> {
+fn request(
+    url: &Url,
+    referer: Option<&str>,
+    extra: &Extra,
+    task: &dyn Task,
+) -> Result<Easy, String> {
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)
         || !url.username().is_empty()
@@ -82,7 +97,11 @@ fn request(url: &Url, referer: Option<&str>, task: &dyn Task) -> Result<Easy, St
     let host = url.host_str().ok_or("链接缺少域名")?;
     // Only the fixed X metadata and media hosts may delegate DNS to a configured proxy.
     let proxy = match host {
-        "cdn.syndication.twimg.com" | "pbs.twimg.com" | "video.twimg.com" => task.x_proxy(),
+        "cdn.syndication.twimg.com"
+        | "pbs.twimg.com"
+        | "video.twimg.com"
+        | "api.fxtwitter.com"
+        | "api.x.com" => task.x_proxy(),
         _ => None,
     };
     let mut easy = Easy::new();
@@ -102,6 +121,17 @@ fn request(url: &Url, referer: Option<&str>, task: &dyn Task) -> Result<Easy, St
         easy.low_speed_time(Duration::from_secs(25))?;
         if let Some(origin) = referer {
             easy.referer(origin)?;
+        }
+        if !extra.headers.is_empty() {
+            let mut list = List::new();
+            for header in extra.headers {
+                list.append(header)?;
+            }
+            easy.http_headers(list)?;
+        }
+        if extra.post {
+            easy.post(true)?;
+            easy.post_fields_copy(b"")?;
         }
         easy.progress(true)?;
         Ok(easy)
@@ -137,8 +167,20 @@ fn pin_public_host(easy: &mut Easy, host: &str) -> Result<(), String> {
 }
 
 fn fetch(
+    url: Url,
+    referer: Option<&str>,
+    file: &mut File,
+    limit: u64,
+    task: &dyn Task,
+    report: bool,
+) -> Result<Url, String> {
+    fetch_with(url, referer, &Extra::default(), file, limit, task, report)
+}
+
+fn fetch_with(
     mut url: Url,
     referer: Option<&str>,
+    extra: &Extra,
     file: &mut File,
     limit: u64,
     task: &dyn Task,
@@ -148,7 +190,7 @@ fn fetch(
         if task.cancelled() {
             return Err("已取消".into());
         }
-        let mut easy = request(&url, referer, task)?;
+        let mut easy = request(&url, referer, extra, task)?;
         file.set_len(0)
             .and_then(|_| file.seek(SeekFrom::Start(0)))
             .map_err(|e| e.to_string())?;

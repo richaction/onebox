@@ -1,4 +1,5 @@
 import type { VideoAttachment } from '../core/video'
+import type { XArticle } from '../core/xArticle'
 import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
 import type { JSONContent } from '@tiptap/core'
 import type { ImageReferences, MediaResource, RelativeReference } from '../core/attachmentLinks'
@@ -141,7 +142,8 @@ const imageMimes: Readonly<Record<string, string>> = {
   ico: 'image/x-icon',
 }
 
-export interface DownloadProgress { bytes: number; total?: number }
+/** `step` is [done, total] when a multi-file job moves to its next file. */
+export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
 export const desktopAttachments = {
   copyMedia: (document: string, { href, kind }: MediaResource) =>
     invoke<void>('copy_media_to_clipboard', { document, href, kind }),
@@ -155,6 +157,10 @@ export const desktopAttachments = {
     invoke<VideoAttachment>('download_video', { document, text, id, updates: new Channel(onProgress) }),
   downloadImages: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
     invoke<Attachment[]>('download_images', { document, text, id, references, updates: new Channel(onProgress) }),
+  downloadXArticle: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
+    invoke<XArticle>('download_x_article', { document, text, id, references, updates: new Channel(onProgress) }),
+  /** Photo count of an X post link, or null for other links. `selected` is the `/photo/n` number. */
+  xPostPhotos: (text: string) => invoke<{ total: number; selected: number | null } | null>('x_post_photos', { text }),
   cancelMediaImport: (id: string) => invoke<void>('cancel_media_import', { id }),
   async videoUrl(document: string, href: string) {
     return convertFileSrc(await invoke<string>('video_asset_path', { document, href }))
