@@ -1,0 +1,3 @@
+gzh-design-skill by 甲木 × 摸鱼小李
+https://github.com/isjiamu/gzh-design-skill/tree/750a50dffdc4abb5e853b98136dad13a57e64ce3
+The standalone Skill, references, assets and scripts in this directory are distributed under their original AGPL-3.0-or-later license. See LICENSE.

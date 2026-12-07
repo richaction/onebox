@@ -550,7 +550,8 @@ body {
   pointer-events: none;
 }
 
-.workspace-menu-separator {
+.workspace-menu-separator,
+.markdown-export-menu > [role='separator'] {
   margin: 4px 6px;
   border-block-start: 1px solid var(--ob-table-border);
 }

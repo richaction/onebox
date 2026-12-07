@@ -162,4 +162,4 @@ The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap
 - [Phase two plan and verification](docs/superpowers/plans/2026-11-15-onebox-phase-two.md)
 - [Workspace design and verification](docs/superpowers/plans/2026-11-15-onebox-workspace.md)
 
-Onebox is licensed under the [MIT License](LICENSE).
+Onebox code is licensed under the [MIT License](LICENSE). The bundled gzh-design Skill, its templates and validation scripts retain their [AGPL-3.0-or-later license](public/gzh-design/LICENSE).

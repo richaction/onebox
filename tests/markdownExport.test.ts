@@ -33,7 +33,7 @@ it('exports grouped model content with static tasks, a repeating table header an
 it('opens export once for a reordered mouse tap and accepts the next tap without a native click', () => {
   const host = document.body.appendChild(document.createElement('div'))
   const dispose = render(() => createComponent(MarkdownExport, {
-    path: '/sample.md', snapshot: () => undefined, disabled: false, status: () => {},
+    path: '/sample.md', snapshot: () => undefined, disabled: false, status: () => {}, onWechat: () => {},
   }), host)
   const stop = enableButtonClickTolerance(document)
   const trigger = host.querySelector<HTMLElement>('[aria-label="导出 Markdown"]')!

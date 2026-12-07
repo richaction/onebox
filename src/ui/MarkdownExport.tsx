@@ -6,7 +6,7 @@ import type { Node } from '@tiptap/pm/model'
 import { desktopAttachments } from '../io/tauri'
 
 type Format = 'docx' | 'html' | 'pdf'
-export default function MarkdownExport(props: { path: string; snapshot: () => Node | undefined; disabled: boolean; status: (text: string) => void }) {
+export default function MarkdownExport(props: { path: string; snapshot: () => Node | undefined; disabled: boolean; status: (text: string) => void; onWechat: () => void }) {
   const menuId = createUniqueId()
   let root!: HTMLDivElement
   let trigger!: HTMLButtonElement
@@ -74,12 +74,15 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
       <Show when={working()} fallback="导出">正在导出…</Show>
     </button>
     <Show when={open()}>
-      <div id={menuId} class="markdown-export-menu" role="group" aria-label="导出格式">
+      <div id={menuId} class="markdown-export-menu" role="group" aria-label="导出选项">
         {(['docx','html','pdf'] as const).map(format =>
           <button type="button" disabled={props.disabled || working()}
             onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
             onClick={() => void run(format)}>{format.toUpperCase()}</button>
         )}
+        <div role="separator" />
+        <button type="button" disabled={props.disabled || working()} onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
+          onClick={() => { setOpen(false); props.onWechat() }}>公众号</button>
       </div>
     </Show>
   </div>

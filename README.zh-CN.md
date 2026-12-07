@@ -162,4 +162,4 @@ open src-tauri/target/release/bundle/macos/Onebox.app
 - [第二阶段计划与验收](docs/superpowers/plans/2026-11-15-onebox-phase-two.md)
 - [工作区设计与验收](docs/superpowers/plans/2026-11-15-onebox-workspace.md)
 
-项目采用 [MIT 许可证](LICENSE)。
+Onebox 自有代码采用 [MIT 许可证](LICENSE)。随附的 gzh-design Skill、主题模板及校验脚本沿用[原项目的 AGPL-3.0-or-later 许可](public/gzh-design/LICENSE)。

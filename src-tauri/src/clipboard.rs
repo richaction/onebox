@@ -45,6 +45,27 @@ pub(crate) fn write_files_to_pasteboard(
     write_objects(board, &NSArray::from_slice(&objects), None)
 }
 
+pub(crate) fn write_article_to_pasteboard(
+    board: &NSPasteboard,
+    html: &str,
+    text: &str,
+) -> Result<(), String> {
+    use objc2_app_kit::{NSPasteboardTypeHTML, NSPasteboardTypeString};
+    let item = NSPasteboardItem::new();
+    let markup = NSString::from_str(&format!(r#"<meta charset="utf-8">{html}"#));
+    if !item.setString_forType(&markup, unsafe { NSPasteboardTypeHTML })
+        || !item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
+    {
+        return Err("无法准备公众号富文本".into());
+    }
+    write_objects(
+        board,
+        &NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]),
+        None,
+    )?;
+    Ok(())
+}
+
 pub(crate) fn write_image_to_pasteboard(
     board: &NSPasteboard,
     bytes: &[u8],
@@ -87,6 +108,27 @@ fn image_pasteboard_item(bytes: &[u8]) -> Result<Retained<NSPasteboardItem>, Str
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn copies_chinese_article_markup_and_plain_text() {
+        use objc2_app_kit::{NSPasteboardTypeHTML, NSPasteboardTypeString};
+        objc2::rc::autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            write_article_to_pasteboard(&board, "<p>正文</p>", "正文").unwrap();
+            assert!(board
+                .stringForType(unsafe { NSPasteboardTypeHTML })
+                .unwrap()
+                .to_string()
+                .contains("<p>正文</p>"));
+            assert_eq!(
+                board
+                    .stringForType(unsafe { NSPasteboardTypeString })
+                    .unwrap()
+                    .to_string(),
+                "正文"
+            );
+        });
+    }
 
     #[test]
     fn copies_image_pixels_in_both_clipboard_formats() {

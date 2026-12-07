@@ -41,7 +41,7 @@ function portableDiagram(vector: Element) {
   } finally { host.remove() }
 }
 
-export async function prepareExport(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>) {
+export async function prepareExport(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>, options: { keepRemoteImages?: boolean } = {}) {
   const page = document.implementation.createHTMLDocument(title)
   page.documentElement.lang = 'zh-CN'
   const body = page.createElement('article')
@@ -61,6 +61,7 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
         if (/^data:image\/(?:png|jpeg|webp|gif|avif|svg\+xml|bmp);/i.test(src)) return src
         if (isRelativeResource(src)) return dataUrl(await readImage(src))
         if (!/^https?:\/\//i.test(src)) throw new Error('不支持此图片地址')
+        if (options.keepRemoteImages) return src
         const res = await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })
         if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) throw new Error('无法读取远程图片')
         return dataUrl(await res.blob())

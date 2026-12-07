@@ -6,7 +6,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
-import { createEffect, createSignal, flush as flushSolid, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, flush as flushSolid, lazy, Loading, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
 import { relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
@@ -57,6 +57,8 @@ function setEditable(handle: EditorHandle, editable: boolean) {
   handle.editor.setEditable(editable, false)
   handle.editor.view.dom.setAttribute('aria-readonly', String(!editable))
 }
+
+const WechatPreview = lazy(() => import('./ui/WechatPreview'))
 
 export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
@@ -111,6 +113,8 @@ export default function App() {
   const [restoringWorkspace, setRestoringWorkspace] = createSignal(desktop && !restored)
   const [sidebarVisible, setSidebarVisible] = createSignal(restored?.sidebarVisible ?? true)
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
+  const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
+  createEffect(() => [path(), loading(), preview()] as const, () => { setWechat(undefined) })
   const [aiOpen, setAiOpen] = createSignal(false)
   const [aiQuote, setAiQuote] = createSignal<{ path: string; reference: AiReference | null }>()
   const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('workspace'))
@@ -171,7 +175,10 @@ export default function App() {
   }
 
   const openAi = () => {
-    if (path() && !preview()) setAiOpen(true)
+    if (path() && !preview()) {
+      setWechat(undefined)
+      setAiOpen(true)
+    }
   }
 
   const sendToAiSidebar = (range?: Range, kind: 'selection' | 'block' = 'selection') => {
@@ -266,6 +273,7 @@ export default function App() {
   }
 
   const onUpdate = (doc: Node) => {
+    if (wechat() && handle) setWechat({ path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) })
     if (!path() || readonly()) return
     const large = doc.content.size >= LARGE_DOC_SIZE
     clearTimeout(saveTimer)
@@ -1492,6 +1500,11 @@ export default function App() {
                       <div class="file-preview-actions document-actions">
                       <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
                         <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
+                          onWechat={() => {
+                            if (!handle || !path()) return
+                            setAiOpen(false)
+                            setWechat({ path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) })
+                          }}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
                       </Show>
                       <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
@@ -1533,6 +1546,8 @@ export default function App() {
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
                 />
               </div>
+              <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">正在载入公众号排版…</aside>}><WechatPreview path={current().path} doc={current().doc}
+                close={() => { setWechat(undefined); document.querySelector<HTMLButtonElement>('.markdown-export-trigger')?.focus() }} /></Loading>}</Show>
               <Show when={desktop && path()} keyed>
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}

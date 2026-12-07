@@ -82,6 +82,28 @@ fn engine(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
+pub async fn copy_wechat_article(app: AppHandle, html: String, text: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        objc2::rc::autoreleasepool(|_| {
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            crate::clipboard::write_article_to_pasteboard(&board, &html, &text)
+        })
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard().write_html(html, Some(text)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, html, text);
+        Err("当前平台不支持富文本剪贴板".into())
+    }
+}
+
+#[tauri::command]
 pub async fn export_markdown(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let header = request
         .headers()

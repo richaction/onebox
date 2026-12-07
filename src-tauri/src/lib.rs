@@ -125,6 +125,7 @@ pub fn run() {
             development::restore_document,
             development::focus_window,
             export::export_markdown,
+            export::copy_wechat_article,
             fs::read_text,
             fs::write_text,
             fs::write_document,

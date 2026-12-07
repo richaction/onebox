@@ -30,9 +30,9 @@ export const ai = {
   login: () => invoke<string>('ai_login'),
   cancelLogin: (loginId: string) => invoke('ai_cancel_login', { loginId }),
   logout: () => invoke('ai_logout'),
-  newThread: () => invoke<string>('ai_new_thread'),
+  newThread: (layout?: boolean) => invoke<string>('ai_new_thread', layout ? { layout } : undefined),
   closeThread: (threadId: string) => invoke('ai_close_thread', { threadId }),
-  start: (threadId: string, text: string, model: string, effort?: string | null) => invoke<string>('ai_start_turn', { threadId, text, model, effort }),
+  start: (threadId: string, text: string, model: string, effort?: string | null, layout?: boolean) => invoke<string>('ai_start_turn', { threadId, text, model, effort, ...(layout && { layout }) }),
   stop: (threadId: string, turnId: string) => invoke('ai_stop_turn', { threadId, turnId }),
   events: (callback: (event: AiEvent) => void) => listen<AiEvent>('onebox-ai', ({ payload }) => callback(payload)),
 }

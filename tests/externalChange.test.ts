@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import type { Editor } from '@tiptap/core'
@@ -274,4 +275,37 @@ it('adds an external folder, edits its original document and removes only the re
   choose('从工作区移除')
   await vi.waitFor(() => expect(row(cloud)).toBeNull())
   expect(update).toHaveBeenCalledWith(root, cloud, true)
+})
+
+it('previews the current Markdown in the WeChat sidebar and applies a theme across edits', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input =>
+    new Response(readFileSync('public' + new URL(String(input), 'http://localhost').pathname, 'utf8')))
+  localStorage.setItem('onebox.wechat.theme', 'bauhaus')
+  setup('第一版')
+  const element = mount()
+  const editor = await openDocument(element)
+  afterUiEvent(() => editor.commands.setHeading({ level: 2 }))
+  const button = (name: string) => [...element.querySelectorAll('button')].find(b => b.textContent === name)!
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.markdown-export-trigger')!.click())
+  const separator = element.querySelector('.markdown-export-menu > [role="separator"]')
+  expect(separator?.previousElementSibling).toBe(button('PDF'))
+  expect(separator?.nextElementSibling).toBe(button('公众号'))
+  afterUiEvent(() => button('公众号').click())
+  const paper = () => element.querySelector('.wechat-page')?.shadowRoot?.firstElementChild
+  await vi.waitFor(() => expect(paper()?.textContent).toContain('第一版'))
+  const original = paper()!.innerHTML
+  const trigger = element.querySelector<HTMLButtonElement>('.theme-picker-trigger')!
+  expect(trigger.textContent).toBe('摸鱼绿')
+  afterUiEvent(() => trigger.click())
+  const options = [...element.querySelectorAll<HTMLButtonElement>('.theme-picker-menu [role="option"]')]
+  expect(options.map(option => option.textContent)).toEqual(['摸鱼绿', '少数派', '石墨极简风', '留白禅意风', '摸鱼票据风', '橄榄手记'])
+  afterUiEvent(() => options[1].click())
+  expect(trigger.textContent).toBe('少数派')
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  await vi.waitFor(() => { expect(paper()?.textContent).toContain('第一版'); expect(paper()!.innerHTML).not.toBe(original) })
+  afterUiEvent(() => editor.commands.insertContent('新内容'))
+  await vi.waitFor(() => expect(paper()?.textContent).toContain('新内容'))
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.wechat-close')!.click())
+  expect(element.querySelector('.wechat-panel')).toBeNull()
+  localStorage.removeItem('onebox.wechat.theme')
 })
