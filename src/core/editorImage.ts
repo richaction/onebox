@@ -116,8 +116,10 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     if (width === null && !standaloneParagraph()) dom.style.removeProperty('--editor-image-width')
     else dom.style.setProperty('--editor-image-width', `${width ?? defaultImageWidth}%`)
     const value = Math.round(width ?? layoutWidth())
-    controls.textContent = value + '%'
-    controls.setAttribute('aria-label', `图片宽度 ${value}%`)
+    if (controls.textContent !== value + '%') {
+      controls.textContent = value + '%'
+      controls.setAttribute('aria-label', `图片宽度 ${value}%`)
+    }
     resizeHandles.paint(value)
   }
   const commit = (width: number | null) => {
@@ -137,12 +139,12 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     editable: () => view.editable,
     acceptsTap: isImageTap,
     width: () => savedWidth() ?? layoutWidth(),
+    centered: () => !!standaloneParagraph(),
     measureDrag: () => {
       const available = availableWidth()
       if (!available) return
       const start = savedWidth() ?? layoutWidth()
-      const sensitivity = standaloneParagraph() ? 200 : 100
-      return (delta) => start + sensitivity * delta / available
+      return (delta) => start + 100 * delta / available
     },
     paint,
     restore: () => paint(savedWidth()),

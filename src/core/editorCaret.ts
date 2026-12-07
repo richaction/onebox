@@ -1,8 +1,10 @@
 import { closeHistory } from '@tiptap/pm/history'
 import { GapCursor } from '@tiptap/pm/gapcursor'
 import type { Node, ResolvedPos } from '@tiptap/pm/model'
-import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
-import type { EditorView } from '@tiptap/pm/view'
+import { Plugin, PluginKey, NodeSelection, Selection, TextSelection, type EditorState } from '@tiptap/pm/state'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
+import { mediaTargetAt } from './attachmentLinks'
+import { withEditorScrollPreserved } from './editorScroll'
 import { richLanguage } from './richBlock'
 import { markedVideo } from './video'
 
@@ -31,15 +33,79 @@ export function releaseDocumentFocus(editor: HTMLElement) {
 
 export function mediaGutterAt(view: EditorView, event: MouseEvent) {
   const target = event.target
-  const row = target instanceof HTMLElement ? target.closest<HTMLElement>('p[data-standalone-image], .document-video') : null
   if (view.composing || event.defaultPrevented || event.button !== 0 ||
-    event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
-    !row || !view.dom.contains(row) ||
-    (row !== target && !(target instanceof HTMLElement && target.parentElement === row && target.matches('a[href]')))) return
+    event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || !(target instanceof HTMLElement)) return
+  const selector = 'p[data-standalone-image], .document-video'
+  let row = target.closest<HTMLElement>(selector)
+  if (row) {
+    if (target !== row && !(target.parentElement === row && target.matches('a[href]'))) return
+  } else {
+    // The page padding can be the only blank area beside a full-width video.
+    const page = view.dom
+    if (target !== page && target !== page.parentElement && target !== page.closest('.editor-scroll') &&
+      !(page.contains(target) && target.matches('.onebox-block, .viewport-group'))) return
+    const bounds = page.getBoundingClientRect()
+    const middle = bounds.left + bounds.width / 2
+    if (event.clientX <= middle) return
+    row = page.ownerDocument.elementFromPoint(middle, event.clientY)?.closest<HTMLElement>(selector) ?? null
+  }
+  if (!row || !view.dom.contains(row)) return
   const surface = row.querySelector(':scope > .editor-image, :scope > a > .editor-image, :scope > .video-card')
   if (!surface) return
   const bounds = surface.getBoundingClientRect()
   if (bounds.height > 0 && event.clientX >= bounds.right && event.clientY >= bounds.top && event.clientY < bounds.bottom) return row
+}
+
+export function clickMediaGutter(view: EditorView, row: HTMLElement) {
+  if (!view.editable) {
+    releaseDocumentFocus(view.dom)
+    return
+  }
+  const media = mediaTargetAt(row.querySelector('.editor-image, .video-card'))
+  if (media?.pos === undefined) return
+  const { doc } = view.state
+  const node = doc.nodeAt(media.pos)
+  if (!node) return
+  const end = doc.resolve(media.pos + node.nodeSize)
+  const caret = media.kind === 'video' ? new GapCursor(end) : TextSelection.create(doc, end.pos)
+  withEditorScrollPreserved(view.dom, () => {
+    view.dispatch(view.state.tr.setSelection(caret))
+    view.focus()
+  })
+}
+
+export function enterAfterMedia(view: EditorView) {
+  const { selection, schema } = view.state
+  const { $from } = selection
+  if (!view.editable || view.composing) return false
+  let boundary: ResolvedPos
+  if (isMediaGap(view.state)) boundary = $from
+  else if (selection instanceof NodeSelection && markedVideo(selection.node)) boundary = selection.$to
+  else if (isStandaloneMedia($from.parent) && (selection instanceof NodeSelection && selection.node.type === schema.nodes.image ||
+    selection instanceof TextSelection && selection.empty && $from.parentOffset === $from.parent.content.size)) {
+    boundary = $from.doc.resolve($from.after())
+  } else return false
+  const empty = paragraphAfter(boundary, node => node?.type === schema.nodes.paragraph && !node.content.size)
+  const tr = view.state.tr
+  if (empty === undefined) {
+    if (!boundary.parent.canReplaceWith(boundary.index(), boundary.index(), schema.nodes.paragraph)) return false
+    closeHistory(tr).insert(boundary.pos, schema.nodes.paragraph.create())
+  }
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, empty ?? boundary.pos + 1)).scrollIntoView())
+  return true
+}
+
+export function deleteDivider(view: EditorView, backwards: boolean) {
+  const { selection, schema, doc } = view.state
+  let pos = selection.from
+  if (selection instanceof TextSelection && selection.$cursor) {
+    const caret = selection.$cursor
+    if (backwards ? caret.parentOffset !== 0 : caret.parentOffset !== caret.parent.content.size) return false
+    pos = backwards ? caret.before() - 1 : caret.after()
+  } else if (!(selection instanceof NodeSelection)) return false
+  if (pos < 0 || doc.nodeAt(pos)?.type !== schema.nodes.horizontalRule) return false
+  withEditorScrollPreserved(view.dom, () => view.dispatch(closeHistory(view.state.tr.delete(pos, pos + 1))))
+  return true
 }
 
 function paragraphAfter(after: ResolvedPos, accepts: (node: Node | null) => boolean) {
@@ -141,6 +207,17 @@ export function emptyContinuationPlugin() {
       if (pos != null && (from !== pos + 1 || to !== pos + 1)) return removeEmptyContinuation(state)
     },
     props: {
+      decorations({ selection, doc }) {
+        if (selection instanceof GapCursor) {
+          const previous = selection.$from.nodeBefore
+          if (!previous || !markedVideo(previous)) return null
+          return DecorationSet.create(doc, [Decoration.node(selection.from - previous.nodeSize, selection.from, { class: 'video-end-caret' })])
+        }
+        if (!(selection instanceof TextSelection) || !selection.$cursor) return null
+        const { nodeBefore, parent, pos } = selection.$cursor
+        if (parent.childCount !== 1 || nodeBefore?.type.name !== 'image') return null
+        return DecorationSet.create(doc, [Decoration.node(pos - nodeBefore.nodeSize, pos, { class: 'image-end-caret' })])
+      },
       handleDOMEvents: {
         blur(view) {
           // Let the click reach its target before closing the line changes the layout.

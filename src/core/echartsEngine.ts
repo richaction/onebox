@@ -127,19 +127,35 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
   viewport.addEventListener('pointerdown', cancelHover, listen)
   viewport.addEventListener('pointercancel', cancelHover, listen)
   zr.on('mousemove', cancelHover)
+  let resizeTimer: ReturnType<typeof setTimeout> | undefined
+  const cancelResize = () => {
+    clearTimeout(resizeTimer)
+    resizeTimer = undefined
+    delete target.dataset.resizePreview
+  }
   const size = new ResizeObserver(([entry]) => {
-    const { width, height } = entry.contentRect
-    const nextWidth = Math.floor(width)
-    const nextHeight = Math.floor(height)
-    if (nextWidth > 0 && nextHeight > 0 && (nextWidth !== canvas.getWidth() || nextHeight !== canvas.getHeight())) {
-      canvas.resize({ width: nextWidth, height: nextHeight })
+    const width = Math.floor(entry.contentRect.width)
+    const height = Math.floor(entry.contentRect.height)
+    clearTimeout(resizeTimer)
+    const redraw = () => {
+      cancelResize()
+      if (width > 0 && height > 0 && (width !== canvas.getWidth() || height !== canvas.getHeight())) {
+        canvas.resize({ width, height })
+      }
     }
+    if (target.closest('.chart-surface[data-resizing]')) {
+      // Stretch the rendered bitmap while the pointer moves. Redraw at its
+      // actual resolution once the size settles, even if release didn't resize it.
+      target.dataset.resizePreview = ''
+      resizeTimer = setTimeout(redraw, 80)
+    } else redraw()
   })
   size.observe(target)
   return {
     snapshot: () => canvas.renderToCanvas(),
     suspend() {
       cancelHover()
+      cancelResize()
       size.disconnect()
       canvas.getZr().animation.stop()
     },
@@ -149,6 +165,7 @@ export function drawChart(target: HTMLElement, option: EChartsCoreOption, mapNam
     },
     dispose() {
       cancelHover()
+      cancelResize()
       listeners.abort()
       zr.off('mousemove', cancelHover)
       size.disconnect()

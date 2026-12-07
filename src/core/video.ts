@@ -190,7 +190,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
       const available = rowWidth()
       if (!available) return
       const start = savedWidth ?? layoutWidth()
-      return delta => start + 200 * delta / available
+      return delta => start + 100 * delta / available
     },
     paint,
     restore: () => paint(savedWidth),

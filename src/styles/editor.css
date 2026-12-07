@@ -2258,7 +2258,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .ProseMirror p[data-standalone-image] .editor-image {
   display: block;
-  inline-size: var(--editor-image-width, 90%);
+  inline-size: var(--editor-image-width, 80%);
   margin-inline: auto;
 }
 
@@ -2270,6 +2270,25 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .ProseMirror p[data-standalone-image] .editor-image img:not([width][height]) {
   aspect-ratio: auto 16 / 9;
+}
+
+/* The native caret after a block-sized inline image can land on an invisible line. */
+.ProseMirror:focus p[data-standalone-image]:has(.image-end-caret) { caret-color: transparent; }
+
+.ProseMirror:has(.video-end-caret) .ProseMirror-gapcursor { display: none; }
+
+.ProseMirror:focus :is(.editor-image.image-end-caret, .video-end-caret .video-card)::before {
+  content: '';
+  position: absolute;
+  inset-inline-end: -3px;
+  /* The positioning box includes the padding outside the visible photo or video. */
+  inset-block-end: var(--ob-media-padding);
+  font-size: var(--ob-font-size);
+  line-height: normal;
+  block-size: 1lh;
+  border-inline-end: 1px solid var(--ob-text);
+  animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
+  pointer-events: none;
 }
 
 .ProseMirror p[data-standalone-image] > br.ProseMirror-trailingBreak {
@@ -2317,33 +2336,45 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: flex;
 }
 
-:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize) {
+/* A transparent hit area straddles the selected outline. Keep the center
+   available for previews, playback and the object's toolbar. */
+.media-resize-edge {
+  --edge-hit: 14px;
+  --edge-offset: calc(var(--edge-hit) / -2);
   position: absolute;
   z-index: 1;
   display: none;
-  place-items: center;
-  inset-block-start: 50%;
-  block-size: min(64px, 80%);
   box-sizing: border-box;
-  inline-size: min(20px, var(--ob-page-padding-inline));
-  padding: 0 3px;
+  width: var(--edge-hit);
+  height: var(--edge-hit);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
   border: 0;
-  transform: translateY(-50%);
+  appearance: none;
   background: transparent;
-  cursor: ew-resize;
   touch-action: none;
 }
 
-:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)[data-side='left'] { right: 100%; justify-items: right; }
-:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)[data-side='right'] { left: 100%; justify-items: left; }
-:is(.editor-image-resize, .editor-chart-resize, .editor-video-resize)::before {
-  content: '';
-  inline-size: 5px;
-  block-size: 82%;
-  border: 1px solid rgb(255 255 255 / 0.94);
-  border-radius: 5px;
-  background: rgb(0 0 0 / 0.64);
+.media-resize-edge[data-side*='left'] { left: var(--edge-offset); }
+.media-resize-edge[data-side*='right'] { right: var(--edge-offset); }
+.media-resize-edge[data-side*='top'] { top: var(--edge-offset); }
+.media-resize-edge[data-side*='bottom'] { bottom: var(--edge-offset); }
+
+.media-resize-edge:is([data-side='left'], [data-side='right']) {
+  top: calc(var(--edge-hit) / 2);
+  height: calc(100% - var(--edge-hit));
+  cursor: ew-resize;
 }
+
+.media-resize-edge:is([data-side='top'], [data-side='bottom']) {
+  left: calc(var(--edge-hit) / 2);
+  width: calc(100% - var(--edge-hit));
+  cursor: ns-resize;
+}
+
+.media-resize-edge:is([data-side='top-left'], [data-side='bottom-right']) { cursor: nwse-resize; }
+.media-resize-edge:is([data-side='top-right'], [data-side='bottom-left']) { cursor: nesw-resize; }
 
 .ProseMirror[contenteditable='true']:focus-within .editor-image.ProseMirror-selectednode .editor-image-resize,
 .ProseMirror[contenteditable='true'] .editor-image[data-resizing] .editor-image-resize,
@@ -2744,6 +2775,13 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview { cursor: default; user-select: none; }
 .rich-preview canvas { cursor: inherit; }
 .inline-echarts-canvas { inline-size: 100%; block-size: 100%; }
+.inline-echarts-canvas[data-resize-preview] > div:first-child,
+.inline-echarts-canvas[data-resize-preview] canvas {
+  /* ZRender sets inline pixel sizes on both the viewport and its layers. */
+  width: 100% !important;
+  height: 100% !important;
+}
+
 .rich-preview:focus-visible { outline: 2px solid var(--ob-focus); outline-offset: -2px; }
 
 .rich-preview[data-engine='mermaid'] > svg {

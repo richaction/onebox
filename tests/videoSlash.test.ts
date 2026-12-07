@@ -1,4 +1,4 @@
-import { TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -141,6 +141,11 @@ it('replaces the slash command with a local video picked from the dialog', async
   expect(local).toHaveBeenCalledTimes(1)
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('onebox-video'))
   expect(serializeMarkdown(editor.state.doc).trim()).toBe('前文\n\n[clip.mkv](assets/clip.mp4 "onebox-video")')
+  expect(editor.view.hasFocus()).toBe(true)
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection)
+  editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  expect(editor.state.selection.$from.parent.content.size).toBe(0)
+  expect(editor.state.doc.lastChild).toBe(editor.state.selection.$from.parent)
 })
 
 it('downloads a pasted X post from the image picker and inserts its local photos in order', async () => {
@@ -183,6 +188,18 @@ it('downloads a pasted X post from the image picker and inserts its local photos
     await vi.advanceTimersByTimeAsync(1)
     expect(picker.open).toBe(false)
     expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![second.png](assets/b.png)')
+    expect(editor.view.hasFocus()).toBe(true)
+    const selected = editor.state.selection
+    expect(selected).toBeInstanceOf(NodeSelection)
+    expect((selected as NodeSelection).node.attrs.src).toBe('assets/a.jpg')
+    editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(editor.state.selection.$from.parent.content.size).toBe(0)
+    expect(controller.begin(editor.state.selection, url)).toBe(true)
+    download.mockResolvedValueOnce([{ name: 'another.png', href: 'assets/another.png', image: true }])
+    document.querySelector<HTMLButtonElement>('dialog[open] .ob-button-primary')!.click()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![another.png](assets/another.png)\n\n![second.png](assets/b.png)')
+
   } finally { vi.useRealTimers() }
 })
 

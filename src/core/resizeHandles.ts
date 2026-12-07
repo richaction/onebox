@@ -8,22 +8,27 @@ export function bindResizeHandles(dom: HTMLElement, options: {
   editable: () => boolean
   acceptsTap: (event: MouseEvent) => boolean
   width: () => number
-  measureDrag: () => ((outwardPixels: number) => number) | undefined
+  centered?: () => boolean
+  measureDrag: () => ((widthChange: number) => number) | undefined
   paint: (width: number) => void
   restore: () => void
   commit: (width: number | null) => void
 }) {
   const document = dom.ownerDocument
-  const clamp = (width: number) => Math.min(options.max, Math.max(options.min, Math.round(width)))
-  const handles = [-1, 1].map((side) => {
+  const clamp = (width: number) => Math.min(options.max, Math.max(options.min, width))
+  const sides = ['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right']
+  const handles = sides.map((side) => {
     const grip = document.createElement('button')
     grip.type = 'button'
-    grip.className = options.className
-    grip.dataset.side = side < 0 ? 'left' : 'right'
+    grip.classList.add(options.className, 'media-resize-edge')
+    grip.dataset.side = side
+    // All edges control the same width; expose a single keyboard stop.
+    grip.tabIndex = side === 'right' ? 0 : -1
+    if (side !== 'right') grip.setAttribute('aria-hidden', 'true')
     grip.dataset.pointerDragHandle = ''
     grip.title = '拖动调整宽度，双击恢复默认宽度'
     grip.setAttribute('role', 'slider')
-    grip.setAttribute('aria-label', side < 0 ? '从左侧调整' + options.label + '宽度' : '从右侧调整' + options.label + '宽度')
+    grip.setAttribute('aria-label', '调整' + options.label + '宽度')
     grip.setAttribute('aria-valuemin', String(options.min))
     grip.setAttribute('aria-valuemax', String(options.max))
     dom.append(grip)
@@ -43,39 +48,55 @@ export function bindResizeHandles(dom: HTMLElement, options: {
     }
   }
   let stopDrag: (() => void) | undefined
-  for (const [index, grip] of handles.entries()) {
-    const direction = index === 0 ? -1 : 1
+  for (const grip of handles) {
+    const side = grip.dataset.side!
+    const horizontal = side.includes('left') ? -1 : side.includes('right') ? 1 : 0
+    const vertical = side.includes('top') ? -1 : side.includes('bottom') ? 1 : 0
     let earlyRelease: { event: PointerEvent; received: number } | undefined
     let completedRelease = -Infinity
     let recoverPointer: number | undefined
     let hover: MouseEvent | undefined
-    const startDrag = (press: MouseEvent, startX = press.clientX, recovered = false) => {
+    const startDrag = (press: MouseEvent, origin: MouseEvent = press, recovered = false) => {
       if (stopDrag || !options.editable() || press.defaultPrevented) return
       const widthAt = options.measureDrag()
       if (!widthAt) return
       press.preventDefault()
+      const horizontalScale = options.centered?.() === false ? 1 : 2
+      const bounds = vertical ? dom.getBoundingClientRect() : undefined
+      // Pointer travel per pixel of width change. Project corner drags onto
+      // the object's diagonal so switching direction stays smooth.
+      const travelX = horizontal / horizontalScale
+      const travelY = bounds?.width && bounds.height ? vertical * bounds.height / bounds.width : vertical
+      const travelSquared = travelX * travelX + travelY * travelY
       hover = undefined
       let width = options.width()
       let moved = false
       const pointer = press instanceof PointerEvent ? press : undefined
       const window = document.defaultView!
+      let paintFrame = 0
       const listeners = new AbortController()
       const listen = { capture: true, signal: listeners.signal }
       const matches = (event: MouseEvent) => event.timeStamp >= press.timeStamp &&
         (!(event instanceof PointerEvent) || (pointer ? event.pointerId === pointer.pointerId : event.pointerType === 'mouse'))
       const move = (event: MouseEvent) => {
         if (!matches(event)) return
-        const dx = event.clientX - startX
-        if (!moved && Math.abs(dx) < (pointer?.pointerType === 'touch' ? 10 : 3)) return
+        const dx = event.clientX - origin.clientX
+        const dy = event.clientY - origin.clientY
+        if (!moved && Math.max(Math.abs(horizontal * dx), Math.abs(vertical * dy)) < (pointer?.pointerType === 'touch' ? 10 : 3)) return
         moved = true
         lastTap = undefined
-        const next = clamp(widthAt(direction * dx))
+        const delta = (dx * travelX + dy * travelY) / travelSquared
+        const next = clamp(widthAt(delta))
         if (next !== width) {
           width = next
-          options.paint(width)
+          if (!paintFrame) paintFrame = window.requestAnimationFrame(() => {
+            paintFrame = 0
+            options.paint(width)
+          })
         }
       }
       const stop = () => {
+        if (paintFrame) window.cancelAnimationFrame(paintFrame)
         listeners.abort()
         stopDrag = undefined
         dom.removeAttribute('data-resizing')
@@ -87,7 +108,7 @@ export function bindResizeHandles(dom: HTMLElement, options: {
         move(event)
         stop()
         completedRelease = event.timeStamp
-        if (moved) options.commit(width)
+        if (moved) options.commit(Math.round(width))
         else if (event instanceof PointerEvent && !reachesDragThreshold(
           event.clientX - press.clientX, event.clientY - press.clientY, event.pointerType,
         )) registerTap(grip, event)
@@ -144,10 +165,10 @@ export function bindResizeHandles(dom: HTMLElement, options: {
       if ((!hover && !(event instanceof PointerEvent && recoverPointer === event.pointerId)) ||
         event.buttons !== 1 || event.timeStamp <= completedRelease ||
         event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
-      const startX = hover?.clientX ?? event.clientX
+      const origin = hover ?? event
       hover = undefined
       recoverPointer = undefined
-      startDrag(event, startX, true)
+      startDrag(event, origin, true)
     }
     grip.addEventListener('pointerenter', trackGrip)
     grip.addEventListener('pointermove', trackGrip)
@@ -168,15 +189,18 @@ export function bindResizeHandles(dom: HTMLElement, options: {
         : event.key === 'ArrowLeft' ? width - 5 : event.key === 'ArrowRight' ? width + 5 : undefined
       if (next === undefined) return
       event.preventDefault()
-      options.commit(clamp(next))
+      options.commit(Math.round(clamp(next)))
     }
   }
+  const slider = handles.find(grip => grip.tabIndex === 0)!
+  let announcedWidth: number | undefined
   return {
     paint(width: number) {
-      for (const grip of handles) {
-        grip.setAttribute('aria-valuenow', String(width))
-        grip.setAttribute('aria-valuetext', width + '%')
-      }
+      const value = Math.round(width)
+      if (value === announcedWidth) return
+      announcedWidth = value
+      slider.setAttribute('aria-valuenow', String(value))
+      slider.setAttribute('aria-valuetext', value + '%')
     },
     destroy: () => stopDrag?.(),
   }

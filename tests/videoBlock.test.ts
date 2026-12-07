@@ -52,21 +52,24 @@ function mediaGutter(media: string) {
   return { view, tap }
 }
 
-it.each([IMAGE, VIDEO])('blurs without moving the selection or scrolling when tapping the right gutter of %s', (media) => {
-  const source = `前文\n\n---\n\n${media}\n\n后文`
-  open(source)
-  const { view, tap } = mediaGutter(media)
-  view.focus()
-  expect(view.hasFocus()).toBe(true)
-  const selection = view.state.selection
-  mount!.scrollTop = 120
-  tap('pointerdown', 150)
-  tap('pointerup', 170)
-  expect(view.hasFocus()).toBe(false)
-  expect(view.state.selection.eq(selection)).toBe(true)
-  expect(mount!.scrollTop).toBe(120)
-  expect(markdown()).toBe(source)
-})
+it.each([IMAGE, VIDEO].flatMap(media => ['click', 'release first', 'press first'].map(order => [media, order])))(
+  'places a caret beside %s and continues below it with %s', (media, order) => {
+    open(media + '\n\n后文')
+    const { view, tap } = mediaGutter(media)
+    mount!.classList.add('editor-scroll')
+    mount!.scrollTop = 120
+    if (order === 'click') tap('click', 100)
+    else if (order === 'release first') { tap('pointerup', 170); tap('pointerdown', 150) }
+    else { tap('pointerdown', 150); tap('pointerup', 170) }
+    expect(view.hasFocus()).toBe(true)
+    expect(view.state.selection).toBeInstanceOf(media === IMAGE ? TextSelection : GapCursor)
+    expect(view.dom.querySelector(media === IMAGE ? '.editor-image.image-end-caret' : '.video-end-caret')).toBeTruthy()
+    expect(mount!.scrollTop).toBe(120)
+    expect(press('Enter')).toBe(true)
+    expect(view.state.selection.from).toBe(blockStart(1) + 1)
+    expect(view.state.doc.child(1).content.size).toBe(0)
+    expect(view.state.doc.child(2).textContent).toBe('后文')
+  })
 
 it.each([IMAGE, VIDEO])('inserts typed text at a gap cursor after %s', (media) => {
   const source = `前文\n\n---\n\n${media}\n\n## 下个标题`

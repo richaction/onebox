@@ -1,3 +1,5 @@
+import { withEditorScrollPreserved } from './editorScroll'
+
 export function centerSourceDialog(dialog: HTMLDialogElement, anchor: HTMLElement) {
   const area = anchor.closest('.editor-scroll')
   if (!area) return
@@ -57,19 +59,7 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   }
   dialog.oncancel = (event) => { event.preventDefault(); cancel.click() }
   dialog.onclose = destroy
-  const keepScrollPosition = (update: () => void) => {
-    const scroller = anchor.closest('.editor-scroll')
-    const top = scroller?.scrollTop
-    const left = scroller?.scrollLeft
-    try { update() }
-    finally {
-      if (scroller && top !== undefined && left !== undefined) {
-        if (scroller.scrollTop !== top) scroller.scrollTop = top
-        if (scroller.scrollLeft !== left) scroller.scrollLeft = left
-      }
-    }
-  }
-  const close = (value?: string, restoreFocus = true) => keepScrollPosition(() => {
+  const close = (value?: string, restoreFocus = true) => withEditorScrollPreserved(anchor, () => {
     if (!dialog.open) return
     destroy()
     finish(value, restoreFocus)
@@ -106,7 +96,7 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
     }
   }
   const host = anchor.closest('.app') ?? document.body
-  keepScrollPosition(() => {
+  withEditorScrollPreserved(anchor, () => {
     host.append(dialog)
     if (options?.nonModal) {
       dialog.show()

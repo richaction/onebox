@@ -16,8 +16,8 @@ import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage }
 import { createCodeHighlight } from './codeHighlight'
 import { developmentSession } from './developmentSession'
 import {
-  caretAtEditorPoint, continueAfterBlock, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress,
-  mediaGutterAt, nearestCaret, openMediaGap, placeCaretInGutter, releaseDocumentFocus, removeMediaReference, taskCaretAtPoint,
+  caretAtEditorPoint, clickMediaGutter, continueAfterBlock, deleteDivider, enterAfterMedia, documentWithoutEmptyContinuation, emptyContinuationPlugin, isGutterPress,
+  mediaGutterAt, nearestCaret, openMediaGap, placeCaretInGutter, removeMediaReference, taskCaretAtPoint,
 } from './editorCaret'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
@@ -228,10 +228,11 @@ export function createEditor(opts: {
         if (!view.editable || view.composing || event.isComposing || event.metaKey || event.ctrlKey || event.altKey ||
           event.shiftKey) return false
         const { selection } = view.state
+        if ((event.key === 'Backspace' || event.key === 'Delete') && deleteDivider(view, event.key === 'Backspace')) return true
+        if (event.key === 'Enter' && enterAfterMedia(view)) return true
         if ((event.key === 'Backspace' || event.key === 'Delete') && selection instanceof NodeSelection &&
           removeMediaReference(view, selection.from)) return true
         if (event.key !== 'Escape' && event.key !== 'Enter') return false
-        if (event.key === 'Enter' && openMediaGap(view)) return true
         if (!isBlockSelection(selection)) return false
         const caret = Selection.findFrom(selection.$from, 1, true)
         if (caret && caret.from < selection.to) view.dispatch(view.state.tr.setSelection(caret))
@@ -265,6 +266,12 @@ export function createEditor(opts: {
       },
       handleDOMEvents: {
         beforeinput(view, event) {
+          if (view.editable && !view.composing && !event.isComposing && event.cancelable &&
+            ((event.inputType === 'insertParagraph' && enterAfterMedia(view)) ||
+            (['deleteContentBackward', 'deleteContentForward'].includes(event.inputType) && deleteDivider(view, event.inputType === 'deleteContentBackward')))) {
+            event.preventDefault()
+            return true
+          }
           if (event.inputType === 'insertCompositionText' || event.isComposing ||
             (event.inputType === 'insertText' && !event.cancelable)) {
             openMediaGap(view)
@@ -406,7 +413,7 @@ export function createEditor(opts: {
     if (!row || row !== mediaGutterAt(view, up) || mousePress?.dragged ||
       reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return false
     handledMediaRelease = up
-    releaseDocumentFocus(view.dom)
+    clickMediaGutter(view, row)
     return true
   }
   const startSelectionTap = (event: PointerEvent) => {
@@ -552,7 +559,7 @@ export function createEditor(opts: {
     if (pointerDown && event.timeStamp >= pointerDown.event.timeStamp) pointerDown.mouseHeld = false
     updateMousePress(event)
     const view = editor.view
-    if (mousePress && !finishesDrag(view) && insideEditor(event)) {
+    if (mousePress && !finishesDrag(view) && insideEditor(event) && !mediaGutterAt(view, event)) {
       placeCaretInGutter(view, event, scrollRoot)
     }
   }
@@ -606,15 +613,16 @@ export function createEditor(opts: {
     }
     const listen = { capture: true, signal: linkEvents.signal }
     // Handle explicit media targets before ProseMirror can infer a nearby block from the coordinates.
-    editor.view.dom.addEventListener('mousedown', (event) => {
+    scrollRoot.addEventListener('mousedown', (event) => {
       if (!commandLink(event)?.matches(mediaLinkSelector) && !mediaGutterAt(editor.view, event)) return
       event.preventDefault()
       event.stopPropagation()
     }, listen)
-    editor.view.dom.addEventListener('click', (event) => {
-      if (mediaGutterAt(editor.view, event)) {
+    scrollRoot.addEventListener('click', (event) => {
+      const row = mediaGutterAt(editor.view, event)
+      if (row) {
         if (!mousePress?.dragged && !(handledMediaRelease && isClickFromRelease(event, handledMediaRelease))) {
-          releaseDocumentFocus(editor.view.dom)
+          clickMediaGutter(editor.view, row)
         }
         mousePress = undefined
         event.preventDefault()
