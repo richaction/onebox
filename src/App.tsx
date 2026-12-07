@@ -26,6 +26,7 @@ import EditorShell, { type AttachmentKind } from './ui/EditorShell'
 import FilePreview from './ui/FilePreview'
 import ViewerFrame from './ui/ViewerFrame'
 import PreviewLoading, { createLoadingHint } from './ui/PreviewLoading'
+import MarkdownExport from './ui/MarkdownExport'
 import FileName, { splitName, type TitleEdit } from './ui/FileName'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
@@ -97,6 +98,8 @@ export default function App() {
   const [readonly, setReadonly] = createSignal(restored?.readonly ?? false)
   const [loading, setLoading] = createSignal(false)
   const [wordCount, setWordCount] = createSignal(0)
+  const [exportStatus, setExportStatus] = createSignal('')
+  createEffect(path, () => { setExportStatus('') })
   const [saving, setSaving] = createSignal(false)
   const [autoSaveHint, setAutoSaveHint] = createSignal(false)
   const [workspace, setWorkspace] = createSignal<WorkspaceRoot | undefined>(restored?.workspace)
@@ -1486,8 +1489,14 @@ export default function App() {
                     <FileName name={nameOf(path() ?? '')} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
+                      <div class="file-preview-actions document-actions">
+                      <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
+                        <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
+                          snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
+                      </Show>
                       <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
                         ref={(button) => { aiToggle = button }} />
+                      </div>
                     </Show>
                   </header>
                 </Show>
@@ -1567,7 +1576,7 @@ export default function App() {
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? '正在载入' : saving() ? '正在保存' : workspaceMoving() ? '正在移动' : workspaceImporting() ? '正在导入' : activeFile() && (preview() || readonly()) ? '只读' : ''}</span>
-        <span>{mediaCopyMessage() ?? failure() ?? importMessage()}</span>
+        <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
         <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
           <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().toLocaleString()} 字</span>
         </Show>

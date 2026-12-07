@@ -5,9 +5,9 @@
   "identifier": "com.onebox.editor",
   "plugins": { "fs": { "requireLiteralLeadingDot": false } },
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "node scripts/prepare-pdf.mjs && pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "node scripts/prepare-pdf.mjs && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -24,6 +24,7 @@
   "bundle": {
     "active": false,
     "targets": "all",
+    "resources": ["pdf-engine/"],
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
     "icon": ["icons/onebox.png", "icons/onebox.icns", "icons/onebox.ico"]
   }

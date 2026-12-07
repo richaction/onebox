@@ -10,6 +10,7 @@ import {
 export const extensions: Extensions = [
   StarterKit.configure({
     document: false, trailingNode: false, listItem: false, link: { openOnClick: false },
+    orderedList: { HTMLAttributes: { role: 'list' } }, bulletList: { HTMLAttributes: { role: 'list' } },
   }),
   Mark.create({
     name: 'highlight',

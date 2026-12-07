@@ -29,8 +29,10 @@
     "@ui-sdk/core": "0.1.0-beta.18",
     "@videojs/html": "10.7.1",
     "diff": "8.0.4",
+    "docx": "9.16.2",
     "dompurify": "3.4.18",
     "echarts": "6.1.0",
+    "hb-subset-wasm": "0.5.0",
     "highlight.js": "11.11.1",
     "html2canvas-pro": "2.6.6",
     "katex": "0.18.10",
@@ -44,6 +46,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@puppeteer/browsers": "3.3.1",
     "@solidjs/vite-plugin": "3.0.1",
     "@tauri-apps/cli": "2.12.4",
     "@types/markdown-it": "14.2.0",

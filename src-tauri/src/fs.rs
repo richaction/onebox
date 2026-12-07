@@ -91,6 +91,10 @@ pub(crate) async fn read_file(path: PathBuf) -> io::Result<String> {
 }
 
 pub(crate) fn write_file(path: &Path, content: &str) -> io::Result<()> {
+    write_bytes(path, content.as_bytes())
+}
+
+pub(crate) fn write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     let (target, permissions) = match fs::symlink_metadata(path) {
         Ok(_) => {
             let target = path.canonicalize()?;
@@ -112,7 +116,7 @@ pub(crate) fn write_file(path: &Path, content: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing parent directory"))?;
     // Stage the entire write beside the destination so a failure leaves the old file intact.
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(content.as_bytes())?;
+    staged.write_all(content)?;
     if let Some(permissions) = permissions {
         staged.as_file().set_permissions(permissions)?;
     }

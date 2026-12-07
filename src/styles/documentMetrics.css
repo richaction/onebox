@@ -1,0 +1,15 @@
+/* Shared screen and paper dimensions. Unitless spacing is relative to body type. */
+:root {
+  --md-content-width: 708px;
+  --md-code-padding: 1;
+  --md-code-block-inset: .6;
+  --md-code-end: 1.125;
+  --md-table-inset: .65;
+  --md-body-leading: 1.45;
+  --md-paragraph-inset: .375;
+  --md-heading-leading: 1.3;
+  --md-heading-inset: .75;
+  --md-figure-inset: var(--md-paragraph-inset);
+  --md-marker-advance: .56;
+  --md-marker-gap: .25;
+}

@@ -4,7 +4,7 @@ import { chartFenceSizing, type DiagramSize } from '../chartSizing'
 const LINE_HEIGHT = 24
 const CHARS_PER_LINE = 80
 const MIN_HEIGHT = 28
-const headingHeights = [73, 66, 60, 45, 42, 40]
+const headingHeights = [63, 55, 50, 45, 42, 40]
 
 export function estimateHeight(block: Node, viewportHeight = 760): number {
   if (block.type.name === 'viewportGroup') {

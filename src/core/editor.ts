@@ -25,6 +25,7 @@ import { MarkdownImage } from './markdownNodes'
 import { previewSelectedObject } from './previewActivation'
 import { richLanguage } from './richBlock'
 import { extensions, schema } from './schema'
+import { listMarkerCharacters } from './listLayout'
 import { listSelectionPlugin } from './listSelection'
 import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
 import { HeightCache } from './viewport/heights'
@@ -218,11 +219,12 @@ export function createEditor(opts: {
       }
     },
     editorProps: {
-      attributes: {
+      attributes: state => ({
+        style: `--md-marker-chars: ${listMarkerCharacters(state.doc)}`,
         'aria-label': opts.editable === false ? 'Markdown 预览' : 'Markdown 编辑器',
         'aria-multiline': 'true', role: 'textbox',
         autocorrect: 'off', autocapitalize: 'none',
-      },
+      }),
       clipboardTextSerializer: (slice, view) =>
         serializeMarkdown(view.state.schema.topNodeType.create(null, slice.content)),
       handleKeyDown(view, event) {

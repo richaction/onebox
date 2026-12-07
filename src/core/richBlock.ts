@@ -49,7 +49,7 @@ async function parseChart(source: string) {
   })
 }
 
-function getChartOption(source: string) {
+export function getChartOption(source: string) {
   let option = chartOptions.get(source)
   if (!option) {
     option = parseChart(source).catch((error: unknown) => {
@@ -77,8 +77,7 @@ async function loadMermaid() {
   return { mermaid, DOMPurify }
 }
 
-async function diagram(source: string, isCurrent: () => boolean, target: HTMLElement) {
-  const dark = darkChartTheme()
+export async function diagram(source: string, isCurrent: () => boolean, target: HTMLElement, dark = darkChartTheme()) {
   const key = diagramKey(source, dark)
   const cached = cachedDiagram(source, dark)
   if (cached) return cached

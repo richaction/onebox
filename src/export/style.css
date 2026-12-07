@@ -1,0 +1,63 @@
+@page { size: A4; margin: 16mm calc((210mm - var(--md-content-width)) / 2); }
+* { box-sizing: border-box; }
+html { color-scheme: light; }
+body { margin: 0; color: #37352f; background: white; font: 16px/1.55 'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif; line-break: strict; }
+body { padding-inline: 40px; }
+article { max-width: var(--md-content-width); margin: auto; padding-block: 16px 48px; overflow-wrap: break-word; }
+h1,h2,h3,h4,h5,h6 { line-height: var(--md-heading-leading); margin: 0; padding: calc(var(--md-heading-inset) * 1rem) 0; break-after: avoid; font-weight: 600; }
+h1 { font-size: 1.875em; font-weight: 700; } h2 { font-size: 1.5em; } h3 { font-size: 1.25em; } h4 { font-size: 1.125em; } h5 { font-size: 1em; } h6 { font-size: .9375em; }
+article > :first-child { margin-top: 0; }
+article > p { margin: 0; padding-block: calc(var(--md-paragraph-inset) * 1em); line-height: var(--md-body-leading); }
+article > :first-child { padding-top: 0; }
+p { margin: .48em 0; orphans: 2; widows: 2; }
+li[data-checked] > input {
+  appearance: none; -webkit-appearance: none; opacity: 1; margin: 0;
+  font: inherit; width: .96em; height: .96em; border: 1.5px solid #93928e;
+  border-radius: .18em; background: white; print-color-adjust: exact; -webkit-print-color-adjust: exact;
+}
+li[data-checked] > input:checked { background: #2383e2; border-color: #2383e2; }
+li[data-checked] > input:checked::after {
+  content: ''; display: block; position: absolute; left: 29%; top: 5%;
+  width: 30%; height: 59%; border: solid white; border-width: 0 .12em .12em 0;
+  transform: rotate(45deg);
+}
+li[data-checked='true'] > div > p { color: #777671; text-decoration: line-through; }
+blockquote { margin: .55em 0; border-inline-start: 3px solid #787d70; background: #f8f8f5; padding: .65em .85em .65em 1em; border-radius: 0 6px 6px 0; }
+blockquote > :first-child { margin-top: 0; } blockquote > :last-child { margin-bottom: 0; }
+blockquote blockquote { border-inline-start: 2px solid #afb2a9; background: transparent; padding-block: .3em; }
+blockquote[data-quote-variant='note'] { background: #f7f6f3; border-color: #2383e2; }
+a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
+code { font: .9em/1.5 ui-monospace,monospace,'Noto Sans SC'; color: #eb5757; background: #edeceb; border-radius: 3px; padding: .2em .4em; }
+pre { background: #f7f6f3; border: 1px solid transparent; border-radius: 8px;
+  margin: calc(var(--md-code-block-inset) * 1rem) 0; padding: calc(var(--md-code-block-inset) * 1rem) calc(var(--md-code-padding) * 1rem);
+  font: .875rem/1.6 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+pre code { display: block; padding: 0; background: transparent; font: inherit; color: #37352f; }
+.table-wrap { overflow-x: auto; }
+pre + .table-wrap { margin-block-start: calc((var(--md-code-end) + var(--md-table-inset)) * 1rem); }
+table { width: 100%; border-collapse: collapse; font-size: .94em; }
+th,td { border: 1px solid #e4e3e1; padding: .35em .6em; vertical-align: top; }
+th { background: #f7f6f3; font-weight: 600; } tbody tr:nth-child(even) td { background: #faf9f6; } td p,th p { margin: 0; }
+img { max-width: 100%; height: auto; vertical-align: middle; } .figure { text-align: center; padding-block: calc(var(--md-figure-inset) * 1em); line-height: 0; } .figure img { border-radius: 4px; }
+aside { font-size: .85em; color: #56534c; } aside > div, aside > div > p:first-child { display: inline; }
+hr { border: 0; border-top: 1px solid #d6d4ce; margin: 1em 0; }
+@media screen and (max-width: 600px) {
+  body { padding-inline: clamp(14px,4vw,22px); }
+  body:has(article :is(h1,h2,h3,h4,h5,h6)) { padding-inline-end: 32px; }
+  pre { padding-inline: .75rem; }
+}
+@media print {
+  html { font-size: 12pt; }
+  body { padding: 0; font-size: 12pt; line-height: 1.5; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  article { max-width: none; margin: 0; padding: 0; }
+  /* Collapsing margins let adjacent blocks share their paper spacing. */
+  article > p { padding-block: 0; margin-block: calc(var(--md-paragraph-inset) * 2em); }
+  article > .figure { padding-block: 0; margin-block: calc(var(--md-figure-inset) * 1em); }
+  article > p:has(+ :is(h1,h2,h3)) { margin-block-end: calc(var(--md-paragraph-inset) * 1em); }
+  article > :is(h1,h2,h3) + p { margin-block-start: calc(var(--md-paragraph-inset) * 1em); }
+  article > :first-child { margin-top: 0; }
+  .table-wrap { overflow: visible; }
+  thead { display: table-header-group; } tr { break-inside: avoid; }
+  pre, blockquote, li, table { break-inside: auto; }
+  img { max-height: 240mm; object-fit: contain; }
+}

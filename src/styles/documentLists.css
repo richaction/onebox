@@ -1,0 +1,57 @@
+/* All list types share the document’s widest marker column. Nested markers start at the
+   parent text edge, and wrapped lines stay in the text column. */
+:is(.ProseMirror, .onebox-document) :is(ol, ul) {
+  display: grid;
+  grid-template-columns: calc(var(--md-marker-chars, 2) * var(--md-marker-advance) * 1em) minmax(0, 1fr);
+  column-gap: calc(var(--md-marker-gap) * 1em);
+  margin-block: .3em;
+  padding: 0;
+  list-style: none;
+}
+:is(.ProseMirror, .onebox-document) li {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  position: relative;
+  padding: .08em 0;
+  margin: 0;
+  min-width: 0;
+}
+:is(.ProseMirror, .onebox-document) li > * { grid-column: 2; min-width: 0; }
+:is(.ProseMirror, .onebox-document) li :is(ol, ul) { margin-block: 0; }
+:is(.ProseMirror, .onebox-document) ol > li > p:first-child { align-self: baseline; }
+:is(.ProseMirror, .onebox-document) li > p,
+:is(.ProseMirror, .onebox-document) li > div > p { margin: 0; padding: 0; }
+:is(.ProseMirror, .onebox-document) ol > li { counter-increment: list-item; }
+:is(.ProseMirror, .onebox-document) ol > li:not([data-checked])::before {
+  content: counter(list-item) '.';
+  grid-area: 1 / 1;
+  justify-self: start;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-family: Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: .92em;
+  align-self: baseline;
+}
+:is(.ProseMirror, .onebox-document) li ol > li:not([data-checked])::before { content: counter(list-item, lower-alpha) '.'; }
+:is(.ProseMirror, .onebox-document) ul > li:not([data-checked])::before {
+  content: '';
+  grid-area: 1 / 1;
+  align-self: start;
+  margin-block-start: .59em;
+  width: .34em;
+  height: .34em;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background-color: currentColor;
+  pointer-events: none;
+}
+:is(.ProseMirror, .onebox-document) li ul > li:not([data-checked])::before {
+  background: transparent;
+  border: 1px solid currentColor;
+}
+:is(.ProseMirror, .onebox-document) li[data-checked] > :is(.task-toggle, input) {
+  grid-area: 1 / 1;
+  position: relative;
+  inset: auto;
+  margin-block-start: .25em;
+}

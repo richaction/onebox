@@ -6,6 +6,7 @@ mod clipboard;
 mod convert;
 mod development;
 mod fs;
+mod export;
 mod markdown;
 mod web_preview;
 mod workspace;
@@ -123,6 +124,7 @@ pub fn run() {
             development::remember_document,
             development::restore_document,
             development::focus_window,
+            export::export_markdown,
             fs::read_text,
             fs::write_text,
             fs::write_document,

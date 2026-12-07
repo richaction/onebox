@@ -8,3 +8,6 @@ src-tauri/binaries/
 src-tauri/gen/schemas/
 /design
 /.obsidian
+
+/src-tauri/pdf-engine/*
+!/src-tauri/pdf-engine/.gitkeep

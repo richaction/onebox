@@ -5,11 +5,11 @@
     'Apple Color Emoji', Arial, sans-serif, 'Segoe UI Emoji', 'Segoe UI Symbol';
   --ob-font-size: 16px;
   --ob-line-height: 1.5;
-  --ob-paragraph-line-height: 1.45;
-  --ob-paragraph-inset: 0.375em;
+  --ob-paragraph-line-height: var(--md-body-leading, 1.45);
+  --ob-paragraph-inset: calc(var(--md-paragraph-inset, .375) * 1em);
   --ob-block-padding: 3px;
   --ob-block-margin: 1px;
-  --ob-content-width: 708px;
+  --ob-content-width: var(--md-content-width, 708px);
   --ob-page-padding-block: 32px;
   --ob-page-padding-inline: 40px;
   --ob-text: light-dark(rgb(55 53 47), rgb(255 255 255 / 0.81));
