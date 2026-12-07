@@ -60,8 +60,17 @@ export interface WorkspaceEntry {
 }
 
 export interface WorkspaceRoot {
+  folders?: string[]
   root: string
   entries: WorkspaceEntry[]
+}
+
+export function workspaceFolderFor(workspace: WorkspaceRoot | undefined, path: string) {
+  if (!workspace) return
+  return [workspace.root, ...(workspace.folders ?? [])].find(folder => {
+    const separator = folder.startsWith('/') ? '/' : '\\'
+    return path === folder || path.startsWith(folder.endsWith(separator) ? folder : folder + separator)
+  })
 }
 
 export type PreviewEntry = WorkspaceEntry & { workspaceRoot?: string }
@@ -80,6 +89,8 @@ export const desktopWorkspace = {
   openDemo: () => invoke<WorkspaceRoot>('open_demo_workspace'),
   selectRoot: (path: string) => invoke<WorkspaceRoot>('select_workspace_root', { path }),
   restoreRoot: () => invoke<WorkspaceRoot | null>('restore_workspace_root'),
+  updateFolder: (root: string, path: string, remove: boolean) =>
+    invoke<string[]>('update_workspace_folder', { root, path, remove }),
   clearRoot: () => invoke<void>('clear_workspace_root'),
   create: (root: string, folder: string, name: string, directory: boolean) =>
     invoke<WorkspaceEntry>('create_workspace_entry', { root, folder, name, directory }),

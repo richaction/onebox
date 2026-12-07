@@ -6,6 +6,7 @@ import App from '../src/App'
 import { ChangedOnDisk, desktopDocuments, desktopWorkspace, type WorkspaceWatchEvent } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
 
+vi.mock('@tauri-apps/plugin-dialog', { spy: true })
 vi.mock('@tauri-apps/api/core', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/core')>(), isTauri: () => true, invoke: async () => null,
 }))
@@ -236,4 +237,41 @@ it('refreshes a folder in the tree when a file is added outside Onebox', async (
   disk.files = [doc, added]
   editExternally(disk.text, [added.path])
   await vi.waitFor(() => expect(element.querySelector(`[data-workspace-entry="${added.path}"]`)).toBeTruthy())
+})
+
+it('adds an external folder, edits its original document and removes only the reference', async () => {
+  const { write } = setup('第一版')
+  const cloud = '/cloud/notes'
+  const note = { ...doc, path: cloud + '/doc.md' }
+  const dialog = await import('@tauri-apps/plugin-dialog')
+  vi.mocked(dialog.open).mockResolvedValueOnce(cloud)
+  const update = vi.spyOn(desktopWorkspace, 'updateFolder').mockImplementation(async (_, folder, remove) =>
+    remove ? [] : [folder])
+  vi.mocked(desktopWorkspace.entries).mockImplementation(async (owner, path) => {
+    if (path === cloud && owner === cloud) return [note]
+    return [doc]
+  })
+  const element = mount()
+  const click = (button: HTMLButtonElement) => afterUiEvent(() => button.click())
+  const row = (path: string) => element.querySelector<HTMLButtonElement>(
+    `[data-workspace-entry="${path}"] > .workspace-row-button`)
+  const choose = (label: string) => click(Array.from(element.querySelectorAll<HTMLButtonElement>(
+    '[role="menuitem"]')).find(button => button.textContent === label)!)
+  await vi.waitFor(() => expect(row(doc.path)).toBeTruthy())
+  click(element.querySelector<HTMLButtonElement>('.workspace-more')!)
+  choose('添加文件夹到工作区…')
+  await vi.waitFor(() => expect(row(cloud)).toBeTruthy())
+  expect(update).toHaveBeenCalledWith(root, cloud, false)
+  click(row(cloud)!)
+  await vi.waitFor(() => expect(row(note.path)).toBeTruthy())
+  click(row(note.path)!)
+  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版'))
+  const editor = (element.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor
+  afterUiEvent(() => editor.commands.insertContent('修改'))
+  await vi.waitFor(() => expect(write.mock.calls.some(([path]) => path === note.path)).toBe(true), { timeout: 3000 })
+  click(element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${cloud}"] > .workspace-row-action`)!)
+  expect(element.querySelector('[role="menu"]')?.textContent).not.toContain('删除…')
+  choose('从工作区移除')
+  await vi.waitFor(() => expect(row(cloud)).toBeNull())
+  expect(update).toHaveBeenCalledWith(root, cloud, true)
 })

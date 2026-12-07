@@ -18,7 +18,7 @@ import { EditorState, Selection } from '@tiptap/pm/state'
 import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
 import { serializeDocument } from './core/serializeDocument'
-import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
+import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
 import AiSidebarToggle from './ui/AiSidebarToggle'
@@ -101,6 +101,7 @@ export default function App() {
   const [workspace, setWorkspace] = createSignal<WorkspaceRoot | undefined>(restored?.workspace)
   const [preview, setPreview] = createSignal<PreviewEntry | undefined>(restored?.preview)
   const [emptyAfterDeletion, setEmptyAfterDeletion] = createSignal(restored?.emptyAfterDeletion ?? false)
+  const folderFor = (file: string) => workspaceFolderFor(workspace(), file)
   const [pendingOpen, setPendingOpen] = createSignal<{ entry: WorkspaceEntry; root: string }>()
   const [pickedDocument, setPickedDocument] = createSignal<WorkspaceEntry>()
   const [restoringWorkspace, setRestoringWorkspace] = createSignal(desktop && !restored)
@@ -445,8 +446,8 @@ export default function App() {
   })
 
   const revealLinkedFile = (file: string) => {
-    const root = workspace()?.root
-    if (root && inWorkspace(file, root)) {
+    const root = folderFor(file)
+    if (root) {
       setSidebarVisible(true)
       workspaceSelection()?.selectOnly(file)
       setWorkspaceReveal(file)
@@ -512,7 +513,7 @@ export default function App() {
             if (!await readDocument(editor, target)) return false
           } finally { setPickedDocument(undefined) }
         } else {
-          const root = workspace()?.root
+          const root = folderFor(target)
           releaseDocumentFocus(view.dom)
           setPreview({ ...entry, workspaceRoot: root && inWorkspace(target, root) ? root : undefined })
         }
@@ -554,7 +555,7 @@ export default function App() {
       const picked = await open({ multiple: false, defaultPath: folder })
       if (typeof picked !== 'string') return true
       setSelectionReset((version) => version + 1)
-      const root = workspace()?.root
+      const root = folderFor(folder ?? picked)
       const entry = fileEntry(picked)
       if (folder && root) {
         const separator = folder.startsWith('/') ? '/' : '\\'
@@ -601,8 +602,7 @@ export default function App() {
     if (source) void desktopAttachments.previewTarget(source, href).then(target => {
       if (disposed || source !== path()) return
       const entry = fileEntry(target)
-      const root = workspace()?.root
-      const workspaceRoot = root && inWorkspace(target, root) ? root : undefined
+      const workspaceRoot = folderFor(target)
       host.replaceChildren()
       unmount = render(() => <ViewerFrame entry={entry} root={workspaceRoot} preparedPath={workspaceRoot ? undefined : target}
         unavailableMessage="预览未能加载，可以点「打开」查看文件。"
@@ -625,6 +625,18 @@ export default function App() {
     setFailure(undefined)
     return true
   }, '读取工作区失败')
+
+  const updateFolder = async (removePath?: string) => {
+    const current = workspace()
+    if (!current) return
+    const picked = removePath ?? await open({ directory: true, recursive: true, multiple: false })
+    if (typeof picked !== 'string' || workspace() !== current) return
+    const folders = await desktopWorkspace.updateFolder(current.root, picked, removePath !== undefined)
+    if (workspace()?.root !== current.root) return
+    setWorkspace({ ...current, folders })
+    refreshWorkspace()
+    if (removePath && preview()?.workspaceRoot === removePath) setPreview({ ...preview()!, workspaceRoot: undefined })
+  }
 
   const closeWorkspace = () => runFileAction(async () => {
     await desktopWorkspace.clearRoot()
@@ -655,7 +667,7 @@ export default function App() {
     const success = await runFileAction(async (editor) => {
       try {
         if (!await flush()) throw new Error('当前文档保存失败')
-        const entry = await desktopWorkspace.create(current.root, folder, name, directory)
+        const entry = await desktopWorkspace.create(folderFor(folder) ?? current.root, folder, name, directory)
         onCreated(entry)
         setWorkspaceReveal(entry.path)
         refreshWorkspace()
@@ -686,7 +698,7 @@ export default function App() {
     const deleted = await runFileAction(async (editor) => {
       try {
         if (contains(path()) && !await flush()) throw new Error('当前文档保存失败')
-        await desktopWorkspace.trash(current.root, entry.path)
+        await desktopWorkspace.trash(folderFor(entry.path) ?? current.root, entry.path)
         const removingActive = contains(activeFile())
         if (contains(path())) {
           setPath(null)
@@ -715,7 +727,7 @@ export default function App() {
     if (!current) return
     if (entry.path !== activeFile()) setLinkHistory([])
     if (workspaceReveal() !== entry.path) setWorkspaceReveal(undefined)
-    setPendingOpen({ entry, root: current.root })
+    setPendingOpen({ entry, root: folderFor(entry.path) ?? current.root })
     if (openingPath && openingPath !== entry.path) cancelLoad = true
     queueMicrotask(openPendingEntry)
   }
@@ -724,7 +736,7 @@ export default function App() {
     const pending = pendingOpen()
     if (!pending || busy || titleWrite || titleDue || developmentPreparing || openingPath || !handle) return
     const { entry, root } = pending
-    if (workspace()?.root !== root) {
+    if (folderFor(entry.path) !== root) {
       setPendingOpen(undefined)
       return
     }
@@ -756,8 +768,7 @@ export default function App() {
   }
 
   const renameEntry = async (entry: WorkspaceEntry, stem: string) => {
-    const current = workspace()?.root
-    const root = current && inWorkspace(entry.path, current) ? current : undefined
+    const root = folderFor(entry.path)
     let result: Awaited<ReturnType<typeof desktopWorkspace.rename>> | undefined
     let cause: unknown
     await runFileAction(async (editor) => {
@@ -944,7 +955,7 @@ export default function App() {
     let cause: unknown
     const moved = await runFileAction(async (editor) => {
       try {
-        await relocateWorkspaceEntry(editor, current.root, entry, target)
+        await relocateWorkspaceEntry(editor, folderFor(entry.path) ?? current.root, entry, target)
         return true
       } catch (err) {
         cause = err
@@ -980,7 +991,7 @@ export default function App() {
     const copied = await runFileAction(async () => {
       try {
         if (containsCurrentDocument(entry) && !await flush()) throw new Error('当前文档保存失败')
-        const destination = await desktopWorkspace.copy(current.root, entry.path, target)
+        const destination = await desktopWorkspace.copy(folderFor(entry.path) ?? current.root, entry.path, target)
         setWorkspaceReveal(destination)
         refreshWorkspace()
         setFailure(undefined)
@@ -1001,7 +1012,7 @@ export default function App() {
     }
     setWorkspaceImporting(true)
     try {
-      const result = await desktopWorkspace.pasteFromClipboard(current.root, folder, localChangeCount)
+      const result = await desktopWorkspace.pasteFromClipboard(folderFor(folder) ?? current.root, folder, localChangeCount)
       if (!result) return 'local'
       if (!result.paths.length && !result.failed) return 'empty'
       if (!disposed && workspace() === current) {
@@ -1116,7 +1127,7 @@ export default function App() {
     setFailure(undefined)
     try {
       const result = await desktopWorkspace.importFiles(root, folder, files)
-      if (workspace()?.root !== root) return []
+      if (folderFor(folder) !== root) return []
       if (result.paths.length) {
         setWorkspaceReveal(result.paths[0])
         refreshWorkspace()
@@ -1152,7 +1163,7 @@ export default function App() {
       : undefined
     setImportTarget(payload.type === 'drop' ? undefined : folder)
     if (payload.type !== 'drop' || !payload.paths.length) return
-    if (root && folder) void importWorkspaceFiles(root, folder, payload.paths)
+    if (root && folder) void importWorkspaceFiles(folderFor(folder) ?? root, folder, payload.paths)
     else if (handle && !preview() && editorIsEditable() && target?.closest('.ProseMirror')) {
       const pos = handle.editor.view.posAtCoords(point)?.pos
       insertFiles(payload.paths, pos === undefined ? undefined : { from: pos, to: pos })
@@ -1423,8 +1434,9 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
+      onUpdateFolder={updateFolder}
       onRevealLocation={(target) => {
-        const root = current?.root
+        const root = folderFor(target)
         return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
       }}
       onOpenDemo={import.meta.env.DEV ? () => void openDemoWorkspace() : undefined}
@@ -1540,9 +1552,9 @@ export default function App() {
             </Show>
           </div>
           <Show when={selectionPreview()} keyed>{(selection) => (
-            <WorkspaceSelectionPreview selection={selection} root={workspace()?.root}
+            <WorkspaceSelectionPreview selection={selection} folderFor={folderFor}
               onFilePreviewOpenChange={setSelectionFilePreviewOpen}
-              onOpenExternal={(entry, application) => openWorkspaceAttachment({ ...entry, workspaceRoot: workspace()?.root }, application)}
+              onOpenExternal={(entry, application) => openWorkspaceAttachment({ ...entry, workspaceRoot: folderFor(entry.path) }, application)}
               onSaveHint={showAutoSaveHint} saveHint={autoSaveMessage()} />
           )}</Show>
         </div>

@@ -28,6 +28,7 @@ pub(crate) struct WorkspaceEntry {
 #[derive(Serialize)]
 pub(crate) struct WorkspaceRoot {
     root: PathBuf,
+    folders: Vec<PathBuf>,
     entries: Vec<WorkspaceEntry>,
 }
 
@@ -107,12 +108,114 @@ fn remember_root(settings: &Path, root: Option<&Path>) -> Result<(), String> {
     write_file(settings, &text).map_err(|err| err.to_string())
 }
 
-fn workspace_root(path: PathBuf) -> Result<WorkspaceRoot, String> {
+type FolderReferences = BTreeMap<PathBuf, Vec<PathBuf>>;
+
+fn folder_references(settings: &Path) -> Result<FolderReferences, String> {
+    match fs::read(settings.with_file_name("workspace-folders.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| err.to_string()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+fn active_roots(settings: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(primary) = remembered_root(settings)? else {
+        return Ok(Vec::new());
+    };
+    let mut roots = folder_references(settings)?
+        .remove(&primary)
+        .unwrap_or_default();
+    roots.push(primary);
+    Ok(roots)
+}
+
+fn workspace_root(
+    app: &AppHandle,
+    settings: &Path,
+    path: PathBuf,
+) -> Result<WorkspaceRoot, String> {
     let entries = list_entries(&path).map_err(|err| format!("读取目录失败：{err}"))?;
+    let folders = folder_references(settings)?
+        .remove(&path)
+        .unwrap_or_default();
+    for folder in &folders {
+        if folder.is_dir() && folder.canonicalize().is_ok_and(|actual| &actual == folder) {
+            app.fs_scope()
+                .allow_directory(folder, true)
+                .map_err(|err| err.to_string())?;
+        }
+    }
     Ok(WorkspaceRoot {
         root: path,
+        folders,
         entries,
     })
+}
+
+fn set_folder_reference(
+    settings: &Path,
+    root: &Path,
+    folder: &Path,
+    remove: bool,
+) -> Result<Vec<PathBuf>, String> {
+    if remembered_root(settings)?.as_deref() != Some(root) {
+        return Err("工作区已切换".into());
+    }
+    let mut references = folder_references(settings)?;
+    let folders = references.entry(root.to_owned()).or_default();
+    if remove {
+        folders.retain(|saved| saved != folder);
+    } else {
+        if !folder.is_dir() {
+            return Err("请选择文件夹".into());
+        }
+        for existing in folders
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(std::iter::once(root))
+        {
+            if existing.starts_with(folder) || folder.starts_with(existing) {
+                return Err("此文件夹已在工作区中，或与已有文件夹重叠".into());
+            }
+        }
+        fs::read_dir(folder).map_err(|err| err.to_string())?;
+        folders.push(folder.to_owned());
+    }
+    let updated = folders.clone();
+    let json = serde_json::to_string(&references).map_err(|err| err.to_string())?;
+    write_file(&settings.with_file_name("workspace-folders.json"), &json)
+        .map_err(|err| err.to_string())?;
+    Ok(updated)
+}
+
+#[tauri::command]
+pub(crate) async fn update_workspace_folder(
+    app: AppHandle,
+    root: PathBuf,
+    path: String,
+    remove: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let settings = workspace_preference(&app)?;
+    let folder = if remove {
+        PathBuf::from(path)
+    } else {
+        selected_path(&app, path)?
+    };
+    tokio::task::spawn_blocking(move || {
+        let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
+        let folder = if remove {
+            folder
+        } else {
+            let folder = folder.canonicalize().map_err(|err| err.to_string())?;
+            app.fs_scope()
+                .allow_directory(&folder, true)
+                .map_err(|err| err.to_string())?;
+            folder
+        };
+        set_folder_reference(&settings, &root, &folder, remove)
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[tauri::command]
@@ -234,7 +337,7 @@ async fn activate_workspace(
             seed_demo_workspace(&selected).map_err(|err| format!("无法准备调试样例：{err}"))?;
         }
         let root = selected.canonicalize().map_err(|err| err.to_string())?;
-        let workspace = workspace_root(root)?;
+        let workspace = workspace_root(&app, &settings, root)?;
         app.fs_scope()
             .allow_directory(&workspace.root, true)
             .map_err(|err| err.to_string())?;
@@ -263,7 +366,7 @@ pub(crate) async fn restore_workspace_root(
                 eprintln!("Unable to refresh demo fixtures: {err}");
             }
         }
-        let workspace = workspace_root(root)?;
+        let workspace = workspace_root(&app, &settings, root)?;
         app.fs_scope()
             .allow_directory(&workspace.root, true)
             .map_err(|err| err.to_string())?;
@@ -352,7 +455,9 @@ pub(crate) async fn create_workspace_entry(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         create_entry(
-            remembered_root(&settings)?.as_deref(),
+            active_roots(&settings)?
+                .contains(&root)
+                .then_some(root.as_path()),
             &root,
             &folder,
             &name,
@@ -375,7 +480,7 @@ pub(crate) async fn trash_workspace_entry(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-        if real_root != root || remembered_root(&settings)?.as_deref() != Some(root.as_path()) {
+        if real_root != root || !active_roots(&settings)?.contains(&root) {
             return Err("请先打开此工作区".into());
         }
         let entry = workspace_path(&root, &real_root, &path)?;
@@ -415,7 +520,7 @@ pub(crate) async fn import_workspace_files(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-        if remembered_root(&settings)?.as_deref() != Some(real_root.as_path()) {
+        if !active_roots(&settings)?.contains(&real_root) {
             return Err("请先打开此工作区".into());
         }
         let folder = workspace_path(&root, &real_root, &folder)?;
@@ -457,7 +562,8 @@ pub(crate) async fn copy_workspace_file_to_clipboard(
         tokio::task::spawn_blocking(move || {
             let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
             let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-            if real_root != root || remembered_root(&settings)?.as_deref() != Some(root.as_path()) {
+            let roots = active_roots(&settings)?;
+            if real_root != root || !roots.contains(&root) {
                 return Err("请先打开此工作区".into());
             }
             if sources.is_empty() {
@@ -466,8 +572,12 @@ pub(crate) async fn copy_workspace_file_to_clipboard(
             let sources = sources
                 .into_iter()
                 .map(|source| {
-                    let source = workspace_path(&root, &real_root, &source)?;
-                    if source == real_root
+                    let owner = roots
+                        .iter()
+                        .find(|folder| source.starts_with(folder))
+                        .ok_or("文件不在工作区内")?;
+                    let source = workspace_path(owner, owner, &source)?;
+                    if &source == owner
                         || !fs::symlink_metadata(&source)
                             .is_ok_and(|metadata| metadata.is_file() || metadata.is_dir())
                     {
@@ -552,7 +662,7 @@ pub(crate) async fn paste_workspace_clipboard(
         tokio::task::spawn_blocking(move || {
             let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
             let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-            if real_root != root || remembered_root(&settings)?.as_deref() != Some(root.as_path()) {
+            if real_root != root || !active_roots(&settings)?.contains(&root) {
                 return Err("请先打开此工作区".into());
             }
             let folder = workspace_path(&root, &real_root, &folder)?;
@@ -601,7 +711,7 @@ pub(crate) async fn copy_workspace_file(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-        if real_root != root || remembered_root(&settings)?.as_deref() != Some(root.as_path()) {
+        if real_root != root || !active_roots(&settings)?.contains(&root) {
             return Err("请先打开此工作区".into());
         }
         let source = workspace_path(&root, &real_root, &source)?;
@@ -1048,7 +1158,7 @@ pub(crate) async fn workspace_preview(
     tokio::task::spawn_blocking(move || {
         if let Some(root) = &root {
             let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-            if remembered_root(&settings)?.as_deref() != Some(real_root.as_path()) {
+            if !active_roots(&settings)?.contains(&real_root) {
                 return Err("请先打开此工作区".into());
             }
         }
@@ -1064,10 +1174,25 @@ pub(crate) async fn workspace_entries(
     root: String,
     folder: String,
 ) -> Result<Vec<WorkspaceEntry>, String> {
-    let root = selected_path(&app, root)?;
-    let folder = selected_path(&app, folder)?;
+    let root = PathBuf::from(root);
+    let folder = PathBuf::from(folder);
     tokio::task::spawn_blocking(move || {
         let real_root = root.canonicalize().map_err(|err| err.to_string())?;
+        if root != real_root {
+            return Err("工作区根目录已变化，请重新添加文件夹".into());
+        }
+        if !app.fs_scope().is_allowed(&root) {
+            // A referenced volume may have been offline when the workspace was restored.
+            if !active_roots(&workspace_preference(&app)?)?.contains(&root) {
+                return Err("请先打开此工作区".into());
+            }
+            app.fs_scope()
+                .allow_directory(&root, true)
+                .map_err(|err| err.to_string())?;
+        }
+        if !app.fs_scope().is_allowed(&folder) {
+            return Err("无法访问此文件夹".into());
+        }
         workspace_path(&root, &real_root, &folder)?;
         list_entries(&folder).map_err(|err| format!("读取目录失败：{err}"))
     })
@@ -2042,6 +2167,40 @@ mod tests {
         fs::remove_file(temp.path().join("demo-chart-types-v1")).unwrap();
         seed_demo_workspace(&root).unwrap();
         assert_eq!(fs::read_to_string(&sample).unwrap(), "my chart notes");
+    }
+
+    #[test]
+    fn folder_references_survive_reopening_and_removal_leaves_original_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let settings = base.join("prefs/workspace.json");
+        let primary = base.join("work");
+        let cloud = base.join("cloud");
+        let other = base.join("other");
+        for dir in [&primary, &cloud, &other] {
+            fs::create_dir(dir).unwrap();
+        }
+        fs::write(cloud.join("note.md"), "original").unwrap();
+        remember_root(&settings, Some(&primary)).unwrap();
+        assert_eq!(
+            set_folder_reference(&settings, &primary, &cloud, false).unwrap(),
+            vec![cloud.clone()]
+        );
+        assert!(set_folder_reference(&settings, &primary, &cloud, false).is_err());
+        assert!(set_folder_reference(&settings, &primary, &base, false).is_err());
+        remember_root(&settings, Some(&other)).unwrap();
+        assert_eq!(active_roots(&settings).unwrap(), vec![other]);
+        remember_root(&settings, Some(&primary)).unwrap();
+        assert!(active_roots(&settings).unwrap().contains(&cloud));
+        assert!(set_folder_reference(&settings, &primary, &cloud, true)
+            .unwrap()
+            .is_empty());
+        assert!(!active_roots(&settings).unwrap().contains(&cloud));
+        assert_eq!(
+            fs::read_to_string(cloud.join("note.md")).unwrap(),
+            "original"
+        );
+        assert_eq!(fs::read_dir(primary).unwrap().count(), 0);
     }
 
     #[test]

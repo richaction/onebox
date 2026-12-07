@@ -148,6 +148,7 @@ pub fn run() {
             attachments::plan_document_transfer,
             attachments::transfer_document,
             workspace::select_workspace_root,
+            workspace::update_workspace_folder,
             workspace::open_demo_workspace,
             workspace::restore_workspace_root,
             workspace::clear_workspace_root,

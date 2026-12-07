@@ -82,6 +82,7 @@ function ItemPreview(props: {
 
 export default function WorkspaceSelectionPreview(props: {
   selection: WorkspaceSelection
+  folderFor?: (path: string) => string | undefined
   root?: string
   onFilePreviewOpenChange: (open: boolean) => void
   onOpenExternal: (entry: WorkspaceEntry, application?: string) => void
@@ -109,13 +110,13 @@ export default function WorkspaceSelectionPreview(props: {
         onContextMenu={(event) => { if (event.ctrlKey) event.preventDefault() }}>
         <ul class="selection-preview-items" aria-label="选中的项目">
           <For each={entries()}>{(entry) => (
-            <ItemPreview entry={entry} root={props.root} cut={props.selection.cutPaths().has(entry.path)}
+            <ItemPreview entry={entry} root={props.folderFor?.(entry.path) ?? props.root} cut={props.selection.cutPaths().has(entry.path)}
               onRemove={() => props.selection.remove(entry.path)} onOpen={(trigger) => setPreview({ path: entry.path, trigger })} />
           )}</For>
         </ul>
       </div>
       <Show when={previewEntry()} keyed>{(entry) => (
-        <FilePreviewDialog entry={entry} root={props.root} trigger={preview()!.trigger} onClose={() => setPreview(undefined)}
+        <FilePreviewDialog entry={entry} root={props.folderFor?.(entry.path) ?? props.root} trigger={preview()!.trigger} onClose={() => setPreview(undefined)}
           onOpenExternal={(application) => props.onOpenExternal(entry, application)}
           onSaveHint={props.onSaveHint} saveHint={props.saveHint} />
       )}</Show>

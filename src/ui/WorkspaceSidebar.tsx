@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { NameField, onInlineNameBlur } from './FileName'
 import { trackMenuPress } from '../core/menuPress'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
-import { desktopWorkspace, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
+import { desktopWorkspace, workspaceFolderFor, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
 
 interface Directory {
   entries?: WorkspaceEntry[]
@@ -141,6 +141,7 @@ export default function WorkspaceSidebar(props: {
   importTarget?: string
   onOpen: (entry: WorkspaceEntry) => void
   onOpenFile: (folder?: string) => Promise<string | undefined>
+  onUpdateFolder?: (removePath?: string) => Promise<void>
   onOpenWorkspace: () => void
   onRevealLocation: (path: string) => Promise<void>
   onOpenDemo?: () => void
@@ -158,6 +159,16 @@ export default function WorkspaceSidebar(props: {
   onClose: () => void
 }) {
   const root = props.workspace?.root ?? ''
+  const linked: WorkspaceEntry[] = (props.workspace?.folders ?? []).map(path => ({
+    name: nameOf(path), path, directory: true, markdown: false,
+  }))
+  const isLinked = (path: string) => linked.some(entry => entry.path === path)
+  const owner = (path: string) => workspaceFolderFor(props.workspace, path)
+  const parents = (path: string) => {
+    const folder = owner(path)
+    if (!folder || path === folder) return []
+    return folder === root ? ancestors(root, path) : [folder, ...ancestors(folder, path)]
+  }
   const [directories, setDirectory] = createStore<Record<string, Directory>>(
     props.workspace ? { [root]: { entries: props.workspace.entries, loading: false } } : {},
   )
@@ -172,7 +183,7 @@ export default function WorkspaceSidebar(props: {
   const [moving, setMoving] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [selection, setSelection] = createSignal(new Set<string>())
-  const selectedFolders = createMemo(() => new Set([...selection()].flatMap((path) => ancestors(root, path))))
+  const selectedFolders = createMemo(() => new Set([...selection()].flatMap((path) => parents(path))))
   const [keepOverview, setKeepOverview] = createSignal(false)
   const [clipboard, setClipboard] = createSignal<{ entries: ClipboardEntry[]; cut: boolean; systemWriteFailed?: boolean }>()
   const [cutMarked, setCutMarked] = createSignal(false)
@@ -210,7 +221,7 @@ export default function WorkspaceSidebar(props: {
     requests.set(path, generation)
     setDirectory((draft) => { draft[path] = { entries: draft[path]?.entries, loading: true } })
     try {
-      const entries = await desktopWorkspace.entries(root, path)
+      const entries = await desktopWorkspace.entries(owner(path) ?? root, path)
       if (disposed || requests.get(path) !== generation) return
       setDirectory((draft) => {
         const folder = draft[path]
@@ -238,7 +249,7 @@ export default function WorkspaceSidebar(props: {
 
   createEffect(() => [props.active, props.reveal], (paths) => {
     if (!root) return
-    const folders = new Set(paths.flatMap((path) => path ? ancestors(root, path) : []))
+    const folders = new Set(paths.flatMap((path) => path ? parents(path) : []))
     if (!folders.size) return
     setExpanded((open) => new Set([...open, ...folders]))
     for (const folder of folders) void untrack(() => load(folder))
@@ -247,7 +258,7 @@ export default function WorkspaceSidebar(props: {
   createEffect(() => props.renamed, (rename) => {
     if (!rename) return
     discardClipboard(rename.source)
-    const parent = ancestors(root, rename.source).at(-1) ?? root
+    const parent = parents(rename.source).at(-1) ?? root
     const entries = directories[parent]?.entries
     if (!entries?.some((entry) => entry.path === rename.source)) return
     setDirectory((draft) => {
@@ -267,7 +278,7 @@ export default function WorkspaceSidebar(props: {
     const open = expanded()
     const folders = new Set(selectedFolders())
     for (const path of open) {
-      if (ancestors(root, path).every((parent) => open.has(parent))) folders.add(path)
+      if (parents(path).every((parent) => open.has(parent))) folders.add(path)
     }
     for (const path of folders) void load(path, true)
   }
@@ -279,7 +290,7 @@ export default function WorkspaceSidebar(props: {
     const open = expanded()
     const folders = [root]
     for (const path of open) {
-      if (ancestors(root, path).every((parent) => open.has(parent))) folders.push(path)
+      if (parents(path).every((parent) => open.has(parent))) folders.push(path)
     }
     return folders.sort().join('\n')
   }
@@ -358,10 +369,10 @@ export default function WorkspaceSidebar(props: {
 
   createEffect(() => {
     const file = props.reveal
-    if (!props.visible || !root || !file || !childOf(file, root)) return
-    const chain = [root, ...ancestors(root, file), file]
+    if (!props.visible || !root || !file || !owner(file)) return
+    const chain = [root, ...parents(file), file]
     if (chain.slice(1).every((path, index) =>
-      directories[chain[index]]?.entries?.some((entry) => entry.path === path))) return file
+      (isLinked(path) || directories[chain[index]]?.entries?.some((entry) => entry.path === path)))) return file
   }, (file) => {
     if (!file) return
     const frame = requestAnimationFrame(() => {
@@ -393,10 +404,11 @@ export default function WorkspaceSidebar(props: {
   const orderedEntries = (folder: string) => {
     const entries = (directories[folder]?.entries ?? []).filter((entry) => entry.name !== '.DS_Store')
     const order = orders()[folder]
-    if (!Array.isArray(order)) return entries
+    const references = folder === root ? linked : []
+    if (!Array.isArray(order)) return [...references, ...entries]
     const ranks = new Map(order.map((path, index) => [path, index]))
-    return entries.sort((first, second) =>
-      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+    return [...references, ...entries.sort((first, second) =>
+      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))]
   }
 
   const collectFiles = (includeFolder: (path: string) => boolean, includeFile: (path: string) => boolean = () => true) => {
@@ -460,7 +472,7 @@ export default function WorkspaceSidebar(props: {
   }
 
   const placeFile = (folder: string, path: string, after?: string) => {
-    if (disposed || path === after || !childOf(path, root) || (ancestors(root, path).at(-1) ?? root) !== folder) return
+    if (disposed || path === after || !owner(path) || (parents(path).at(-1) ?? root) !== folder) return
     const saved = orders()[folder]
     const siblings = orderedEntries(folder).map((entry) => entry.path)
     const paths = [...new Set([...(Array.isArray(saved) ? saved : []), ...siblings])].filter((item) => item !== path)
@@ -508,7 +520,7 @@ export default function WorkspaceSidebar(props: {
 
   const contextShortcut = (event: KeyboardEvent, entry?: WorkspaceEntry) => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showContext(event, entry)
-    if (event.key === 'F2' && entry && entry.accessible !== false) {
+    if (event.key === 'F2' && entry && !isLinked(entry.path) && entry.accessible !== false) {
       event.preventDefault()
       setRenaming(entry.path)
     }
@@ -622,6 +634,7 @@ export default function WorkspaceSidebar(props: {
       }
     } else {
       const selected = selectedEntries()
+      if (entry && isLinked(entry.path)) return
       const focused = entry?.accessible !== false ? entry : undefined
       const useFocused = focused && (focused.directory ? !showOverview() : !selected.length)
       const entries = useFocused ? [{ entry: focused, parent }] : selected
@@ -676,16 +689,16 @@ export default function WorkspaceSidebar(props: {
   const actionsFor = ({ entry, trigger }: SidebarContext) => {
     const actions: SidebarAction[] = []
     const after = entry && !entry.directory ? entry.path : undefined
-    const folder = entry?.directory ? entry.path : after ? ancestors(root, after).at(-1) ?? root : root
+    const folder = entry?.directory ? entry.path : after ? parents(after).at(-1) ?? root : root
     if (folder) {
       actions.push(
         { label: '新建文件…', run: () => beginCreation(folder, false, trigger, after) },
         { label: '新建文件夹…', run: () => beginCreation(folder, true, trigger) },
       )
     }
-    if (entry && entry.accessible !== false) {
+    if (entry && !isLinked(entry.path) && entry.accessible !== false) {
       if (root && entry.directory) {
-        const parent = ancestors(root, entry.path).at(-1) ?? root
+        const parent = parents(entry.path).at(-1) ?? root
         actions.push(
           { label: '复制文件夹', run: () => copy([{ entry, parent }], false) },
           { label: '剪切文件夹', run: () => copy([{ entry, parent }], true) },
@@ -734,6 +747,13 @@ export default function WorkspaceSidebar(props: {
         if (path && folder) placeFile(folder, path, after)
       } },
     )
+    if (root && props.onUpdateFolder && (!entry || isLinked(entry.path))) {
+      const removePath = entry?.path
+      actions.push({
+        label: removePath ? '从工作区移除' : '添加文件夹到工作区…',
+        run: () => props.onUpdateFolder!(removePath).catch(reason => setError(String(reason))),
+      })
+    }
     if (root && !entry) actions.push({ label: '刷新文件夹', run: refresh }, { label: '关闭文件夹', run: props.onClose })
     if (!entry && props.onOpenDemo) actions.push({ label: '打开调试样例', run: props.onOpenDemo })
     return actions
@@ -834,7 +854,7 @@ export default function WorkspaceSidebar(props: {
     }
     if (moving() || pasting() || event.button !== 0 || event.pointerType === 'touch' ||
       event.shiftKey || event.metaKey || event.ctrlKey) return
-    if (entry.accessible === false) return
+    if (entry.accessible === false || isLinked(entry.path)) return
     if (!button || button.disabled) return
     press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, row: event.currentTarget as HTMLElement, entry }
   }
@@ -844,14 +864,14 @@ export default function WorkspaceSidebar(props: {
       ?.closest<HTMLElement>('[data-workspace-entry], [data-workspace-folder]')
     if (!hovered || !tree.contains(hovered)) return
     const { workspaceEntry: anchor, workspaceFolder: folder, workspaceParent: parent } = hovered.dataset
-    if (anchor === entry.path) return
+    if (anchor === entry.path || owner(folder ?? parent ?? root) !== owner(entry.path)) return
     const row = hovered.getBoundingClientRect()
     const ratio = (event.clientY - row.top) / Math.max(row.height, 1)
     if (folder && (!anchor || (ratio >= 0.25 && ratio <= 0.75))) {
       if (canMoveTo(entry, folder)) return { folder, anchor: folder, edge: 'inside' }
       return
     }
-    if (!anchor || !parent || (entry.directory && childOf(parent, entry.path, true))) return
+    if (!anchor || isLinked(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
     return { folder: parent, anchor, edge: ratio < 0.5 ? 'before' : 'after' }
   }
 
@@ -987,7 +1007,7 @@ export default function WorkspaceSidebar(props: {
                   type="button"
                   class="workspace-row-button"
                   data-activate-on-release="counted"
-                  title={props.displayName?.(entry) ?? entry.name}
+                  title={isLinked(entry.path) ? entry.path : props.displayName?.(entry) ?? entry.name}
                   disabled={entry.accessible === false}
                   aria-expanded={entry.directory ? (expanded().has(entry.path) ? 'true' : 'false') : undefined}
                   aria-current={!entry.directory && props.active === entry.path ? 'page' : undefined}
@@ -1011,7 +1031,7 @@ export default function WorkspaceSidebar(props: {
                     }
                   }}
                   onDblClick={(event) => {
-                    if (lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
+                    if (!isLinked(entry.path) && lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
                   }}
                 >
                   <EntryIcons entry={entry} />
