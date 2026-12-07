@@ -20,7 +20,7 @@ Onebox is a desktop Markdown editor and local file workspace. Write notes, organ
 
 ### Markdown editing
 
-Open a `.md` or `.markdown` file and choose **导出** in the document header to save DOCX, standalone HTML, or A4 PDF. Exports include current edits, local images, and charts. HTML and DOCX embed a subset of the Chinese font. Development startup and packaging prepare the pinned Chromium print engine for offline PDF output.
+Open a `.md` or `.markdown` file and choose **导出** in the document header to save DOCX, standalone HTML, or A4 PDF. Exports include current edits, local images, and charts. HTML and DOCX embed a subset of the Chinese font. PDFs are typeset by the system web engine, so nothing extra is downloaded and export works offline.
 
 - **Text and blocks.** Drag to select text. Type `/` or right-click to open the block menu for headings, tasks, quotes, code blocks, tables, and attachments. Edit table rows and columns, and use footnotes, nested lists, and common inline formatting.
 - **Code blocks.** Hover over a code block to choose a language, copy the code, or continue writing below it. The language picker is searchable and the editor highlights the code as you work.

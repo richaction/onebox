@@ -1,4 +1,5 @@
-@page { size: A4; margin: 16mm calc((210mm - var(--md-content-width)) / 2); }
+/* WebKit ignores calc()/var() in @page; the article centers itself between the side edges. */
+@page { size: A4; margin: 16mm 0; }
 * { box-sizing: border-box; }
 html { color-scheme: light; }
 body { margin: 0; color: #37352f; background: white; font: 16px/1.55 'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif; line-break: strict; }
@@ -49,7 +50,8 @@ hr { border: 0; border-top: 1px solid #d6d4ce; margin: 1em 0; }
 @media print {
   html { font-size: 12pt; }
   body { padding: 0; font-size: 12pt; line-height: 1.5; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  article { max-width: none; margin: 0; padding: 0; }
+  /* The page has no side margins; centering the column leaves (210mm - width) / 2 on each side. */
+  article { max-width: var(--md-content-width); margin: 0 auto; padding: 0; }
   /* Collapsing margins let adjacent blocks share their paper spacing. */
   article > p { padding-block: 0; margin-block: calc(var(--md-paragraph-inset) * 2em); }
   article > .figure { padding-block: 0; margin-block: calc(var(--md-figure-inset) * 1em); }

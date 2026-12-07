@@ -9,6 +9,7 @@ mod fs;
 mod export;
 mod markdown;
 mod md_images;
+mod pdf;
 mod web_preview;
 mod workspace;
 mod workspace_links;
