@@ -36,6 +36,28 @@ export function isRelativeResource(href: string) {
   return href.length > 0 && !/^(?:[/\\#?]|[a-z][a-z\d+.-]*:)/i.test(href)
 }
 
+export function documentImageReferences(doc: Node) {
+  const hrefs = new Set<string>()
+  const embedded = new Set<string>()
+  let inlineBytes = 0
+  doc.descendants(node => {
+    if (node.type.name !== 'image') return
+    const src = node.attrs.src as string
+    if (isRelativeResource(src)) hrefs.add(src)
+    else if (src.startsWith('data:image/') && !embedded.has(src)) {
+      embedded.add(src)
+      const comma = src.indexOf(',')
+      const payload = src.slice(comma + 1)
+      if (src.slice(0, comma).endsWith(';base64')) {
+        inlineBytes += Math.max(0, Math.floor(payload.length * 3 / 4) - (payload.endsWith('==') ? 2 : Number(payload.endsWith('='))))
+      } else inlineBytes += new TextEncoder().encode(payload).length
+    }
+  })
+  return { hrefs: [...hrefs], inlineBytes }
+}
+
+export type ImageReferences = ReturnType<typeof documentImageReferences>
+
 export function relativeReferences(doc: Node): RelativeReference[] {
   const references = new Map<string, RelativeReference>()
   doc.descendants((node) => {

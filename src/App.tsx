@@ -5,10 +5,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
-import type { Node } from '@tiptap/pm/model'
+import type { Node, Slice } from '@tiptap/pm/model'
+import { replacePastedImageSources } from './core/pastedImages'
 import { createEffect, createSignal, flush as flushSolid, lazy, Loading, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
-import { relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
+import { documentImageReferences, relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
 import { insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
@@ -129,7 +130,7 @@ export default function App() {
   const [workspaceImporting, setWorkspaceImporting] = createSignal(false)
   const [importMessage, setImportMessage] = createSignal<string>()
   const [mediaCopyMessage, setMediaCopyMessage] = createSignal<string>()
-  const [failure, setFailure] = createSignal<Failure>()
+  const [failure, setFailure] = createSignal<string>()
   /** Path of the open document when it changed on disk while it had unsaved edits. */
   const [externalChange, setExternalChange] = createSignal<string>()
   // Solid batches signal writes, so file logic reads this copy instead of the signal.
@@ -293,8 +294,8 @@ export default function App() {
     setEditable(editor, false)
     try {
       return await action(editor)
-    } catch {
-      setFailure(error)
+    } catch (cause) {
+      setFailure(error === '附件操作失败' ? String(cause instanceof Error ? cause.message : cause) : error)
       return false
     } finally {
       busy = false
@@ -1100,8 +1101,39 @@ export default function App() {
     void runFileAction(async (editor) => {
       const chosen = await open({ multiple: false, filters: kind === 'image' ? IMAGE_FILTERS : undefined })
       if (typeof chosen !== 'string') return true
-      const attachment = await desktopAttachments.import(document, chosen)
+      const attachment = await desktopAttachments.import(document, chosen, documentImageReferences(editor.editor.state.doc))
       insertAttachments(editor, [attachment], range)
+      setFailure(undefined)
+      return true
+    }, '附件操作失败')
+  }
+
+  const pasteImages = (slice: Slice, sources: Map<string, string>) => {
+    const document = path()
+    if (!document) return
+    void runFileAction(async editor => {
+      const references = documentImageReferences(editor.editor.state.doc)
+      const replacements = new Map<string, string>()
+      const local = [...sources.keys()].filter(src => !src.startsWith('data:'))
+      // A relative link copied from another document may already be broken in
+      // this folder. Leave its ordinary Markdown paste behavior intact.
+      if (local.length) {
+        await desktopAttachments.checkImageBudget(document, references, local)
+        references.hrefs.push(...local)
+      }
+      for (const [src, name] of sources) {
+        if (!src.startsWith('data:')) continue
+        if (src.length > 45 * 1024 * 1024) throw new Error('单张原图超过 32 MiB，请选择其他图片或使用链接')
+        const blob = await (await fetch(src)).blob()
+        const file = new File([blob], name, { type: blob.type })
+        const image = await desktopAttachments.importFile(document, file, references)
+        if (!image.image) throw new Error('无法识别剪贴板中的图片格式')
+        replacements.set(src, image.href)
+        references.hrefs.push(image.href)
+      }
+      const view = editor.editor.view
+      const pasted = replacements.size ? replacePastedImageSources(slice, replacements) : slice
+      view.dispatch(view.state.tr.replaceSelection(pasted).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
       setFailure(undefined)
       return true
     }, '附件操作失败')
@@ -1112,6 +1144,7 @@ export default function App() {
     if (!document) return
     void runFileAction(async (editor) => {
       const imported: (Attachment | VideoAttachment)[] = []
+      const references = documentImageReferences(editor.editor.state.doc)
       try {
         for (const file of files) {
           if (typeof file === 'string' && isVideoFile(file)) {
@@ -1124,8 +1157,10 @@ export default function App() {
             }
             continue
           }
-          imported.push(await (typeof file === 'string'
-            ? desktopAttachments.import(document, file) : desktopAttachments.importFile(document, file)))
+          const attachment = await (typeof file === 'string'
+            ? desktopAttachments.import(document, file, references) : desktopAttachments.importFile(document, file, references))
+          imported.push(attachment)
+          if (attachment.image) references.hrefs.push(attachment.href)
         }
         setFailure(undefined)
         return true
@@ -1532,6 +1567,7 @@ export default function App() {
                   inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
+                  onPasteImages={desktop ? pasteImages : undefined}
                   imageContext={path}
                   resolveVideo={desktop ? (href) => desktopAttachments.videoUrl(path() ?? '', href) : undefined}
                   readImage={desktop ? (href, document) => {

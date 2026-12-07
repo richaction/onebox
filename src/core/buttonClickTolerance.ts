@@ -42,6 +42,7 @@ export function enableButtonClickTolerance(document: Document) {
   let press: Press | undefined
   let handled: Release[] = []
   let primaryDown: number | undefined
+  let latestRelease: PointerEvent | undefined
   let earlyRelease: (Release & { nativeClicked?: boolean }) | undefined
   let earlyDragRelease: { handle: Element; event: PointerEvent; received: number } | undefined
   let reorderedDown: { event: PointerEvent; release: NonNullable<typeof earlyRelease> } | undefined
@@ -91,6 +92,9 @@ export function enableButtonClickTolerance(document: Document) {
     earlyDragRelease = undefined
     reorderedDown = undefined
     primaryDown = event.pointerId
+    // Only the current gesture can own a click with a different timestamp.
+    // Keep exact matches for late events from older taps.
+    latestRelease = undefined
     // The native event timestamps retain their original order even when WebKit
     // delivers the mouse release first.
     if (dragRelease && dragHandleAt(event) === dragRelease.handle &&
@@ -102,6 +106,7 @@ export function enableButtonClickTolerance(document: Document) {
     if (event.ctrlKey || !earlier || !isReorderedPointerRelease(event, earlier.event, window.performance.now() - earlier.received)) return
     if (buttonAt(event) !== earlier.button && !(earlier.nativeClicked && !earlier.button.isConnected)) return
     primaryDown = undefined
+    latestRelease = earlier.event
     reorderedDown = { event, release: earlier }
     // Drag handles must not open a new drag for a tap that already ended.
     event.preventDefault()
@@ -197,6 +202,7 @@ export function enableButtonClickTolerance(document: Document) {
 
   function finishNativeButton(event: PointerEvent) {
     if (event.isPrimary && event.button === 0) {
+      latestRelease = event
       if (primaryDown !== event.pointerId) completeEarlierReleases(event)
       const button = buttonAt(event)
       const dragHandle = dragHandleAt(event)
@@ -210,30 +216,40 @@ export function enableButtonClickTolerance(document: Document) {
   }
 
   function cancel(event: PointerEvent) {
+    if (latestRelease?.pointerId === event.pointerId) latestRelease = undefined
     if (primaryDown === event.pointerId) primaryDown = undefined
     if (earlyRelease?.event.pointerId === event.pointerId) earlyRelease = undefined
     if (earlyDragRelease?.event.pointerId === event.pointerId) earlyDragRelease = undefined
     finish(event)
   }
 
+  function matchesRelease(event: MouseEvent, release: Release) {
+    if (isClickFromRelease(event, release.event)) return true
+    const up = release.event
+    return up === latestRelease && recent(release) && event.timeStamp >= up.timeStamp &&
+      (!('pointerId' in event) || event.pointerId === up.pointerId) &&
+      event.composedPath().includes(release.button) &&
+      Math.abs(event.clientX - up.clientX) < 1 && Math.abs(event.clientY - up.clientY) < 1
+  }
+
   function click(event: MouseEvent) {
     if (event.detail === 0 || generatedClicks.has(event)) return
     for (const [release, timer] of pending) {
-      if (event.composedPath().includes(release.button) && isClickFromRelease(event, release.event)) {
+      if (event.composedPath().includes(release.button) && matchesRelease(event, release)) {
         window.clearTimeout(timer)
         pending.delete(release)
       }
     }
     // A released command may remove itself before WKWebView delivers the click.
     // In that case WebKit can retarget the same release to the underlying UI.
-    if (handled.some((release) => recent(release) && isClickFromRelease(event, release.event) &&
+    if (handled.some((release) => recent(release) && matchesRelease(event, release) &&
       (event.composedPath().includes(release.button) ||
         (event.clientX === release.event.clientX && event.clientY === release.event.clientY)))) {
       suppressClick(event)
       return
     }
     // A reversed tap can include a native click before its delayed pointerdown.
-    if (earlyRelease && recent(earlyRelease) && isClickFromRelease(event, earlyRelease.event) &&
+    if (earlyRelease && recent(earlyRelease) && matchesRelease(event, earlyRelease) &&
         event.composedPath().includes(earlyRelease.button)) {
       earlyRelease.nativeClicked = true
       rememberRelease(earlyRelease.button, earlyRelease.event)
@@ -248,6 +264,7 @@ export function enableButtonClickTolerance(document: Document) {
   function reset() {
     releaseCapture()
     handled = []
+    latestRelease = undefined
     earlyRelease = undefined
     earlyDragRelease = undefined
     reorderedDown = undefined

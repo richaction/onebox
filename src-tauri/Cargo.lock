@@ -2701,7 +2701,9 @@ name = "onebox"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "crc32fast",
  "dom_query 0.28.0",
+ "flate2",
  "image",
  "objc2",
  "objc2-app-kit",

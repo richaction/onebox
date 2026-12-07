@@ -1,3 +1,4 @@
+import { createGalleryComposer } from '../export/wechatGalleryCache'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { Node as DocNode } from '@tiptap/pm/model'
 import { save } from '@tauri-apps/plugin-dialog'
@@ -33,20 +34,28 @@ export default function WechatPreview(props: { doc: DocNode; path: string; close
     }).catch(e => { if (active) setRuleError(String(e)) })
     return () => { active = false }
   })
+  createEffect(() => status(), value => {
+    if (!value) return
+    const timer = window.setTimeout(() => setStatus(''), 4500)
+    return () => window.clearTimeout(timer)
+  })
+  let pictureMenu: HTMLDetailsElement | undefined
+  const composeGallery = createGalleryComposer()
   let preview!: HTMLElement
   let closeButton!: HTMLButtonElement
   onSettled(() => { closeButton.focus({ preventScroll: true }) })
   createEffect(() => [props.doc, props.path, retry()] as const, ([doc, path]) => {
     let active = true
+    const controller = new AbortController()
     setError('')
     setStatus('')
     const timer = window.setTimeout(async () => {
       try {
-        const body = await prepareWechat(doc, path, href => desktopAttachments.readImage(path, href))
+        const body = await prepareWechat(doc, path, href => desktopAttachments.readImage(path, href), composeGallery, controller.signal)
         if (active) setPrepared({ doc, path, body })
       } catch (e) { if (active) setError(e instanceof Error ? e.message : String(e)) }
     }, 220)
-    return () => { active = false; window.clearTimeout(timer) }
+    return () => { active = false; controller.abort(); window.clearTimeout(timer) }
   })
   const html = createMemo(() => {
     const current = prepared()
@@ -98,17 +107,19 @@ export default function WechatPreview(props: { doc: DocNode; path: string; close
     <header>
       <h2>公众号预览</h2>
       <WechatThemePicker theme={theme()} choose={choose} />
-      <button class="wechat-close" ref={closeButton} type="button" aria-label="关闭公众号预览" onClick={props.close}>×</button>
-    </header>
-    <div class="wechat-scroll">
-      <Show when={error() || ruleError()}>{message => <p role="alert">{message()} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}</Show>
-      <Show when={!error() && !ruleError() && html()} fallback={!error() && !ruleError() && <p role="status">正在排版…</p>}>
-        <WechatPaper html={html()} busy={!ready()} content={body => { preview = body }} />
-      </Show>
-    </div>
-    <footer>
-      <Show when={ready() && images().length > 0}><details class="wechat-images">
-        <summary>本地配图 · {images().length} 张</summary>
+      <div class="wechat-copy-group">
+        <button class="wechat-copy" type="button" disabled={!ready() || copying()} onClick={() => {
+          if (pictureMenu) pictureMenu.open = false
+          void copy()
+        }}>复制正文</button>
+      <Show when={ready() && images().length > 0}><details class="wechat-images" ref={el => { pictureMenu = el }}
+        onFocusOut={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.open = false }}
+        onKeyDown={e => { if (e.key === 'Escape' && e.currentTarget.open) {
+          e.stopPropagation()
+          e.currentTarget.open = false
+          e.currentTarget.querySelector('summary')?.focus()
+        } }}>
+        <summary aria-label="本地配图" title="单独复制或保存配图">▾</summary>
         <div><p>正文粘贴后若缺图，可在对应位置粘贴单图，或保存后用微信的「图片」插入。动图请选择保存。</p>
           <For each={images()}>{(img, i) => <div class="wechat-picture">
             <img src={img.src} alt="" loading="lazy" />
@@ -118,8 +129,19 @@ export default function WechatPreview(props: { doc: DocNode; path: string; close
           </div>}</For>
         </div>
       </details></Show>
-      <span role="status">{status() || (html() && !ready() && !error() ? '正在更新预览…' : '')}</span>
-      <button class="wechat-copy" type="button" disabled={!ready() || copying()} onClick={() => void copy()}>复制正文</button>
-    </footer>
+      </div>
+      <button class="wechat-close" ref={closeButton} type="button" aria-label="关闭公众号预览" onClick={props.close}>×</button>
+    </header>
+    <div class="wechat-scroll">
+      <Show when={ready() && prepared()?.body.querySelector('[data-onebox-unmerged]')}>
+        <p role="status">部分组图保留了单图排版（动图、图片无法读取或拼图过大）。</p>
+      </Show>
+      <Show when={status()}>{message => <p class="wechat-feedback" role="status">{message()}</p>}</Show>
+      <Show when={error() || ruleError()}>{message => <p role="alert">{message()} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}</Show>
+      <Show when={!error() && !ruleError() && html()} fallback={!error() && !ruleError() && <p role="status">正在排版…</p>}>
+        <WechatPaper html={html()} busy={!ready()} content={body => { preview = body }} />
+      </Show>
+    </div>
+
   </aside>
 }

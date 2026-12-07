@@ -5,6 +5,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
 import { insertAttachmentBlocks } from '../core/blockCommands'
+import { documentImageReferences } from '../core/attachmentLinks'
 import { IMAGE_EXTENSIONS, sharedHttpsLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
@@ -20,7 +21,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const key = new PluginKey<Anchor | null>('onebox-' + kind + '-import')
   const isImage = kind === 'image'
   const label = isImage ? '图片' : '视频'
-  let current: { id: string; path: string; text?: string; local?: string; content?: JSONContent[] } | undefined
+  let current: { id: string; path: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[] } | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
   let running = false
@@ -103,11 +104,25 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       return ok
     })
   }
+  const insertChecked = async (atCursor = false) => {
+    const job = current
+    while (job?.images && current === job) {
+      const path = documentPath()
+      const doc = editor.state.doc
+      if (!path) return false
+      if (path === job.path && doc === job.checkedDoc) break
+      await desktopAttachments.checkImageBudget(path, documentImageReferences(doc), job.images)
+      if (path === documentPath() && doc === editor.state.doc) break
+    }
+    return current === job && insert(false, atCursor)
+  }
   const pending = (asLink: boolean) => {
     dialog?.close()
     const name = current?.path.split('/').at(-1) ?? '原文档'
-    show(asLink ? '请选择链接的插入位置' : label + '已就绪，待插入', 'ready', button('插入到光标处', () => {
-      if (!insert(asLink, true)) message.textContent = '请打开「' + name + '」或同目录的可编辑文档'
+    show(asLink ? '请选择链接的插入位置' : label + '已就绪，待插入', 'ready', button('插入到光标处', async () => {
+      try {
+        if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = '请打开「' + name + '」或同目录的可编辑文档'
+      } catch (error) { message.textContent = String(error) }
     }, true))
   }
   const start = async () => {
@@ -123,8 +138,11 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     }
     try {
       if (isImage) {
-        const images = job.local ? [await desktopAttachments.import(job.path, job.local)]
-          : await desktopAttachments.downloadImages(job.path, job.text!, job.id, progress)
+        job.checkedDoc = editor.state.doc
+        const refs = documentImageReferences(job.checkedDoc)
+        const images = job.local ? [await desktopAttachments.import(job.path, job.local, refs)]
+          : await desktopAttachments.downloadImages(job.path, job.text!, job.id, progress, refs)
+        job.images = images.map(image => image.href)
         job.content = images.map(({ href, name }) => ({
           type: 'paragraph', content: [{ type: 'image', attrs: { src: href, alt: name } }],
         }))
@@ -135,7 +153,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         job.content = [videoParagraph(video)]
       }
       await minimumFeedback
-      if (sequence === attempt && !insert(false)) pending(false)
+      if (sequence === attempt && !await insertChecked() && sequence === attempt) pending(false)
     } catch (error) {
       await minimumFeedback
       if (sequence !== attempt) return

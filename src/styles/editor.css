@@ -1441,7 +1441,9 @@ body {
 .ProseMirror .ProseMirror-gapcursor::after { border-color: var(--ob-text); }
 .ProseMirror[contenteditable='false'] .ProseMirror-gapcursor { display: none; }
 
-/* WebKit paints a native range across the wrapper and its contents for a node selection. */
+/* WebKit paints native selections across the media wrappers and their gutters. */
+.editor-mount .ProseMirror[data-image-range]::selection,
+.editor-mount .ProseMirror[data-image-range] :where(:not(input, textarea))::selection,
 .editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
     .ProseMirror-selectednode > :is(.code-frame[data-rich], .document-video))::selection,
 .editor-mount .ProseMirror:has(:is(.editor-image, .markdown-math, .code-frame[data-rich], .document-video).ProseMirror-selectednode,
@@ -2258,6 +2260,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   border-color: var(--ob-media-border-hover);
 }
 
+.ProseMirror .editor-image[data-image-range-selected],
 .ProseMirror:is(:focus-within, [contenteditable='false']) :is(
   .editor-image.ProseMirror-selectednode,
   :is(.code-frame.ProseMirror-selectednode, .ProseMirror-selectednode > .code-frame) .chart-surface,
@@ -2278,6 +2281,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .editor-image {
+  transition: none;
   display: inline-block;
   inline-size: var(--editor-image-width, auto);
   max-inline-size: 100%;
@@ -2297,6 +2301,32 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .editor-image > img { border-radius: var(--ob-media-content-radius); }
 
 .editor-image[style*='--editor-image-width'] img { inline-size: 100%; }
+
+.ProseMirror p[data-gallery-tail] {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  align-items: start;
+  gap: 6px;
+  white-space: normal;
+}
+.ProseMirror p[data-gallery-tail] > .editor-image {
+  grid-column: span 2;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.ProseMirror p[data-gallery-tail="2"] > :nth-last-child(-n+2 of .editor-image),
+.ProseMirror p[data-gallery-tail="4"] > :nth-last-child(-n+4 of .editor-image) {
+  grid-column: span 3;
+}
+.ProseMirror p[data-gallery-tail] > .editor-image > img { display:block; inline-size:100%; }
+.ProseMirror p[data-gallery-tail] > :is(br, .ProseMirror-separator) {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 0;
+  height: 0;
+}
 
 .ProseMirror p[data-standalone-image] {
   /* Keep the editor's invisible caret separators from adding lines around the image. */

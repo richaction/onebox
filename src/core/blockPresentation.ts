@@ -1,3 +1,4 @@
+import { galleryImageCount, pairedGalleryTail } from './imageGallery'
 import { markedVideo, videoPreview } from './video'
 import { registerMediaTarget } from './attachmentLinks'
 import type { WatchImage } from './imageAssetCache'
@@ -80,6 +81,9 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         })
       }
       const updateContent = (paragraph: typeof node) => {
+        const count = galleryImageCount(paragraph)
+        if (count) dom.dataset.galleryTail = String(pairedGalleryTail(count))
+        else delete dom.dataset.galleryTail
         dom.toggleAttribute('data-display-math', isDisplayMath(paragraph))
         dom.toggleAttribute('data-standalone-image', paragraph.childCount === 1 && paragraph.firstChild?.type.name === 'image')
       }

@@ -167,17 +167,141 @@ pub(crate) struct Attachment {
 }
 
 fn import(base: &Path, reader: impl Read, name: &str) -> Result<Attachment, String> {
+    store(base, reader, name, None)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ImageReferences {
+    hrefs: Vec<String>,
+    inline_bytes: u64,
+}
+
+struct ImageBudget {
+    paths: BTreeSet<PathBuf>,
+    bytes: u64,
+}
+
+impl ImageBudget {
+    fn load(app: &AppHandle, base: &Path, refs: ImageReferences) -> Self {
+        let mut usage = Self {
+            paths: BTreeSet::new(),
+            bytes: refs.inline_bytes,
+        };
+        for href in refs.hrefs {
+            let Some((relative, _)) = relative_href(&href) else {
+                continue;
+            };
+            let Ok(path) = attachment_file(app, base, Path::new(&relative)) else {
+                continue;
+            };
+            if usage.paths.insert(path.clone()) {
+                if let Ok(stat) = fs::metadata(path) {
+                    usage.bytes = usage.bytes.saturating_add(stat.len());
+                }
+            }
+        }
+        usage
+    }
+
+    fn include(&mut self, path: &Path, size: u64) -> Result<(), String> {
+        if !self.paths.contains(path) {
+            let total = self.bytes.saturating_add(size);
+            if total > crate::md_images::DOCUMENT_LIMIT {
+                return Err("本文引用的本地图片将超过 32 MiB，请减少配图后再插入".into());
+            }
+            self.bytes = total;
+            self.paths.insert(path.to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn check_image_budget(
+    app: AppHandle,
+    document: String,
+    references: ImageReferences,
+    additional: Vec<String>,
+) -> Result<(), String> {
+    let document = selected_path(&app, document)?;
+    tokio::task::spawn_blocking(move || {
+        let base = parent(&document)?;
+        let mut budget = ImageBudget::load(&app, &base, references);
+        for href in additional {
+            let Ok(path) = image_path(&app, &document, &href) else {
+                continue;
+            };
+            budget.include(&path, fs::metadata(&path).map_err(|e| e.to_string())?.len())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn store(
+    base: &Path,
+    reader: impl Read,
+    name: &str,
+    budget: Option<&mut ImageBudget>,
+) -> Result<Attachment, String> {
+    let staged = stage_attachment(base, reader, name, budget)?;
     let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
+    staged.persist()
+}
+
+struct StagedAttachment {
+    file: tempfile::NamedTempFile,
+    target: PathBuf,
+    hash: String,
+    attachment: Attachment,
+}
+
+impl StagedAttachment {
+    fn persist(self) -> Result<Attachment, String> {
+        persist_asset(self.file, &self.target, &self.hash)?;
+        Ok(self.attachment)
+    }
+}
+
+fn stage_attachment(
+    base: &Path,
+    reader: impl Read,
+    name: &str,
+    budget: Option<&mut ImageBudget>,
+) -> Result<StagedAttachment, String> {
     let (assets, _) = asset_directory(base)?;
     let ext = extension(Path::new(name));
     let mut staged = tempfile::NamedTempFile::new_in(&assets).map_err(|err| err.to_string())?;
-    let hash = copy_with_hash(reader, &mut staged)?;
+    let image = image_extension(&ext);
+    let hash = if image && budget.is_some() {
+        let bytes = crate::md_images::prepare(reader)?;
+        copy_with_hash(bytes.as_slice(), &mut staged)?
+    } else {
+        copy_with_hash(reader, &mut staged)?
+    };
     let filename = hash_name(&hash, &ext);
-    persist_asset(staged, &assets.join(&filename), &hash)?;
-    Ok(Attachment {
-        href: format!("assets/{filename}"),
-        name: name.to_owned(),
-        image: image_extension(&ext),
+    let target = assets.join(&filename);
+    if let Some(budget) = budget.filter(|_| image) {
+        budget.include(
+            &target,
+            staged
+                .as_file()
+                .metadata()
+                .map_err(|e| e.to_string())?
+                .len(),
+        )?;
+    }
+    Ok(StagedAttachment {
+        file: staged,
+        target,
+        hash,
+        attachment: Attachment {
+            href: format!("assets/{filename}"),
+            name: name.to_owned(),
+            image,
+        },
     })
 }
 
@@ -186,6 +310,7 @@ pub(crate) async fn import_attachment(
     app: AppHandle,
     document: String,
     source: String,
+    references: ImageReferences,
 ) -> Result<Attachment, String> {
     let document = selected_path(&app, document)?;
     let source = selected_path(&app, source)?;
@@ -194,7 +319,9 @@ pub(crate) async fn import_attachment(
             .file_name()
             .ok_or("attachment has no name")?
             .to_string_lossy();
-        import(&parent(&document)?, checked_file(&source)?, &name)
+        let base = parent(&document)?;
+        let mut budget = ImageBudget::load(&app, &base, references);
+        store(&base, checked_file(&source)?, &name, Some(&mut budget))
     })
     .await
     .map_err(|err| err.to_string())?
@@ -222,10 +349,26 @@ pub(crate) async fn import_inline_attachment(
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected attachment bytes".into());
     };
-    let bytes = bytes.clone();
-    tokio::task::spawn_blocking(move || import(&parent(&document)?, bytes.as_slice(), &name))
-        .await
-        .map_err(|err| err.to_string())?
+    let metadata_len: usize = header(&request, "x-onebox-references-length")?
+        .parse()
+        .map_err(|_| "无效的图片引用")?;
+    let (metadata, payload) = bytes
+        .split_at_checked(metadata_len)
+        .ok_or("无效的图片引用")?;
+    let references = serde_json::from_slice(metadata).map_err(|_| "无效的图片引用")?;
+    if image_extension(&extension(Path::new(&name)))
+        && payload.len() > crate::md_images::INPUT_LIMIT
+    {
+        return Err("单张原图超过 32 MiB，请先缩小再插入".into());
+    }
+    let bytes = payload.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let base = parent(&document)?;
+        let mut budget = ImageBudget::load(&app, &base, references);
+        store(&base, bytes.as_slice(), &name, Some(&mut budget))
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 fn image_path(app: &AppHandle, document: &Path, href: &str) -> Result<PathBuf, String> {
@@ -835,6 +978,29 @@ mod tests {
     }
 
     #[test]
+    fn budget_counts_only_new_images_and_rejects_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = import(dir.path(), b"same".as_slice(), "pic.png").unwrap();
+        let mut budget = ImageBudget {
+            paths: [dir.path().join(&first.href)].into_iter().collect(),
+            bytes: crate::md_images::DOCUMENT_LIMIT,
+        };
+        assert_eq!(
+            store(
+                dir.path(),
+                b"same".as_slice(),
+                "copy.png",
+                Some(&mut budget)
+            )
+            .unwrap()
+            .href,
+            first.href
+        );
+        assert!(store(dir.path(), b"new".as_slice(), "new.png", Some(&mut budget)).is_err());
+        assert_eq!(fs::read_dir(dir.path().join("assets")).unwrap().count(), 1);
+    }
+
+    #[test]
     fn deduplicates_imported_assets() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path();
@@ -854,7 +1020,9 @@ mod tests {
         for ext in ["GIF", "WebP", "APNG"] {
             let asset = import(dir.path(), bytes.as_slice(), &format!("animation.{ext}")).unwrap();
             assert!(asset.image);
-            assert!(asset.href.ends_with(&format!(".{}", ext.to_ascii_lowercase())));
+            assert!(asset
+                .href
+                .ends_with(&format!(".{}", ext.to_ascii_lowercase())));
             assert_eq!(fs::read(dir.path().join(&asset.href)).unwrap(), bytes);
         }
     }
@@ -980,7 +1148,9 @@ impl DownloadTask {
 
 impl onebox_video::Task for DownloadTask {
     fn x_proxy(&self) -> Option<(&str, &str)> {
-        self.network.get_or_init(crate::ai_network::Network::resolve).https_proxy()
+        self.network
+            .get_or_init(crate::ai_network::Network::resolve)
+            .https_proxy()
     }
     fn cancelled(&self) -> bool {
         self.cancelled.load(std::sync::atomic::Ordering::Relaxed)
@@ -1140,8 +1310,10 @@ pub(crate) async fn download_images(
     document: String,
     text: String,
     id: String,
+    references: ImageReferences,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<Vec<Attachment>, String> {
+    let scoped_app = app.clone();
     download_media(
         app,
         document,
@@ -1150,10 +1322,13 @@ pub(crate) async fn download_images(
         move |document, scratch, task| {
             let images = onebox_video::images::download(&text, scratch, task)?;
             let base = task.destination(document)?;
-            images
+            let mut budget = ImageBudget::load(&scoped_app, &base, references);
+            let staged = images
                 .into_iter()
-                .map(|image| import(&base, image.file, &image.name))
-                .collect()
+                .map(|image| stage_attachment(&base, image.file, &image.name, Some(&mut budget)))
+                .collect::<Result<Vec<_>, _>>()?;
+            let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
+            staged.into_iter().map(StagedAttachment::persist).collect()
         },
     )
     .await

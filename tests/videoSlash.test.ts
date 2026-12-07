@@ -181,7 +181,7 @@ it('downloads a pasted X post from the image picker and inserts its local photos
   try {
     confirm.click()
     expect(picker.querySelector('.preview-spinner')).toBeTruthy()
-    expect(download).toHaveBeenCalledExactlyOnceWith('/vault/doc.md', url, expect.any(String), expect.any(Function))
+    expect(download).toHaveBeenCalledExactlyOnceWith('/vault/doc.md', url, expect.any(String), expect.any(Function), { hrefs: [], inlineBytes: 0 })
     await vi.advanceTimersByTimeAsync(399)
     expect(picker.open).toBe(true)
     expect(handle.toMarkdown()).not.toContain('assets/')

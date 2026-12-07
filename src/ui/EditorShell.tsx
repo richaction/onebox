@@ -1,10 +1,13 @@
+import { changeGallery, galleryAction, galleryImageCount } from '../core/imageGallery'
+import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
 import { sharedVideoLink } from '../core/video'
+import { pastedImageSources } from '../core/pastedImages'
 import { pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
 import type { Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
-import type { Node as DocumentNode } from '@tiptap/pm/model'
+import type { Node as DocumentNode, Slice } from '@tiptap/pm/model'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
@@ -42,7 +45,7 @@ interface Popup {
 
 
 type Submenu = MenuItem & { children: readonly CommandItem[] }
-type Action = CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
+type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -91,6 +94,7 @@ export default function EditorShell(props: {
   onUpdate: (doc: DocumentNode) => void
   onWordCount?: (count: number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
+  onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
   onInsertFiles?: (files: File[], range?: Range) => void
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
@@ -162,12 +166,20 @@ export default function EditorShell(props: {
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
+  const galleryMenuItem = (current: Popup): Action | undefined => {
+    if (!handle?.editor.isEditable || (current.media && current.media.kind !== 'image')) return
+    const action = galleryAction(current.selection, current.media?.pos)
+    if (action) return { gallery: action.kind, label: action.kind === 'group' ? '组合为网格' : '拆分为单图', icon: '▦', search: '' }
+  }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
     if (current.media) {
       const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts', math: '公式' }
+      const actions = mediaActions(current.media)
+      const gallery = galleryMenuItem(current)
+      if (gallery) actions.unshift(gallery)
       return [{ label: labels[current.media.kind], layout: undefined,
-        items: mediaActions(current.media).map((item, index) => ({ item, index, applied: false, current: false })) }]
+        items: actions.map((item, index) => ({ item, index, applied: false, current: false })) }]
     }
     const search = commandQuery(current.trigger)
     const sections: [string, readonly Action[], 'inline'?][] = current.inTable
@@ -179,6 +191,8 @@ export default function EditorShell(props: {
         ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
+    const gallery = contextMenu && galleryMenuItem(current)
+    if (gallery) sections.unshift(['图片', [gallery]])
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
       sections.unshift(['行内格式', formatActions, 'inline'])
     }
@@ -335,6 +349,15 @@ export default function EditorShell(props: {
     const item = child ? children()[index] : items()[index]?.item
     const editor = handle?.editor
     if (!current || !item || !editor || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
+    if ('gallery' in item) {
+      const action = galleryAction(current.selection, current.media?.pos)
+      closeMenu()
+      if (editor.isEditable && action?.kind === item.gallery) {
+        editor.view.dispatch(changeGallery(editor.state, action))
+        editor.view.focus()
+      }
+      return
+    }
     if ('mediaAction' in item && current.media) {
       closeMenu()
       const { kind, href, pos, openPreview, snapshot } = current.media
@@ -458,7 +481,7 @@ export default function EditorShell(props: {
       openResource: props.openResource,
       mountFilePreview: props.mountFilePreview,
       readWebPreview: props.readWebPreview,
-      handlePaste(view, event) {
+      handlePaste(view, event, slice) {
         if (!props.onInsertFiles || !view.editable || !event.clipboardData) return false
         const files = Array.from(event.clipboardData.files)
         if (!files.length) {
@@ -470,6 +493,10 @@ export default function EditorShell(props: {
         }
         const { from, to, $from } = view.state.selection
         if (!files.length) {
+          if (props.onPasteImages) {
+            const sources = pastedImageSources(slice)
+            if (sources.size) { props.onPasteImages(slice, sources); return true }
+          }
           const text = event.clipboardData.getData('text/plain')
           if (from !== to || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return false
           const image = pastedImageLink(text)
@@ -560,6 +587,42 @@ export default function EditorShell(props: {
     if (props.resolveVideo && props.imageContext) {
       videoImport = mediaInsertion('video', editor, props.imageContext, videoTray)
       imageImport = mediaInsertion('image', editor, props.imageContext, videoTray)
+    }
+    // Block ranges are stored in document order. Keep the actual first click
+    // so extending a range backwards and then shrinking it keeps the anchor.
+    const imageAnchors = new WeakMap<Selection, number>()
+    const selectImageRange = (event: MouseEvent) => {
+      if (!event.shiftKey || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey ||
+        !editor.isEditable || editor.view.composing || event.defaultPrevented) return
+      if (event instanceof PointerEvent && (!event.isPrimary || event.pointerType !== 'mouse')) return
+      const target = event.target
+      if (!(target instanceof Element) || !editor.view.dom.contains(target)) return
+      const media = mediaTargetAt(target)
+      if (media?.kind !== 'image' || media.pos === undefined) return
+      const { selection, doc } = editor.state
+      const start = imageAnchors.get(selection) ?? (selection instanceof NodeSelection &&
+        selection.node.type.name === 'image' ? selection.from : undefined)
+      if (start === undefined) return
+      const anchor = doc.resolve(start)
+      const hit = doc.resolve(media.pos)
+      if (anchor.parent.type.name !== 'paragraph' || hit.parent.type.name !== 'paragraph') return
+      let range: Selection
+      if (start === hit.pos) range = NodeSelection.create(doc, start)
+      else {
+        const sameParagraph = anchor.sameParent(hit)
+        if (sameParagraph && !galleryImageCount(hit.parent)) return
+        const blocks = !sameParagraph && BlockRangeSelection.between(doc.resolve(anchor.before()), doc.resolve(hit.before()))
+        if (!sameParagraph && (!blocks || galleryAction(blocks)?.kind !== 'group')) return
+        // Within a gallery the clicked image can be in the middle of a paragraph.
+        range = blocks && anchor.parent.childCount === 1 && hit.parent.childCount === 1 ? blocks :
+          TextSelection.create(doc, start + Number(start > hit.pos), hit.pos + Number(hit.pos > start))
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      if (!range.eq(selection)) {
+        imageAnchors.set(range, start)
+        editor.view.dispatch(editor.state.tr.setSelection(range))
+      }
     }
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
@@ -701,6 +764,8 @@ export default function EditorShell(props: {
     document.addEventListener('pointerdown', closeOutside, true)
     document.addEventListener('click', closeOnOutsideClick, true)
     document.addEventListener('keydown', handleMediaMenuKey, true)
+    scrollRoot.addEventListener('pointerdown', selectImageRange, true)
+    scrollRoot.addEventListener('mousedown', selectImageRange, true)
     scrollRoot.addEventListener('pointerdown', openContextMenu, true)
     scrollRoot.addEventListener('mousedown', openContextMenu, true)
     scrollRoot.addEventListener('contextmenu', openContextMenu, true)
@@ -712,6 +777,8 @@ export default function EditorShell(props: {
       document.removeEventListener('pointerdown', closeOutside, true)
       document.removeEventListener('click', closeOnOutsideClick, true)
       document.removeEventListener('keydown', handleMediaMenuKey, true)
+      scrollRoot.removeEventListener('pointerdown', selectImageRange, true)
+      scrollRoot.removeEventListener('mousedown', selectImageRange, true)
       scrollRoot.removeEventListener('pointerdown', openContextMenu, true)
       scrollRoot.removeEventListener('mousedown', openContextMenu, true)
       scrollRoot.removeEventListener('contextmenu', openContextMenu, true)

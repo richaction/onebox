@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { CellSelection, tableEditingKey } from '@tiptap/pm/tables'
 import { createComponent } from 'solid-js'
@@ -2740,4 +2741,95 @@ describe('createEditor', () => {
     expect(handle.editor.commands.undo()).toBe(true)
     expect(handle.toMarkdown()).toBe('first\n\nnext')
   })
+})
+
+it('keeps a Markdown photo group editable and dissolves it when prose is added', () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const source = '![A](a.png) ![B](b.png)\n![C](c.png) ![D](d.png)\n\n![E](e.png)'
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: source, onUpdate() {} })
+  try {
+    const group = mount.querySelector('p[data-gallery-tail="4"]')!
+    expect(group.querySelectorAll('.editor-image')).toHaveLength(4)
+    expect(handle.editor.state.doc.lastChild?.firstChild?.attrs.src).toBe('e.png')
+    expect(handle.toMarkdown().trim()).toBe(source)
+    const { view } = handle.editor
+    view.dispatch(view.state.tr.insertText('说明', 1))
+    expect(mount.querySelector('p[data-gallery-tail]')).toBeNull()
+  } finally { handle.destroy(); mount.remove() }
+})
+
+it('groups adjacent selected photos from their context menu and splits them as ordinary Markdown', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const pics = ['![A](a.png)', '![B](b.png)']
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: pics.join('\n\n'), onReady: value => { handle = value }, onUpdate() {},
+  }), host)
+  try {
+    const view = handle.editor.view
+    const clickMenu = (label: string) => {
+      const image = host.querySelector('.editor-image img')!
+      afterUiEvent(() => image.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+      const entry = [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].find(el => el.textContent.includes(label))
+      expect(entry, label).toBeDefined()
+      afterUiEvent(() => entry!.click())
+    }
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5)))
+    clickMenu('组合为网格')
+    expect(handle.toMarkdown().trim()).toBe(pics.join('\n'))
+    const portable = document.createElement('div')
+    portable.innerHTML = new MarkdownIt('commonmark').render(handle.toMarkdown())
+    expect([...portable.querySelectorAll('p > img')].map(img => [img.getAttribute('alt'), img.getAttribute('src')]))
+      .toEqual([['A', 'a.png'], ['B', 'b.png']])
+    expect(view.dom.querySelector('p[data-gallery-tail="2"]')).toBeTruthy()
+    clickMenu('拆分为单图')
+    expect(handle.toMarkdown().trim()).toBe(pics.join('\n\n'))
+    expect(handle.editor.commands.undo()).toBe(true)
+    expect(handle.toMarkdown().trim()).toBe(pics.join('\n'))
+  } finally { dispose(); host.remove() }
+})
+
+it('frames only the selected images and clears the frames when a range gains text', () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '![A](a.png) ![B](b.png) ![C](c.png) 尾', onUpdate() {} })
+  const view = handle.editor.view
+  const select = (to: number) => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, to)))
+  try {
+    select(4)
+    expect(view.dom.hasAttribute('data-image-range')).toBe(true)
+    expect([...view.dom.querySelectorAll('.editor-image[data-image-range-selected] > img')].map(img => img.getAttribute('alt'))).toEqual(['A', 'B'])
+    select(8)
+    expect(view.dom.hasAttribute('data-image-range')).toBe(false)
+    expect(view.dom.querySelector('[data-image-range-selected]')).toBeNull()
+  } finally { handle.destroy(); mount.remove() }
+})
+
+it('extends and shrinks image selections on pointerdown from the original image', () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '![A](a.png)\n\n![B](b.png)\n\n![C](c.png)',
+    onReady: value => { handle = value }, onUpdate() {},
+  }), mount)
+  try {
+    const view = handle.editor.view
+    view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([0, 3, 6]) })
+      .setSelection(NodeSelection.create(view.state.doc, 7)))
+    const images = view.dom.querySelectorAll('.editor-image img')
+    const click = (target: Element, pointer: boolean) => {
+      const options = { button: 0, bubbles: true, cancelable: true, shiftKey: true }
+      target.dispatchEvent(pointer ? new PointerEvent('pointerdown', { ...options, pointerType: 'mouse', isPrimary: true })
+        : new MouseEvent('mousedown', options))
+    }
+    click(images[0], true)
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([0, 9])
+    const first = view.state.selection
+    click(images[0], false)
+    expect(view.state.selection).toBe(first)
+    click(images[1], true)
+    expect([view.state.selection.from, view.state.selection.to]).toEqual([3, 9])
+    click(images[2], false)
+    expect(view.state.selection).toBeInstanceOf(NodeSelection)
+    expect(view.state.selection.from).toBe(7)
+  } finally { dispose(); mount.remove() }
 })

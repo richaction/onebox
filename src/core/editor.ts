@@ -7,7 +7,7 @@ import type { EditorProps, EditorView } from '@tiptap/pm/view'
 import { isRelativeResource, mediaLinkSelector } from './attachmentLinks'
 import { isClickFromRelease, isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
-import { isBlockSelection } from './blockSelection'
+import { imageRangeSelectionPlugin, isBlockSelection } from './blockSelection'
 import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, type LinkPreviewOptions } from './footnoteNavigation'
@@ -171,6 +171,7 @@ export function createEditor(opts: {
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
         listSelectionPlugin(opts.scrollRoot),
+        imageRangeSelectionPlugin(),
         new Plugin({
           props: { nodeViews: nodeViews() },
           view(view) {

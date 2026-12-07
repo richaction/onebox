@@ -41,7 +41,7 @@ function portableDiagram(vector: Element) {
   } finally { host.remove() }
 }
 
-export async function prepareExport(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>, options: { keepRemoteImages?: boolean } = {}) {
+export async function prepareExport(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>, options: { keepRemoteImages?: boolean; layoutImages?: (body: HTMLElement) => Promise<void> } = {}) {
   const page = document.implementation.createHTMLDocument(title)
   page.documentElement.lang = 'zh-CN'
   const body = page.createElement('article')
@@ -115,6 +115,7 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
       displayMode: math.hasAttribute('data-display'), output: 'mathml', throwOnError: false, trust: false,
     })
   }
+  await options.layoutImages?.(body)
   for (const code of body.querySelectorAll('pre > code')) {
     const sizing = chartFenceSizing(code.className.replace(/^language-/, ''))
     const kind = richLanguage(sizing.language)

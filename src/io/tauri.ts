@@ -1,7 +1,7 @@
 import type { VideoAttachment } from '../core/video'
 import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
 import type { JSONContent } from '@tiptap/core'
-import type { MediaResource, RelativeReference } from '../core/attachmentLinks'
+import type { ImageReferences, MediaResource, RelativeReference } from '../core/attachmentLinks'
 import type { WebLinkPreview } from '../core/footnoteNavigation'
 import type { FileSystem } from './types'
 
@@ -153,16 +153,24 @@ export const desktopAttachments = {
     invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),
   downloadVideo: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void) =>
     invoke<VideoAttachment>('download_video', { document, text, id, updates: new Channel(onProgress) }),
-  downloadImages: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void) =>
-    invoke<Attachment[]>('download_images', { document, text, id, updates: new Channel(onProgress) }),
+  downloadImages: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
+    invoke<Attachment[]>('download_images', { document, text, id, references, updates: new Channel(onProgress) }),
   cancelMediaImport: (id: string) => invoke<void>('cancel_media_import', { id }),
   async videoUrl(document: string, href: string) {
     return convertFileSrc(await invoke<string>('video_asset_path', { document, href }))
   },
-  import: (document: string, source: string) =>
-    invoke<Attachment>('import_attachment', { document, source }),
-  async importFile(document: string, file: File) {
-    const bytes = new Uint8Array(await file.arrayBuffer())
+  checkImageBudget: (document: string, references: ImageReferences, additional: string[]) =>
+    invoke<void>('check_image_budget', { document, references, additional }),
+  import: (document: string, source: string, references: ImageReferences) =>
+    invoke<Attachment>('import_attachment', { document, source, references }),
+  async importFile(document: string, file: File, references: ImageReferences) {
+    if ((file.type.startsWith('image/') || imageMimes[file.name.split('.').pop()?.toLowerCase() ?? '']) && file.size > 32 * 1024 * 1024) {
+      throw new Error('单张原图超过 32 MiB，请先缩小再插入')
+    }
+    const metadata = new TextEncoder().encode(JSON.stringify(references))
+    const bytes = new Uint8Array(metadata.byteLength + file.size)
+    bytes.set(metadata)
+    bytes.set(new Uint8Array(await file.arrayBuffer()), metadata.byteLength)
     const imageExtension = Object.keys(imageMimes).find((extension) => imageMimes[extension] === file.type)
     const hasImageExtension = !!imageMimes[file.name.split('.').at(-1)?.toLowerCase() ?? ''] && file.name.includes('.')
     const name = imageExtension && !hasImageExtension ? `${file.name || '图片'}.${imageExtension}` : file.name
@@ -170,6 +178,7 @@ export const desktopAttachments = {
       headers: {
         'x-onebox-document': encodeURIComponent(document),
         'x-onebox-filename': encodeURIComponent(name),
+        'x-onebox-references-length': String(metadata.byteLength),
       },
     })
   },

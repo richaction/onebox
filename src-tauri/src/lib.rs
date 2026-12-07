@@ -8,6 +8,7 @@ mod development;
 mod fs;
 mod export;
 mod markdown;
+mod md_images;
 mod web_preview;
 mod workspace;
 mod workspace_links;
@@ -140,6 +141,7 @@ pub fn run() {
             attachments::cancel_media_import,
             attachments::video_asset_path,
             attachments::import_inline_attachment,
+            attachments::check_image_budget,
             attachments::read_image,
             attachments::copy_image_to_clipboard,
             attachments::copy_media_to_clipboard,

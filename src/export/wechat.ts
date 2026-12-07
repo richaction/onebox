@@ -1,5 +1,7 @@
+import { createGalleryComposer } from './wechatGalleryCache'
 import type { Node as DocNode } from '@tiptap/pm/model'
 
+import { groupWechatImages } from './wechatGallery'
 import { taskRow } from './wechatTasks'
 import { applyGzh, type WechatTheme } from './gzh'
 import { addReferences, wrapPasteText } from './wewrite/paste'
@@ -19,9 +21,10 @@ export async function wechatImagePng(src: string) {
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('无法生成配图')), 'image/png'))
 }
 
-export async function prepareWechat(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>) {
+export async function prepareWechat(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>,
+  compose = createGalleryComposer(), signal?: AbortSignal) {
   const { dataUrl, prepareExport } = await import('./document')
-  const { body } = await prepareExport(doc, title, readImage, { keepRemoteImages: true })
+  const { body } = await prepareExport(doc, title, readImage, { keepRemoteImages: true, layoutImages: body => groupWechatImages(body, compose, signal) })
   for (const img of body.querySelectorAll('img')) {
     if (img.src.startsWith('data:image/svg+xml')) img.src = await dataUrl(await wechatImagePng(img.src))
   }
@@ -100,6 +103,7 @@ export function portableArticle(article: HTMLElement) {
   }
   for (const el of [article, ...article.querySelectorAll<HTMLElement>('*')]) {
     el.removeAttribute('class')
+    el.removeAttribute('data-onebox-unmerged')
     // Native footnote navigation needs its anchor target.
     if (!el.matches('[role="doc-footnote"]')) el.removeAttribute('id')
     if (!el.style) continue

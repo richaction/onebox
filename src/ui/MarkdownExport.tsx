@@ -67,6 +67,7 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
     }}>
     <button type="button" class="markdown-export-trigger" ref={trigger} aria-label="导出 Markdown"
       aria-expanded={open() ? 'true' : 'false'} aria-controls={menuId} disabled={props.disabled || working()}
+      onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
       onClick={() => {
         trigger.focus({ preventScroll: true })
         setOpen(visible => !visible)
