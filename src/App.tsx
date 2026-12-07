@@ -96,6 +96,7 @@ export default function App() {
   const [path, setPath] = createSignal<string | null>(restored?.path ?? null)
   const [readonly, setReadonly] = createSignal(restored?.readonly ?? false)
   const [loading, setLoading] = createSignal(false)
+  const [wordCount, setWordCount] = createSignal(0)
   const [saving, setSaving] = createSignal(false)
   const [autoSaveHint, setAutoSaveHint] = createSignal(false)
   const [workspace, setWorkspace] = createSignal<WorkspaceRoot | undefined>(restored?.workspace)
@@ -1504,6 +1505,7 @@ export default function App() {
                   onReady={onReady}
                   onDispose={onEditorDispose}
                   onUpdate={onUpdate}
+                  onWordCount={setWordCount}
                   onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
                   inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
@@ -1566,6 +1568,9 @@ export default function App() {
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? '正在载入' : saving() ? '正在保存' : workspaceMoving() ? '正在移动' : workspaceImporting() ? '正在导入' : activeFile() && (preview() || readonly()) ? '只读' : ''}</span>
         <span>{mediaCopyMessage() ?? failure() ?? importMessage()}</span>
+        <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
+          <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().toLocaleString()} 字</span>
+        </Show>
       </footer>
     </main>
   )

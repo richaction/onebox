@@ -90,6 +90,7 @@ export function createEditor(opts: {
   markdown: string
   editable?: boolean
   onUpdate: (doc: Node) => void
+  onDocumentChange?: (doc: Node) => void
   handleKeyDown?: NonNullable<EditorProps['handleKeyDown']>
   handleTextInput?: EditorProps['handleTextInput']
   handleDrop?: EditorProps['handleDrop']
@@ -172,9 +173,11 @@ export function createEditor(opts: {
         new Plugin({
           props: { nodeViews: nodeViews() },
           view(view) {
+            opts.onDocumentChange?.(view.state.doc)
             let editable = view.editable
             return {
-              update(view) {
+              update(view, previous) {
+                if (view.state.doc !== previous.doc) opts.onDocumentChange?.(view.state.doc)
                 if (view.editable === editable) return
                 editable = view.editable
                 presentation.setEditable(editable)

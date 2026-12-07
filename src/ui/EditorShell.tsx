@@ -20,6 +20,8 @@ import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
 import { openSourceDialog } from '../core/sourceDialog'
+import DocumentOutline from './DocumentOutline'
+import { summarizeDocument } from '../core/documentOutline'
 import BlockMenu from './BlockMenu'
 import InlineAiEditor from './InlineAiEditor'
 import SelectionToolbar, { inlineFormatMarks, selectionToolbarFormat, selectionToolbarHeight, selectionToolbarWidth } from './SelectionToolbar'
@@ -87,6 +89,7 @@ export default function EditorShell(props: {
   onReady: (handle: EditorHandle) => void
   onDispose?: (handle: EditorHandle) => void
   onUpdate: (doc: DocumentNode) => void
+  onWordCount?: (count: number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onInsertFiles?: (files: File[], range?: Range) => void
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
@@ -115,6 +118,13 @@ export default function EditorShell(props: {
   let selectionFrame = 0
   let menuPress: ReturnType<typeof trackMenuPress>
   let sourceInsert: ReturnType<typeof openSourceDialog> | undefined
+
+  const [doc, setDoc] = createSignal<DocumentNode>()
+  const summary = createMemo(() => {
+    const current = doc()
+    return current && summarizeDocument(current)
+  })
+  createEffect(() => summary()?.words ?? 0, count => { props.onWordCount?.(count) })
 
   const [popup, setPopup] = createSignal<Popup>()
   // ProseMirror can dispatch several transactions before Solid commits a render.
@@ -440,6 +450,7 @@ export default function EditorShell(props: {
       scrollRoot,
       markdown: props.markdown,
       onUpdate: props.onUpdate,
+      onDocumentChange: setDoc,
       resolveVideo: props.resolveVideo,
       readImage: props.readImage,
       imageVersion: props.imageVersion,
@@ -766,6 +777,9 @@ export default function EditorShell(props: {
         onPointerUp={props.showSelectionToolbar ? hoverAfterSelection : undefined}>
         <div class="editor-mount" ref={element} />
       </div>
+      <Show when={summary()?.headings.length}>
+        <DocumentOutline headings={summary()!.headings} view={handle!.editor.view} scroller={scrollRoot} />
+      </Show>
       <Show when={selectionMenu()}>
         {(current) => (
           <Portal>
