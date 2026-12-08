@@ -23,7 +23,7 @@ import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, 
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
 import AiSidebarToggle from './ui/AiSidebarToggle'
-import EditorShell, { type AttachmentKind } from './ui/EditorShell'
+import EditorShell, { type AttachmentKind, type GalleryControl } from './ui/EditorShell'
 import FilePreview from './ui/FilePreview'
 import ViewerFrame from './ui/ViewerFrame'
 import PreviewLoading, { createLoadingHint } from './ui/PreviewLoading'
@@ -102,6 +102,7 @@ export default function App() {
   const [loading, setLoading] = createSignal(false)
   const [wordCount, setWordCount] = createSignal(0)
   const [exportStatus, setExportStatus] = createSignal('')
+  const [gallery, setGallery] = createSignal<GalleryControl>()
   createEffect(path, () => { setExportStatus('') })
   const [saving, setSaving] = createSignal(false)
   const [autoSaveHint, setAutoSaveHint] = createSignal(false)
@@ -327,7 +328,7 @@ export default function App() {
         setEmptyAfterDeletion(false)
       }
       flushSolid()
-      editor.loadBlocks(start.blocks, start.total >= 4_000)
+      editor.loadBlocks(start.blocks, start.total >= 4_000, { gallery: start.gallery ?? null })
       editor.refreshImages()
       let count = start.blocks.length
       let limit = 192
@@ -1251,6 +1252,11 @@ export default function App() {
         event.preventDefault()
         if (!restoringWorkspace()) void (event.shiftKey ? openWorkspace() : openFile())
         break
+      case 'g':
+        if (!event.shiftKey || !gallery() || !editorIsEditable()) break
+        event.preventDefault()
+        gallery()!.toggle()
+        break
       case 's':
         event.preventDefault()
         if (event.shiftKey) {
@@ -1542,6 +1548,13 @@ export default function App() {
                           }}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
                       </Show>
+                      <Show when={/\.(md|markdown)$/i.test(path() ?? '') && gallery()}>{(control) => (
+                        <button type="button" class="gallery-toggle" data-activate-on-release
+                          aria-pressed={control().layout() ? 'true' : 'false'}
+                          data-suggested={control().suggested() ? '' : undefined}
+                          title={control().suggested() ? '这篇主要是图片，可切换为画廊（⌘⇧G）' : '画廊模式（⌘⇧G）'}
+                          disabled={loading() || !editorIsEditable()} onClick={() => control().toggle()}>▦ 画廊</button>
+                      )}</Show>
                       <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
                         ref={(button) => { aiToggle = button }} />
                       </div>
@@ -1569,6 +1582,7 @@ export default function App() {
                   onInsertFiles={desktop ? insertFiles : undefined}
                   onPasteImages={desktop ? pasteImages : undefined}
                   imageContext={path}
+                  onGallery={setGallery}
                   resolveVideo={desktop ? (href) => desktopAttachments.videoUrl(path() ?? '', href) : undefined}
                   readImage={desktop ? (href, document) => {
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)

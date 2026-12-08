@@ -18,6 +18,8 @@ interface DocumentStart {
   readonly: boolean
   /** Content hash of the file as read. */
   version: string
+  /** Set when the file opens in gallery mode. */
+  gallery?: 'square' | 'rows' | null
 }
 
 /** Thrown by `write` when the file no longer holds the expected version. */

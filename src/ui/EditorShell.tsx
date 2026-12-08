@@ -24,6 +24,9 @@ import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
 import { openSourceDialog } from '../core/sourceDialog'
 import DocumentOutline from './DocumentOutline'
+import GalleryView from './GalleryView'
+import { setGallery, suggestsGallery } from '../core/galleryModel'
+import type { GalleryLayout } from '../core/markdown'
 import { summarizeDocument } from '../core/documentOutline'
 import BlockMenu from './BlockMenu'
 import InlineAiEditor from './InlineAiEditor'
@@ -46,7 +49,8 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
+  (MenuItem & { galleryMode: true })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
@@ -89,6 +93,15 @@ const otherAttachments = attachmentItems.filter(item => !insertOrder.includes(it
 const matchingChildren = (menu: Submenu, query: string) => matchesQuery(menu, query)
   ? menu.children : menu.children.filter(item => matchesQuery(item, query))
 
+/** Gallery mode of the open document, handed to the title bar. */
+export interface GalleryControl {
+  layout: () => GalleryLayout | null
+  /** The document looks like a photo album (many images, little else). */
+  suggested: () => boolean
+  /** Turns gallery mode on (as square tiles) or off. */
+  toggle: () => void
+}
+
 export default function EditorShell(props: {
   markdown: string
   onReady: (handle: EditorHandle) => void
@@ -105,6 +118,8 @@ export default function EditorShell(props: {
   readImage?: Parameters<typeof createEditor>[0]['readImage']
   imageVersion?: Parameters<typeof createEditor>[0]['imageVersion']
   imageContext?: () => string | null
+  /** Receives live gallery-mode state and a toggle while the editor is mounted, then undefined. */
+  onGallery?: (gallery: GalleryControl | undefined) => void
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
   onCopyMedia?: (media: MediaResource) => void
@@ -131,6 +146,35 @@ export default function EditorShell(props: {
     const current = doc()
     return current && summarizeDocument(current)
   })
+  const gallery = (): GalleryLayout | null => doc()?.attrs.gallery ?? null
+  const suggestGallery = createMemo(() => {
+    const current = doc()
+    return !!current && !current.attrs.gallery && suggestsGallery(current)
+  })
+  const editable = () => (doc(), !!handle?.editor.isEditable)
+  const toggleGallery = () => {
+    const editor = handle?.editor
+    if (!editor?.isEditable) return
+    editor.view.dispatch(setGallery(editor.state, gallery() ? null : 'square'))
+  }
+  /** Leaves gallery mode; with a position, puts the editor's selection there. */
+  const exitGallery = (pos?: number) => {
+    const editor = handle?.editor
+    if (!editor) return
+    const tr = editor.isEditable && gallery() ? setGallery(editor.state, null) : editor.state.tr
+    if (pos !== undefined && pos <= tr.doc.content.size) {
+      const node = tr.doc.nodeAt(pos)
+      tr.setSelection(node?.type.name === 'image' ? NodeSelection.create(tr.doc, pos) : Selection.near(tr.doc.resolve(pos)))
+    }
+    editor.view.dispatch(tr.scrollIntoView())
+    requestAnimationFrame(() => { if (!editor.isDestroyed) editor.view.focus() })
+  }
+  const addGalleryImage = () => {
+    const editor = handle?.editor
+    if (!editor || !imageImport) return
+    const end = editor.state.doc.content.size
+    imageImport.begin({ from: end, to: end })
+  }
   createEffect(() => summary()?.words ?? 0, count => { props.onWordCount?.(count) })
 
   const [popup, setPopup] = createSignal<Popup>()
@@ -202,6 +246,9 @@ export default function EditorShell(props: {
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
     // The item labels already say AI, so the group has no heading.
     if (actions.length) sections.unshift(['AI', actions, 'bare'])
+    if (contextMenu && !current.inTable && handle?.editor.isEditable) {
+      sections.push(['视图', [{ label: '画廊模式', search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
+    }
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
@@ -380,6 +427,11 @@ export default function EditorShell(props: {
       return
     }
     if (!editor.isEditable || 'mediaAction' in item) return
+    if ('galleryMode' in item) {
+      closeMenu()
+      toggleGallery()
+      return
+    }
     if ('children' in item) {
       setHighlighted(index)
       openSubmenu(item)
@@ -782,7 +834,9 @@ export default function EditorShell(props: {
     window.addEventListener('resize', closeOnScroll)
     window.addEventListener('blur', closeOnBlur)
     props.onReady(handle)
+    props.onGallery?.({ layout: gallery, suggested: suggestGallery, toggle: toggleGallery })
     return () => {
+      props.onGallery?.(undefined)
       document.removeEventListener('pointerdown', closeOutside, true)
       document.removeEventListener('click', closeOnOutsideClick, true)
       document.removeEventListener('keydown', handleMediaMenuKey, true)
@@ -852,7 +906,12 @@ export default function EditorShell(props: {
       <div class="editor-scroll" ref={scrollRoot}
         onPointerMove={props.showSelectionToolbar ? hoverSelection : undefined}
         onPointerUp={props.showSelectionToolbar ? hoverAfterSelection : undefined}>
-        <div class="editor-mount" ref={element} />
+        <div class="editor-mount" ref={element} hidden={!!gallery()} />
+        <Show when={gallery()}>{(layout) => (
+          <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
+            context={() => props.imageContext?.()} watchImage={handle!.watchImage}
+            onAddImage={imageImport ? addGalleryImage : undefined} onExit={exitGallery} />
+        )}</Show>
       </div>
       <Show when={summary()?.headings.length}>
         <DocumentOutline headings={summary()!.headings} view={handle!.editor.view} scroller={scrollRoot} />

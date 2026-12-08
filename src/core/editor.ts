@@ -37,12 +37,14 @@ export interface EditorHandle {
   editor: Editor
   viewportMetrics?: ViewportMetrics
   loadMarkdown(text: string): void
-  loadBlocks(blocks: JSONContent[], grouped?: boolean): void
+  loadBlocks(blocks: JSONContent[], grouped?: boolean, attrs?: Record<string, unknown>): void
   appendBlocks(blocks: JSONContent[]): void
   resetDocument(doc: Node): void
   restoreState(state: EditorState): void
   refreshImages(): void
   toMarkdown(): string
+  /** The editor's image cache, shared so other views of the document decode each image once. */
+  watchImage?: WatchImage
   destroy(): void
 }
 
@@ -704,8 +706,8 @@ export function createEditor(opts: {
     loadMarkdown(text) {
       load(parseMarkdown(text, editor.schema))
     },
-    loadBlocks(blocks, groupBlocks = false) {
-      load(editor.schema.topNodeType.createChecked(null, decodeBlocks(blocks, groupBlocks)))
+    loadBlocks(blocks, groupBlocks = false, attrs) {
+      load(editor.schema.topNodeType.createChecked(attrs ?? null, decodeBlocks(blocks, groupBlocks)))
     },
     appendBlocks(blocks) {
       const { state } = editor
@@ -722,6 +724,7 @@ export function createEditor(opts: {
       for (const refresh of localImages) refresh()
     },
     toMarkdown: () => serializeMarkdown(documentWithoutEmptyContinuation(editor.state)),
+    watchImage,
     destroy() {
       linkEvents.abort()
       scrollRoot.removeAttribute('data-follow-link')

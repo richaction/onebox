@@ -1,0 +1,102 @@
+import { createComponent } from 'solid-js'
+import { render } from '@solidjs/web'
+import { afterEach, expect, it, vi } from 'vitest'
+import EditorShell, { type GalleryControl } from '../src/ui/EditorShell'
+import type { EditorHandle } from '../src/core/editor'
+import { afterUiEvent } from './uiEvents'
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }))
+
+let cleanup: (() => void) | undefined
+afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); document.querySelectorAll('dialog, .gallery-lightbox, .gallery-menu').forEach(el => el.remove()) })
+
+const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
+
+function mount(markdown: string) {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  let control: GalleryControl | undefined
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), imageContext: () => '/vault/album.md',
+    onGallery: (value) => { control = value },
+  }), host)
+  cleanup = () => { dispose(); host.remove() }
+  const tiles = () => [...host.querySelectorAll<HTMLElement>('.gallery-tile')]
+  const order = () => tiles().map(tile => tile.querySelector('img')?.getAttribute('src'))
+  return { host, handle, control: () => control!, tiles, order, markdown: () => handle.toMarkdown() }
+}
+
+it('opens a gallery file as a photo grid and keeps the editor mounted but hidden', async () => {
+  const { host, tiles, order } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  expect(host.querySelector<HTMLElement>('.editor-mount')!.hidden).toBe(true)
+  expect(host.querySelector('.gallery-heading')!.textContent).toBe('旅行')
+  expect(host.querySelector('.gallery-text')!.textContent).toBe('一段说明')
+  expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
+  expect(host.querySelector('.gallery-count')!.textContent).toBe('3 张')
+})
+
+it('toggles gallery mode as a document change and back', async () => {
+  const { host, control, markdown } = mount('![a](a.png)\n\n![b](b.png)')
+  await vi.waitFor(() => expect(control()).toBeTruthy())
+  expect(control().layout()).toBeNull()
+  afterUiEvent(() => control().toggle())
+  expect(control().layout()).toBe('square')
+  expect(markdown()).toBe('<!--onebox:gallery-->\n\n![a](a.png)\n\n![b](b.png)')
+  await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent === '退出画廊')!.click())
+  expect(control().layout()).toBeNull()
+  expect(markdown()).toBe('![a](a.png)\n\n![b](b.png)')
+  expect(host.querySelector('.gallery-view')).toBeNull()
+  expect(host.querySelector<HTMLElement>('.editor-mount')!.hidden).toBe(false)
+})
+
+it('switches to proportional rows from the toolbar', async () => {
+  const { host, markdown } = mount(album)
+  await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-segment button')].find(b => b.textContent === '原比例')!.click())
+  expect(host.querySelector('.gallery-view')!.getAttribute('data-layout')).toBe('rows')
+  expect(markdown().startsWith('<!--onebox:gallery rows-->\n\n# 旅行')).toBe(true)
+})
+
+it('browses with the lightbox using the arrow keys', async () => {
+  const { tiles } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  const box = () => document.querySelector('.gallery-lightbox')
+  expect(box()!.textContent).toContain('1 / 3')
+  expect(box()!.querySelector('img')!.getAttribute('src')).toBe('a.png')
+  afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })))
+  expect(box()!.textContent).toContain('2 / 3')
+  expect(box()!.textContent).toContain('山')
+  afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+  expect(box()).toBeNull()
+})
+
+it('deletes with the Delete key and reorders by dragging, both undoable edits', async () => {
+  const { tiles, order, markdown, handle } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  // Drag 河 before 海: drop on the left half of the first tile.
+  vi.spyOn(tiles()[0], 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
+  const drag = (type: string, target: HTMLElement, x = 0) => afterUiEvent(() =>
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX: x })))
+  drag('dragstart', tiles()[2])
+  drag('dragover', tiles()[0], 20)
+  drag('drop', tiles()[0], 20)
+  expect(order()).toEqual(['c.png', 'a.png', 'b.png'])
+  expect(markdown()).toContain('![河](c.png)\n\n![海](a.png)')
+  afterUiEvent(() => tiles()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })))
+  expect(order()).toEqual(['c.png', 'b.png'])
+  expect(markdown()).not.toContain('a.png')
+  afterUiEvent(() => handle.editor.commands.undo())
+  expect(order()).toEqual(['c.png', 'a.png', 'b.png'])
+})
+
+it('leaves gallery mode with Enter and selects that image in the editor', async () => {
+  const { tiles, handle, host } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  afterUiEvent(() => tiles()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(host.querySelector('.gallery-view')).toBeNull()
+  const { selection } = handle.editor.state
+  expect(handle.editor.state.doc.nodeAt(selection.from)?.attrs.src).toBe('b.png')
+})

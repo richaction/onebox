@@ -1,0 +1,82 @@
+import { EditorState } from '@tiptap/pm/state'
+import MarkdownIt from 'markdown-it'
+import { expect, it } from 'vitest'
+import { galleryItems, moveImage, setGallery, setImageAlt, suggestsGallery } from '../src/core/galleryModel'
+import { parseMarkdown, serializeMarkdown, serializeMarkdownForFile, splitGalleryMarker } from '../src/core/markdown'
+import { schema } from '../src/core/schema'
+
+const doc = (markdown: string) => parseMarkdown(markdown, schema)
+const state = (markdown: string) => EditorState.create({ schema, doc: doc(markdown) })
+const markdown = (s: EditorState) => serializeMarkdown(s.doc).trim()
+const imagePos = (s: EditorState, src: string) => galleryItems(s.doc).find(item => item.kind === 'image' && item.src === src)!.pos
+
+it('keeps gallery mode in an invisible first-line comment', () => {
+  const file = '<!--onebox:gallery-->\n\n# 相册\n\n![a](a.png)'
+  const parsed = doc(file)
+  expect(parsed.attrs.gallery).toBe('square')
+  expect(parsed.firstChild!.type.name).toBe('heading')
+  expect(serializeMarkdownForFile(parsed)).toBe(file)
+  expect(doc('<!--onebox:gallery rows-->\n![a](a.png)').attrs.gallery).toBe('rows')
+  // Not a gallery: no marker, or the comment somewhere other than the first line.
+  expect(doc('# T\n\n<!--onebox:gallery-->\n').attrs.gallery).toBeNull()
+  expect(splitGalleryMarker('<!--onebox:gallery-->x')).toEqual({ gallery: null, body: '<!--onebox:gallery-->x' })
+  expect(serializeMarkdown(doc('![a](a.png)'))).toBe('![a](a.png)')
+  // Renderers that allow HTML (GitHub, Typora, Obsidian, VS Code) show nothing for the marker
+  // line. A renderer with raw HTML switched off prints it as text, as it does for
+  // the existing image-width comments.
+  const page = document.createElement('div')
+  page.innerHTML = new MarkdownIt({ html: true }).render(file)
+  expect(page.textContent).not.toContain('onebox')
+  expect(page.querySelector('h1')!.textContent).toBe('相册')
+})
+
+it('toggles the mode as an undoable change of the document attribute only', () => {
+  const before = state('![a](a.png)')
+  const on = before.apply(setGallery(before, 'rows'))
+  expect(serializeMarkdown(on.doc)).toBe('<!--onebox:gallery rows-->\n\n![a](a.png)')
+  expect(on.doc.eq(before.doc)).toBe(false)
+  const off = on.apply(setGallery(on, null))
+  expect(serializeMarkdown(off.doc)).toBe('![a](a.png)')
+})
+
+it('lists images in document order with headings, text and other blocks', () => {
+  const items = galleryItems(doc([
+    '# 旅行', '', '![海](a.png)', '', '![山](b.png)\n![河](c.png)', '', '一段说明', '', '| a |\n| --- |\n| 1 |', '', '---', '', '![](a.png)',
+  ].join('\n')))
+  expect(items.map(item => item.kind === 'image' ? `${item.src}:${item.alt}` : `${item.kind}:${'text' in item ? item.text : item.label}`))
+    .toEqual(['heading:旅行', 'a.png:海', 'b.png:山', 'c.png:河', 'text:一段说明', 'other:表格', 'a.png:'])
+  // The same image twice gets distinct keys.
+  const keys = items.map(item => item.key)
+  expect(new Set(keys).size).toBe(keys.length)
+})
+
+it('suggests gallery mode only for image-heavy documents', () => {
+  const photos = Array.from({ length: 6 }, (_, i) => `![](p${i}.png)`).join('\n\n')
+  expect(suggestsGallery(doc('# 相册\n\n' + photos))).toBe(true)
+  expect(suggestsGallery(doc(photos + '\n\n' + Array.from({ length: 4 }, () => '文字').join('\n\n')))).toBe(false)
+  expect(suggestsGallery(doc('![](a.png)\n\n![](b.png)'))).toBe(false)
+})
+
+it('reorders standalone images', () => {
+  const s = state('![a](a.png)\n\n![b](b.png)\n\n![c](c.png)')
+  const moved = s.apply(moveImage(s, imagePos(s, 'c.png'), imagePos(s, 'a.png'), false)!)
+  expect(markdown(moved)).toBe('![c](c.png)\n\n![a](a.png)\n\n![b](b.png)')
+  const back = moved.apply(moveImage(moved, imagePos(moved, 'c.png'), imagePos(moved, 'b.png'), true)!)
+  expect(markdown(back)).toBe('![a](a.png)\n\n![b](b.png)\n\n![c](c.png)')
+})
+
+it('reorders inside a grid and moves images into and out of it', () => {
+  const s = state('![a](a.png)\n![b](b.png)\n![c](c.png)\n\n![d](d.png)')
+  const inside = s.apply(moveImage(s, imagePos(s, 'a.png'), imagePos(s, 'c.png'), true)!)
+  expect(markdown(inside)).toBe('![b](b.png)\n![c](c.png)\n![a](a.png)\n\n![d](d.png)')
+  const into = inside.apply(moveImage(inside, imagePos(inside, 'd.png'), imagePos(inside, 'b.png'), false)!)
+  expect(markdown(into)).toBe('![d](d.png)\n![b](b.png)\n![c](c.png)\n![a](a.png)')
+  const single = state('![a](a.png)\n![b](b.png)\n\n![c](c.png)')
+  const out = single.apply(moveImage(single, imagePos(single, 'a.png'), imagePos(single, 'c.png'), true)!)
+  expect(markdown(out)).toBe('![b](b.png)\n\n![c](c.png)\n\n![a](a.png)')
+})
+
+it('edits an image caption', () => {
+  const s = state('![旧](a.png)')
+  expect(markdown(s.apply(setImageAlt(s, imagePos(s, 'a.png'), '新说明')!))).toBe('![新说明](a.png)')
+})

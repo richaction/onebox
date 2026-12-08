@@ -9,6 +9,10 @@ export const MarkdownDocument = Node.create({
   name: 'doc',
   topNode: true,
   content: '(block | viewportGroup)+',
+  addAttributes: () => ({
+    // 'square' or 'rows' opens the document in gallery mode; see splitGalleryMarker.
+    gallery: { default: null, rendered: false },
+  }),
 })
 
 // A view container for large documents. It never becomes a Markdown token.

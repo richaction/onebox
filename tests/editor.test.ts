@@ -947,7 +947,10 @@ it('keeps AI commands out of slash search and sends only the active selection fr
     })))
     rightClick()
     expect(edit()).toBeUndefined()
-    const entries = buttons().filter(button => button !== quote()).map(button => button.textContent)
+    // AI and the gallery view toggle are context-menu only; the slash menu lists the rest.
+    expect(buttons().at(-1)!.textContent).toContain('画廊模式')
+    const entries = buttons().filter(button => button !== quote() && !button.textContent?.includes('画廊模式'))
+      .map(button => button.textContent)
     afterUiEvent(() => quote().click())
     expect(onQuoteSelection).toHaveBeenLastCalledWith(undefined, undefined)
 

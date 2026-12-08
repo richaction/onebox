@@ -337,11 +337,38 @@ const tableCellSerializer = new MarkdownSerializer(
   serializer.nodes, serializer.marks, { escapeExtraCharacters: /[<&$]/g, hardBreakNodeName: 'hardBreak' },
 )
 
+/** How a document opens in gallery mode; null is the normal editor. */
+export type GalleryLayout = 'square' | 'rows'
+
+// Gallery mode lives in the file as an invisible first-line comment, so other
+// Markdown editors show the same document. Only the very first line counts.
+const galleryLine = /^<!--onebox:gallery(?: (rows))?-->[ \t]*(?:\r?\n|$)/u
+
+/** Splits the gallery marker off the start of a Markdown file. */
+export function splitGalleryMarker(text: string): { gallery: GalleryLayout | null; body: string } {
+  const match = galleryLine.exec(text)
+  if (!match) return { gallery: null, body: text }
+  return { gallery: match[1] ? 'rows' : 'square', body: text.slice(match[0].length).replace(/^(?:[ \t]*\r?\n)+/u, '') }
+}
+
+export function galleryMarker(gallery: GalleryLayout | null | undefined) {
+  if (!gallery) return ''
+  return gallery === 'rows' ? '<!--onebox:gallery rows-->' : '<!--onebox:gallery-->'
+}
+
 export function parseMarkdown(text: string, schema: Schema): Node {
-  return buildParser(schema).parse(text) ?? schema.node('doc', null, [schema.node('paragraph')])
+  const { gallery, body } = splitGalleryMarker(text)
+  const doc = buildParser(schema).parse(body) ?? schema.node('doc', null, [schema.node('paragraph')])
+  return gallery ? doc.type.create({ ...doc.attrs, gallery }, doc.content) : doc
 }
 
 export function serializeMarkdown(doc: Node): string {
+  const marker = galleryMarker(doc.attrs.gallery)
+  const body = serializeBody(doc)
+  return marker ? marker + (body ? '\n\n' + body : '') : body
+}
+
+function serializeBody(doc: Node): string {
   if (doc.content.size < 8_192) return serializer.serialize(doc)
 
   // prosemirror-markdown 1.13.9 checks the last output character on each

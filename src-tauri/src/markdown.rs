@@ -466,6 +466,34 @@ pub(crate) struct DocumentStart {
     total: usize,
     readonly: bool,
     version: String,
+    /// `square` or `rows` when the file opens in gallery mode.
+    gallery: Option<&'static str>,
+}
+
+/// Splits the gallery-mode marker (an invisible first-line HTML comment) off a
+/// Markdown file, along with the blank lines after it. Matches the editor's
+/// `splitGalleryMarker`; only the very first line counts.
+fn split_gallery(text: &str) -> (Option<&'static str>, &str) {
+    for (marker, layout) in [("<!--onebox:gallery rows-->", "rows"), ("<!--onebox:gallery-->", "square")] {
+        let Some(rest) = text.strip_prefix(marker) else { continue };
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let Some(mut body) = rest
+            .strip_prefix("\r\n")
+            .or_else(|| rest.strip_prefix('\n'))
+            .or_else(|| rest.is_empty().then_some(rest))
+        else {
+            continue;
+        };
+        // Drop whole blank lines only, so an indented first block keeps its indent.
+        while let Some(end) = body.find('\n') {
+            if !body[..end].trim_end_matches('\r').trim_matches([' ', '\t']).is_empty() {
+                break;
+            }
+            body = &body[end + 1..];
+        }
+        return (Some(layout), body);
+    }
+    (None, text)
 }
 
 #[tauri::command]
@@ -483,9 +511,13 @@ pub(crate) async fn open_document(
     };
     let text = read_file(path).await.map_err(|err| err.to_string())?;
     let version = crate::fs::content_version(text.as_bytes());
-    let (blocks, readonly) = tokio::task::spawn_blocking(move || parse_document(&text))
-        .await
-        .map_err(|err| err.to_string())?;
+    let (blocks, readonly, gallery) = tokio::task::spawn_blocking(move || {
+        let (gallery, body) = split_gallery(&text);
+        let (blocks, readonly) = parse_document(body);
+        (blocks, readonly, gallery)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
     let mut next = pending.lock().map_err(|err| err.to_string())?;
     if next.id != id {
         return Err("document opening was superseded".into());
@@ -499,6 +531,7 @@ pub(crate) async fn open_document(
         total,
         readonly,
         version,
+        gallery,
     })
 }
 
@@ -616,6 +649,20 @@ $$
         assert_eq!(blocks[0].content[1].attrs, json!({"latex": r"A=\pi r^2", "display": false}));
         assert_eq!(blocks[1].content[0].attrs, json!({"latex": "\n\\begin{bmatrix}a & b \\\\ c & d\\end{bmatrix}\n", "display": true}));
         assert_eq!(blocks[2].attrs["language"], "echarts");
+    }
+
+    #[test]
+    fn splits_only_a_leading_gallery_marker() {
+        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n![a](a.png)\n"), (Some("square"), "![a](a.png)\n"));
+        assert_eq!(split_gallery("<!--onebox:gallery rows-->\r\n\r\n# T\n"), (Some("rows"), "# T\n"));
+        assert_eq!(split_gallery("<!--onebox:gallery-->"), (Some("square"), ""));
+        // An indented first block keeps its indent; only blank lines are dropped.
+        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n    code\n"), (Some("square"), "    code\n"));
+        let middle = "# T\n\n<!--onebox:gallery-->\n";
+        assert_eq!(split_gallery(middle), (None, middle));
+        assert_eq!(split_gallery("<!--onebox:gallery-->x\n"), (None, "<!--onebox:gallery-->x\n"));
+        let (_, readonly) = parse_document(split_gallery("<!--onebox:gallery-->\n\n![a](a.png)\n").1);
+        assert!(!readonly);
     }
 
     #[test]
