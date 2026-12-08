@@ -10,6 +10,7 @@ mod export;
 mod markdown;
 mod md_images;
 mod pdf;
+mod staging;
 mod web_preview;
 mod workspace;
 mod workspace_links;
@@ -109,6 +110,7 @@ pub fn run() {
         .manage(std::sync::Mutex::new(markdown::PendingDocument::default()))
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
+        .manage(staging::Staging::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -142,6 +144,10 @@ pub fn run() {
             attachments::download_x_article,
             attachments::x_post_photos,
             attachments::cancel_media_import,
+            staging::stage_images,
+            staging::retry_staged,
+            staging::commit_staged,
+            staging::discard_staged,
             attachments::video_asset_path,
             attachments::import_inline_attachment,
             attachments::check_image_budget,

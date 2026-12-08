@@ -142,6 +142,12 @@ const imageMimes: Readonly<Record<string, string>> = {
   ico: 'image/x-icon',
 }
 
+/** Progress of the image picking tray, one event per resolved, downloaded or failed image. */
+export type StageEvent =
+  | { type: 'total'; count: number }
+  | { type: 'item'; index: number; path: string; bytes: number }
+  | { type: 'failed'; index: number; error: string }
+
 /** `step` is [done, total] when a multi-file job moves to its next file. */
 export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
 export const desktopAttachments = {
@@ -161,6 +167,16 @@ export const desktopAttachments = {
     invoke<XArticle>('download_x_article', { document, text, id, references, updates: new Channel(onProgress) }),
   /** Photo count of an X post link, or null for other links. `selected` is the `/photo/n` number. */
   xPostPhotos: (text: string) => invoke<{ total: number; selected: number | null } | null>('x_post_photos', { text }),
+  /** Downloads a link's images into a private staging folder for the picking tray; resolves to the count. */
+  stageImages: (text: string, id: string, all: boolean, onEvent: (event: StageEvent) => void) =>
+    invoke<number>('stage_images', { text, id, all, updates: new Channel(onEvent) }),
+  retryStaged: (id: string, index: number) => invoke<StageEvent>('retry_staged', { id, index }),
+  /** Moves the picked images, in order, into the document's assets; the rest of the stage is deleted. */
+  commitStaged: (document: string, id: string, picks: number[], references: ImageReferences) =>
+    invoke<Attachment[]>('commit_staged', { document, id, picks, references }),
+  discardStaged: (id: string) => invoke<void>('discard_staged', { id }),
+  /** A webview URL for a staged image file. */
+  stagedUrl: (path: string) => convertFileSrc(path),
   cancelMediaImport: (id: string) => invoke<void>('cancel_media_import', { id }),
   async videoUrl(document: string, href: string) {
     return convertFileSrc(await invoke<string>('video_asset_path', { document, href }))

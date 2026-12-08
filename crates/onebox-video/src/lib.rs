@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use tempfile::NamedTempFile;
-use url::Url;
+pub use url::Url;
 
 const MAX_VIDEO: u64 = 1024 * 1024 * 1024;
 const MAX_PAGE: u64 = 5 * 1024 * 1024;

@@ -6,10 +6,11 @@ import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
 import { blockInsertionRange, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
-import { IMAGE_EXTENSIONS, sharedHttpsLink, wholeXPost, xPhotoPost, xPostLink } from '../core/mediaLinks'
+import { IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { xArticleContent, xArticleImages } from '../core/xArticle'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
+import { openImageTray } from './imageTray'
 
 interface Anchor extends Range { id: string }
 type MediaKind = 'image' | 'video' | 'article'
@@ -25,7 +26,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const label = isImage ? '图片' : isArticle ? 'X 文章' : '视频'
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  let current: { id: string; path: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[] } | undefined
+  let current: { id: string; path: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean } | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
   let running = false
@@ -71,6 +72,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     current = undefined
     sequence++
     if (running && job) void desktopAttachments.cancelMediaImport(job.id).catch(() => {})
+    // A picking tray's downloads live in a staging folder until committed; drop them.
+    if (job?.staged) void desktopAttachments.discardStaged(job.id).catch(() => {})
     running = false
     if (!editor.isDestroyed) anchor(null)
     dialog?.close()
@@ -196,6 +199,38 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       if (sequence === attempt) running = false
     }
   }
+  /** Downloads every image behind a multi-image link into the picking tray, then inserts the picks. */
+  const pick = async (link: string) => {
+    const job = current
+    if (!job || running) return
+    job.text = link
+    job.staged = true
+    dialog?.close()
+    const attempt = ++sequence
+    const choice = await openImageTray({ id: job.id, text: link })
+    if (sequence !== attempt || current !== job) return
+    if (!choice) { finish(); return }
+    running = true
+    show('正在插入 ' + choice.picks.length + ' 张图片…', 'busy')
+    try {
+      job.checkedDoc = editor.state.doc
+      const images = await desktopAttachments.commitStaged(job.path, job.id, choice.picks, documentImageReferences(job.checkedDoc))
+      job.staged = false
+      job.images = images.map(image => image.href)
+      const nodes: JSONContent[] = images.map(({ href, name }) => ({ type: 'image', attrs: { src: href, alt: name } }))
+      // A grid is one paragraph of images separated by soft breaks, as 「组合为网格」 writes it.
+      job.content = choice.grid
+        ? [{ type: 'paragraph', content: nodes.flatMap((node, i) => i ? [{ type: 'text', text: '\n' }, node] : [node]) }]
+        : nodes.map(node => ({ type: 'paragraph', content: [node] }))
+      if (sequence === attempt && !await insertChecked() && sequence === attempt) pending(false)
+    } catch (error) {
+      if (sequence !== attempt) return
+      job.staged = false
+      show(String(error instanceof Error ? error.message : error), 'error')
+    } finally {
+      if (sequence === attempt) running = false
+    }
+  }
   const begin = (range: Range, text?: string) => {
     const source = documentPath()
     if (current || !source || !editor.isEditable) return false
@@ -218,22 +253,28 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const confirm = dialogButton('插入', () => submit(input.value), 'primary')
     input.value = text ?? ''
     confirm.disabled = !input.value
+    /** A multi-image link recognized below; confirming it opens the picking tray. */
+    let trayFor: string | undefined
     const submit = (value: string) => {
       if (current !== job || input.disabled) return
       const link = job.local ? undefined : sharedHttpsLink(value)
       if (!job.local && !link) { setError('未识别到 HTTPS 链接，请检查后重试'); input.focus(); return }
       if (isArticle && !xPostLink(link!)) { setError('请粘贴 x.com 或 twitter.com 的帖子链接'); input.focus(); return }
-      job.text = link
       input.disabled = true
       local.disabled = true
+      if (link && link === trayFor) { void pick(link); return }
+      job.text = link
       void start()
     }
-    // For X photo posts, look up how many photos there are and offer "this one" or "all".
+    // For X photo posts, look up how many photos there are and offer "this one" or picking from all.
     const hint = field.querySelector<HTMLElement>('.ob-field-hint')!
     const defaultHint = hint.textContent ?? ''
-    const all = dialogButton('插入全部', () => {
-      const whole = wholeXPost(sharedHttpsLink(input.value) ?? '')
-      if (whole) submit(whole)
+    const all = dialogButton('挑选全部', () => {
+      const link = sharedHttpsLink(input.value)
+      if (!link || current !== job || input.disabled) return
+      input.disabled = true
+      local.disabled = true
+      void pick(link)
     }, 'secondary')
     all.style.display = 'none'
     let probe = 0
@@ -242,6 +283,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const id = ++probe
       clearTimeout(timer)
       all.style.display = 'none'
+      trayFor = undefined
       confirm.textContent = '插入'
       hint.textContent = defaultHint
       const link = sharedHttpsLink(input.value)
@@ -253,11 +295,16 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         hint.textContent = defaultHint
         if (!info || info.total < 2) return
         if (info.selected) {
-          hint.textContent = '这条帖子共有 ' + info.total + ' 张图，按回车只插入链接指向的这张'
+          hint.textContent = '这条帖子共有 ' + info.total + ' 张图。回车只插入链接指向的这张，也可以下载全部后挑选'
           confirm.textContent = '只插入第 ' + info.selected + ' 张'
-          all.textContent = '插入全部 ' + info.total + ' 张'
+          all.textContent = '挑选全部 ' + info.total + ' 张…'
           all.style.display = ''
-        } else hint.textContent = '这条帖子共有 ' + info.total + ' 张图，将全部插入'
+        } else {
+          // A plain post link: picking is the main action.
+          hint.textContent = '这条帖子共有 ' + info.total + ' 张图，下载后勾选要插入的'
+          confirm.textContent = '挑选全部 ' + info.total + ' 张…'
+          trayFor = link
+        }
       }, delay)
     }
     input.addEventListener('input', () => {

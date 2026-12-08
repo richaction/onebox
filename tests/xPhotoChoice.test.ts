@@ -37,13 +37,16 @@ it('recognizes X photo links and strips the photo number for the whole post', ()
   expect(wholeXPost(photo + '?s=20')).toBe('https://x.com/someone/status/2129782048038756403?s=20')
 })
 
-it('offers this photo or the whole post when the post has several photos', async () => {
+it('offers this photo or picking from the whole post when the post has several photos', async () => {
   const { picker, probe, download, buttons } = open(photo, { total: 4, selected: 1 })
-  await vi.waitFor(() => expect(buttons()).toEqual(['取消', '插入全部 4 张', '只插入第 1 张']))
+  const stage = vi.spyOn(desktopAttachments, 'stageImages').mockReturnValue(new Promise(() => {}))
+  await vi.waitFor(() => expect(buttons()).toEqual(['取消', '挑选全部 4 张…', '只插入第 1 张']))
   expect(probe).toHaveBeenCalledWith(photo)
   expect(picker.textContent).toContain('这条帖子共有 4 张图')
-  ;[...picker.querySelectorAll('button')].find(b => b.textContent === '插入全部 4 张')!.click()
-  expect(download.mock.calls[0][1]).toBe('https://x.com/someone/status/2129782048038756403')
+  ;[...picker.querySelectorAll('button')].find(b => b.textContent === '挑选全部 4 张…')!.click()
+  expect(download).not.toHaveBeenCalled()
+  expect(stage.mock.calls[0].slice(0, 3)).toEqual([photo, expect.any(String), true])
+  expect(document.querySelector('dialog.image-tray[open]')).toBeTruthy()
 })
 
 it('keeps the linked photo on the primary button and Enter', async () => {
@@ -63,8 +66,12 @@ it('stays quiet for single-photo posts, failed lookups and other links', async (
   }
 })
 
-it('tells how many photos a bare post link will insert', async () => {
-  const { picker, buttons } = open('https://x.com/someone/status/42', { total: 2, selected: null })
-  await vi.waitFor(() => expect(picker.textContent).toContain('共有 2 张图，将全部插入'))
-  expect(buttons()).toEqual(['取消', '插入'])
+it('opens the picking tray for a bare multi-photo post link', async () => {
+  const { picker, download, buttons } = open('https://x.com/someone/status/42', { total: 2, selected: null })
+  const stage = vi.spyOn(desktopAttachments, 'stageImages').mockReturnValue(new Promise(() => {}))
+  await vi.waitFor(() => expect(picker.textContent).toContain('共有 2 张图，下载后勾选要插入的'))
+  expect(buttons()).toEqual(['取消', '挑选全部 2 张…'])
+  picker.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+  expect(download).not.toHaveBeenCalled()
+  expect(stage).toHaveBeenCalledTimes(1)
 })

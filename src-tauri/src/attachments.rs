@@ -17,7 +17,7 @@ use tauri_plugin_fs::FsExt;
 
 pub(crate) static FILE_OPERATION: Mutex<()> = Mutex::new(());
 
-fn parent(file: &Path) -> Result<PathBuf, String> {
+pub(crate) fn parent(file: &Path) -> Result<PathBuf, String> {
     file.parent()
         .ok_or("missing parent directory")?
         .canonicalize()
@@ -181,13 +181,13 @@ pub(crate) struct ImageReferences {
 /// tracked, so turning this back on restores the check everywhere.
 const ENFORCE_DOCUMENT_LIMIT: bool = false;
 
-struct ImageBudget {
+pub(crate) struct ImageBudget {
     paths: BTreeSet<PathBuf>,
     bytes: u64,
 }
 
 impl ImageBudget {
-    fn load(app: &AppHandle, base: &Path, refs: ImageReferences) -> Self {
+    pub(crate) fn load(app: &AppHandle, base: &Path, refs: ImageReferences) -> Self {
         let mut usage = Self {
             paths: BTreeSet::new(),
             bytes: refs.inline_bytes,
@@ -255,7 +255,7 @@ fn store(
     staged.persist()
 }
 
-struct StagedAttachment {
+pub(crate) struct StagedAttachment {
     file: tempfile::NamedTempFile,
     target: PathBuf,
     hash: String,
@@ -263,13 +263,13 @@ struct StagedAttachment {
 }
 
 impl StagedAttachment {
-    fn persist(self) -> Result<Attachment, String> {
+    pub(crate) fn persist(self) -> Result<Attachment, String> {
         persist_asset(self.file, &self.target, &self.hash)?;
         Ok(self.attachment)
     }
 }
 
-fn stage_attachment(
+pub(crate) fn stage_attachment(
     base: &Path,
     reader: impl Read,
     name: &str,
@@ -1135,7 +1135,7 @@ pub(crate) struct VideoAttachment {
 }
 
 #[derive(Default)]
-pub(crate) struct MediaJobs(Mutex<BTreeMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
+pub(crate) struct MediaJobs(pub(crate) Mutex<BTreeMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>);
 
 #[derive(Clone, Serialize)]
 pub(crate) struct DownloadProgress {
