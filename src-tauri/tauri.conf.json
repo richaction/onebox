@@ -13,6 +13,7 @@
   "app": {
     "windows": [{
       "label": "main",
+      "backgroundThrottling": "throttle",
       "title": "Onebox",
       "width": 1100,
       "height": 760,
