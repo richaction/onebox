@@ -181,8 +181,8 @@ export default function GalleryView(props: {
         aria-label={image().alt || '图片'} aria-selected={selected() === image().key ? 'true' : 'false'}
         data-drop={dropAt()?.key === image().key ? (dropAt()!.after ? 'after' : 'before') : undefined}
         data-dragging={dragging() === image().key ? '' : undefined}
-        onClick={() => setSelected(image().key)}
-        onDblClick={() => openPreview(image().key)}
+        // As in the editor: the first click selects, a click on the selected image previews it.
+        onClick={() => selected() === image().key ? openPreview(image().key) : setSelected(image().key)}
         onKeyDown={event => onKey(event, image())}
         onContextMenu={event => { event.preventDefault(); setSelected(image().key); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}
         onDragStart={event => { setDragging(image().key); event.dataTransfer?.setData('text/plain', image().src) }}

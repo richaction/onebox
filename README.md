@@ -38,7 +38,7 @@ Turn an image-heavy document into a photo album: right-click in the body and cho
 
 - **Two layouts.** Square tiles crop every image to the same size for quick browsing; proportional rows keep each image's aspect ratio at a common row height. Choose small, medium or large tiles.
 - **Document order.** Headings become section titles and paragraphs become captions. Tables, code and other blocks show as a card that takes you to that spot in the editor.
-- **Browse and organize.** Double-click an image for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use 「＋ 添加图片」 to pick photos from a link. Every change can be undone and saves automatically.
+- **Browse and organize.** Click an image to select it and click again for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use 「＋ 添加图片」 to pick photos from a link. Every change can be undone and saves automatically.
 - **Other editors are unaffected.** Gallery mode only writes a `<!--onebox:gallery-->` comment on the first line. Renderers that allow HTML, such as GitHub, Typora and Obsidian, show nothing for it, so the file stays an ordinary Markdown document with its images in order. A renderer with raw HTML switched off shows that line as text.
 
 The demo workspace includes a [gallery mode sample](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E7%94%BB%E5%BB%8A%E6%A8%A1%E5%BC%8F%E6%A0%B7%E5%BC%A0.md) with images from the NASA Image Library (public domain).

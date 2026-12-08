@@ -209,7 +209,14 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const attempt = ++sequence
     const choice = await openImageTray({ id: job.id, text: link })
     if (sequence !== attempt || current !== job) return
-    if (!choice) { finish(); return }
+    if (!choice) {
+      // Cancelling the tray steps back to the link dialog: the staged images are
+      // discarded, the insertion point and the link stay.
+      const range = key.getState(editor.state)
+      finish()
+      if (range) begin({ from: range.from, to: range.to }, link)
+      return
+    }
     running = true
     show('正在插入 ' + choice.picks.length + ' 张图片…', 'busy')
     try {

@@ -62,8 +62,12 @@ it('switches to proportional rows from the toolbar', async () => {
 it('browses in the shared image preview, paging with the arrow keys', async () => {
   const { tiles } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
-  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
   const preview = () => document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')
+  // The first click only selects; a click on the selected image opens the preview.
+  afterUiEvent(() => tiles()[0].click())
+  expect(tiles()[0].getAttribute('aria-selected')).toBe('true')
+  expect(preview()).toBeNull()
+  afterUiEvent(() => tiles()[0].click())
   const shown = () => preview()!.querySelector('.rich-preview-dialog-content img')?.getAttribute('src')
   const status = () => preview()!.querySelector('.rich-preview-pager')!.textContent
   await vi.waitFor(() => expect(shown()).toBe('a.png'))

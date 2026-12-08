@@ -99,7 +99,7 @@ it('inserts the picks as one grid paragraph when chosen', async () => {
     .toBe('前文\n\n![p1.png](assets/p1.png)\n![p2.png](assets/p2.png)\n![p3.png](assets/p3.png)')
 })
 
-it('discards everything when the tray is cancelled', async () => {
+it('discards the downloads and steps back to the link dialog when the tray is cancelled', async () => {
   const { editor, button, emit, commit, discard } = await openTray()
   emit({ type: 'item', index: 0, path: '/tmp/s/001.png', bytes: 1 })
   button('取消').click()
@@ -107,4 +107,8 @@ it('discards everything when the tray is cancelled', async () => {
   expect(commit).not.toHaveBeenCalled()
   expect(serializeMarkdown(editor.state.doc).trim()).toBe('前文')
   expect(document.querySelector('dialog.image-tray[open]')).toBeNull()
+  // Back at the first step, with the same link, so another choice is one click away.
+  const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
+  expect(picker.querySelector('input')!.value).toBe(post)
+  await vi.waitFor(() => expect(picker.textContent).toContain('共有 3 张图'))
 })
