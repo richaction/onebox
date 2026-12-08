@@ -54,7 +54,6 @@ export default function GalleryView(props: {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
   const [size, setSize] = createSignal<Size>(savedSize())
-  const [selected, setSelected] = createSignal<string>()
   const [dragging, setDragging] = createSignal<string>()
   const [dropAt, setDropAt] = createSignal<{ key: string; after: boolean }>()
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
@@ -72,7 +71,6 @@ export default function GalleryView(props: {
   const remove = (item: ImageItem) => {
     if (!props.editable) return
     removeMediaReference(props.view, item.pos)
-    setSelected(undefined)
   }
   const editCaption = (item: ImageItem) => {
     if (!props.editable) return
@@ -105,8 +103,8 @@ export default function GalleryView(props: {
     let current = start
     closePreview = showExpandedPreview(trigger, 'image', () => {}, () => {
       closePreview = undefined
+      // Return keyboard focus to the image the preview ended on; nothing stays selected.
       const last = list[current]?.key
-      setSelected(last)
       if (last) tileOf(last)?.focus({ preventScroll: false })
     }, {
       index: start,
@@ -178,13 +176,13 @@ export default function GalleryView(props: {
     return (
       <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={props.editable ? 'true' : 'false'}
         style={{ '--ratio': ratio() }}
-        aria-label={image().alt || '图片'} aria-selected={selected() === image().key ? 'true' : 'false'}
+        aria-label={image().alt || '图片'}
         data-drop={dropAt()?.key === image().key ? (dropAt()!.after ? 'after' : 'before') : undefined}
         data-dragging={dragging() === image().key ? '' : undefined}
-        // As in the editor: the first click selects, a click on the selected image previews it.
-        onClick={() => selected() === image().key ? openPreview(image().key) : setSelected(image().key)}
+        // A click previews straight away; there is no selection state.
+        onClick={() => openPreview(image().key)}
         onKeyDown={event => onKey(event, image())}
-        onContextMenu={event => { event.preventDefault(); setSelected(image().key); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}
+        onContextMenu={event => { event.preventDefault(); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}
         onDragStart={event => { setDragging(image().key); event.dataTransfer?.setData('text/plain', image().src) }}
         onDragOver={event => onDragOver(event, image())}
         onDragEnd={() => { setDragging(undefined); setDropAt(undefined) }}>

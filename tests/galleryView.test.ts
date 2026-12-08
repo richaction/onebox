@@ -63,10 +63,7 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
   const { tiles } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
   const preview = () => document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')
-  // The first click only selects; a click on the selected image opens the preview.
-  afterUiEvent(() => tiles()[0].click())
-  expect(tiles()[0].getAttribute('aria-selected')).toBe('true')
-  expect(preview()).toBeNull()
+  // A single click opens the preview.
   afterUiEvent(() => tiles()[0].click())
   const shown = () => preview()!.querySelector('.rich-preview-dialog-content img')?.getAttribute('src')
   const status = () => preview()!.querySelector('.rich-preview-pager')!.textContent
@@ -81,8 +78,9 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
   expect(preview()!.querySelectorAll('.rich-preview-zoom-tools')).toHaveLength(1)
   afterUiEvent(() => preview()!.querySelector<HTMLButtonElement>('.rich-preview-close')!.click())
   expect(preview()).toBeNull()
-  // Closing returns to the image the preview ended on.
-  expect(tiles()[1].getAttribute('aria-selected')).toBe('true')
+  // Nothing is selected; keyboard focus returns to the image the preview ended on.
+  expect(tiles().some(tile => tile.hasAttribute('aria-selected'))).toBe(false)
+  expect(document.activeElement).toBe(tiles()[1])
 })
 
 it('deletes with the Delete key and reorders by dragging, both undoable edits', async () => {

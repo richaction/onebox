@@ -3497,11 +3497,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .gallery-tile {
   /* Uniform portrait tiles (3:4, the usual upright photo); images are centre-cropped. */
   position: relative; margin: 0; aspect-ratio: 3 / 4; overflow: hidden; border-radius: 6px;
-  background: var(--ob-bg-hover); cursor: pointer; outline: none;
+  background: var(--ob-bg-hover); cursor: zoom-in; outline: none;
 }
-.gallery-tile[aria-selected="true"] { cursor: zoom-in; }
 .gallery-tile > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.gallery-tile:focus-visible, .gallery-tile[aria-selected="true"] { box-shadow: 0 0 0 2px var(--ob-accent); }
+.gallery-tile:focus-visible { box-shadow: 0 0 0 2px var(--ob-accent); }
 .gallery-tile[data-dragging] { opacity: .4; }
 .gallery-tile[data-drop="before"] { box-shadow: inset 3px 0 0 var(--ob-accent); }
 .gallery-tile[data-drop="after"] { box-shadow: inset -3px 0 0 var(--ob-accent); }
