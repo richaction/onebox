@@ -2917,9 +2917,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .rich-preview-dialog-bar:focus { outline: none; }
+/* Announced to screen readers only; the image itself shows where you are. */
 .rich-preview-pager {
-  flex: 0 1 auto; min-width: 0; max-width: 40vw; margin-inline-end: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-weight: 500; color: var(--ob-text-secondary);
+  position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
 }
 .rich-preview-step {
   display: grid; flex: none; place-items: center; inline-size: 26px; block-size: 26px; padding: 0;

@@ -72,9 +72,8 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
   expect(preview()!.querySelector<HTMLButtonElement>('.rich-preview-step[aria-label^="上一张"]')!.disabled).toBe(true)
   // The same preview as the editor: zoom controls are there too.
   expect(preview()!.querySelector('.rich-preview-zoom-tools')).toBeTruthy()
-  // The bar, counter included, still drags the window.
-  const bar = preview()!.querySelector('.rich-preview-dialog-bar')!
-  expect(bar.querySelector('.rich-preview-pager')!.hasAttribute('data-tauri-drag-region')).toBe(true)
+  // The counter is for screen readers only.
+  expect(preview()!.querySelector('.rich-preview-pager')!.getAttribute('aria-live')).toBe('polite')
   afterUiEvent(() => preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
   await vi.waitFor(() => expect(shown()).toBe('b.png'))
   expect(status()).toBe('2 / 3 · 山')

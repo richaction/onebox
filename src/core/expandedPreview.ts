@@ -110,8 +110,6 @@ export function showExpandedPreview(
   const status = document.createElement('span')
   status.className = 'rich-preview-pager'
   status.setAttribute('aria-live', 'polite')
-  // The bar is the window's drag handle; the counter must not block it.
-  status.setAttribute('data-tauri-drag-region', '')
   const arrow = (text: string, title: string, delta: number) => {
     const button = document.createElement('button')
     button.type = 'button'
