@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs'
 import { EditorState } from '@tiptap/pm/state'
 import MarkdownIt from 'markdown-it'
 import { expect, it } from 'vitest'
@@ -79,4 +80,16 @@ it('reorders inside a grid and moves images into and out of it', () => {
 it('edits an image caption', () => {
   const s = state('![旧](a.png)')
   expect(markdown(s.apply(setImageAlt(s, imagePos(s, 'a.png'), '新说明')!))).toBe('![新说明](a.png)')
+})
+
+it('ships a gallery sample whose images all exist', () => {
+  const folder = 'examples/manual-testing/01 编辑器/'
+  const sample = doc(readFileSync(folder + '画廊模式样张.md', 'utf8'))
+  expect(sample.attrs.gallery).toBe('square')
+  const items = galleryItems(sample)
+  const images = items.filter(item => item.kind === 'image')
+  expect(images).toHaveLength(9)
+  expect(images.every(item => item.kind === 'image' && existsSync(folder + item.src))).toBe(true)
+  expect(items.filter(item => item.kind === 'heading').map(item => 'text' in item && item.text))
+    .toEqual(['画廊模式样张', '星云', '地球与极光', '行星'])
 })

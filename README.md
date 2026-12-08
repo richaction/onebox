@@ -26,11 +26,22 @@ Open a `.md` or `.markdown` file and choose **导出** in the document header to
 - **Code blocks.** Hover over a code block to choose a language, copy the code, or continue writing below it. The language picker is searchable and the editor highlights the code as you work.
 - **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. Right-click an equation and choose **Copy** to paste it as an image. Use the small copy button beside the equation to copy its LaTeX source. The demo includes matrices, multiline derivations, piecewise functions, and equations mixed with prose.
 - **Mermaid and ECharts.** Edit Mermaid source alongside a live preview. Onebox displays syntax diagnostics and keeps the last successful preview visible. Edit ECharts configurations and see the charts in the document. Select a chart and click it again for a larger preview.
-- **Images, videos, and attachments.** Insert, drag in, or paste local attachments. In the image dialog, paste an HTTPS image URL or a public X post, then choose **Insert** to download the photos. A post imports all photos in order. For a link ending in `/photo/2` whose post has several photos, the dialog detects them and offers both "only photo 2" and "all N photos". Posts that X marks as sensitive are read through FxTwitter. Standalone images default to 80% of the content width. Mermaid diagrams fit the available space. Drag an image edge to resize it and save its width with the document. Click an image to select it and click again to enlarge it. Insert and play local videos or videos from supported online links. Paste a public X video post or MP4 link in the video dialog, then choose **Insert** to download it for offline playback. A link ending in `/video/2` selects the second media item. Imported attachments live in an `assets/` directory next to the document and are referenced with relative paths.
+- **Images, videos, and attachments.** Insert, drag in, or paste local attachments. In the image dialog, paste an HTTPS image URL or a public X post, then choose **Insert** to download the photos. For a post with several photos, insert just the linked one or choose to pick from all of them: every photo downloads to a staging area and appears as a thumbnail, you tick and reorder the ones to keep and insert them one per paragraph or as a grid, and the rest are discarded without touching `assets/`. Posts that X marks as sensitive are read through FxTwitter. Standalone images default to 80% of the content width. Mermaid diagrams fit the available space. Drag an image edge to resize it and save its width with the document. Click an image to select it and click again to enlarge it. Insert and play local videos or videos from supported online links. Paste a public X video post or MP4 link in the video dialog, then choose **Insert** to download it for offline playback. A link ending in `/video/2` selects the second media item. Imported attachments live in an `assets/` directory next to the document and are referenced with relative paths.
 - **Import X Articles.** Right-click in the body or type `/`, choose 「插入 › 文章」 (Insert › Article), paste the link of a public post that shares an X Article (`…/status/…`), and click Insert. The title, formatting, lists, quotes, code, formulas and every image are inserted at the cursor, with images saved to `assets/`. One undo removes the whole article. The body is read through FxTwitter, falling back to X's official guest API.
 - **Media context menus.** Right-click an image or video to open its source or remove it from the document. Local source files stay on disk, and you can undo the edit. On macOS, images copy as image data and videos copy as files. Clicking the space to the right of a standalone image or video releases editor focus in place.
 - **Select, delete, and copy previews.** Click an image, video, Mermaid diagram, or ECharts chart to select it, then press Delete to remove it. The right-click menu also supports removal. Right-click a Mermaid diagram or ECharts chart and choose **Copy** to paste its rendered image into another app. The small copy button copies the Mermaid source or ECharts configuration.
 - **Local saving.** Existing documents autosave and can be saved as a new file. Onebox opens documents in read-only mode when it encounters syntax it cannot safely write back. Long documents load in batches and render around the viewport. The demo includes documents with 100,000 and 1,000,000 characters.
+
+### Gallery mode
+
+Turn an image-heavy document into a photo album: right-click in the body and choose 「画廊模式」 (Gallery mode), or press ⌘⇧G. In gallery mode the layout, size and 「退出」 (Exit) controls sit in the document title bar, so the canvas is all pictures.
+
+- **Two layouts.** Square tiles crop every image to the same size for quick browsing; proportional rows keep each image's aspect ratio at a common row height. Choose small, medium or large tiles.
+- **Document order.** Headings become section titles and paragraphs become captions. Tables, code and other blocks show as a card that takes you to that spot in the editor.
+- **Browse and organize.** Double-click an image for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use 「＋ 添加图片」 to pick photos from a link. Every change can be undone and saves automatically.
+- **Other editors are unaffected.** Gallery mode only writes a `<!--onebox:gallery-->` comment on the first line. Renderers that allow HTML, such as GitHub, Typora and Obsidian, show nothing for it, so the file stays an ordinary Markdown document with its images in order. A renderer with raw HTML switched off shows that line as text.
+
+The demo workspace includes a [gallery mode sample](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E7%94%BB%E5%BB%8A%E6%A8%A1%E5%BC%8F%E6%A0%B7%E5%BC%A0.md) with images from the NASA Image Library (public domain).
 
 ### File workspace
 
@@ -118,6 +129,7 @@ AI uses the system proxy settings by default. When you submit a request, Onebox 
 | Insert a block | Type `/` in the editor or open the block menu with a right-click |
 | Edit Mermaid | Click **Edit** above the diagram, then **Done** |
 | Edit an equation | Click to edit in place, or Option-click to edit the LaTeX source |
+| Enter or leave gallery mode | Right-click in the body and choose 「画廊模式」, or press ⌘⇧G. In the gallery, click 「退出」 in the title bar |
 | Resize an image | Select the image and drag any edge or corner. Double-click an edge to restore the default width (80% for standalone images) |
 | Open, copy, or remove media | Right-click an image or video. Copying to the system clipboard is available on macOS |
 | Select multiple files | Shift-click for a range, or Ctrl-click or ⌘-click for individual files |
@@ -162,5 +174,6 @@ The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap
 - [Phase one verification](docs/superpowers/plans/2026-11-15-onebox-foundation-verification.md)
 - [Phase two plan and verification](docs/superpowers/plans/2026-11-15-onebox-phase-two.md)
 - [Workspace design and verification](docs/superpowers/plans/2026-11-15-onebox-workspace.md)
+- [Gallery mode design](docs/superpowers/plans/2026-12-08-onebox-gallery-mode.md) · [Image picking tray design](docs/superpowers/plans/2026-12-08-onebox-image-import-tray.md)
 
 Onebox code is licensed under the [MIT License](LICENSE). The bundled gzh-design Skill, its templates and validation scripts retain their [AGPL-3.0-or-later license](public/gzh-design/LICENSE).

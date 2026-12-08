@@ -297,6 +297,22 @@ fn seed_demo_workspace(path: &Path) -> io::Result<()> {
             "04 文件预览",
             &["ZIP 中文目录.zip", "TAR.GZ 多文件.tar.gz", "7Z 多文件.7z"][..],
         ),
+        (
+            "demo-gallery-v1",
+            "01 编辑器",
+            &[
+                "画廊模式样张.md",
+                "assets/gallery/ring-nebula.jpg",
+                "assets/gallery/lagoon-nebula.jpg",
+                "assets/gallery/crab-nebula.jpg",
+                "assets/gallery/ant-nebula.jpg",
+                "assets/gallery/earth-from-iss.jpg",
+                "assets/gallery/aurora-australis.jpg",
+                "assets/gallery/aurora-kennedy.jpg",
+                "assets/gallery/saturn-mosaic.jpg",
+                "assets/gallery/jupiter-auroras.jpg",
+            ][..],
+        ),
     ] {
         let marker = parent.join(version);
         if marker.exists() {
@@ -311,9 +327,13 @@ fn seed_demo_workspace(path: &Path) -> io::Result<()> {
         }
         if folder.symlink_metadata()?.is_dir() {
             for name in names {
-                let mut staged = tempfile::NamedTempFile::new_in(&folder)?;
+                // A fixture may sit in a subfolder, such as a sample's assets.
+                let target = folder.join(name);
+                let into = target.parent().unwrap_or(&folder);
+                fs::create_dir_all(into)?;
+                let mut staged = tempfile::NamedTempFile::new_in(into)?;
                 io::copy(&mut File::open(seed.join(directory).join(name))?, &mut staged)?;
-                match staged.persist_noclobber(folder.join(name)) {
+                match staged.persist_noclobber(target) {
                     Ok(_) => {}
                     Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(err) => return Err(err.error),
@@ -2167,6 +2187,25 @@ mod tests {
         fs::remove_file(temp.path().join("demo-chart-types-v1")).unwrap();
         seed_demo_workspace(&root).unwrap();
         assert_eq!(fs::read_to_string(&sample).unwrap(), "my chart notes");
+    }
+
+    #[test]
+    fn adds_the_gallery_sample_with_its_images_to_existing_demo_workspaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Onebox 调试样例");
+        let editor = root.join("01 编辑器");
+        fs::create_dir_all(&editor).unwrap();
+        let sample = editor.join("画廊模式样张.md");
+
+        seed_demo_workspace(&root).unwrap();
+        assert!(fs::read_to_string(&sample).unwrap().starts_with("<!--onebox:gallery-->"));
+        let image = editor.join("assets/gallery/saturn-mosaic.jpg");
+        assert!(fs::read(&image).unwrap().starts_with(&[0xff, 0xd8, 0xff]));
+
+        fs::write(&sample, "my album").unwrap();
+        fs::remove_file(temp.path().join("demo-gallery-v1")).unwrap();
+        seed_demo_workspace(&root).unwrap();
+        assert_eq!(fs::read_to_string(&sample).unwrap(), "my album");
     }
 
     #[test]
