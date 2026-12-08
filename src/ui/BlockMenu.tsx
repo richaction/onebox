@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import type { MenuItem } from '../core/blockCommands'
+import { headingToward, type Point } from '../core/menuAim'
 import BlockMenuIcon from './BlockMenuIcon'
 
 function viewportBounds() {
@@ -36,22 +37,49 @@ export default function BlockMenu(props: {
   const [viewport, setViewport] = createSignal(viewportBounds())
   let results!: HTMLDivElement
   let children: HTMLDivElement | undefined
+  let submenuBox: HTMLDivElement | undefined
   let hoverTimer: ReturnType<typeof setTimeout> | undefined
-  const cancelHover = () => clearTimeout(hoverTimer)
+  /** A row the pointer is crossing on its way into the open submenu. */
+  let crossing: number | undefined
+  let lastPoint: Point | undefined
+  const cancelHover = () => {
+    clearTimeout(hoverTimer)
+    crossing = undefined
+  }
   onCleanup(cancelHover)
+  const aiming = (to: Point) => !!props.submenu && !!submenuBox
+    && headingToward(lastPoint, to, submenuBox.getBoundingClientRect(), layout().submenuSide)
 
-  const hoverRow = (event: PointerEvent, index: number, hasChildren: boolean) => {
+  const hoverRow = (event: PointerEvent, index: number) => {
     if (event.pointerType !== 'mouse' || event.buttons !== 0) return
     cancelHover()
-    const open = props.submenu
-    if (!open || hasChildren) {
+    const to = { x: event.clientX, y: event.clientY }
+    const aim = aiming(to)
+    lastPoint = to
+    if (!aim) {
       props.onHighlight(index)
       return
     }
-    // Allow a diagonal move across a neighboring row on the way to the submenu.
+    // The pointer crosses this row toward the open submenu: switch only if it rests here.
+    const open = props.submenu
+    crossing = index
     hoverTimer = setTimeout(() => {
+      crossing = undefined
       if (props.submenu === open) props.onHighlight(index)
     }, 150)
+  }
+  const movePointer = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse') return
+    const to = { x: event.clientX, y: event.clientY }
+    // The move that follows a row's pointerenter repeats its position; there is no new direction yet.
+    if (lastPoint && to.x === lastPoint.x && to.y === lastPoint.y) return
+    // Turning away from the submenu while crossing a row selects that row at once.
+    if (crossing !== undefined && !aiming(to)) {
+      const index = crossing
+      cancelHover()
+      props.onHighlight(index)
+    }
+    lastPoint = to
   }
 
   const layout = createMemo(() => {
@@ -64,7 +92,7 @@ export default function BlockMenu(props: {
     let x = Math.max(left + margin, Math.min(props.anchor.x, right - menuWidth - margin))
     const roomOnRight = right - margin - x - menuWidth
     const roomOnLeft = x - left - margin
-    const submenuSide = roomOnRight >= menuWidth + submenuGap || roomOnRight >= roomOnLeft ? 'right' : 'left'
+    const submenuSide: 'left' | 'right' = roomOnRight >= menuWidth + submenuGap || roomOnRight >= roomOnLeft ? 'right' : 'left'
     if (props.submenu) {
       if (submenuSide === 'right') x = Math.min(x, right - margin - menuWidth * 2 - submenuGap)
       else x = Math.max(x, left + margin + menuWidth + submenuGap)
@@ -118,6 +146,7 @@ export default function BlockMenu(props: {
       }}
       onMouseDown={(event) => { if (event.button === 0) event.preventDefault() }}
       onContextMenu={(event) => event.preventDefault()}
+      onPointerMove={movePointer}
     >
       <div class={{ 'block-menu': true, 'block-menu-with-footer': !!props.onDismiss }}>
         <div
@@ -152,7 +181,7 @@ export default function BlockMenu(props: {
                       data-action={group.layout === 'inline' ? item.label : undefined}
                       data-applied={applied ? '' : undefined}
                       class={{ 'block-menu-item': true, highlighted: index === props.active }}
-                      onPointerEnter={(event) => hoverRow(event, index, 'children' in item)}
+                      onPointerEnter={(event) => hoverRow(event, index)}
                       onPointerLeave={cancelHover}
                       onClick={() => props.onChoose(index)}
                     >
@@ -182,7 +211,8 @@ export default function BlockMenu(props: {
       </div>
       <Show when={props.submenu}>
         {(submenu) => (
-          <div class="block-menu block-menu-submenu" data-side={layout().submenuSide} data-above={layout().openUp}>
+          <div class="block-menu block-menu-submenu" ref={(box) => { submenuBox = box }}
+            data-side={layout().submenuSide} data-above={layout().openUp}>
             <div class="block-menu-results" ref={(list) => { children = list }}
               id={`${props.id}-submenu`} role="listbox" aria-label={submenu().label}>
               <For each={submenu().items}>{(item, index) => (

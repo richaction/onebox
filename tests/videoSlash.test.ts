@@ -117,11 +117,29 @@ it('orders inserts and opens nested commands on mouse hover', async () => {
   expect(chart.getAttribute('aria-expanded')).toBe('true')
   hover(blocks[0])
   await vi.waitFor(() => expect(chart.getAttribute('aria-expanded')).toBe('false'))
-  hover(list)
+  // Menu aim: rows span x 0–220 and the submenu opens to the right at x 226–446.
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains('block-menu-submenu') ? new DOMRect(226, 0, 220, 300) : new DOMRect()
+  })
+  const popup = document.querySelector<HTMLElement>('.block-menu-popup')!
+  // Browsers fire the boundary event for a new row before the move at the same point.
+  const at = (x: number, y: number, row?: HTMLElement) => afterUiEvent(() => {
+    row?.dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse', clientX: x, clientY: y }))
+    popup.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: x, clientY: y, bubbles: true }))
+  })
+  at(120, 100, list)
+  expect(list.getAttribute('aria-expanded')).toBe('true')
+  // Moving straight down to the next row switches at once, without a delay.
+  at(120, 140, blocks[6])
+  expect(list.getAttribute('aria-expanded')).toBe('false')
+  expect(blocks[6].getAttribute('aria-selected')).toBe('true')
+  at(120, 100, list)
   expect(list.getAttribute('aria-expanded')).toBe('true')
   const lists = rows('[role="listbox"][aria-label="列表"] [role="option"]')
   expect(labels(lists)).toEqual(['无序列表', '有序列表', '任务列表'])
-  hover(blocks[3])
+  // Crossing a neighbouring row diagonally toward the submenu keeps it open.
+  at(160, 120, blocks[3])
+  expect(list.getAttribute('aria-expanded')).toBe('true')
   afterUiEvent(() => blocks[3].dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })))
   hover(lists[1])
   expect(lists[1].getAttribute('aria-selected')).toBe('true')
