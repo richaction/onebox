@@ -2918,7 +2918,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .rich-preview-dialog-bar:focus { outline: none; }
 .rich-preview-pager {
-  flex: 1; min-width: 0; margin-inline-start: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; max-width: 40vw; margin-inline-end: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 500; color: var(--ob-text-secondary);
 }
 .rich-preview-step {

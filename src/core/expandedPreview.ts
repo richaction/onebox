@@ -110,6 +110,8 @@ export function showExpandedPreview(
   const status = document.createElement('span')
   status.className = 'rich-preview-pager'
   status.setAttribute('aria-live', 'polite')
+  // The bar is the window's drag handle; the counter must not block it.
+  status.setAttribute('data-tauri-drag-region', '')
   const arrow = (text: string, title: string, delta: number) => {
     const button = document.createElement('button')
     button.type = 'button'
@@ -123,7 +125,11 @@ export function showExpandedPreview(
   }
   const previous = arrow('‹', '上一张（←）', -1)
   const next = arrow('›', '下一张（→）', 1)
-  bar.prepend(previous, next, status)
+  // On the right with the zoom controls: the bar's left side stays free for the
+  // window buttons and for dragging the window.
+  bar.insertBefore(status, close)
+  bar.insertBefore(previous, close)
+  bar.insertBefore(next, close)
   const describe = () => {
     const caption = pager.caption?.(index)
     status.textContent = `${index + 1} / ${pager.count}` + (caption ? ` · ${caption}` : '')
