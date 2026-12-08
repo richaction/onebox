@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onSettled } from 'solid-js'
+import { createSignal, onSettled } from 'solid-js'
 import { reachesDragThreshold } from '../core/buttonClickTolerance'
 
 const minimum = 180

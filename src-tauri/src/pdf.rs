@@ -8,6 +8,7 @@
 use std::{path::Path, time::Duration};
 use tauri::AppHandle;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Prints `html` and returns the PDF bytes.
@@ -17,10 +18,7 @@ pub(crate) async fn print(app: &AppHandle, html: &[u8]) -> Result<Vec<u8>, Strin
     // Enforce an offline input even for a caller other than the editor.
     let policy = r#"<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">"#;
     let html = format!("{policy}{}", String::from_utf8_lossy(html));
-    let run = platform::print(app, html, output.clone());
-    tokio::time::timeout(TIMEOUT, run)
-        .await
-        .map_err(|_| "PDF 排版超时".to_owned())??;
+    platform::print(app, html, output.clone()).await?;
     read_pdf(&output)
 }
 
@@ -167,7 +165,8 @@ mod platform {
         })
         .await?;
 
-        let result = async {
+        // The timeout wraps only the work, so the cleanup below runs in every outcome.
+        let result = tokio::time::timeout(super::TIMEOUT, async {
             loop {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 let check = on_main(app, move |mtm| ready(mtm, id)).await?;
@@ -182,8 +181,9 @@ mod platform {
                 Ok(false) => Err("系统打印失败".to_owned()),
                 Err(_) => Err("系统打印被中断".to_owned()),
             }
-        }
-        .await;
+        })
+        .await
+        .unwrap_or_else(|_| Err("PDF 排版超时".to_owned()));
         // Release the window, web view and delegate in every outcome.
         let _ = on_main(app, move |_| finish(id)).await;
         result

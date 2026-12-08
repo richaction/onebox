@@ -1208,7 +1208,7 @@ fn video_thumbnail(base: &Path, video: &Path) -> Option<Attachment> {
             .flatten()
             .map(|e| e.path())
             .find(|p| p.extension().is_some_and(|ext| ext == "png"))?;
-        return import(base, checked_file(&png).ok()?, "cover.png").ok();
+        import(base, checked_file(&png).ok()?, "cover.png").ok()
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type FileApplications, type WorkspaceEntry } from '../io/tauri'
 import ViewerFrame from './ViewerFrame'
 import FileName, { type FileBackAction, type TitleEdit } from './FileName'

@@ -1,7 +1,7 @@
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
@@ -15,9 +15,19 @@ pub(crate) fn content_version(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Whether `path` is absolute and free of `.` / `..` components. The fs scope only
+/// normalizes paths that already exist, so `<root>/../elsewhere/new.md` would
+/// otherwise match `<root>/**`.
+fn plain_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .components()
+            .all(|part| !matches!(part, Component::ParentDir | Component::CurDir))
+}
+
 pub(crate) fn selected_path(app: &AppHandle, path: String) -> Result<PathBuf, String> {
     let path = PathBuf::from(path);
-    if path.is_absolute() && app.fs_scope().is_allowed(&path) {
+    if plain_absolute(&path) && app.fs_scope().is_allowed(&path) {
         Ok(path)
     } else {
         Err("file was not selected in a dialog".into())
@@ -128,6 +138,15 @@ pub(crate) fn write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_relative_and_dot_segments_before_the_scope_check() {
+        assert!(plain_absolute(Path::new("/ws/notes/a.md")));
+        assert!(!plain_absolute(Path::new("/ws/../etc/new.md")));
+        // `Path::components` already drops an interior `.`, which is harmless.
+        assert!(plain_absolute(Path::new("/ws/./a.md")));
+        assert!(!plain_absolute(Path::new("notes/a.md")));
+    }
 
     #[tokio::test]
     async fn round_trips_text() {

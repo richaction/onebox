@@ -2001,7 +2001,7 @@ mod tests {
 
             write_files_to_pasteboard(&board, std::slice::from_ref(&source)).unwrap();
             let paths = read_clipboard_paths(&board, Some(local)).unwrap().unwrap();
-            assert_eq!(paths, [source.clone()]);
+            assert_eq!(paths, std::slice::from_ref(&source));
             let pasted = copy_clipboard_entry(&paths[0], &target).unwrap();
             assert_eq!(pasted, target.join("资料.v2"));
             assert!(pasted.join("子目录/空目录").is_dir());

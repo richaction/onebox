@@ -1216,7 +1216,7 @@ it.each([
   const { view } = mounted.editor
   const stopMouse = enableButtonClickTolerance(document)
   const focus = vi.spyOn(view, 'hasFocus').mockReturnValue(true)
-  const coords = vi.spyOn(view, 'coordsAtPos').mockImplementation((pos) =>
+  vi.spyOn(view, 'coordsAtPos').mockImplementation((pos) =>
     pos === 1 ? { left: 20, right: 20, top: 60, bottom: 80 } : { left: 100, right: 100, top: 104, bottom: 124 })
   const menu = () => document.querySelector<HTMLElement>('.editor-selection-menu')!
   const open = () => {
