@@ -11,6 +11,7 @@ export function showExpandedPreview(
   dialog.setAttribute('aria-label', label)
   const bar = document.createElement('header')
   bar.className = 'rich-preview-dialog-bar'
+  bar.setAttribute('data-tauri-drag-region', '')
   bar.tabIndex = -1
   bar.autofocus = true
   const close = document.createElement('button')

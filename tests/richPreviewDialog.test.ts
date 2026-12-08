@@ -17,6 +17,10 @@ it('opens an expanded chart and releases its renderer when closed or unmounted',
     expect(dialog.querySelector('[data-kind="echarts"] canvas')).not.toBeNull()
 
     const viewport = dialog.querySelector('.rich-preview-dialog-viewport')!
+    const bar = dialog.querySelector('.rich-preview-dialog-bar')!
+    expect(bar.getAttribute('data-tauri-drag-region')).toBe('')
+    expect(bar.querySelector('[data-tauri-drag-region]')).toBeNull()
+    expect(viewport.closest('[data-tauri-drag-region]')).toBeNull()
     viewport.dispatchEvent(new Event('pointerdown', { bubbles: true }))
     dialog.dispatchEvent(new MouseEvent('click'))
     expect(dialog.open).toBe(true)
