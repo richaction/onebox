@@ -3466,18 +3466,24 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .gallery-view { --gallery-gap: 4px; max-width: min(1200px, 100%); margin: 0 auto; padding: 0 24px 48px; }
 .document-gallery-tools { display: flex; align-items: center; margin-inline-end: 6px; }
 .document-gallery-tools:empty { display: none; }
-.gallery-toolbar { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; }
-/* Without a title-bar slot the controls sit above the grid. */
-.gallery-toolbar-inline { position: sticky; top: 0; z-index: 2; padding: 10px 0; background: var(--ob-bg); }
-.gallery-count { color: var(--ob-text-secondary); margin-inline-end: 2px; }
-.gallery-segment { display: inline-flex; padding: 1px; border: 1px solid var(--ob-border); border-radius: 6px; }
-.gallery-segment button, .gallery-action {
-  height: 24px; padding: 0 8px; border: 0; border-radius: 4px; font: inherit; color: var(--ob-text-secondary);
-  background: none; cursor: pointer;
+.gallery-toolbar { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* Without a title-bar slot the controls sit above the grid, styled like title-bar buttons. */
+.gallery-toolbar-inline { position: sticky; top: 0; z-index: 2; padding: 10px 0; background: var(--ob-bg); font-size: 13px; }
+.gallery-toolbar-inline .gallery-action {
+  padding: 5px 8px; border: 1px solid var(--ob-border); border-radius: 6px; font: inherit; color: inherit; background: transparent; cursor: pointer;
 }
-.gallery-segment button[aria-checked="true"] { color: var(--ob-text); background: var(--ob-bg-hover); }
-.gallery-action { height: 26px; border: 1px solid var(--ob-border); border-radius: 6px; color: var(--ob-text); }
-.gallery-action:hover, .gallery-segment button:hover:not(:disabled) { background: var(--ob-bg-hover); }
+.gallery-count { color: var(--ob-text-secondary); margin-inline-end: 2px; }
+/* A segmented control: its outer box is exactly as tall as a title-bar button. */
+.gallery-segment { display: inline-flex; border: 1px solid var(--ob-border); border-radius: 6px; overflow: hidden; }
+.file-preview-toolbar .gallery-segment button, .gallery-segment button {
+  padding: 5px 8px; border: 0; border-radius: 0; font: inherit; color: var(--ob-text-secondary); background: transparent; cursor: pointer;
+}
+.gallery-segment button + button { border-inline-start: 1px solid var(--ob-border); }
+.file-preview-toolbar .gallery-segment button[aria-checked="true"], .gallery-segment button[aria-checked="true"] {
+  color: var(--ob-text); background: var(--ob-bg-active);
+}
+.gallery-segment button:hover:not(:disabled), .gallery-toolbar-inline .gallery-action:hover { background: var(--ob-bg-hover); }
+.gallery-action { cursor: pointer; }
 .gallery-view { padding-top: 16px; }
 .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--gallery-tile), 1fr)); gap: var(--gallery-gap); }
 .gallery-heading, .gallery-text, .gallery-other { grid-column: 1 / -1; margin: 0; }
