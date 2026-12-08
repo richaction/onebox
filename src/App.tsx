@@ -103,6 +103,7 @@ export default function App() {
   const [wordCount, setWordCount] = createSignal(0)
   const [exportStatus, setExportStatus] = createSignal('')
   const [gallery, setGallery] = createSignal<GalleryControl>()
+  const [galleryTools, setGalleryTools] = createSignal<HTMLElement>()
   createEffect(path, () => { setExportStatus('') })
   const [saving, setSaving] = createSignal(false)
   const [autoSaveHint, setAutoSaveHint] = createSignal(false)
@@ -1539,6 +1540,7 @@ export default function App() {
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
                       <div class="file-preview-actions document-actions">
+                      <div class="document-gallery-tools" ref={setGalleryTools} />
                       <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
                         <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
                           onWechat={() => {
@@ -1548,13 +1550,6 @@ export default function App() {
                           }}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
                       </Show>
-                      <Show when={/\.(md|markdown)$/i.test(path() ?? '') && gallery()}>{(control) => (
-                        <button type="button" class="gallery-toggle" data-activate-on-release
-                          aria-pressed={control().layout() ? 'true' : 'false'}
-                          data-suggested={control().suggested() ? '' : undefined}
-                          title={control().suggested() ? '这篇主要是图片，可切换为画廊（⌘⇧G）' : '画廊模式（⌘⇧G）'}
-                          disabled={loading() || !editorIsEditable()} onClick={() => control().toggle()}>▦ 画廊</button>
-                      )}</Show>
                       <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
                         ref={(button) => { aiToggle = button }} />
                       </div>
@@ -1583,6 +1578,7 @@ export default function App() {
                   onPasteImages={desktop ? pasteImages : undefined}
                   imageContext={path}
                   onGallery={setGallery}
+                  galleryTools={galleryTools}
                   resolveVideo={desktop ? (href) => desktopAttachments.videoUrl(path() ?? '', href) : undefined}
                   readImage={desktop ? (href, document) => {
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)

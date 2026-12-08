@@ -48,6 +48,8 @@ export default function GalleryView(props: {
   onAddImage?: () => void
   /** Leaves gallery mode; with a position, selects that image in the editor. */
   onExit: (pos?: number) => void
+  /** A slot in the document title bar for the gallery controls. */
+  toolbarHost?: () => HTMLElement | undefined
 }) {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
@@ -201,12 +203,11 @@ export default function GalleryView(props: {
     )
   }
 
-  return (
-    <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px' }}
-      aria-label="画廊">
-      <header class="gallery-toolbar">
-        <strong>画廊</strong>
-        <span class="gallery-count">{images().length} 张</span>
+  /** The gallery controls; in the document title bar when a slot is given, else above the grid. */
+  function Toolbar(bar: { inline?: boolean }) {
+    return (
+      <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label="画廊">
+        <span class="gallery-count">画廊 · {images().length} 张</span>
         <div class="gallery-segment" role="radiogroup" aria-label="排法">
           <button type="button" role="radio" aria-checked={props.layout === 'square' ? 'true' : 'false'} disabled={!props.editable}
             onClick={() => dispatch(setGallery(props.view.state, 'square'))}>方格</button>
@@ -220,12 +221,20 @@ export default function GalleryView(props: {
             </button>
           )}</For>
         </div>
-        <span class="gallery-spacer" />
         <Show when={props.editable && props.onAddImage}>
           <button type="button" class="gallery-action" onClick={() => props.onAddImage?.()}>＋ 添加图片</button>
         </Show>
-        <button type="button" class="gallery-action" onClick={() => props.onExit()}>退出画廊</button>
-      </header>
+        <button type="button" class="gallery-action" title="退出画廊模式（⌘⇧G）" onClick={() => props.onExit()}>退出</button>
+      </div>
+    )
+  }
+
+  return (
+    <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px' }}
+      aria-label="画廊">
+      <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
+        <Portal mount={host()}><Toolbar /></Portal>
+      )}</Show>
       <div class="gallery-grid" onDrop={onDrop} onDragOver={event => { if (dragging()) event.preventDefault() }}>
         <For each={items()} keyed={item => item.key}>{(item) => (
           <Switch fallback={<ImageTile item={item as () => ImageItem} />}>

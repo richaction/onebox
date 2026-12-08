@@ -12,13 +12,13 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 
 const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
 
-function mount(markdown: string) {
+function mount(markdown: string, slot?: HTMLElement) {
   const host = document.body.appendChild(document.createElement('div'))
   let handle!: EditorHandle
   let control: GalleryControl | undefined
   const dispose = render(() => createComponent(EditorShell, {
     markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), imageContext: () => '/vault/album.md',
-    onGallery: (value) => { control = value },
+    onGallery: (value) => { control = value }, galleryTools: slot && (() => slot),
   }), host)
   cleanup = () => { dispose(); host.remove() }
   const tiles = () => [...host.querySelectorAll<HTMLElement>('.gallery-tile')]
@@ -33,7 +33,7 @@ it('opens a gallery file as a photo grid and keeps the editor mounted but hidden
   expect(host.querySelector('.gallery-heading')!.textContent).toBe('旅行')
   expect(host.querySelector('.gallery-text')!.textContent).toBe('一段说明')
   expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
-  expect(host.querySelector('.gallery-count')!.textContent).toBe('3 张')
+  expect(host.querySelector('.gallery-count')!.textContent).toBe('画廊 · 3 张')
 })
 
 it('toggles gallery mode as a document change and back', async () => {
@@ -44,7 +44,7 @@ it('toggles gallery mode as a document change and back', async () => {
   expect(control().layout()).toBe('square')
   expect(markdown()).toBe('<!--onebox:gallery-->\n\n![a](a.png)\n\n![b](b.png)')
   await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
-  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent === '退出画廊')!.click())
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent === '退出')!.click())
   expect(control().layout()).toBeNull()
   expect(markdown()).toBe('![a](a.png)\n\n![b](b.png)')
   expect(host.querySelector('.gallery-view')).toBeNull()
@@ -107,4 +107,19 @@ it('leaves gallery mode with Enter and selects that image in the editor', async 
   expect(host.querySelector('.gallery-view')).toBeNull()
   const { selection } = handle.editor.state
   expect(handle.editor.state.doc.nodeAt(selection.from)?.attrs.src).toBe('b.png')
+})
+
+it('puts the gallery controls in the title bar slot instead of above the grid', async () => {
+  const slot = document.body.appendChild(document.createElement('div'))
+  const { host, control } = mount(album, slot)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
+    expect(host.querySelector('.gallery-toolbar')).toBeNull()
+    expect(slot.querySelector('.gallery-toolbar')!.textContent).toContain('画廊 · 3 张')
+    afterUiEvent(() => [...slot.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === '退出')!.click())
+    expect(control().layout()).toBeNull()
+    expect(slot.querySelector('.gallery-toolbar')).toBeNull()
+  } finally {
+    slot.remove()
+  }
 })

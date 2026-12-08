@@ -120,6 +120,8 @@ export default function EditorShell(props: {
   imageContext?: () => string | null
   /** Receives live gallery-mode state and a toggle while the editor is mounted, then undefined. */
   onGallery?: (gallery: GalleryControl | undefined) => void
+  /** Where the gallery puts its controls: a slot in the document title bar. */
+  galleryTools?: () => HTMLElement | undefined
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
   onCopyMedia?: (media: MediaResource) => void
@@ -910,7 +912,7 @@ export default function EditorShell(props: {
         <Show when={gallery()}>{(layout) => (
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
             context={() => props.imageContext?.()} watchImage={handle!.watchImage}
-            onAddImage={imageImport ? addGalleryImage : undefined} onExit={exitGallery} />
+            onAddImage={imageImport ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>
       <Show when={summary()?.headings.length}>
