@@ -338,7 +338,8 @@ const tableCellSerializer = new MarkdownSerializer(
 )
 
 /** How a document opens in gallery mode; null is the normal editor. */
-export type GalleryLayout = 'square' | 'rows'
+/** `portrait`: uniform 3:4 tiles (the default); `rows`: proportional rows. */
+export type GalleryLayout = 'portrait' | 'rows'
 
 // Gallery mode lives in the file as an invisible first-line comment, so other
 // Markdown editors show the same document. Only the very first line counts.
@@ -348,7 +349,7 @@ const galleryLine = /^<!--onebox:gallery(?: (rows))?-->[ \t]*(?:\r?\n|$)/u
 export function splitGalleryMarker(text: string): { gallery: GalleryLayout | null; body: string } {
   const match = galleryLine.exec(text)
   if (!match) return { gallery: null, body: text }
-  return { gallery: match[1] ? 'rows' : 'square', body: text.slice(match[0].length).replace(/^(?:[ \t]*\r?\n)+/u, '') }
+  return { gallery: match[1] ? 'rows' : 'portrait', body: text.slice(match[0].length).replace(/^(?:[ \t]*\r?\n)+/u, '') }
 }
 
 export function galleryMarker(gallery: GalleryLayout | null | undefined) {

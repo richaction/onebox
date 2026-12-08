@@ -14,7 +14,7 @@ const imagePos = (s: EditorState, src: string) => galleryItems(s.doc).find(item 
 it('keeps gallery mode in an invisible first-line comment', () => {
   const file = '<!--onebox:gallery-->\n\n# 相册\n\n![a](a.png)'
   const parsed = doc(file)
-  expect(parsed.attrs.gallery).toBe('square')
+  expect(parsed.attrs.gallery).toBe('portrait')
   expect(parsed.firstChild!.type.name).toBe('heading')
   expect(serializeMarkdownForFile(parsed)).toBe(file)
   expect(doc('<!--onebox:gallery rows-->\n![a](a.png)').attrs.gallery).toBe('rows')
@@ -85,7 +85,7 @@ it('edits an image caption', () => {
 it('ships a gallery sample whose images all exist', () => {
   const folder = 'examples/manual-testing/01 编辑器/'
   const sample = doc(readFileSync(folder + '画廊模式样张.md', 'utf8'))
-  expect(sample.attrs.gallery).toBe('square')
+  expect(sample.attrs.gallery).toBe('portrait')
   const items = galleryItems(sample)
   const images = items.filter(item => item.kind === 'image')
   expect(images).toHaveLength(9)

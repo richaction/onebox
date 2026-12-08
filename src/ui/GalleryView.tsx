@@ -209,8 +209,8 @@ export default function GalleryView(props: {
       <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label="画廊">
         <span class="gallery-count">画廊 · {images().length} 张</span>
         <div class="gallery-segment" role="radiogroup" aria-label="排法">
-          <button type="button" role="radio" aria-checked={props.layout === 'square' ? 'true' : 'false'} disabled={!props.editable}
-            onClick={() => dispatch(setGallery(props.view.state, 'square'))}>方格</button>
+          <button type="button" role="radio" aria-checked={props.layout === 'portrait' ? 'true' : 'false'} disabled={!props.editable}
+            onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>竖屏</button>
           <button type="button" role="radio" aria-checked={props.layout === 'rows' ? 'true' : 'false'} disabled={!props.editable}
             onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>原比例</button>
         </div>

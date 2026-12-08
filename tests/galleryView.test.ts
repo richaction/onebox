@@ -41,7 +41,7 @@ it('toggles gallery mode as a document change and back', async () => {
   await vi.waitFor(() => expect(control()).toBeTruthy())
   expect(control().layout()).toBeNull()
   afterUiEvent(() => control().toggle())
-  expect(control().layout()).toBe('square')
+  expect(control().layout()).toBe('portrait')
   expect(markdown()).toBe('<!--onebox:gallery-->\n\n![a](a.png)\n\n![b](b.png)')
   await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
   afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent === '退出')!.click())

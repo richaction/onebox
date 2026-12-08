@@ -3495,7 +3495,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   text-align: left; color: var(--ob-text-secondary); background: none; cursor: pointer;
 }
 .gallery-tile {
-  position: relative; margin: 0; aspect-ratio: 1; overflow: hidden; border-radius: 6px;
+  /* Uniform portrait tiles (3:4, the usual upright photo); images are centre-cropped. */
+  position: relative; margin: 0; aspect-ratio: 3 / 4; overflow: hidden; border-radius: 6px;
   background: var(--ob-bg-hover); cursor: pointer; outline: none;
 }
 .gallery-tile[aria-selected="true"] { cursor: zoom-in; }

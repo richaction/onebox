@@ -10,7 +10,7 @@ export const MarkdownDocument = Node.create({
   topNode: true,
   content: '(block | viewportGroup)+',
   addAttributes: () => ({
-    // 'square' or 'rows' opens the document in gallery mode; see splitGalleryMarker.
+    // 'portrait' or 'rows' opens the document in gallery mode; see splitGalleryMarker.
     gallery: { default: null, rendered: false },
   }),
 })

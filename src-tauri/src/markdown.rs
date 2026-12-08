@@ -466,7 +466,7 @@ pub(crate) struct DocumentStart {
     total: usize,
     readonly: bool,
     version: String,
-    /// `square` or `rows` when the file opens in gallery mode.
+    /// `portrait` or `rows` when the file opens in gallery mode.
     gallery: Option<&'static str>,
 }
 
@@ -474,7 +474,7 @@ pub(crate) struct DocumentStart {
 /// Markdown file, along with the blank lines after it. Matches the editor's
 /// `splitGalleryMarker`; only the very first line counts.
 fn split_gallery(text: &str) -> (Option<&'static str>, &str) {
-    for (marker, layout) in [("<!--onebox:gallery rows-->", "rows"), ("<!--onebox:gallery-->", "square")] {
+    for (marker, layout) in [("<!--onebox:gallery rows-->", "rows"), ("<!--onebox:gallery-->", "portrait")] {
         let Some(rest) = text.strip_prefix(marker) else { continue };
         let rest = rest.trim_start_matches([' ', '\t']);
         let Some(mut body) = rest
@@ -653,11 +653,11 @@ $$
 
     #[test]
     fn splits_only_a_leading_gallery_marker() {
-        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n![a](a.png)\n"), (Some("square"), "![a](a.png)\n"));
+        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n![a](a.png)\n"), (Some("portrait"), "![a](a.png)\n"));
         assert_eq!(split_gallery("<!--onebox:gallery rows-->\r\n\r\n# T\n"), (Some("rows"), "# T\n"));
-        assert_eq!(split_gallery("<!--onebox:gallery-->"), (Some("square"), ""));
+        assert_eq!(split_gallery("<!--onebox:gallery-->"), (Some("portrait"), ""));
         // An indented first block keeps its indent; only blank lines are dropped.
-        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n    code\n"), (Some("square"), "    code\n"));
+        assert_eq!(split_gallery("<!--onebox:gallery-->\n\n    code\n"), (Some("portrait"), "    code\n"));
         let middle = "# T\n\n<!--onebox:gallery-->\n";
         assert_eq!(split_gallery(middle), (None, middle));
         assert_eq!(split_gallery("<!--onebox:gallery-->x\n"), (None, "<!--onebox:gallery-->x\n"));
