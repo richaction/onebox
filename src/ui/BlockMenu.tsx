@@ -18,7 +18,8 @@ export default function BlockMenu(props: {
   query?: string
   groups: {
     label: string
-    layout?: 'inline'
+    /** `inline`: a row of icon buttons. `bare`: no section heading, for a lone entry such as 「插入 ›」. */
+    layout?: 'inline' | 'bare'
     items: { item: MenuItem; index: number; applied: boolean; current: boolean }[]
   }[]
   active: number
@@ -132,7 +133,7 @@ export default function BlockMenu(props: {
           <For each={props.groups} fallback={<div class="block-menu-empty" role="status">没有匹配的命令</div>}>
             {(group) => (
               <div role="group" aria-label={group.label}>
-                <Show when={!props.query}><div class="block-menu-section" aria-hidden="true">{group.label}</div></Show>
+                <Show when={!props.query && group.layout !== 'bare'}><div class="block-menu-section" aria-hidden="true">{group.label}</div></Show>
                 <div role="presentation" class={{ 'block-menu-inline': group.layout === 'inline' }}>
                   <For each={group.items}>{({ item, index, applied, current }) => (
                     <button

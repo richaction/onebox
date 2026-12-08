@@ -906,8 +906,9 @@ it('applies inline formats to selected text from the context menu', () => {
     point.mockReturnValue({ pos: 9, inside: 0 })
     expect(document.querySelector('.editor-selection-menu')).toBeNull()
     rightClick()
-    expect(Array.from(document.querySelectorAll('.block-menu-results [role="group"]'), (el) => el.getAttribute('aria-label')).slice(0, 3))
-      .toEqual(['AI', '行内格式', '转换区块'])
+    // 「插入 ›」 leads the context menu, above the AI actions.
+    expect(Array.from(document.querySelectorAll('.block-menu-results [role="group"]'), (el) => el.getAttribute('aria-label')).slice(0, 4))
+      .toEqual(['插入', 'AI', '行内格式', '转换区块'])
     expect(buttons().map((button) => button.title)).toEqual(['高亮', '粗体', '斜体', '下划线', '删除线'])
     afterUiEvent(() => buttons()[1].click())
     expect(mounted.toMarkdown()).toBe('before **example** after')

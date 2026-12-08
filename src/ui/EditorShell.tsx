@@ -14,7 +14,7 @@ import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
 import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
-  blockCommands, chartCommands, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
+  blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
@@ -44,7 +44,7 @@ interface Popup {
 }
 
 
-type Submenu = MenuItem & { children: readonly CommandItem[] }
+type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' })
 
@@ -54,7 +54,8 @@ const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, 
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
 const listsAction: Submenu = { label: '列表', search: 'list', icon: '☷', children: listCommands }
-const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands]
+const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands, dividerCommand]
+const searchBlocks = [...blockCommands, dividerCommand]
 const openMediaAction: Action = { label: '打开', search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
 const removeMediaAction: Action = { label: '删除', search: '', icon: 'trash', mediaAction: 'remove' }
@@ -80,7 +81,7 @@ const attachmentItems: readonly Action[] = [
   { label: 'X 文章', search: '插入 x 文章 推特 twitter article 长文', icon: '𝕏', attachment: 'article' },
 ]
 
-const insertOrder = ['图片', '视频', '表格', '超链', '分割线']
+const insertOrder = ['图片', '视频', '表格', '超链', 'X 文章']
 const commonInserts = [...insertCommands, ...attachmentItems].filter(item => insertOrder.includes(item.label))
   .sort((a, b) => insertOrder.indexOf(a.label) - insertOrder.indexOf(b.label))
 const otherInserts = insertCommands.filter(item => !insertOrder.includes(item.label))
@@ -184,12 +185,10 @@ export default function EditorShell(props: {
         items: actions.map((item, index) => ({ item, index, applied: false, current: false })) }]
     }
     const search = commandQuery(current.trigger)
-    const sections: [string, readonly Action[], 'inline'?][] = current.inTable
+    const sections: [string, readonly Action[], ('inline' | 'bare')?][] = current.inTable
       ? [['表格操作', tableCommands]]
       : [
-        ['转换区块', search ? blockCommands : compactBlocks],
-        // The everyday inserts first; diagrams, formulas and file attachments below.
-        ['插入', commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)],
+        ['转换区块', search ? searchBlocks : compactBlocks],
         ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
@@ -202,6 +201,11 @@ export default function EditorShell(props: {
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
     if (actions.length) sections.unshift(['AI', actions])
+    // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
+    if (!current.inTable) {
+      const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
+      sections.unshift(search ? ['插入', inserts] : ['插入', [{ label: '插入', search: '', icon: '＋', children: inserts }], 'bare'])
+    }
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
       const matches = commands.filter((item) => 'children' in item ? matchingChildren(item, search).length > 0 : matchesQuery(item, search))

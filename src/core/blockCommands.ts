@@ -61,6 +61,12 @@ export const otherBlockCommands: readonly CommandItem[] = [
 
 export const blockCommands = [paragraphCommand, ...headingCommands, ...listCommands, ...otherBlockCommands]
 
+/** Listed with the block conversions in menus, but not a block type for the selection toolbar. */
+export const dividerCommand: CommandItem = {
+  label: '分割线', search: '分隔线 div divider rule', icon: '―', shortcut: '---',
+  run: (chain) => chain.setHorizontalRule(),
+}
+
 function insertFence(chain: ChainedCommands, language: string, source: string) {
   return chain.insertContent({
     type: 'codeBlock', attrs: { language }, content: [{ type: 'text', text: source }],
@@ -87,10 +93,6 @@ export const insertCommands: readonly CommandItem[] = [
     run: (chain, source = '') => chain.insertContent({
       type: 'math', attrs: { display: true, latex: source.trim() },
     }),
-  },
-  {
-    label: '分割线', search: '分隔线 div divider rule', icon: '―', shortcut: '---',
-    run: (chain) => chain.setHorizontalRule(),
   },
   {
     label: '表格', search: 'table grid', icon: '▦',

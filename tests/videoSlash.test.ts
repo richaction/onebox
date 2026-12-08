@@ -90,12 +90,21 @@ it('orders inserts and opens nested commands on mouse hover', async () => {
   afterUiEvent(() => view.someProp('handleTextInput', (input) => input(view, 1, 1, '/', () => view.state.tr.insertText('/'))))
   const rows = (selector: string) => [...document.querySelectorAll<HTMLButtonElement>(selector)]
   const labels = (buttons: HTMLButtonElement[]) => buttons.map(row => row.querySelector('.block-menu-icon + span')?.textContent)
-  const inserts = rows('[role="group"][aria-label="插入"] [role="option"]')
-  expect(labels(inserts)).toEqual(['图片', '视频', '表格', '超链', '分割线'])
-  const blocks = rows('[role="group"][aria-label="转换区块"] [role="option"]')
-  expect(labels(blocks)).toEqual(['正文', '一级标题', '二级标题', '三级标题', '四级标题', '列表', '引用', '代码块'])
   const hover = (row: HTMLElement, pointerType = 'mouse') => afterUiEvent(() =>
     row.dispatchEvent(new PointerEvent('pointerenter', { pointerType })))
+  // The everyday inserts lead the menu as one entry with a submenu, without a section heading.
+  const groups = rows('[role="group"]').map(group => group.getAttribute('aria-label'))
+  expect(groups[0]).toBe('插入')
+  const insert = rows('[role="group"][aria-label="插入"] [role="option"]')
+  expect(labels(insert)).toEqual(['插入'])
+  expect(document.querySelector('[role="group"][aria-label="插入"] .block-menu-section')).toBeNull()
+  hover(insert[0])
+  expect(insert[0].getAttribute('aria-expanded')).toBe('true')
+  expect(labels(rows('[role="listbox"][aria-label="插入"] [role="option"]'))).toEqual(['图片', '视频', '表格', '超链', 'X 文章'])
+  const blocks = rows('[role="group"][aria-label="转换区块"] [role="option"]')
+  expect(labels(blocks)).toEqual(['正文', '一级标题', '二级标题', '三级标题', '四级标题', '列表', '引用', '代码块', '分割线'])
+  const others = rows('[role="group"][aria-label="图表、公式与附件"] [role="option"]')
+  expect(labels(others)).toEqual(['Mermaid 图', 'ECharts 图表', '公式', '附件'])
   const list = blocks[5]
   hover(list, 'touch')
   expect(list.getAttribute('aria-expanded')).toBe('false')
