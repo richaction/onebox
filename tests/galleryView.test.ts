@@ -125,3 +125,17 @@ it('puts the gallery controls in the title bar slot instead of above the grid', 
     slot.remove()
   }
 })
+
+it('enables the gallery controls once the editor turns editable again after loading', async () => {
+  const { host, handle } = mount(album)
+  await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
+  const layoutButtons = () => [...host.querySelectorAll<HTMLButtonElement>('.gallery-segment[aria-label="排法"] button')]
+  const addImage = () => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent?.includes('添加图片'))
+  // Opening a document makes the editor read-only and editable again without changing the document.
+  afterUiEvent(() => handle.editor.setEditable(false, false))
+  expect(layoutButtons().every(button => button.disabled)).toBe(true)
+  expect(addImage()).toBeUndefined()
+  afterUiEvent(() => handle.editor.setEditable(true, false))
+  expect(layoutButtons().some(button => button.disabled)).toBe(false)
+  expect(addImage()).toBeTruthy()
+})

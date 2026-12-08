@@ -94,6 +94,8 @@ export function createEditor(opts: {
   editable?: boolean
   onUpdate: (doc: Node) => void
   onDocumentChange?: (doc: Node) => void
+  /** Reports when the editor becomes editable or read-only (loading, read-only files, dev restarts). */
+  onEditableChange?: (editable: boolean) => void
   handleKeyDown?: NonNullable<EditorProps['handleKeyDown']>
   handleTextInput?: EditorProps['handleTextInput']
   handleDrop?: EditorProps['handleDrop']
@@ -179,12 +181,14 @@ export function createEditor(opts: {
           view(view) {
             opts.onDocumentChange?.(view.state.doc)
             let editable = view.editable
+            opts.onEditableChange?.(editable)
             return {
               update(view, previous) {
                 if (view.state.doc !== previous.doc) opts.onDocumentChange?.(view.state.doc)
                 if (view.editable === editable) return
                 editable = view.editable
                 presentation.setEditable(editable)
+                opts.onEditableChange?.(editable)
               },
             }
           },

@@ -153,7 +153,8 @@ export default function EditorShell(props: {
     const current = doc()
     return !!current && !current.attrs.gallery && suggestsGallery(current)
   })
-  const editable = () => (doc(), !!handle?.editor.isEditable)
+  // Follows the editor itself: it turns read-only while a document loads, after the last doc change.
+  const [editable, setEditable] = createSignal(false)
   const toggleGallery = () => {
     const editor = handle?.editor
     if (!editor?.isEditable) return
@@ -536,6 +537,7 @@ export default function EditorShell(props: {
       markdown: props.markdown,
       onUpdate: props.onUpdate,
       onDocumentChange: setDoc,
+      onEditableChange: setEditable,
       resolveVideo: props.resolveVideo,
       readImage: props.readImage,
       imageVersion: props.imageVersion,
@@ -912,7 +914,7 @@ export default function EditorShell(props: {
         <Show when={gallery()}>{(layout) => (
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
             context={() => props.imageContext?.()} watchImage={handle!.watchImage}
-            onAddImage={imageImport ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
+            onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>
       <Show when={summary()?.headings.length}>
