@@ -200,7 +200,8 @@ export default function EditorShell(props: {
     const actions = []
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
-    if (actions.length) sections.unshift(['AI', actions])
+    // The item labels already say AI, so the group has no heading.
+    if (actions.length) sections.unshift(['AI', actions, 'bare'])
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
