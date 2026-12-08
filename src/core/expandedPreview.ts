@@ -1,8 +1,19 @@
 import { enableExpandedPreviewZoom } from './expandedPreviewZoom'
 
+/** Lets one preview step through a series, such as the images of a gallery. */
+export interface PreviewPager {
+  index: number
+  count: number
+  /** Draws item `index` into the empty content area; may wait for the image to decode. */
+  show: (index: number, target: HTMLElement) => Promise<void> | void
+  caption?: (index: number) => string
+  /** Called after the preview moved to `index`. */
+  onIndex?: (index: number) => void
+}
+
 export function showExpandedPreview(
   trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image',
-  draw: (target: HTMLElement) => (() => void) | void, onClose: () => void,
+  draw: (target: HTMLElement) => (() => void) | void, onClose: () => void, pager?: PreviewPager,
 ) {
   const document = trigger.ownerDocument
   const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表' }[kind]
@@ -39,12 +50,16 @@ export function showExpandedPreview(
 
   let dispose: (() => void) | void
   let navigation: ReturnType<typeof enableExpandedPreviewZoom> | undefined
-  const destroy = () => {
+  const release = () => {
+    navigation?.toolbar.remove()
     navigation?.destroy()
     navigation = undefined
     const cleanup = dispose
     dispose = undefined
     cleanup?.()
+  }
+  const destroy = () => {
+    release()
     dialog.remove()
   }
   dialog.addEventListener('close', () => {
@@ -60,22 +75,89 @@ export function showExpandedPreview(
     pressedBackdrop = false
   })
 
-  const host = trigger.closest('.app') ?? document.body
-  host.append(dialog)
-  dialog.showModal()
-  try {
-    dispose = draw(content)
+  /** Enables zooming for whatever was just drawn into the content area. */
+  const zoomable = () => {
+    content.dataset.zoomable = ''
+    viewport.dataset.navigable = ''
     const media = content.firstElementChild
     if (media instanceof SVGSVGElement || media instanceof HTMLElement) {
       navigation = enableExpandedPreviewZoom(viewport, content, media)
       bar.insertBefore(navigation.toolbar, close)
     }
-  } catch (error) {
+    if (!navigation) {
+      delete content.dataset.zoomable
+      delete viewport.dataset.navigable
+    }
+  }
+  const failed = (error: unknown) => {
     content.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
   }
-  if (!navigation) {
-    delete content.dataset.zoomable
-    delete viewport.dataset.navigable
+
+  const host = trigger.closest('.app') ?? document.body
+  host.append(dialog)
+  dialog.showModal()
+  if (!pager) {
+    try {
+      dispose = draw(content)
+      zoomable()
+    } catch (error) { failed(error) }
+    return destroy
   }
+
+  // A series: previous/next buttons and a counter in the bar; ←/→ page unless zoomed in.
+  let index = pager.index
+  let request = 0
+  const status = document.createElement('span')
+  status.className = 'rich-preview-pager'
+  status.setAttribute('aria-live', 'polite')
+  const arrow = (text: string, title: string, delta: number) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'rich-preview-step'
+    button.textContent = text
+    button.title = title
+    button.setAttribute('aria-label', title)
+    button.dataset.activateOnRelease = ''
+    button.onclick = () => void go(index + delta)
+    return button
+  }
+  const previous = arrow('‹', '上一张（←）', -1)
+  const next = arrow('›', '下一张（→）', 1)
+  bar.prepend(previous, next, status)
+  const describe = () => {
+    const caption = pager.caption?.(index)
+    status.textContent = `${index + 1} / ${pager.count}` + (caption ? ` · ${caption}` : '')
+    previous.disabled = index <= 0
+    next.disabled = index >= pager.count - 1
+  }
+  async function go(target: number) {
+    if (target < 0 || target >= pager!.count || !dialog.isConnected) return
+    const id = ++request
+    index = target
+    describe()
+    const staging = document.createElement('div')
+    try {
+      await pager!.show(target, staging)
+    } catch (error) {
+      if (id !== request) return
+      release()
+      content.replaceChildren()
+      failed(error)
+      return
+    }
+    if (id !== request || !dialog.isConnected) return
+    release()
+    content.replaceChildren(...staging.childNodes)
+    zoomable()
+    pager!.onIndex?.(target)
+  }
+  dialog.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || navigation?.zoomed()) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    event.stopPropagation()
+    void go(index + (event.key === 'ArrowRight' ? 1 : -1))
+  }, true)
+  void go(index)
   return destroy
 }

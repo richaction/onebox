@@ -59,18 +59,26 @@ it('switches to proportional rows from the toolbar', async () => {
   expect(markdown().startsWith('<!--onebox:gallery rows-->\n\n# 旅行')).toBe(true)
 })
 
-it('browses with the lightbox using the arrow keys', async () => {
+it('browses in the shared image preview, paging with the arrow keys', async () => {
   const { tiles } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
   afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
-  const box = () => document.querySelector('.gallery-lightbox')
-  expect(box()!.textContent).toContain('1 / 3')
-  expect(box()!.querySelector('img')!.getAttribute('src')).toBe('a.png')
-  afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })))
-  expect(box()!.textContent).toContain('2 / 3')
-  expect(box()!.textContent).toContain('山')
-  afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
-  expect(box()).toBeNull()
+  const preview = () => document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')
+  const shown = () => preview()!.querySelector('.rich-preview-dialog-content img')?.getAttribute('src')
+  const status = () => preview()!.querySelector('.rich-preview-pager')!.textContent
+  await vi.waitFor(() => expect(shown()).toBe('a.png'))
+  expect(status()).toBe('1 / 3 · 海')
+  expect(preview()!.querySelector<HTMLButtonElement>('.rich-preview-step[aria-label^="上一张"]')!.disabled).toBe(true)
+  // The same preview as the editor: zoom controls are there too.
+  expect(preview()!.querySelector('.rich-preview-zoom-tools')).toBeTruthy()
+  afterUiEvent(() => preview()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  await vi.waitFor(() => expect(shown()).toBe('b.png'))
+  expect(status()).toBe('2 / 3 · 山')
+  expect(preview()!.querySelectorAll('.rich-preview-zoom-tools')).toHaveLength(1)
+  afterUiEvent(() => preview()!.querySelector<HTMLButtonElement>('.rich-preview-close')!.click())
+  expect(preview()).toBeNull()
+  // Closing returns to the image the preview ended on.
+  expect(tiles()[1].getAttribute('aria-selected')).toBe('true')
 })
 
 it('deletes with the Delete key and reorders by dragging, both undoable edits', async () => {

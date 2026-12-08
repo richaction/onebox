@@ -8,6 +8,7 @@ import { galleryItems, moveImage, setGallery, setImageAlt, type GalleryItem } fr
 import type { GalleryLayout } from '../core/markdown'
 import type { ImageAsset, WatchImage } from '../core/imageAssetCache'
 import { removeMediaReference } from '../core/editorCaret'
+import { showExpandedPreview } from '../core/expandedPreview'
 import { createDialog, dialogButton, dialogField } from './dialogKit'
 
 type ImageItem = Extract<GalleryItem, { kind: 'image' }>
@@ -52,7 +53,6 @@ export default function GalleryView(props: {
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
   const [size, setSize] = createSignal<Size>(savedSize())
   const [selected, setSelected] = createSignal<string>()
-  const [viewing, setViewing] = createSignal<string>()
   const [dragging, setDragging] = createSignal<string>()
   const [dropAt, setDropAt] = createSignal<{ key: string; after: boolean }>()
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
@@ -91,6 +91,42 @@ export default function GalleryView(props: {
     input.select()
   }
 
+  let closePreview: (() => void) | undefined
+  onCleanup(() => closePreview?.())
+  const tileOf = (key: string) => [...document.querySelectorAll<HTMLElement>('.gallery-tile')].find(tile => tile.dataset.key === key)
+  /** Opens the editor's image preview on `key`, with ←/→ stepping through the gallery. */
+  const openPreview = (key: string) => {
+    const trigger = tileOf(key)
+    const list = images()
+    const start = list.findIndex(item => item.key === key)
+    if (!trigger || start < 0 || closePreview) return
+    let current = start
+    closePreview = showExpandedPreview(trigger, 'image', () => {}, () => {
+      closePreview = undefined
+      const last = list[current]?.key
+      setSelected(last)
+      if (last) tileOf(last)?.focus({ preventScroll: false })
+    }, {
+      index: start,
+      count: list.length,
+      caption: index => list[index]?.alt ?? '',
+      onIndex: index => { current = index },
+      async show(index, target) {
+        const item = list[index]
+        const image = new Image()
+        image.src = tileOf(item.key)?.querySelector('img')?.getAttribute('src') || item.src
+        image.alt = item.alt
+        image.draggable = false
+        await image.decode().catch(() => {})
+        if (image.naturalWidth) {
+          image.width = image.naturalWidth
+          image.height = image.naturalHeight
+        }
+        target.append(image)
+      },
+    })
+  }
+
   const onKey = (event: KeyboardEvent, item: ImageItem) => {
     if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
       event.preventDefault()
@@ -100,7 +136,7 @@ export default function GalleryView(props: {
       props.onExit(item.pos)
     } else if (event.key === ' ') {
       event.preventDefault()
-      setViewing(item.key)
+      openPreview(item.key)
     }
   }
   const onDragOver = (event: DragEvent, item: ImageItem) => {
@@ -138,13 +174,13 @@ export default function GalleryView(props: {
     const url = useImage(() => image().src, props.context, props.watchImage)
     const ratio = () => ratios()[image().key] ?? 1
     return (
-      <figure class="gallery-tile" tabindex={0} draggable={props.editable ? 'true' : 'false'}
+      <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={props.editable ? 'true' : 'false'}
         style={{ '--ratio': ratio() }}
         aria-label={image().alt || '图片'} aria-selected={selected() === image().key ? 'true' : 'false'}
         data-drop={dropAt()?.key === image().key ? (dropAt()!.after ? 'after' : 'before') : undefined}
         data-dragging={dragging() === image().key ? '' : undefined}
         onClick={() => setSelected(image().key)}
-        onDblClick={() => setViewing(image().key)}
+        onDblClick={() => openPreview(image().key)}
         onKeyDown={event => onKey(event, image())}
         onContextMenu={event => { event.preventDefault(); setSelected(image().key); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}
         onDragStart={event => { setDragging(image().key); event.dataTransfer?.setData('text/plain', image().src) }}
@@ -214,7 +250,7 @@ export default function GalleryView(props: {
         return (
           <Portal>
             <div class="gallery-menu block-menu" role="menu" style={{ left: open().x + 'px', top: open().y + 'px' }}>
-              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => setViewing(target.key))}>查看</button>
+              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>查看</button>
               <Show when={props.editable}>
                 <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>编辑说明</button>
               </Show>
@@ -226,56 +262,6 @@ export default function GalleryView(props: {
           </Portal>
         )
       }}</Show>
-      <Show when={byKey(viewing())}>{(current) => (
-        <Lightbox item={current()} images={images()} context={props.context} watchImage={props.watchImage}
-          onMove={key => setViewing(key)} onClose={() => {
-            const key = viewing()
-            setViewing(undefined)
-            setSelected(key)
-            queueMicrotask(() => document.querySelector<HTMLElement>(`.gallery-tile[aria-selected="true"]`)?.focus())
-          }} />
-      )}</Show>
     </section>
-  )
-}
-
-function Lightbox(props: {
-  item: ImageItem
-  images: readonly ImageItem[]
-  context: () => string | null | undefined
-  watchImage?: WatchImage
-  onMove: (key: string) => void
-  onClose: () => void
-}) {
-  const index = () => props.images.findIndex(image => image.key === props.item.key)
-  const url = useImage(() => props.item.src, props.context, props.watchImage)
-  const step = (delta: number) => {
-    const next = props.images[index() + delta]
-    if (next) props.onMove(next.key)
-  }
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowRight') step(1)
-    else if (event.key === 'ArrowLeft') step(-1)
-    else if (event.key === 'Escape') props.onClose()
-    else return
-    event.preventDefault()
-    event.stopPropagation()
-  }
-  document.addEventListener('keydown', onKey, true)
-  onCleanup(() => document.removeEventListener('keydown', onKey, true))
-  return (
-    <Portal>
-      <div class="gallery-lightbox" role="dialog" aria-modal="true" aria-label="图片浏览"
-        onClick={event => { if (event.target === event.currentTarget) props.onClose() }}>
-        <header>
-          <span>{index() + 1} / {props.images.length}</span>
-          <span class="gallery-lightbox-caption">{props.item.alt}</span>
-          <button type="button" aria-label="关闭" onClick={() => props.onClose()}>✕</button>
-        </header>
-        <button type="button" class="gallery-lightbox-prev" aria-label="上一张" disabled={index() <= 0} onClick={() => step(-1)}>‹</button>
-        <Show when={url()}><img src={url()} alt={props.item.alt} /></Show>
-        <button type="button" class="gallery-lightbox-next" aria-label="下一张" disabled={index() >= props.images.length - 1} onClick={() => step(1)}>›</button>
-      </div>
-    </Portal>
   )
 }

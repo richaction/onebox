@@ -241,6 +241,8 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
 
   return {
     toolbar,
+    /** Magnified past the default fit, so the arrow keys pan rather than page. */
+    zoomed: () => scale > 1,
     destroy() {
       cancelAnimationFrame(frame)
       resize.disconnect()
