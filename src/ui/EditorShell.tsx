@@ -78,10 +78,10 @@ const attachmentItems: readonly Action[] = [
     label: '附件', search: 'attachment file', icon: '▤',
     attachment: 'file',
   },
-  { label: 'X 文章', search: '插入 x 文章 推特 twitter article 长文', icon: '𝕏', attachment: 'article' },
+  { label: '文章', search: '插入文章 x 推特 twitter article 长文', icon: '≡', attachment: 'article' },
 ]
 
-const insertOrder = ['图片', '视频', '表格', '超链', 'X 文章']
+const insertOrder = ['图片', '视频', '表格', '超链', '文章']
 const commonInserts = [...insertCommands, ...attachmentItems].filter(item => insertOrder.includes(item.label))
   .sort((a, b) => insertOrder.indexOf(a.label) - insertOrder.indexOf(b.label))
 const otherInserts = insertCommands.filter(item => !insertOrder.includes(item.label))

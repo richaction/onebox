@@ -23,7 +23,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const key = new PluginKey<Anchor | null>('onebox-' + kind + '-import')
   const isImage = kind === 'image'
   const isArticle = kind === 'article'
-  const label = isImage ? '图片' : isArticle ? 'X 文章' : '视频'
+  const label = isImage ? '图片' : isArticle ? '文章' : '视频'
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
   let current: { id: string; path: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean } | undefined
@@ -150,7 +150,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (!job || running) return
     running = true
     const attempt = ++sequence
-    show(job.local ? '正在导入本地' + label + '…' : isArticle ? '正在读取 X 文章…' : '正在解析' + label + '链接…', 'busy')
+    show(job.local ? '正在导入本地' + label + '…' : isArticle ? '正在读取文章…' : '正在解析' + label + '链接…', 'busy')
     const minimumFeedback = new Promise<void>(resolve => setTimeout(resolve, minimumFeedbackMs))
     let step = ''
     const progress = ({ bytes, total, step: next }: DownloadProgress) => {

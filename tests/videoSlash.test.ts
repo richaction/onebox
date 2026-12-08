@@ -100,7 +100,7 @@ it('orders inserts and opens nested commands on mouse hover', async () => {
   expect(document.querySelector('[role="group"][aria-label="插入"] .block-menu-section')).toBeNull()
   hover(insert[0])
   expect(insert[0].getAttribute('aria-expanded')).toBe('true')
-  expect(labels(rows('[role="listbox"][aria-label="插入"] [role="option"]'))).toEqual(['图片', '视频', '表格', '超链', 'X 文章'])
+  expect(labels(rows('[role="listbox"][aria-label="插入"] [role="option"]'))).toEqual(['图片', '视频', '表格', '超链', '文章'])
   const blocks = rows('[role="group"][aria-label="转换区块"] [role="option"]')
   expect(labels(blocks)).toEqual(['正文', '一级标题', '二级标题', '三级标题', '四级标题', '列表', '引用', '代码块', '分割线'])
   const others = rows('[role="group"][aria-label="图表、公式与附件"] [role="option"]')
