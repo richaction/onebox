@@ -1658,6 +1658,8 @@ body {
 }
 
 .ProseMirror[contenteditable='true'] a[href] { cursor: text; }
+/* Pressing on link text and moving selects text; WebKit would otherwise start dragging the URL. */
+.ProseMirror a[href] { -webkit-user-drag: none; }
 [data-follow-link] .ProseMirror :is(a[href], [data-footnote-ref], [data-footnote-back]) { cursor: pointer; }
 [data-follow-link] .ProseMirror .editor-image[data-image-href],
 [data-follow-link] .ProseMirror .editor-image[data-image-href] > img { cursor: pointer; }

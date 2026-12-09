@@ -466,7 +466,14 @@ export function createEditor(opts: {
   const extendTextDrag = (anchor: TextSelection, event: MouseEvent) => {
     const view = editor.view
     if (!view.editable || view.composing || anchor.$anchor.doc !== view.state.doc) return
-    const head = caretAtEditorPoint(view, event.clientX, event.clientY)
+    // Past the left or right edge, a drag means "to the start (end) of the line", not the page middle
+    // that a tap in the padding resolves to; otherwise dragging leftwards past a short line selects nothing.
+    const bounds = view.dom.getBoundingClientRect()
+    const style = getComputedStyle(view.dom)
+    const start = bounds.left + (parseFloat(style.paddingLeft) || 0) + 1
+    const end = bounds.right - (parseFloat(style.paddingRight) || 0) - 1
+    const x = bounds.width > 2 && end > start ? Math.max(start, Math.min(end, event.clientX)) : event.clientX
+    const head = caretAtEditorPoint(view, x, event.clientY)
     if (!(head instanceof TextSelection)) return
     const range = TextSelection.create(view.state.doc, anchor.anchor, head.head)
     if (!range.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(range).setMeta('pointer', true))

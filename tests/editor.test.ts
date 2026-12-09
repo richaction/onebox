@@ -1745,6 +1745,32 @@ describe('createEditor', () => {
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
+  it('selects a short line when a leftward drag runs past its start into the page gutter', () => {
+    const { handle } = mount()
+    handle.loadMarkdown('https://nsh.dev/')
+    const { view } = handle.editor
+    const end = view.state.doc.firstChild!.nodeSize - 1
+    vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 600, 200))
+    // Text spans x 40–180: left of 110 is the start of the line, right of it the end.
+    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 110 ? 1 : end, inside: -1 }))
+    const send = (type: string, clientX: number, buttons: number) => {
+      const options = { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY: 35, detail: 1 }
+      afterUiEvent(() => scrollRoot!.dispatchEvent(type.startsWith('pointer')
+        ? new PointerEvent(type, { ...options, isPrimary: true, pointerType: 'mouse', pointerId: 1 })
+        : new MouseEvent(type, options)))
+    }
+    // The drag starts in the right page margin, beyond the end of the line.
+    send('pointerdown', 700, 1)
+    send('mousedown', 700, 1)
+    // Past the left edge of the page: x = 10.
+    send('pointermove', 10, 1)
+    send('pointerup', 10, 0)
+    send('mouseup', 10, 0)
+    expect(posAtCoords).not.toHaveBeenCalledWith(expect.objectContaining({ left: 340 }))
+    const { from, to } = view.state.selection
+    expect(view.state.doc.textBetween(from, to)).toBe('https://nsh.dev/')
+  })
+
   it('lets a gutter press become a text selection before placing a caret', () => {
     const { handle } = mount()
     handle.loadMarkdown('- [ ] first\n- [ ] second')
