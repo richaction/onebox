@@ -144,7 +144,8 @@ export default function EditorShell(props: {
   let menuPress: ReturnType<typeof trackMenuPress>
   let sourceInsert: ReturnType<typeof openSourceDialog> | undefined
 
-  const [doc, setDoc] = createSignal<DocumentNode>()
+  // Like `editable`, reported from ProseMirror's plugin view lifecycle, including during teardown.
+  const [doc, setDoc] = createSignal<DocumentNode | undefined>(undefined, { ownedWrite: true })
   const summary = createMemo(() => {
     const current = doc()
     return current && summarizeDocument(current)
@@ -155,7 +156,9 @@ export default function EditorShell(props: {
     return !!current && !current.attrs.gallery && suggestsGallery(current)
   })
   // Follows the editor itself: it turns read-only while a document loads, after the last doc change.
-  const [editable, setEditable] = createSignal(false)
+  // Reported by the editor whenever ProseMirror (re)creates its plugin views, which also happens
+  // while a component tears down an insert plugin: a lifecycle notification, written on purpose.
+  const [editable, setEditable] = createSignal(false, { ownedWrite: true })
   const toggleGallery = () => {
     const editor = handle?.editor
     if (!editor?.isEditable) return

@@ -718,7 +718,8 @@ it('selects files across folders and applies the clipboard action to the selecti
   const onOpen = vi.fn()
   const onCopy = vi.fn(async () => 1)
   const onPaste = vi.fn(async () => {})
-  const [selectionApi, setSelectionApi] = createSignal<WorkspaceSelection>()
+  // The sidebar clears it on unmount, a cleanup write (as App's signal allows).
+  const [selectionApi, setSelectionApi] = createSignal<WorkspaceSelection | undefined>(undefined, { ownedWrite: true })
   const [sidebarVisible, setSidebarVisible] = createSignal(true)
   const load = vi.spyOn(desktopWorkspace, 'entries').mockImplementation(async (_root, path) =>
     path === root ? entries : path === folder.path ? [nested] : [])

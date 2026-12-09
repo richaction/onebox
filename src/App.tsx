@@ -135,7 +135,8 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('workspace'))
   const [resizingSidebar, setResizingSidebar] = createSignal(false)
   const [workspaceRevision, setWorkspaceRevision] = createSignal(0)
-  const [workspaceSelection, setWorkspaceSelection] = createSignal<WorkspaceSelection>()
+  // The sidebar clears it when it unmounts (a cleanup write, on purpose).
+  const [workspaceSelection, setWorkspaceSelection] = createSignal<WorkspaceSelection | undefined>(undefined, { ownedWrite: true })
   const [selectionFilePreviewOpen, setSelectionFilePreviewOpen] = createSignal(false)
   const [selectionReset, setSelectionReset] = createSignal(0)
   const [workspaceReveal, setWorkspaceReveal] = createSignal<string>()
