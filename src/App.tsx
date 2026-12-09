@@ -3,6 +3,7 @@ import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
+import { WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
@@ -178,34 +179,63 @@ export default function App() {
     setSidebarVisible((visible) => !visible)
   }
 
-  // The AI sidebar widens the window rather than narrowing the document, and gives the room back on close.
+  // Right-hand panels (AI, WeChat preview) widen the window rather than narrowing the document,
+  // and give the room back when they close; switching between them resizes by the difference.
   const windowGrowth = desktop ? createWindowGrowth() : undefined
-  const [aiInstant, setAiInstant] = createSignal(false)
-  let aiToggling = false
-  const aiPanelWidth = () => document.getElementById('onebox-ai-sidebar')?.getBoundingClientRect().width || 306
-  const showAi = async (open: boolean) => {
-    if (aiToggling) return
-    aiToggling = true
+  const [sidePin, setSidePin] = createSignal<number>()
+  const [sideInstant, setSideInstant] = createSignal(false)
+  let sideSwitching = false
+  type Side = 'ai' | 'wechat' | undefined
+  const sidePanel = (side: Side) => side === 'ai' ? document.getElementById('onebox-ai-sidebar')
+    : side === 'wechat' ? document.querySelector<HTMLElement>('.wechat-panel') : null
+  const sideWidth = (side: Side) => side === 'ai' ? sidePanel('ai')?.getBoundingClientRect().width || 306
+    : side === 'wechat' ? WECHAT_PANEL_WIDTH : 0
+  const switchSide = async (next: Side, show: () => void) => {
+    if (sideSwitching) return
+    sideSwitching = true
+    const current: Side = aiOpen() ? 'ai' : wechat() ? 'wechat' : undefined
     try {
-      const plan = open ? windowGrowth?.planGrow(aiPanelWidth()) : windowGrowth?.planShrink(aiPanelWidth())
-      const resize = await plan?.catch(() => undefined)
-      if (open ? !path() || preview() : !aiOpen()) return
-      if (resize) {
-        // The window takes the width at once, so the panel must not slide in over the document.
-        setAiInstant(true)
-        setTimeout(() => setAiInstant(false), 100)
+      const frames = await windowGrowth?.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined)
+      if (!frames) {
+        show()
+        return
       }
-      if (open) setWechat(undefined)
-      setAiOpen(open)
-      resize?.()
+      // Hold the document at its width while the window moves; the panel fills whatever is left,
+      // so it opens and closes like a drawer pulled out of the window's edge.
+      setSideInstant(true)
+      setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width)
+      if (next) show()
+      await windowGrowth!.animate(frames.from, frames.to).catch(() => {})
+      if (!next) show()
+      setSidePin(undefined)
+      setTimeout(() => setSideInstant(false), 100)
     } finally {
-      aiToggling = false
+      sideSwitching = false
     }
   }
   const openAi = () => {
-    if (!path() || preview()) return
-    if (aiOpen()) setWechat(undefined)
-    else void showAi(true)
+    if (!path() || preview() || aiOpen()) return
+    void switchSide('ai', () => {
+      setWechat(undefined)
+      setAiOpen(true)
+    })
+  }
+  const openWechat = () => {
+    if (!handle || !path()) return
+    const snapshot = () => handle && path() ? { path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) } : undefined
+    if (!aiOpen() && wechat()) {
+      setWechat(snapshot())
+      return
+    }
+    void switchSide('wechat', () => {
+      setAiOpen(false)
+      setWechat(snapshot())
+    })
+  }
+  const closeWechat = () => {
+    void switchSide(undefined, () => setWechat(undefined)).then(() => {
+      document.querySelector<HTMLButtonElement>('.markdown-export-trigger')?.focus()
+    })
   }
 
   const sendToAiSidebar = (range?: Range, kind: 'selection' | 'block' = 'selection') => {
@@ -223,7 +253,7 @@ export default function App() {
   }
   const closeAi = () => {
     if (!aiOpen()) return
-    void showAi(false).then(() => {
+    void switchSide(undefined, () => setAiOpen(false)).then(() => {
       if (!aiOpen() && aiToggle?.isConnected) aiToggle.focus({ preventScroll: true })
     })
   }
@@ -1528,8 +1558,8 @@ export default function App() {
   )
 
   return (
-    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'ai-sidebar-instant': aiInstant() }]}
-      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--traffic-light-center': titleBarButtonCenter() }}>
+    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined, 'side-instant': sideInstant() }]}
+      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--traffic-light-center': titleBarButtonCenter() }}>
       <Show when={desktop}>
         <header class={['window-bar', { 'window-bar-mac': mac }]} inert={selectionFilePreviewOpen()}>
           <div class="window-drag-region" data-tauri-drag-region="" aria-hidden="true" />
@@ -1566,11 +1596,7 @@ export default function App() {
                       <div class="document-gallery-tools" ref={setGalleryTools} />
                       <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
                         <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
-                          onWechat={() => {
-                            if (!handle || !path()) return
-                            setAiOpen(false)
-                            setWechat({ path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) })
-                          }}
+                          onWechat={openWechat}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
                       </Show>
                       <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
@@ -1616,7 +1642,7 @@ export default function App() {
                 />
               </div>
               <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">正在载入公众号排版…</aside>}><WechatPreview path={current().path} doc={current().doc}
-                close={() => { setWechat(undefined); document.querySelector<HTMLButtonElement>('.markdown-export-trigger')?.focus() }} /></Loading>}</Show>
+                close={closeWechat} /></Loading>}</Show>
               <Show when={desktop && path()} keyed>
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}

@@ -306,6 +306,6 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   afterUiEvent(() => editor.commands.insertContent('新内容'))
   await vi.waitFor(() => expect(paper()?.textContent).toContain('新内容'))
   afterUiEvent(() => element.querySelector<HTMLButtonElement>('.wechat-close')!.click())
-  expect(element.querySelector('.wechat-panel')).toBeNull()
+  await vi.waitFor(() => expect(element.querySelector('.wechat-panel')).toBeNull())
   localStorage.removeItem('onebox.wechat.theme')
 })
