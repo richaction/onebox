@@ -1423,6 +1423,8 @@ body {
 }
 
 .editor-mount .ProseMirror {
+  /* Lists, tables and task boxes follow the body text's leading. */
+  --ob-line-height: var(--ob-paragraph-line-height);
   outline: none;
   /* Use CJK font metrics for native selection and caret geometry in WKWebView. */
   font-family: 'PingFang SC', var(--ob-font-sans);
