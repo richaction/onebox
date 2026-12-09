@@ -275,10 +275,9 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       description: isArticle ? '粘贴公开 X 文章的帖子链接，正文和配图会下载到本地'
         : isImage ? '粘贴图片直链或公开 X 图帖链接，或从本机选择图片' : '粘贴在线视频链接，或从本机选择视频文件', onClose: finish,
     })
-    if (isImage) {
-      header.tabIndex = -1
-      header.setAttribute('autofocus', '')
-    }
+    // Open on the header, not the link field: no focus ring until the user clicks or tabs in.
+    header.tabIndex = -1
+    header.setAttribute('autofocus', '')
     dialog = picker
     const { field, input, setError } = dialogField({
       label: label + '链接', icon: 'link',
@@ -423,7 +422,6 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     }
     document.body.append(picker)
     picker.showModal()
-    if (!isImage) input.focus()
     return true
   }
   return { begin, destroy() { finish(); editor.unregisterPlugin(key) } }
