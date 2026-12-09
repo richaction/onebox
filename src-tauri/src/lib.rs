@@ -168,7 +168,6 @@ pub fn run() {
             attachments::resolve_relative_preview,
             attachments::open_web_link,
             web_preview::web_link_preview,
-            web_page::web_page_text,
             browser::browser_open,
             browser::browser_bounds,
             browser::browser_visible,

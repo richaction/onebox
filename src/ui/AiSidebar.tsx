@@ -2,7 +2,6 @@ import type { Editor } from '@tiptap/core'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
-import { readLinkedPages } from '../io/webPages'
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, showAiRevisionPreview, undoAiRevision,
@@ -390,16 +389,12 @@ export default function AiSidebar(props: {
       }
       current.thread = thread
       if (current.stopping) { complete(current, 'stopped'); return }
-      const webPages = await readLinkedPages([request.text, ...request.references.map((item) => item.text)])
-      if (disposed || job !== current) return
-      if (current.stopping) { complete(current, 'stopped'); return }
       const input = JSON.stringify({
         request: request.text,
         recentConversation: recentConversation?.length ? recentConversation : undefined,
         references: request.references.map((item, index) => ({
           number: index + 1, title: item.label, markdown: item.text, excerpt: !!item.shortened,
         })),
-        webPages: webPages.length ? webPages : undefined,
       })
       const turn = await ai.start(current.thread, input, model.model, effort, { serviceTier: serviceTier(model, fast()) })
       if (disposed || job !== current) {

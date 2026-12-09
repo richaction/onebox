@@ -1,11 +1,10 @@
-//! Reads a public web page's text over the user's own network for the AI, as a fallback for
-//! sites the AI's hosted browsing cannot reach (some block AI fetchers, some only serve users in
-//! a region). Only public addresses: links in a document must not pull intranet pages into a
-//! request that goes to a remote model.
+//! Reads a public web page's text over the user's own network. The AI calls this as a tool
+//! (`read_page_locally`) only after its own browsing could not open a page: some sites block AI
+//! fetchers, some only serve users in a region. Only public addresses: a link must not pull an
+//! intranet page into a request that goes to a remote model.
 
 use crate::ai_network::Network;
 use dom_query::{Document, Selection};
-use serde::Serialize;
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::process::{Command, Stdio};
@@ -15,7 +14,7 @@ const BODY_LIMIT: u64 = 2 * 1024 * 1024;
 const TEXT_LIMIT: usize = 8_000;
 const REDIRECTS: usize = 3;
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct PageText {
     url: String,
     title: String,
@@ -128,31 +127,34 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
     (title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(), text)
 }
 
-#[tauri::command]
-pub(crate) async fn web_page_text(href: String) -> Result<PageText, String> {
+/// Blocking: call it off the main thread.
+pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
     let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
-    tokio::task::spawn_blocking(move || {
-        let proxy = Network::resolve();
-        for _ in 0..=REDIRECTS {
-            let (status, redirect, body) = fetch(&url, &proxy)?;
-            if (300..400).contains(&status) {
-                // Each hop is checked again: a public page may not redirect to an internal one.
-                url = url.join(&redirect.ok_or("网页跳转缺少地址")?).map_err(|_| "网页跳转地址无效".to_string())?;
-                continue;
-            }
-            if !(200..300).contains(&status) {
-                return Err(format!("网页返回 {status}"));
-            }
-            let (title, text) = page_text(&String::from_utf8_lossy(&body));
-            if text.is_empty() {
-                return Err("网页没有可读的正文".into());
-            }
-            return Ok(PageText { url: url.to_string(), title, text });
+    let proxy = Network::resolve();
+    for _ in 0..=REDIRECTS {
+        let (status, redirect, body) = fetch(&url, &proxy)?;
+        if (300..400).contains(&status) {
+            // Each hop is checked again: a public page may not redirect to an internal one.
+            url = url.join(&redirect.ok_or("网页跳转缺少地址")?).map_err(|_| "网页跳转地址无效".to_string())?;
+            continue;
         }
-        Err("网页跳转次数过多".into())
-    })
-    .await
-    .map_err(|err| err.to_string())?
+        if !(200..300).contains(&status) {
+            return Err(format!("网页返回 {status}"));
+        }
+        let (title, text) = page_text(&String::from_utf8_lossy(&body));
+        if text.is_empty() {
+            return Err("网页没有可读的正文".into());
+        }
+        return Ok(PageText { url: url.to_string(), title, text });
+    }
+    Err("网页跳转次数过多".into())
+}
+
+impl PageText {
+    /// What the AI receives from the tool.
+    pub(crate) fn for_model(&self) -> String {
+        format!("Title: {}\nURL: {}\n\n{}", self.title, self.url, self.text)
+    }
 }
 
 #[cfg(test)]
@@ -181,7 +183,7 @@ mod tests {
     #[ignore = "reads a live page: ONEBOX_TEST_PAGE_URL"]
     fn live_page() {
         let url = std::env::var("ONEBOX_TEST_PAGE_URL").unwrap();
-        let page = tauri::async_runtime::block_on(web_page_text(url)).unwrap();
+        let page = read_page(&url).unwrap();
         println!("{} · {} chars\n{}", page.title, page.text.chars().count(), page.text.chars().take(600).collect::<String>());
     }
 
