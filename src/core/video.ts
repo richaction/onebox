@@ -183,7 +183,8 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
     label: '视频',
     min: minImageWidth,
     max: maxImageWidth,
-    editable: () => view.editable && !card.hasAttribute('data-playing'),
+    // Resizable while playing too: the width changes in place and the player keeps going.
+    editable: () => view.editable,
     acceptsTap,
     width: () => savedWidth ?? layoutWidth(),
     measureDrag: () => {
@@ -199,7 +200,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
       const node = pos === undefined ? null : view.state.doc.nodeAt(pos)
       const child = node && markedVideo(node) && node.firstChild
       const mark = child && videoLink(child)
-      if (!view.editable || card.hasAttribute('data-playing') || pos === undefined || !child || !mark || width === savedWidth) {
+      if (!view.editable || pos === undefined || !child || !mark || width === savedWidth) {
         paint(savedWidth)
         return
       }

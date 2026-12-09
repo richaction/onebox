@@ -3345,8 +3345,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   inline-size: var(--editor-video-width, min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
 }
 .ProseMirror[contenteditable='true']:focus-within :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
-  > .video-card:not([data-playing]) > .editor-video-resize,
-.ProseMirror[contenteditable='true'] .video-card[data-resizing]:not([data-playing]) > .editor-video-resize { display: grid; }
+  > .video-card > .editor-video-resize,
+.ProseMirror[contenteditable='true'] .video-card[data-resizing] > .editor-video-resize { display: grid; }
 .video-frame {
   position: relative;
   z-index: 0;

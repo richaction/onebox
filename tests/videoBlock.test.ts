@@ -235,9 +235,12 @@ it('selects the picture on the first click and plays it on the next', async () =
   paused = false
   video.dispatchEvent(new Event('play'))
   expect(card.hasAttribute('data-playing')).toBe(true)
+  // Resizing works while it plays, and playback carries on in the same player.
   const grip = card.querySelector('.editor-video-resize')!
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
-  expect(markdown()).toBe(`前文\n\n${VIDEO}`)
+  expect(markdown()).toMatch(/onebox-video width=\d+/u)
+  expect(card.querySelector('video')).toBe(video)
+  expect(card.hasAttribute('data-playing')).toBe(true)
   paused = true
   video.dispatchEvent(new Event('pause'))
   expect(card.hasAttribute('data-playing')).toBe(false)
