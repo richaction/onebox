@@ -276,7 +276,7 @@ it('adds an external folder, edits its original document and removes only the re
     '[role="menuitem"]')).find(button => button.textContent === label)!)
   await vi.waitFor(() => expect(row(doc.path)).toBeTruthy())
   const add = element.querySelector<HTMLButtonElement>('.workspace-title button')!
-  expect(add.textContent).toBe('添加文件夹到工作区')
+  expect(add.textContent).toBe('添加文件夹或拖入')
   click(add)
   expect(element.querySelector('[role="menu"]')).toBeNull()
   await vi.waitFor(() => expect(row(cloud)).toBeTruthy())
@@ -288,12 +288,66 @@ it('adds an external folder, edits its original document and removes only the re
   await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版'))
   const editor = (element.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor
   afterUiEvent(() => editor.commands.insertContent('修改'))
-  await vi.waitFor(() => expect(write.mock.calls.some(([path]) => path === note.path)).toBe(true), { timeout: 3000 })
   click(element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${cloud}"] > .workspace-row-action`)!)
   expect(element.querySelector('[role="menu"]')?.textContent).not.toContain('删除…')
   choose('从工作区移除')
   await vi.waitFor(() => expect(row(cloud)).toBeNull())
   expect(update).toHaveBeenCalledWith(root, cloud, true)
+  expect(write).toHaveBeenCalledWith(note.path, expect.stringContaining('修改'), expect.any(String))
+  expect(element.querySelector('.editor-empty')?.textContent).toBe('没有打开的文件')
+  expect(element.querySelector('.ProseMirror')?.textContent).toBe('')
+  expect(row(doc.path)).toBeTruthy()
+})
+
+it.each([true, false])('updates an image preview according to its root membership on removal (%s)', async removeImageRoot => {
+  setup('第一版')
+  vi.spyOn(desktopWorkspace, 'fileApplications').mockResolvedValue({})
+  const other = '/notes-archive'
+  const image = { name: 'cover.png', path: root + '/cover.png', directory: false, markdown: false }
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: [doc, image], folders: [other] })
+  vi.mocked(desktopWorkspace.entries).mockImplementation(async owner => owner === root ? [doc, image] : [])
+  const remove = removeImageRoot ? root : other
+  const update = vi.spyOn(desktopWorkspace, 'updateFolder').mockResolvedValue(
+    removeImageRoot ? { root: other, entries: [] } : { root, entries: [doc, image] })
+  const element = mount()
+  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLButtonElement>(selector)!.click())
+  await openDocument(element)
+  click(`[data-workspace-entry="${image.path}"] > .workspace-row-button`)
+  await vi.waitFor(() => expect(element.querySelector('.file-preview')?.textContent).toContain(image.name))
+  click(`[data-workspace-entry="${remove}"] > .workspace-row-action`)
+  const item = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === '从工作区移除')!
+  afterUiEvent(() => item.click())
+  await vi.waitFor(() => expect(element.querySelector(`[data-workspace-entry="${remove}"]`)).toBeNull())
+  expect(update).toHaveBeenCalledWith(root, remove, true)
+  if (removeImageRoot) {
+    expect(element.querySelector('.file-preview')).toBeNull()
+    expect(element.querySelector('.statusbar')?.textContent).not.toContain(image.name)
+    expect(element.querySelector('.editor-empty')?.textContent).toBe('没有打开的文件')
+  } else {
+    expect(element.querySelector('.file-preview')?.textContent).toContain(image.name)
+    expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版')
+  }
+})
+
+it('keeps the last root and the edited document open if saving before removal fails', async () => {
+  const { write } = setup('第一版')
+  write.mockRejectedValueOnce(new Error('write failed'))
+  const update = vi.spyOn(desktopWorkspace, 'updateFolder').mockResolvedValue(null)
+  const element = mount()
+  const editor = await openDocument(element)
+  afterUiEvent(() => editor.commands.insertContent('修改'))
+  const remove = () => {
+    afterUiEvent(() => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${root}"] > .workspace-row-action`)!.click())
+    const item = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === '从工作区移除')!
+    afterUiEvent(() => item.click())
+  }
+  remove()
+  await vi.waitFor(() => expect(element.querySelector('.statusbar')?.textContent).toContain('保存失败'))
+  expect(update).not.toHaveBeenCalled()
+  expect(element.querySelector('.ProseMirror')?.textContent).toContain('修改')
+  remove()
+  await vi.waitFor(() => expect(element.querySelector('.workspace-start')).toBeTruthy())
+  expect(element.querySelector('.editor-empty')?.textContent).toBe('没有打开的文件')
 })
 
 it('creates in the chosen peer root and requires a destination for loose file drops', async () => {
@@ -390,7 +444,9 @@ it('chooses a destination when files are dropped into an empty workspace and the
   vi.spyOn(desktopWorkspace, 'selectRoot').mockResolvedValue({ root, entries: [doc] })
   const importFiles = vi.spyOn(desktopWorkspace, 'importFiles').mockResolvedValue({ paths: [doc.path], failed: 0 })
   const element = mount()
-  await vi.waitFor(() => expect(element.querySelector('.workspace-start')?.textContent).toContain('没有打开的文件夹'))
+  await vi.waitFor(() => expect(element.querySelector('.workspace-start')?.textContent?.trim()).toBe('打开调试样例'))
+  expect([...element.querySelectorAll('.workspace-start button')].map(button => button.textContent)).toEqual(['打开调试样例'])
+  expect(element.querySelector('.workspace-start')?.textContent).not.toContain('没有打开的文件夹')
   expect(element.querySelectorAll('.workspace-title button')).toHaveLength(1)
   vi.spyOn(document, 'elementFromPoint').mockImplementation(() => element.querySelector('#workspace-sidebar'))
   const position = new PhysicalPosition(15, 60)

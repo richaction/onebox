@@ -1191,16 +1191,14 @@ export default function WorkspaceSidebar(props: {
           disabled={moving() || props.restoring} onClick={() => {
             if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
             else props.onOpenWorkspace()
-          }}>添加文件夹到工作区</button>
+          }}>添加文件夹或拖入</button>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
-          <span>{props.restoring ? '正在恢复工作区…' : '没有打开的文件夹'}</span>
-          <button type="button" disabled={props.restoring} onClick={() => props.onOpenFile()}>打开文件…</button>
+          <Show when={props.restoring}><span role="status">正在恢复工作区…</span></Show>
           <Show when={props.onOpenDemo}>
             <button type="button" disabled={props.restoring} onClick={props.onOpenDemo}>打开调试样例</button>
           </Show>
-          <Show when={!props.restoring}><span class="workspace-drop-hint">拖入文件可导入到工作区</span></Show>
           <RootDropZone />
         </div>
       }>

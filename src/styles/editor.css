@@ -86,6 +86,7 @@ body {
   --mac-window-bar-height: calc(2 * var(--traffic-light-center, 16px) + 1px);
   --pane-header-height: 47px;
   --workspace-inset: 8px;
+  --workspace-label-padding: 6px;
   --sidebar-min-width: 180px;
   --sidebar-width-limit: min(460px, calc(100vw - 360px));
   --workspace-width: clamp(var(--sidebar-min-width), var(--workspace-preferred-width, 252px), var(--sidebar-width-limit));
@@ -266,7 +267,7 @@ body {
   gap: 6px;
   align-items: center;
   flex: none;
-  padding-inline: calc(var(--workspace-inset) + 6px) var(--workspace-inset);
+  padding-inline: calc(var(--workspace-inset) + var(--workspace-label-padding)) var(--workspace-inset);
   min-block-size: var(--pane-header-height);
   border-block-end: 1px solid var(--ob-border);
   font-size: 13px;
@@ -303,18 +304,15 @@ body {
   min-height: 0;
   overflow: auto;
   margin: 5px var(--workspace-inset) var(--workspace-inset);
-  padding: 6px 7px;
+  padding-block: 6px;
   color: var(--ob-text-secondary);
   font-size: 13px;
 }
 
-.workspace-start > span {
-  margin: 0 4px 4px;
-}
-
-.workspace-start > .workspace-drop-hint {
-  margin-block-start: 8px;
-  font-size: 12px;
+.workspace-start > span,
+.workspace-start > button {
+  padding-inline: var(--workspace-label-padding);
+  text-align: start;
 }
 
 .workspace-rows {

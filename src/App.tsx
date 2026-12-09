@@ -712,16 +712,67 @@ export default function App() {
     return true
   }, '读取工作区失败')
 
+  const clearDocument = (editor: EditorHandle) => {
+    setPath(null)
+    setReadonly(false)
+    diskVersion = undefined
+    markExternalChange(undefined)
+    editor.loadMarkdown('')
+    savedDoc = editor.editor.state.doc
+  }
+
   const updateFolder = async (removePath?: string) => {
     const current = workspace()
     if (!current) return
-    const picked = removePath ?? await chooseWorkspaceFolder()
-    if (typeof picked !== 'string' || workspace() !== current) return
-    const updated = await desktopWorkspace.updateFolder(current.root, picked, removePath !== undefined)
-    if (workspace()?.root !== current.root) return
-    setWorkspace(updated ?? undefined)
-    refreshWorkspace()
-    if (removePath && preview()?.workspaceRoot === removePath) setPreview({ ...preview()!, workspaceRoot: undefined })
+    if (!removePath) {
+      const picked = await chooseWorkspaceFolder()
+      if (typeof picked !== 'string' || workspace() !== current) return
+      const updated = await desktopWorkspace.updateFolder(current.root, picked, false)
+      if (workspace()?.root !== current.root) return
+      setWorkspace(updated ?? undefined)
+      refreshWorkspace()
+      return
+    }
+
+    const belongs = (target?: string | null) => !!target && workspaceFolderFor(current, target) === removePath
+    if (openingTask) {
+      if (belongs(openingPath)) cancelLoad = true
+      await openingTask
+    }
+    if (titleWrite || belongs(titleDraft()?.entry.path)) {
+      if (!await saveTitle()) throw new Error('请先保存文件名')
+    }
+    if (workspace() !== current) return
+    if (busy || !handle || developmentPreparing) throw new Error('请等待当前文件操作完成')
+    await runFileAction(async editor => {
+      const closePreview = belongs(preview()?.path)
+      const closeDocument = belongs(path()) || (closePreview && !!path())
+      if (closeDocument && !await flush()) {
+        if (conflictPath) setFailure('请先处理文档的外部修改，再移除根目录')
+        return false
+      }
+      const updated = await desktopWorkspace.updateFolder(current.root, removePath, true)
+      if (disposed) return true
+
+      if (closeDocument) {
+        if (aiOpen() || wechat()) {
+          void switchSide(undefined, () => { setAiOpen(false); setWechat(undefined) })
+        }
+        clearDocument(editor)
+        setAiQuote(undefined)
+      }
+      if (closePreview) setPreview(undefined)
+      if (closePreview || closeDocument) setEmptyAfterDeletion(true)
+      if (belongs(pendingOpen()?.entry.path)) setPendingOpen(undefined)
+      if (belongs(workspaceReveal())) setWorkspaceReveal(undefined)
+      setLinkHistory(stack => stack.filter(link => !belongs(link.source) && !belongs(link.target)))
+      setImportMessage(undefined)
+      setFailure(undefined)
+      setWorkspace(updated ?? undefined)
+      refreshWorkspace()
+      if (import.meta.env.DEV) await invoke('remember_document', { path: path() })
+      return true
+    }, '读取工作区失败')
   }
 
   const openDemoWorkspace = () => runFileAction(async (editor) => {
@@ -779,13 +830,7 @@ export default function App() {
         if (contains(path()) && !await flush()) throw new Error('当前文档保存失败')
         await desktopWorkspace.trash(folderFor(entry.path) ?? current.root, entry.path)
         const removingActive = contains(activeFile())
-        if (contains(path())) {
-          setPath(null)
-          setReadonly(false)
-          markExternalChange(undefined)
-          editor.loadMarkdown('')
-          savedDoc = editor.editor.state.doc
-        }
+        if (contains(path())) clearDocument(editor)
         if (contains(preview()?.path)) setPreview(undefined)
         if (removingActive) setEmptyAfterDeletion(true)
         if (contains(pendingOpen()?.entry.path)) setPendingOpen(undefined)
