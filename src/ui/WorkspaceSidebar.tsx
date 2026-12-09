@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
 import { trackMenuPress } from '../core/menuPress'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
@@ -35,7 +35,7 @@ interface SidebarContext {
   y: number
   trigger: HTMLElement
   toggle?: HTMLElement
-  entry?: WorkspaceEntry
+  entry: WorkspaceEntry
 }
 
 interface SidebarAction {
@@ -46,7 +46,6 @@ interface SidebarAction {
 
 interface Creation {
   folder: string
-  after?: string
   directory: boolean
   trigger: HTMLElement
 }
@@ -102,7 +101,7 @@ function ContextMenu(props: { at: SidebarContext; actions: SidebarAction[]; clos
     }
   })
   return (
-    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu" aria-label="文件操作" data-activate-on-release
+    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu" aria-label={`${props.at.entry.name} 的操作`} data-activate-on-release
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' || event.key === 'Tab') {
@@ -138,6 +137,7 @@ export default function WorkspaceSidebar(props: {
   pending?: string
   reveal?: string
   revision: number
+  rootDrop?: 'available' | 'active'
   importTarget?: string
   onOpen: (entry: WorkspaceEntry) => void
   onOpenFile: (folder?: string) => Promise<string | undefined>
@@ -156,12 +156,30 @@ export default function WorkspaceSidebar(props: {
   onCopy?: (entries: WorkspaceEntry[]) => Promise<number>
   onPaste: (entry: WorkspaceEntry, target: string, cut: boolean) => Promise<void>
   onPasteSystem?: (target: string, localChangeCount?: number) => Promise<'local' | 'empty' | 'pasted'>
-  onClose: () => void
 }) {
   const root = props.workspace?.root ?? ''
+  const rootEntriesId = createUniqueId()
+  const savedRootOpen = (path: string, fallback: boolean) => {
+    try {
+      const saved = localStorage.getItem(`onebox:workspace-root-collapsed:${path}`)
+      return saved === null ? fallback : saved !== 'true'
+    } catch { return fallback }
+  }
+  const rememberExpanded = (path: string, open: boolean) => {
+    try { localStorage.setItem(`onebox:workspace-root-collapsed:${path}`, String(!open)) } catch { /* Keep session state. */ }
+  }
+  const [rootExpanded, setRootExpanded] = createSignal(savedRootOpen(root, true))
+  const setRootOpen = (open: boolean) => {
+    setRootExpanded(open)
+    rememberExpanded(root, open)
+  }
   const linked: WorkspaceEntry[] = (props.workspace?.folders ?? []).map(path => ({
     name: nameOf(path), path, directory: true, markdown: false,
   }))
+  const roots: WorkspaceEntry[] = root ? [
+    { name: nameOf(root), path: root, directory: true, markdown: false }, ...linked,
+  ] : []
+  const isRoot = (path: string) => roots.some(entry => entry.path === path)
   const isLinked = (path: string) => linked.some(entry => entry.path === path)
   const owner = (path: string) => workspaceFolderFor(props.workspace, path)
   const parents = (path: string) => {
@@ -387,7 +405,14 @@ export default function WorkspaceSidebar(props: {
     void load(path)
   }
 
+  onSettled(() => {
+    for (const folder of linked) {
+      if (savedRootOpen(folder.path, false) || props.reveal === folder.path) expand(folder.path)
+    }
+  })
+
   const toggle = (path: string) => {
+    if (isRoot(path)) rememberExpanded(path, !expanded().has(path))
     if (!expanded().has(path)) return expand(path)
     const open = new Set(expanded())
     open.delete(path)
@@ -404,14 +429,17 @@ export default function WorkspaceSidebar(props: {
   const orderedEntries = (folder: string) => {
     const entries = (directories[folder]?.entries ?? []).filter((entry) => entry.name !== '.DS_Store')
     const order = orders()[folder]
-    const references = folder === root ? linked : []
-    if (!Array.isArray(order)) return [...references, ...entries]
+    if (!Array.isArray(order)) return entries
     const ranks = new Map(order.map((path, index) => [path, index]))
-    return [...references, ...entries.sort((first, second) =>
-      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))]
+    return entries.sort((first, second) =>
+      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
   }
 
-  const collectFiles = (includeFolder: (path: string) => boolean, includeFile: (path: string) => boolean = () => true) => {
+  const collectFiles = (
+    includeFolder: (path: string) => boolean,
+    includeFile: (path: string) => boolean = () => true,
+    includeRoot = true,
+  ) => {
     const items: ClipboardEntry[] = []
     const visit = (parent: string) => {
       for (const entry of orderedEntries(parent)) {
@@ -421,10 +449,12 @@ export default function WorkspaceSidebar(props: {
         } else if (includeFile(entry.path)) items.push({ entry, parent })
       }
     }
-    if (root) visit(root)
+    for (const folder of roots) {
+      if (folder.path === root ? includeRoot : includeFolder(folder.path)) visit(folder.path)
+    }
     return items
   }
-  const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path)))
+  const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path), undefined, rootExpanded()))
   const selectedEntries = createMemo(() => {
     const paths = selection()
     if (!paths.size) return []
@@ -471,19 +501,19 @@ export default function WorkspaceSidebar(props: {
     try { localStorage.setItem(orderKey, JSON.stringify(updated)) } catch { /* Keep session order. */ }
   }
 
-  const placeFile = (folder: string, path: string, after?: string) => {
-    if (disposed || path === after || !owner(path) || (parents(path).at(-1) ?? root) !== folder) return
+  const placeFile = (folder: string, path: string) => {
+    if (disposed || !owner(path) || (parents(path).at(-1) ?? root) !== folder) return
     const saved = orders()[folder]
     const siblings = orderedEntries(folder).map((entry) => entry.path)
     const paths = [...new Set([...(Array.isArray(saved) ? saved : []), ...siblings])].filter((item) => item !== path)
-    const index = after ? paths.indexOf(after) : -1
-    paths.splice(index + 1, 0, path)
+    paths.unshift(path)
     saveOrders({ ...orders(), [folder]: paths })
   }
 
-  const beginCreation = (folder: string, directory: boolean, trigger: HTMLElement, after?: string) => {
+  const beginCreation = (folder: string, directory: boolean, trigger: HTMLElement) => {
+    if (owner(folder) === root && !rootExpanded()) setRootOpen(true)
     if (folder !== root) expand(folder)
-    setCreation({ folder, directory, trigger, after })
+    setCreation({ folder, directory, trigger })
   }
 
   const closeContext = (restoreFocus: boolean) => {
@@ -493,7 +523,7 @@ export default function WorkspaceSidebar(props: {
   }
   createEffect(() => props.visible, (visible) => { if (!visible) untrack(() => closeContext(false)) })
 
-  const showContext = (event: MouseEvent | KeyboardEvent, entry?: WorkspaceEntry) => {
+  const showContext = (event: MouseEvent | KeyboardEvent, entry: WorkspaceEntry) => {
     event.preventDefault()
     event.stopPropagation()
     if (event.type === 'contextmenu' && entry?.path === controlClick && controlClick !== undefined) return
@@ -518,15 +548,16 @@ export default function WorkspaceSidebar(props: {
     })
   }
 
-  const contextShortcut = (event: KeyboardEvent, entry?: WorkspaceEntry) => {
+  const contextShortcut = (event: KeyboardEvent, entry: WorkspaceEntry) => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) showContext(event, entry)
-    if (event.key === 'F2' && entry && !isLinked(entry.path) && entry.accessible !== false) {
+    if (event.key === 'F2' && entry && !isRoot(entry.path) && entry.accessible !== false) {
       event.preventDefault()
       setRenaming(entry.path)
     }
   }
 
   const paste = async (folder: string) => {
+    if (moving() || pasting()) return
     setPasting(true)
     setError(undefined)
     setOverviewCopyError(undefined)
@@ -627,16 +658,16 @@ export default function WorkspaceSidebar(props: {
     const target = event.target as HTMLElement
     if (target.closest('input, textarea, select, [contenteditable], dialog, [role="menu"]')) return
     if (key === 'v') {
-      if (!clipboard() && !props.onPasteSystem) return
+      if (!entry || (!clipboard() && !props.onPasteSystem)) return
       event.preventDefault()
       if (!event.repeat && !pasting() && !moving() && entry?.accessible !== false) {
         void paste(entry?.directory ? entry.path : parent)
       }
     } else {
       const selected = selectedEntries()
-      if (entry && isLinked(entry.path)) return
+      if (entry && isRoot(entry.path)) return
       const focused = entry?.accessible !== false ? entry : undefined
-      const useFocused = focused && (focused.directory ? !showOverview() : !selected.length)
+      const useFocused = focused && (focused.directory || !selection().has(focused.path))
       const entries = useFocused ? [{ entry: focused, parent }] : selected
       if (entries.length) {
         event.preventDefault()
@@ -688,39 +719,34 @@ export default function WorkspaceSidebar(props: {
 
   const actionsFor = ({ entry, trigger }: SidebarContext) => {
     const actions: SidebarAction[] = []
-    const after = entry && !entry.directory ? entry.path : undefined
-    const folder = entry?.directory ? entry.path : after ? parents(after).at(-1) ?? root : root
-    if (folder) {
+    const available = entry.accessible !== false
+    if (available && entry.directory) {
       actions.push(
-        { label: '新建文件…', run: () => beginCreation(folder, false, trigger, after) },
-        { label: '新建文件夹…', run: () => beginCreation(folder, true, trigger) },
+        { label: '新建文件…', run: () => beginCreation(entry.path, false, trigger) },
+        { label: '新建文件夹…', run: () => beginCreation(entry.path, true, trigger) },
+        { label: '导入文件到此处…', run: async () => {
+          const path = await props.onOpenFile(entry.path)
+          if (path) placeFile(entry.path, path)
+        } },
       )
+      if (clipboard() || props.onPasteSystem) actions.push({ label: '粘贴', run: () => void paste(entry.path) })
     }
-    if (entry && !isLinked(entry.path) && entry.accessible !== false) {
-      if (root && entry.directory) {
-        const parent = parents(entry.path).at(-1) ?? root
-        actions.push(
-          { label: '复制文件夹', run: () => copy([{ entry, parent }], false) },
-          { label: '剪切文件夹', run: () => copy([{ entry, parent }], true) },
-        )
-      } else if (root) {
-        const files = selection().has(entry.path)
-          ? selectedEntries() : [{ entry, parent: folder }]
-        actions.push(
-          { label: '复制文件', run: () => copy(files, false) },
-          { label: '剪切文件', run: () => copy(files, true) },
-        )
-      }
+    if (available && !isRoot(entry.path)) {
+      const items = !entry.directory && selection().has(entry.path)
+        ? selectedEntries() : [{ entry, parent: parents(entry.path).at(-1) ?? root }]
+      const noun = items.length > 1 ? `选中的 ${items.length} 个文件` : entry.directory ? '文件夹' : '文件'
+      actions.push(
+        { label: '复制' + noun, run: () => copy(items, false), separator: actions.length > 0 },
+        { label: '剪切' + noun, run: () => copy(items, true) },
+      )
+      if (items.length > 1) return actions
       actions.push(
         { label: '重命名…', run: () => setRenaming(entry.path) },
         { label: '删除…', run: () => setTrashEntry(entry) },
       )
     }
-    if ((clipboard() || props.onPasteSystem) && folder && (!entry || (entry.directory && entry.accessible !== false))) {
-      actions.push({ label: '粘贴', run: () => { if (!moving() && !pasting()) void paste(folder) } })
-    }
-    const copyPath = entry?.path ?? (root || props.active)
-    if (copyPath && entry?.accessible !== false) actions.push({ label: '打开文件位置', run: async () => {
+    const copyPath = entry.path
+    if (available) actions.push({ label: '打开文件位置', run: async () => {
       try {
         await props.onRevealLocation(copyPath)
         setError(undefined)
@@ -728,7 +754,7 @@ export default function WorkspaceSidebar(props: {
         setError('无法打开文件位置')
       }
     } })
-    if (copyPath) actions.push({ label: '复制路径', run: async () => {
+    actions.push({ label: '复制路径', run: async () => {
       const previous = clipboard()
       try {
         await navigator.clipboard.writeText(copyPath)
@@ -740,22 +766,10 @@ export default function WorkspaceSidebar(props: {
         setError('复制路径失败')
       }
     } })
-    actions.push(
-      { label: '打开文件夹…', run: props.onOpenWorkspace, separator: actions.length > 0 },
-      { label: '打开文件…', run: async () => {
-        const path = await props.onOpenFile(folder || undefined)
-        if (path && folder) placeFile(folder, path, after)
-      } },
-    )
-    if (root && props.onUpdateFolder && (!entry || isLinked(entry.path))) {
-      const removePath = entry?.path
-      actions.push({
-        label: removePath ? '从工作区移除' : '添加文件夹到工作区…',
-        run: () => props.onUpdateFolder!(removePath).catch(reason => setError(String(reason))),
-      })
-    }
-    if (root && !entry) actions.push({ label: '刷新文件夹', run: refresh }, { label: '关闭文件夹', run: props.onClose })
-    if (!entry && props.onOpenDemo) actions.push({ label: '打开调试样例', run: props.onOpenDemo })
+    if (isRoot(entry.path) && props.onUpdateFolder) actions.push({
+      label: '从工作区移除', separator: true,
+      run: () => props.onUpdateFolder!(entry.path).catch(reason => setError(String(reason))),
+    })
     return actions
   }
 
@@ -854,7 +868,7 @@ export default function WorkspaceSidebar(props: {
     }
     if (moving() || pasting() || event.button !== 0 || event.pointerType === 'touch' ||
       event.shiftKey || event.metaKey || event.ctrlKey) return
-    if (entry.accessible === false || isLinked(entry.path)) return
+    if (entry.accessible === false || isRoot(entry.path)) return
     if (!button || button.disabled) return
     press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, row: event.currentTarget as HTMLElement, entry }
   }
@@ -871,7 +885,7 @@ export default function WorkspaceSidebar(props: {
       if (canMoveTo(entry, folder)) return { folder, anchor: folder, edge: 'inside' }
       return
     }
-    if (!anchor || isLinked(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
+    if (!anchor || isRoot(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
     return { folder: parent, anchor, edge: ratio < 0.5 ? 'before' : 'after' }
   }
 
@@ -944,13 +958,15 @@ export default function WorkspaceSidebar(props: {
     </Show>
   )
 
+  const folderExpanded = (path: string) => path === root ? rootExpanded() : expanded().has(path)
+
   const EntryIcons = ({ entry }: { entry: WorkspaceEntry }) => (
     <>
-      <span class={{ 'workspace-chevron': true, 'has-folder': entry.directory, 'is-open': entry.directory && expanded().has(entry.path) }} aria-hidden="true" />
+      <span class={{ 'workspace-chevron': true, 'has-folder': entry.directory, 'is-open': entry.directory && folderExpanded(entry.path) }} aria-hidden="true" />
       <span class={{
         'workspace-entry-icon': true,
         'is-folder': entry.directory,
-        'is-folder-open': entry.directory && expanded().has(entry.path),
+        'is-folder-open': entry.directory && folderExpanded(entry.path),
         'is-document': entry.markdown,
       }} aria-hidden="true" />
     </>
@@ -965,11 +981,12 @@ export default function WorkspaceSidebar(props: {
     )
   }
 
-  const Rows = (rows: { path: string }) => {
-    const entries = createMemo(() => orderedEntries(rows.path))
-    const draft = () => creation()?.folder === rows.path ? creation() : undefined
-    return <ul class="workspace-rows" data-workspace-folder={rows.path}>
-      <Show when={!draft()?.after || !entries().some((entry) => entry.path === draft()?.after) ? draft() : undefined} keyed>
+  const Rows = (rows: { path: string; linkedRoots?: boolean }) => {
+    const entries = createMemo(() => rows.linkedRoots ? roots : orderedEntries(rows.path))
+    const draft = () => !rows.linkedRoots && creation()?.folder === rows.path ? creation() : undefined
+    return <ul class={['workspace-rows', { 'workspace-linked-roots': rows.linkedRoots }]}
+      data-workspace-folder={rows.linkedRoots ? undefined : rows.path}>
+      <Show when={draft()} keyed>
         {(draft) => <CreateRow draft={draft} />}
       </Show>
       <For each={entries()} fallback={
@@ -1005,11 +1022,12 @@ export default function WorkspaceSidebar(props: {
               }>
                 <button
                   type="button"
-                  class="workspace-row-button"
+                  class={['workspace-row-button', { 'workspace-root-toggle': entry.path === root }]}
+                  aria-controls={entry.path === root ? rootEntriesId : undefined}
                   data-activate-on-release="counted"
-                  title={isLinked(entry.path) ? entry.path : props.displayName?.(entry) ?? entry.name}
+                  title={isRoot(entry.path) ? entry.path : props.displayName?.(entry) ?? entry.name}
                   disabled={entry.accessible === false}
-                  aria-expanded={entry.directory ? (expanded().has(entry.path) ? 'true' : 'false') : undefined}
+                  aria-expanded={entry.directory ? (folderExpanded(entry.path) ? 'true' : 'false') : undefined}
                   aria-current={!entry.directory && props.active === entry.path ? 'page' : undefined}
                   aria-pressed={entry.directory ? undefined : selection().has(entry.path) ? 'true' : 'false'}
                   aria-busy={props.pending === entry.path ? 'true' : undefined}
@@ -1024,14 +1042,15 @@ export default function WorkspaceSidebar(props: {
                     if (entry.directory && modified) return
                     button.focus({ preventScroll: true })
                     if (entry.directory) {
-                      toggle(entry.path)
+                      if (entry.path === root) setRootOpen(!rootExpanded())
+                      else toggle(entry.path)
                     } else {
                       selectFile(entry.path, event)
                       if (!modified) props.onOpen(entry)
                     }
                   }}
                   onDblClick={(event) => {
-                    if (!isLinked(entry.path) && lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
+                    if (!isRoot(entry.path) && lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
                   }}
                 >
                   <EntryIcons entry={entry} />
@@ -1046,13 +1065,12 @@ export default function WorkspaceSidebar(props: {
                 />
               </Show>
             </div>
-            <Show when={entry.directory && expanded().has(entry.path)}>
-              <Rows path={entry.path} />
+            <Show when={entry.path === root} fallback={
+              <Show when={entry.directory && expanded().has(entry.path)}><Rows path={entry.path} /></Show>
+            }>
+              <div id={rootEntriesId} class="workspace-root-entries" hidden={!rootExpanded()}><Rows path={root} /></div>
             </Show>
           </li>
-          <Show when={draft()?.after === entry.path ? draft() : undefined} keyed>
-            {(draft) => <CreateRow draft={draft} />}
-          </Show>
         </>)}
       </For>
     </ul>
@@ -1070,7 +1088,7 @@ export default function WorkspaceSidebar(props: {
       setIssue(undefined)
       try {
         await props.onCreate(draft.folder, name, draft.directory, (entry) => {
-          placeFile(draft.folder, entry.path, draft.after)
+          placeFile(draft.folder, entry.path)
         })
         if (disposed) return
         setCreation((current) => current === draft ? undefined : current)
@@ -1149,45 +1167,51 @@ export default function WorkspaceSidebar(props: {
     )
   }
 
+  const RootDropZone = () => (
+    <Show when={props.rootDrop}>
+      <div class={['workspace-root-drop', { 'is-active': props.rootDrop === 'active' }]}>
+        拖到此处添加根目录
+      </div>
+    </Show>
+  )
+
   return (
     <aside class="workspace" id="workspace-sidebar" aria-label="工作区文件" ref={tree}
-      inert={!props.visible} onContextMenu={(event) => showContext(event)}
+      inert={!props.visible} onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('input')) event.preventDefault() }}
       onKeyDown={(event) => {
         if (cancelCutShortcut(event)) return
         const target = event.target as HTMLElement
         if (!target.closest('[data-workspace-entry]')) clipboardShortcut(event)
-        contextShortcut(event)
       }}>
       <div
-        class={['workspace-title', { 'workspace-drop-target': props.importTarget === root || dropTarget()?.anchor === root }]}
-        data-workspace-folder={root || undefined} tabindex={root ? 0 : undefined}
-        onClick={(event) => {
-          if (root && !(event.target as HTMLElement).closest('button')) event.currentTarget.focus({ preventScroll: true })
-        }}
+        class={['workspace-title', { 'workspace-drop-target': props.importTarget === '' && !root && !props.rootDrop }]}
       >
-        <Show when={root}><span class="workspace-entry-icon is-folder is-folder-open" aria-hidden="true" /></Show>
-        <strong title={root || undefined}>{root ? nameOf(root) : '工作区'}</strong>
-        <ClipboardHint path={root || props.active || ''} />
-        <button type="button" class="workspace-more" aria-label="工作区操作" aria-haspopup="menu" data-activate-on-release
-          disabled={moving() || props.restoring} onClick={(event) => showContext(event)}>⋯</button>
+        <strong>工作区</strong>
+        <button type="button" class="workspace-add-folder" data-activate-on-release
+          disabled={moving() || props.restoring} onClick={() => {
+            if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
+            else props.onOpenWorkspace()
+          }}>添加文件夹到工作区</button>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
           <span>{props.restoring ? '正在恢复工作区…' : '没有打开的文件夹'}</span>
-          <button type="button" class="workspace-open-folder" disabled={props.restoring} onClick={props.onOpenWorkspace}>
-            打开文件夹…
-          </button>
           <button type="button" disabled={props.restoring} onClick={() => props.onOpenFile()}>打开文件…</button>
           <Show when={props.onOpenDemo}>
             <button type="button" disabled={props.restoring} onClick={props.onOpenDemo}>打开调试样例</button>
           </Show>
+          <Show when={!props.restoring}><span class="workspace-drop-hint">拖入文件可导入到工作区</span></Show>
+          <RootDropZone />
         </div>
       }>
         <nav class="workspace-tree" aria-label="文件目录" tabindex={0} onClick={(event) => {
           if (!(event.target as HTMLElement).closest('[data-workspace-entry], button, input')) {
             event.currentTarget.focus({ preventScroll: true })
           }
-        }}><Rows path={root} /></nav>
+        }}>
+          <Rows path={root} linkedRoots />
+          <RootDropZone />
+        </nav>
       </Show>
       <Show when={error()}><p class="workspace-move-error" role="alert">{error()}</p></Show>
       <span class="workspace-clipboard-announcement" role="status">{clipboardHint()?.message}</span>

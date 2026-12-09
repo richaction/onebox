@@ -1,6 +1,7 @@
 import { IMAGE_EXTENSIONS } from './core/mediaLinks'
 import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
 import { WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
@@ -130,6 +131,11 @@ export default function App() {
   const [selectionReset, setSelectionReset] = createSignal(0)
   const [workspaceReveal, setWorkspaceReveal] = createSignal<string>()
   const [workspaceMoving, setWorkspaceMoving] = createSignal(false)
+  const [dragHasDirectory, setDragHasDirectory] = createSignal(false)
+  const [sidebarDrop, setSidebarDrop] = createSignal<'entry' | 'background'>()
+  let dragSequence = 0
+  const rootDrop = () => dragHasDirectory() && sidebarDrop()
+    ? sidebarDrop() === 'background' ? 'active' : 'available' : undefined
   const [importTarget, setImportTarget] = createSignal<string>()
   const [workspaceImporting, setWorkspaceImporting] = createSignal(false)
   const [importMessage, setImportMessage] = createSignal<string>()
@@ -683,37 +689,40 @@ export default function App() {
 
   const refreshWorkspace = () => setWorkspaceRevision((version) => version + 1)
 
-  const openWorkspace = () => runFileAction(async () => {
-    const picked = await open({ directory: true, recursive: true, multiple: false })
-    if (typeof picked !== 'string') return true
+  const chooseWorkspaceFolder = async () => open({
+    directory: true, recursive: true, multiple: false,
+    defaultPath: await desktopDir().catch(() => undefined),
+  })
+
+  const pickWorkspace = async () => {
+    const picked = await chooseWorkspaceFolder()
+    if (typeof picked !== 'string' || disposed) return
+    const current = await desktopWorkspace.selectRoot(picked)
+    if (disposed) return
     setWorkspaceReveal(undefined)
-    setWorkspace(await desktopWorkspace.selectRoot(picked))
+    setWorkspace(current)
     setPreview(undefined)
     setSidebarVisible(true)
     setFailure(undefined)
+    return current
+  }
+
+  const openWorkspace = () => runFileAction(async () => {
+    await pickWorkspace()
     return true
   }, '读取工作区失败')
 
   const updateFolder = async (removePath?: string) => {
     const current = workspace()
     if (!current) return
-    const picked = removePath ?? await open({ directory: true, recursive: true, multiple: false })
+    const picked = removePath ?? await chooseWorkspaceFolder()
     if (typeof picked !== 'string' || workspace() !== current) return
-    const folders = await desktopWorkspace.updateFolder(current.root, picked, removePath !== undefined)
+    const updated = await desktopWorkspace.updateFolder(current.root, picked, removePath !== undefined)
     if (workspace()?.root !== current.root) return
-    setWorkspace({ ...current, folders })
+    setWorkspace(updated ?? undefined)
     refreshWorkspace()
     if (removePath && preview()?.workspaceRoot === removePath) setPreview({ ...preview()!, workspaceRoot: undefined })
   }
-
-  const closeWorkspace = () => runFileAction(async () => {
-    await desktopWorkspace.clearRoot()
-    setPreview(undefined)
-    setWorkspace(undefined)
-    setWorkspaceReveal(undefined)
-    setFailure(undefined)
-    return true
-  }, '读取工作区失败')
 
   const openDemoWorkspace = () => runFileAction(async (editor) => {
     if (!await flush()) return false
@@ -723,8 +732,10 @@ export default function App() {
     setSidebarVisible(true)
     setPreview(undefined)
     setFailure(undefined)
-    const guide = current.entries.find((entry) => entry.name === '00 开始测试.md')
-    return guide ? readDocument(editor, guide.path) : true
+    const demo = current.demo ?? current.root
+    const guide = demo + (demo.startsWith('/') ? '/' : '\\') + '00 开始测试.md'
+    setWorkspaceReveal(guide)
+    return readDocument(editor, guide)
   }, '读取工作区失败')
 
   const createWorkspaceEntry = async (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => {
@@ -1239,7 +1250,7 @@ export default function App() {
       }
       setImportMessage(result.failed
         ? `已导入 ${result.paths.length} 项，${result.failed} 项无法导入`
-        : `已导入 ${result.paths.length} 个文件`)
+        : `已导入 ${result.paths.length} 项`)
       if (openCopy && result.paths.length === 1) openWorkspaceEntry(fileEntry(result.paths[0]))
       return result.paths
     } catch {
@@ -1250,8 +1261,13 @@ export default function App() {
     }
   }
 
-  const listenForFileDrops = () => getCurrentWebview().onDragDropEvent(({ payload }) => {
+  const listenForFileDrops = () => getCurrentWebview().onDragDropEvent(async ({ payload }) => {
     if (disposed) return
+    if (payload.type !== 'over' || selectionFilePreviewOpen()) {
+      dragSequence++
+      setDragHasDirectory(false)
+      setSidebarDrop(undefined)
+    }
     if (selectionFilePreviewOpen() || payload.type === 'leave') {
       setImportTarget(undefined)
       return
@@ -1261,17 +1277,73 @@ export default function App() {
     const point = { left: payload.position.x / scale, top: payload.position.y / scale }
     const target = document.elementFromPoint(point.left, point.top)
     const root = workspace()?.root
+    const overSidebar = sidebarVisible() && !!target?.closest('#workspace-sidebar')
+    const overContent = !!target?.closest('.editor-content')
+    const intoDocument = overContent && !!handle && !preview() && editorIsEditable() && !!target?.closest('.ProseMirror')
     const row = target?.closest<HTMLElement>('[data-workspace-entry]')
-    const folder = root && sidebarVisible() && target?.closest('#workspace-sidebar')
-      ? row?.dataset.workspaceFolder ?? row?.dataset.workspaceParent
-        ?? target.closest<HTMLElement>('[data-workspace-folder]')?.dataset.workspaceFolder ?? root
-      : undefined
-    setImportTarget(payload.type === 'drop' ? undefined : folder)
+    const explicitFolder = overSidebar ? row?.dataset.workspaceFolder ?? row?.dataset.workspaceParent
+      ?? target?.closest<HTMLElement>('[data-workspace-folder]')?.dataset.workspaceFolder : undefined
+    if (payload.type !== 'drop') setSidebarDrop(overSidebar ? explicitFolder ? 'entry' : 'background' : undefined)
+    if (payload.type === 'enter' && payload.paths.length) {
+      const sequence = dragSequence
+      void desktopWorkspace.droppedDirectories(payload.paths).then(directories => {
+        if (!disposed && sequence === dragSequence) setDragHasDirectory(directories.length > 0)
+      }).catch(() => { /* Recheck the granted paths when the user drops. */ })
+    }
+    const soleRoot = workspace()?.folders?.length ? undefined : root
+    const folder = overSidebar && root
+      ? explicitFolder ?? soleRoot
+      : !intoDocument && overContent ? soleRoot : undefined
+    const needsWorkspace = !root && !restoringWorkspace() && !intoDocument && (overSidebar || overContent)
+    setImportTarget(payload.type === 'drop' ? undefined : folder ?? (needsWorkspace ? '' : undefined))
     if (payload.type !== 'drop' || !payload.paths.length) return
-    if (root && folder) void importWorkspaceFiles(folderFor(folder) ?? root, folder, payload.paths)
-    else if (handle && !preview() && editorIsEditable() && target?.closest('.ProseMirror')) {
-      const pos = handle.editor.view.posAtCoords(point)?.pos
-      insertFiles(payload.paths, pos === undefined ? undefined : { from: pos, to: pos })
+    if (!overSidebar && !overContent) return
+    const originalDocument = path()
+    try {
+      if (explicitFolder) {
+        const owner = folderFor(explicitFolder)
+        if (owner) await importWorkspaceFiles(owner, explicitFolder, payload.paths)
+        return
+      }
+      const directories = new Set(await desktopWorkspace.droppedDirectories(payload.paths))
+      if (disposed) return
+      let current = workspace()
+      for (const directory of directories) {
+        current = await desktopWorkspace.selectRoot(directory)
+        if (disposed) return
+        setWorkspace(current)
+        setSidebarVisible(true)
+        setWorkspaceReveal(directory)
+      }
+      if (directories.size) {
+        setFailure(undefined)
+        setImportMessage(`已打开 ${directories.size} 个工作区根目录`)
+      }
+      const files = payload.paths.filter(file => !directories.has(file))
+      if (!files.length) return
+      if (directories.size && !root && current && !intoDocument) {
+        if (current.folders?.length) setFailure('请将文件拖到目标根目录或文件夹')
+        else await importWorkspaceFiles(current.root, current.root, files)
+        return
+      }
+      if (originalDocument !== path()) return
+      if (root && folder) void importWorkspaceFiles(folderFor(folder) ?? root, folder, files)
+      else if (intoDocument) {
+        const pos = handle?.editor.view.posAtCoords(point)?.pos
+        insertFiles(files, pos === undefined ? undefined : { from: pos, to: pos })
+      } else if (needsWorkspace) {
+        void runFileAction(async () => {
+          const current = await pickWorkspace()
+          if (!current) return true
+          const separator = current.root.startsWith('/') ? '/' : '\\'
+          const destination = current.root.endsWith(separator) ? current.root : current.root + separator
+          const toCopy = files.filter(file => file.slice(0, file.lastIndexOf(separator) + 1) !== destination)
+          if (toCopy.length) await importWorkspaceFiles(current.root, current.root, toCopy)
+          return true
+        }, '导入失败')
+      } else if (root) setFailure('请将文件拖到目标根目录或文件夹')
+    } catch (error) {
+      setFailure(`导入失败 · ${String(error)}`)
     }
   })
 
@@ -1540,7 +1612,8 @@ export default function App() {
     <WorkspaceSidebar
       workspace={current} visible={sidebarVisible()} restoring={restoringWorkspace()}
       active={activeFile()} reveal={workspaceReveal()} revision={workspaceRevision()}
-      pending={pendingOpen()?.entry.path} importTarget={importTarget()}
+      pending={pendingOpen()?.entry.path} rootDrop={rootDrop()}
+      importTarget={rootDrop() === 'active' ? undefined : importTarget()}
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
@@ -1553,7 +1626,6 @@ export default function App() {
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}
       onPasteSystem={mac ? pasteWorkspaceClipboard : undefined}
-      onClose={() => void closeWorkspace()}
     />
   )
 

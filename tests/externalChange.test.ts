@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
+import { PhysicalPosition } from '@tauri-apps/api/dpi'
+import { desktopDir } from '@tauri-apps/api/path'
+import type { DragDropEvent } from '@tauri-apps/api/webview'
 import type { Editor } from '@tiptap/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
@@ -8,11 +11,21 @@ import { ChangedOnDisk, desktopDocuments, desktopWorkspace, type WorkspaceWatchE
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/plugin-dialog', { spy: true })
+vi.mock('@tauri-apps/api/path', { spy: true })
 vi.mock('@tauri-apps/api/core', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/core')>(), isTauri: () => true, invoke: async () => null,
 }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
-vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }))
+let dragEvent: ((event: { payload: DragDropEvent }) => void) | undefined
+vi.mock('@tauri-apps/api/webview', async (load) => ({
+  ...await load<typeof import('@tauri-apps/api/webview')>(),
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (listener: typeof dragEvent) => {
+      dragEvent = listener
+      return () => { dragEvent = undefined }
+    },
+  }),
+}))
 vi.mock('../src/ui/ViewerFrame', () => ({ default: () => null }))
 
 const root = '/notes'
@@ -20,6 +33,7 @@ const doc = { name: 'doc.md', path: root + '/doc.md', markdown: true, directory:
 
 // A fake disk: a version is simply the file's text.
 function setup(initial: string) {
+  vi.spyOn(desktopWorkspace, 'droppedDirectories').mockResolvedValue([])
   const disk = { text: initial, files: [doc] }
   const watchers: ((event: WorkspaceWatchEvent) => void)[] = []
   vi.spyOn(desktopWorkspace, 'restoreRoot').mockResolvedValue({ root, entries: [doc] })
@@ -244,10 +258,12 @@ it('adds an external folder, edits its original document and removes only the re
   const { write } = setup('第一版')
   const cloud = '/cloud/notes'
   const note = { ...doc, path: cloud + '/doc.md' }
+  const desktop = 'D:\\OneDrive\\桌面'
+  vi.mocked(desktopDir).mockResolvedValueOnce(desktop)
   const dialog = await import('@tauri-apps/plugin-dialog')
   vi.mocked(dialog.open).mockResolvedValueOnce(cloud)
   const update = vi.spyOn(desktopWorkspace, 'updateFolder').mockImplementation(async (_, folder, remove) =>
-    remove ? [] : [folder])
+    ({ root, entries: [doc], folders: remove ? [] : [folder] }))
   vi.mocked(desktopWorkspace.entries).mockImplementation(async (owner, path) => {
     if (path === cloud && owner === cloud) return [note]
     return [doc]
@@ -259,9 +275,12 @@ it('adds an external folder, edits its original document and removes only the re
   const choose = (label: string) => click(Array.from(element.querySelectorAll<HTMLButtonElement>(
     '[role="menuitem"]')).find(button => button.textContent === label)!)
   await vi.waitFor(() => expect(row(doc.path)).toBeTruthy())
-  click(element.querySelector<HTMLButtonElement>('.workspace-more')!)
-  choose('添加文件夹到工作区…')
+  const add = element.querySelector<HTMLButtonElement>('.workspace-title button')!
+  expect(add.textContent).toBe('添加文件夹到工作区')
+  click(add)
+  expect(element.querySelector('[role="menu"]')).toBeNull()
   await vi.waitFor(() => expect(row(cloud)).toBeTruthy())
+  expect(dialog.open).toHaveBeenCalledWith(expect.objectContaining({ directory: true, defaultPath: desktop }))
   expect(update).toHaveBeenCalledWith(root, cloud, false)
   click(row(cloud)!)
   await vi.waitFor(() => expect(row(note.path)).toBeTruthy())
@@ -275,6 +294,116 @@ it('adds an external folder, edits its original document and removes only the re
   choose('从工作区移除')
   await vi.waitFor(() => expect(row(cloud)).toBeNull())
   expect(update).toHaveBeenCalledWith(root, cloud, true)
+})
+
+it('creates in the chosen peer root and requires a destination for loose file drops', async () => {
+  setup('第一版')
+  const other = '/cloud/articles'
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: [doc], folders: [other] })
+  vi.mocked(desktopWorkspace.entries).mockImplementation(async owner => owner === other ? [] : [doc])
+  const created = { directory: true, markdown: false, name: 'drafts', path: other + '/drafts' }
+  const create = vi.spyOn(desktopWorkspace, 'create').mockResolvedValue(created)
+  const imported = vi.spyOn(desktopWorkspace, 'importFiles')
+  const element = mount()
+  const row = await vi.waitFor(() => {
+    const button = element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${other}"] > .workspace-row-action`)
+    expect(button).toBeTruthy()
+    return button!
+  })
+  afterUiEvent(() => row.click())
+  const action = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === '新建文件夹…')!
+  afterUiEvent(() => action.click())
+  const field = element.querySelector<HTMLInputElement>('input[aria-label="文件夹名称"]')!
+  field.value = created.name
+  afterUiEvent(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(other, other, created.name, true))
+  vi.spyOn(document, 'elementFromPoint').mockReturnValue(element.querySelector('.workspace-title'))
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'drop', position: new PhysicalPosition(10, 40), paths: ['/Downloads/example.md'] } }))
+  await vi.waitFor(() => expect(element.textContent).toContain('请将文件拖到目标根目录或文件夹'))
+  expect(imported).not.toHaveBeenCalled()
+})
+
+it.each(['tauri.conf.json', 'tauri.macos.conf.json'])('enables native folder drops in the main window of %s', config => {
+  const { app } = JSON.parse(readFileSync('src-tauri/' + config, 'utf8'))
+  expect(app.windows.find((window: { label: string }) => window.label === 'main')).toMatchObject({ dragDropEnabled: true })
+})
+
+it('opens dropped directories as peer roots below existing roots without importing their files', async () => {
+  setup('第一版')
+  const workspace = { root, demo: root, entries: [doc] }
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue(workspace)
+  const paths = ['/projects/first', '/articles/second']
+  vi.mocked(desktopWorkspace.droppedDirectories).mockResolvedValue(paths)
+  const opened = vi.spyOn(desktopWorkspace, 'selectRoot').mockImplementation(async dir =>
+    ({ ...workspace, folders: paths.slice(0, paths.indexOf(dir) + 1) }))
+  const copied = vi.spyOn(desktopWorkspace, 'importFiles')
+  const element = mount()
+  await vi.waitFor(() => expect(element.querySelector('.workspace-root-toggle')).toBeTruthy())
+  vi.spyOn(document, 'elementFromPoint').mockImplementation(() => element.querySelector('#workspace-sidebar'))
+  const position = new PhysicalPosition(10, 70)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'enter', position, paths } }))
+  await vi.waitFor(() => expect(element.querySelector('.workspace-linked-roots + .workspace-root-drop.is-active')).toBeTruthy())
+  expect(element.querySelector('.workspace-row.workspace-drop-target')).toBeNull()
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'drop', position: new PhysicalPosition(10, 70), paths } }))
+  await vi.waitFor(() => expect([...element.querySelectorAll('.workspace-linked-roots > li > .workspace-row')]
+    .map(row => row.getAttribute('data-workspace-entry'))).toEqual([root, ...paths]))
+  expect(opened.mock.calls.map(([path]) => path)).toEqual(paths)
+  expect(copied).not.toHaveBeenCalled()
+})
+
+it('highlights the child folder and imports there when dragging off the root drop zone', async () => {
+  setup('第一版')
+  const child = { path: root + '/photos', name: 'photos', directory: true, markdown: false }
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: [child] })
+  vi.mocked(desktopWorkspace.entries).mockImplementation(async (_, folder) => folder === root ? [child] : [])
+  const paths = ['/Downloads/album']
+  vi.mocked(desktopWorkspace.droppedDirectories).mockResolvedValue(paths)
+  const copied = vi.spyOn(desktopWorkspace, 'importFiles').mockResolvedValue({ paths: [child.path + '/album'], failed: 0 })
+  const opened = vi.spyOn(desktopWorkspace, 'selectRoot')
+  const element = mount()
+  const row = await vi.waitFor(() => {
+    const row = element.querySelector<HTMLElement>(`[data-workspace-entry="${child.path}"]`)
+    expect(row).toBeTruthy()
+    return row!
+  })
+  const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(element.querySelector('#workspace-sidebar'))
+  const position = new PhysicalPosition(10, 70)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'enter', position, paths } }))
+  await vi.waitFor(() => expect(element.querySelector('.workspace-root-drop.is-active')).toBeTruthy())
+  hit.mockReturnValue(row)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'over', position } }))
+  expect(element.querySelector('.workspace-root-drop.is-active')).toBeNull()
+  expect(row.classList.contains('workspace-drop-target')).toBe(true)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'drop', position, paths } }))
+  await vi.waitFor(() => expect(copied).toHaveBeenCalledExactlyOnceWith(root, child.path, paths))
+  expect(opened).not.toHaveBeenCalled()
+  expect(element.querySelector('.workspace-root-drop')).toBeNull()
+})
+
+it('chooses a destination when files are dropped into an empty workspace and then accepts further drops', async () => {
+  setup('第一版')
+  const desktop = '/Users/writer/Desktop'
+  vi.mocked(desktopDir).mockResolvedValueOnce(desktop)
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue(null)
+  const dialog = await import('@tauri-apps/plugin-dialog')
+  vi.mocked(dialog.open).mockResolvedValueOnce(root)
+  vi.spyOn(desktopWorkspace, 'selectRoot').mockResolvedValue({ root, entries: [doc] })
+  const importFiles = vi.spyOn(desktopWorkspace, 'importFiles').mockResolvedValue({ paths: [doc.path], failed: 0 })
+  const element = mount()
+  await vi.waitFor(() => expect(element.querySelector('.workspace-start')?.textContent).toContain('没有打开的文件夹'))
+  expect(element.querySelectorAll('.workspace-title button')).toHaveLength(1)
+  vi.spyOn(document, 'elementFromPoint').mockImplementation(() => element.querySelector('#workspace-sidebar'))
+  const position = new PhysicalPosition(15, 60)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'over', position } }))
+  expect(element.querySelector('.workspace-title')?.classList.contains('workspace-drop-target')).toBe(true)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'drop', position, paths: ['/Downloads/doc.md', doc.path] } }))
+  await vi.waitFor(() => expect(element.querySelector('.statusbar')?.textContent).toContain('已导入 1 项'))
+  expect(importFiles).toHaveBeenNthCalledWith(1, root, root, ['/Downloads/doc.md'])
+  expect(element.querySelector('.workspace-title')?.classList.contains('workspace-drop-target')).toBe(false)
+  afterUiEvent(() => dragEvent?.({ payload: { type: 'drop', position, paths: ['/Downloads/next.pdf'] } }))
+  await vi.waitFor(() => expect(importFiles).toHaveBeenNthCalledWith(2, root, root, ['/Downloads/next.pdf']))
+  expect(dialog.open).toHaveBeenCalledTimes(1)
+  expect(dialog.open).toHaveBeenCalledWith(expect.objectContaining({ directory: true, defaultPath: desktop }))
 })
 
 it('previews the current Markdown in the WeChat sidebar and applies a theme across edits', async () => {

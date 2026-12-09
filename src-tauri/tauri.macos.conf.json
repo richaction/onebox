@@ -6,7 +6,7 @@
       "title": "Onebox",
       "width": 1100,
       "height": 760,
-      "dragDropEnabled": false,
+      "dragDropEnabled": true,
       "titleBarStyle": "Overlay",
       "hiddenTitle": true,
       "acceptFirstMouse": true

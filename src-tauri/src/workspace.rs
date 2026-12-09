@@ -1,10 +1,10 @@
+#[cfg(target_os = "macos")]
+use crate::clipboard::write_files_to_pasteboard;
 use crate::{
     attachments::{copy_with_hash, document_name, normalize, relative_href, FILE_OPERATION},
     fs::{selected_path, write_file},
     workspace_links::{links, rebased_link, rewrite},
 };
-#[cfg(target_os = "macos")]
-use crate::clipboard::write_files_to_pasteboard;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,6 +29,7 @@ pub(crate) struct WorkspaceEntry {
 pub(crate) struct WorkspaceRoot {
     root: PathBuf,
     folders: Vec<PathBuf>,
+    demo: Option<PathBuf>,
     entries: Vec<WorkspaceEntry>,
 }
 
@@ -94,98 +95,82 @@ fn workspace_preference(app: &AppHandle) -> Result<PathBuf, String> {
         .join("workspace.json"))
 }
 
-fn remembered_root(settings: &Path) -> Result<Option<PathBuf>, String> {
-    match fs::read_to_string(settings) {
-        Ok(text) => serde_json::from_str(&text).map_err(|err| err.to_string()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.to_string()),
-    }
-}
-
-fn remember_root(settings: &Path, root: Option<&Path>) -> Result<(), String> {
-    fs::create_dir_all(settings.parent().unwrap()).map_err(|err| err.to_string())?;
-    let text = serde_json::to_string(&root).map_err(|err| err.to_string())?;
-    write_file(settings, &text).map_err(|err| err.to_string())
-}
-
-type FolderReferences = BTreeMap<PathBuf, Vec<PathBuf>>;
-
-fn folder_references(settings: &Path) -> Result<FolderReferences, String> {
-    match fs::read(settings.with_file_name("workspace-folders.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| err.to_string()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(err) => Err(err.to_string()),
-    }
-}
-
 fn active_roots(settings: &Path) -> Result<Vec<PathBuf>, String> {
-    let Some(primary) = remembered_root(settings)? else {
-        return Ok(Vec::new());
+    let bytes = match fs::read(settings) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e.to_string()),
     };
-    let mut roots = folder_references(settings)?
-        .remove(&primary)
-        .unwrap_or_default();
-    roots.push(primary);
-    Ok(roots)
-}
-
-fn workspace_root(
-    app: &AppHandle,
-    settings: &Path,
-    path: PathBuf,
-) -> Result<WorkspaceRoot, String> {
-    let entries = list_entries(&path).map_err(|err| format!("读取目录失败：{err}"))?;
-    let folders = folder_references(settings)?
-        .remove(&path)
-        .unwrap_or_default();
-    for folder in &folders {
-        if folder.is_dir() && folder.canonicalize().is_ok_and(|actual| &actual == folder) {
-            app.fs_scope()
-                .allow_directory(folder, true)
-                .map_err(|err| err.to_string())?;
-        }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Roots(Vec<PathBuf>),
+        Legacy(Option<PathBuf>),
     }
-    Ok(WorkspaceRoot {
-        root: path,
-        folders,
-        entries,
-    })
-}
-
-fn set_folder_reference(
-    settings: &Path,
-    root: &Path,
-    folder: &Path,
-    remove: bool,
-) -> Result<Vec<PathBuf>, String> {
-    if remembered_root(settings)?.as_deref() != Some(root) {
-        return Err("工作区已切换".into());
-    }
-    let mut references = folder_references(settings)?;
-    let folders = references.entry(root.to_owned()).or_default();
-    if remove {
-        folders.retain(|saved| saved != folder);
-    } else {
-        if !folder.is_dir() {
-            return Err("请选择文件夹".into());
-        }
-        for existing in folders
-            .iter()
-            .map(PathBuf::as_path)
-            .chain(std::iter::once(root))
-        {
-            if existing.starts_with(folder) || folder.starts_with(existing) {
-                return Err("此文件夹已在工作区中，或与已有文件夹重叠".into());
+    match serde_json::from_slice(&bytes).map_err(|e| e.to_string())? {
+        Saved::Roots(roots) => Ok(roots),
+        Saved::Legacy(None) => Ok(vec![]),
+        Saved::Legacy(Some(primary)) => {
+            let mut roots = vec![primary.clone()];
+            match fs::read(settings.with_file_name("workspace-folders.json")) {
+                Ok(data) => {
+                    let mut refs: BTreeMap<PathBuf, Vec<PathBuf>> =
+                        serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+                    roots.extend(refs.remove(&primary).unwrap_or_default());
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
             }
+            Ok(roots)
         }
-        fs::read_dir(folder).map_err(|err| err.to_string())?;
-        folders.push(folder.to_owned());
     }
-    let updated = folders.clone();
-    let json = serde_json::to_string(&references).map_err(|err| err.to_string())?;
-    write_file(&settings.with_file_name("workspace-folders.json"), &json)
-        .map_err(|err| err.to_string())?;
-    Ok(updated)
+}
+
+fn save_roots(settings: &Path, roots: &[PathBuf]) -> Result<(), String> {
+    fs::create_dir_all(settings.parent().unwrap()).map_err(|e| e.to_string())?;
+    write_file(
+        settings,
+        &serde_json::to_string(roots).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn add_root(roots: &mut Vec<PathBuf>, path: PathBuf) -> Result<(), String> {
+    if roots.contains(&path) {
+        return Ok(());
+    }
+    if roots
+        .iter()
+        .any(|root| root.starts_with(&path) || path.starts_with(root))
+    {
+        return Err("此文件夹与已有工作区根目录重叠".into());
+    }
+    fs::read_dir(&path).map_err(|e| e.to_string())?;
+    roots.push(path);
+    Ok(())
+}
+
+fn workspace_root(app: &AppHandle, roots: &[PathBuf]) -> Result<Option<WorkspaceRoot>, String> {
+    let Some(root) = roots
+        .iter()
+        .find(|p| p.is_dir() && p.canonicalize().is_ok_and(|real| &real == *p))
+    else {
+        return Ok(None);
+    };
+    let demo = demo_workspace_path(app)?.canonicalize().ok();
+    for path in roots {
+        if path.is_dir() && path.canonicalize().is_ok_and(|real| real == *path) {
+            app.fs_scope()
+                .allow_directory(path, true)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(Some(WorkspaceRoot {
+        root: root.clone(),
+        entries: list_entries(root).map_err(|e| e.to_string())?,
+        folders: roots.iter().filter(|p| *p != root).cloned().collect(),
+        demo,
+    }))
 }
 
 #[tauri::command]
@@ -194,28 +179,73 @@ pub(crate) async fn update_workspace_folder(
     root: PathBuf,
     path: String,
     remove: bool,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<Option<WorkspaceRoot>, String> {
     let settings = workspace_preference(&app)?;
     let folder = if remove {
         PathBuf::from(path)
     } else {
         selected_path(&app, path)?
     };
-    tokio::task::spawn_blocking(move || {
-        let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
-        let folder = if remove {
-            folder
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
+        let mut roots = active_roots(&settings)?;
+        if !roots.contains(&root) {
+            return Err("工作区已切换".into());
+        }
+        if remove {
+            roots.retain(|p| p != &folder);
         } else {
-            let folder = folder.canonicalize().map_err(|err| err.to_string())?;
-            app.fs_scope()
-                .allow_directory(&folder, true)
-                .map_err(|err| err.to_string())?;
-            folder
-        };
-        set_folder_reference(&settings, &root, &folder, remove)
+            add_root(
+                &mut roots,
+                folder.canonicalize().map_err(|e| e.to_string())?,
+            )?;
+        }
+        let workspace = workspace_root(&app, &roots)?;
+        save_roots(&settings, &roots)?;
+        Ok(workspace)
     })
     .await
-    .map_err(|err| err.to_string())?
+    .map_err(|e| e.to_string())?
+}
+
+// Finder paths enter the filesystem scope only on drop. During hover, accept
+// exactly the OS-provided payload for type detection without granting access.
+#[derive(Default)]
+pub(crate) struct HoveredPaths(std::sync::Mutex<Vec<PathBuf>>);
+
+impl HoveredPaths {
+    pub(crate) fn update(&self, event: &tauri::DragDropEvent) {
+        match event {
+            tauri::DragDropEvent::Enter { paths, .. } => {
+                self.0.lock().unwrap().clone_from(paths);
+            }
+            tauri::DragDropEvent::Drop { .. } | tauri::DragDropEvent::Leave => {
+                self.0.lock().unwrap().clear();
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn dropped_workspace_directories(
+    app: AppHandle,
+    paths: Vec<String>,
+) -> Result<Vec<PathBuf>, String> {
+    let hovering = app.state::<HoveredPaths>().0.lock().unwrap()
+        .iter().map(PathBuf::as_path).eq(paths.iter().map(Path::new));
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut directories = Vec::new();
+        for path in paths {
+            let path = if hovering { PathBuf::from(path) } else { selected_path(&app, path)? };
+            if path.is_dir() {
+                directories.push(path);
+            }
+        }
+        Ok(directories)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -357,11 +387,10 @@ async fn activate_workspace(
             seed_demo_workspace(&selected).map_err(|err| format!("无法准备调试样例：{err}"))?;
         }
         let root = selected.canonicalize().map_err(|err| err.to_string())?;
-        let workspace = workspace_root(&app, &settings, root)?;
-        app.fs_scope()
-            .allow_directory(&workspace.root, true)
-            .map_err(|err| err.to_string())?;
-        remember_root(&settings, Some(&workspace.root))?;
+        let mut roots = active_roots(&settings)?;
+        add_root(&mut roots, root)?;
+        let workspace = workspace_root(&app, &roots)?.ok_or("无法读取工作区")?;
+        save_roots(&settings, &roots)?;
         Ok(workspace)
     })
     .await
@@ -375,22 +404,14 @@ pub(crate) async fn restore_workspace_root(
     let settings = workspace_preference(&app)?;
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
-        let Some(root) = remembered_root(&settings)? else {
-            return Ok(None);
-        };
-        if !root.is_absolute() || !root.canonicalize().is_ok_and(|resolved| resolved == root) {
-            return Ok(None);
-        }
-        if cfg!(debug_assertions) && demo_workspace_path(&app).is_ok_and(|demo| demo == root) {
-            if let Err(err) = seed_demo_workspace(&root) {
-                eprintln!("Unable to refresh demo fixtures: {err}");
+        let roots = active_roots(&settings)?;
+        if cfg!(debug_assertions) {
+            let demo = demo_workspace_path(&app)?;
+            if roots.contains(&demo) {
+                seed_demo_workspace(&demo).map_err(|e| e.to_string())?;
             }
         }
-        let workspace = workspace_root(&app, &settings, root)?;
-        app.fs_scope()
-            .allow_directory(&workspace.root, true)
-            .map_err(|err| err.to_string())?;
-        Ok(Some(workspace))
+        workspace_root(&app, &roots)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -401,7 +422,7 @@ pub(crate) async fn clear_workspace_root(app: AppHandle) -> Result<(), String> {
     let settings = workspace_preference(&app)?;
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
-        remember_root(&settings, None)
+        save_roots(&settings, &[])
     })
     .await
     .map_err(|err| err.to_string())?
@@ -547,7 +568,7 @@ pub(crate) async fn import_workspace_files(
         let mut result = WorkspaceImport::default();
         for source in sources {
             match source.and_then(|source| {
-                copy_into_workspace(&source, &folder).map_err(|err| err.to_string())
+                copy_import_entry(&source, &folder)
             }) {
                 Ok(path) => result.paths.push(path),
                 Err(_) => result.failed += 1,
@@ -657,8 +678,7 @@ fn read_clipboard_paths(
     Ok(Some(paths))
 }
 
-#[cfg(target_os = "macos")]
-fn copy_clipboard_entry(source: &Path, folder: &Path) -> Result<PathBuf, String> {
+fn copy_import_entry(source: &Path, folder: &Path) -> Result<PathBuf, String> {
     let metadata = fs::symlink_metadata(source).map_err(|err| err.to_string())?;
     if metadata.is_dir() {
         let source = source.canonicalize().map_err(|err| err.to_string())?;
@@ -700,7 +720,7 @@ pub(crate) async fn paste_workspace_clipboard(
             };
             let mut result = WorkspaceImport::default();
             for path in paths {
-                match copy_clipboard_entry(&path, &folder) {
+                match copy_import_entry(&path, &folder) {
                     Ok(path) => result.paths.push(path),
                     Err(_) => result.failed += 1,
                 }
@@ -2022,7 +2042,7 @@ mod tests {
             write_files_to_pasteboard(&board, std::slice::from_ref(&source)).unwrap();
             let paths = read_clipboard_paths(&board, Some(local)).unwrap().unwrap();
             assert_eq!(paths, std::slice::from_ref(&source));
-            let pasted = copy_clipboard_entry(&paths[0], &target).unwrap();
+            let pasted = copy_import_entry(&paths[0], &target).unwrap();
             assert_eq!(pasted, target.join("资料.v2"));
             assert!(pasted.join("子目录/空目录").is_dir());
             assert_eq!(
@@ -2031,10 +2051,10 @@ mod tests {
             );
             assert!(source.join("子目录/笔记.txt").is_file());
             assert_eq!(
-                copy_clipboard_entry(&paths[0], &target).unwrap(),
+                copy_import_entry(&paths[0], &target).unwrap(),
                 target.join("资料.v2 (2)")
             );
-            assert!(copy_clipboard_entry(&source, &source.join("子目录").canonicalize().unwrap()).is_err());
+            assert!(copy_import_entry(&source, &source.join("子目录").canonicalize().unwrap()).is_err());
             board.clearContents();
             assert_eq!(read_clipboard_paths(&board, Some(local)).unwrap(), Some(vec![]));
         });
@@ -2220,21 +2240,21 @@ mod tests {
             fs::create_dir(dir).unwrap();
         }
         fs::write(cloud.join("note.md"), "original").unwrap();
-        remember_root(&settings, Some(&primary)).unwrap();
-        assert_eq!(
-            set_folder_reference(&settings, &primary, &cloud, false).unwrap(),
-            vec![cloud.clone()]
-        );
-        assert!(set_folder_reference(&settings, &primary, &cloud, false).is_err());
-        assert!(set_folder_reference(&settings, &primary, &base, false).is_err());
-        remember_root(&settings, Some(&other)).unwrap();
-        assert_eq!(active_roots(&settings).unwrap(), vec![other]);
-        remember_root(&settings, Some(&primary)).unwrap();
-        assert!(active_roots(&settings).unwrap().contains(&cloud));
-        assert!(set_folder_reference(&settings, &primary, &cloud, true)
-            .unwrap()
-            .is_empty());
-        assert!(!active_roots(&settings).unwrap().contains(&cloud));
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, serde_json::to_vec(&primary).unwrap()).unwrap();
+        fs::write(
+            settings.with_file_name("workspace-folders.json"),
+            serde_json::to_vec(&BTreeMap::from([(primary.clone(), vec![cloud.clone()])])).unwrap(),
+        )
+        .unwrap();
+        let mut roots = active_roots(&settings).unwrap();
+        assert_eq!(roots, vec![primary.clone(), cloud.clone()]);
+        add_root(&mut roots, other.clone()).unwrap();
+        add_root(&mut roots, other.clone()).unwrap();
+        assert!(add_root(&mut roots, base).is_err());
+        roots.retain(|p| p != &primary);
+        save_roots(&settings, &roots).unwrap();
+        assert_eq!(active_roots(&settings).unwrap(), vec![cloud.clone(), other]);
         assert_eq!(
             fs::read_to_string(cloud.join("note.md")).unwrap(),
             "original"
@@ -2246,15 +2266,9 @@ mod tests {
     fn starts_without_a_root_and_only_restores_the_last_saved_choice() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings/workspace.json");
-        assert_eq!(remembered_root(&settings).unwrap(), None);
-        let root = temp.path().canonicalize().unwrap();
-        remember_root(&settings, Some(&root)).unwrap();
-        assert_eq!(
-            remembered_root(&settings).unwrap().as_deref(),
-            Some(root.as_path())
-        );
-        remember_root(&settings, None).unwrap();
-        assert_eq!(remembered_root(&settings).unwrap(), None);
+        assert!(active_roots(&settings).unwrap().is_empty());
+        save_roots(&settings, &[]).unwrap();
+        assert!(active_roots(&settings).unwrap().is_empty());
     }
 
     #[test]

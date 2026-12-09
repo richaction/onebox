@@ -108,6 +108,12 @@ pub fn run() {
 
     let builder = builder
         .manage(std::sync::Mutex::new(markdown::PendingDocument::default()))
+        .manage(workspace::HoveredPaths::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(drag) = event {
+                window.state::<workspace::HoveredPaths>().update(drag);
+            }
+        })
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
@@ -163,6 +169,7 @@ pub fn run() {
             attachments::transfer_document,
             workspace::select_workspace_root,
             workspace::update_workspace_folder,
+            workspace::dropped_workspace_directories,
             workspace::open_demo_workspace,
             workspace::restore_workspace_root,
             workspace::clear_workspace_root,

@@ -19,6 +19,44 @@ function tapToolbar(button: HTMLButtonElement) {
   }
 }
 
+it('remembers a collapsed primary root without hiding other roots', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = '/Onebox 调试样例'
+  const linked = '/notes'
+  const key = `onebox:workspace-root-collapsed:${root}`
+  const previous = localStorage.getItem(key)
+  localStorage.removeItem(key)
+  const mount = () => render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, demo: root, folders: [linked], entries: [{ path: `${root}/guide.md`, name: 'guide.md', directory: false, markdown: true }] },
+    visible: true, restoring: false, active: null, revision: 0,
+    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  let dispose = mount()
+  const button = () => host.querySelector<HTMLButtonElement>('.workspace-root-toggle')!
+  const body = () => host.querySelector<HTMLElement>('.workspace-root-entries')!
+  try {
+    expect(button().getAttribute('aria-expanded')).toBe('true')
+    afterUiEvent(() => button().click())
+    expect(body().hidden).toBe(true)
+    expect([...host.querySelectorAll('.workspace-linked-roots > li > .workspace-row')].map(row => row.getAttribute('data-workspace-entry'))).toEqual([root, linked])
+    expect(body().contains(host.querySelector(`[data-workspace-entry="${linked}"]`)!)).toBe(false)
+    expect(host.querySelector(`.workspace-linked-roots [data-workspace-entry="${linked}"]`)).toBeTruthy()
+    dispose()
+    dispose = mount()
+    expect(button().getAttribute('aria-expanded')).toBe('false')
+    expect(body().hidden).toBe(true)
+    afterUiEvent(() => button().click())
+    expect(body().hidden).toBe(false)
+    expect(body().textContent).toContain('guide.md')
+  } finally {
+    dispose()
+    host.remove()
+    if (previous === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, previous)
+  }
+})
+
 it.each(['document.typ', 'document.typst', 'artwork.PSD', 'layout.idml'])('offers external opening for %s without loading the preview frame', (name) => {
   const host = document.createElement('div')
   const onSettled = vi.fn()
@@ -210,7 +248,7 @@ it('keeps the sidebar steady on open and remembers contextual placement after re
       setActive(entry.path)
     },
     onTrash: async () => {}, onRename: async (entry) => entry.path,
-    onMove: async () => {}, onPaste: async () => {}, onClose: noop,
+    onMove: async () => {}, onPaste: async () => {},
   }), host)
   let dispose = mount()
   const names = (path: string) => [...host.querySelectorAll(`ul[data-workspace-folder="${path}"] > li > .workspace-row`)]
@@ -244,20 +282,17 @@ it('keeps the sidebar steady on open and remembers contextual placement after re
     expect(names(folder.path)).toEqual([subfolder.path, dotfile.path, nested.path])
     expect(localStorage.getItem(orderKey)).toBe(savedOrder)
 
-    choose(dotfile.path, '打开文件…')
-    await vi.advanceTimersByTimeAsync(0)
-    expect(names(folder.path)).toEqual([subfolder.path, dotfile.path, nested.path])
-    choose(folder.path, '打开文件…')
+    choose(folder.path, '导入文件到此处…')
     await vi.advanceTimersByTimeAsync(0)
     expect(names(folder.path)).toEqual([nested.path, subfolder.path, dotfile.path])
 
-    choose(dotfile.path, '新建文件…')
+    choose(folder.path, '新建文件…')
     const draft = host.querySelector<HTMLInputElement>('input[aria-label="文件名称"]')!
-    expect(draft.closest('li')?.previousElementSibling?.firstElementChild?.getAttribute('data-workspace-entry')).toBe(dotfile.path)
+    expect(draft.closest('li')?.previousElementSibling).toBeNull()
     draft.value = 'added.md'
     afterUiEvent(() => draft.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     await vi.advanceTimersByTimeAsync(0)
-    const saved = [nested.path, subfolder.path, dotfile.path, `${folder.path}/added.md`]
+    const saved = [`${folder.path}/added.md`, nested.path, subfolder.path, dotfile.path]
     expect(names(folder.path)).toEqual(saved)
     expect(JSON.parse(localStorage.getItem(orderKey)!)[folder.path]).toEqual(saved)
     dispose()
@@ -297,7 +332,6 @@ it('marks a valid drop folder before moving and clears the mark on release', () 
     onOpenWorkspace: noop,
     onRevealLocation: async () => {},
     onPaste: async () => {},
-    onClose: noop,
   }), host)
   const sourceRow = host.querySelector<HTMLElement>('[data-workspace-folder="/work/source"]')!
   const targetRow = host.querySelector<HTMLElement>('[data-workspace-folder="/work/target"]')!
@@ -324,7 +358,7 @@ it('marks a valid drop folder before moving and clears the mark on release', () 
     afterUiEvent(() => window.dispatchEvent(release))
     expect(targetRow.parentElement!.classList.contains('workspace-drop-after')).toBe(false)
     expect([...host.querySelectorAll('[data-workspace-entry]')].map((row) => row.getAttribute('data-workspace-entry')))
-      .toEqual([target.path, source.path])
+      .toEqual(['/work', target.path, source.path])
     expect(onMove).not.toHaveBeenCalled()
     const targetButton = targetRow.querySelector('button')!
     expect(clickAtRelease(targetButton, release.timeStamp)).toBe(false)
@@ -376,9 +410,8 @@ it('uses the same menu for right click and overflow, with inline creation and co
     onOpenWorkspace: noop,
     onRevealLocation,
     onPaste: async () => {},
-    onClose: noop,
   }), host)
-  const row = host.querySelector<HTMLElement>('[data-workspace-entry]')!
+  const row = host.querySelector<HTMLElement>(`[data-workspace-entry="${entry.path}"]`)!
   const more = row.querySelector<HTMLButtonElement>('.workspace-row-action')!
   const menuItems = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
 
@@ -456,8 +489,9 @@ it('uses the same menu for right click and overflow, with inline creation and co
     await Promise.resolve()
     await Promise.resolve()
 
+    const rootMore = host.querySelector<HTMLButtonElement>('[data-workspace-entry="/work"] > .workspace-row-action')!
     for (const kind of ['文件', '文件夹']) {
-      afterUiEvent(() => more.click())
+      afterUiEvent(() => rootMore.click())
       afterUiEvent(() => menuItems().find((button) => button.textContent === `新建${kind}…`)!.click())
       const selector = `input[aria-label="${kind}名称"]`
       const unnamed = host.querySelector<HTMLInputElement>(selector)!
@@ -469,7 +503,7 @@ it('uses the same menu for right click and overflow, with inline creation and co
     }
     expect(onCreate).not.toHaveBeenCalled()
 
-    afterUiEvent(() => host.querySelector<HTMLButtonElement>('[aria-label="工作区操作"]')!.click())
+    afterUiEvent(() => rootMore.click())
     afterUiEvent(() => menuItems().find((button) => button.textContent === '新建文件…')!.click())
     const emptyDraft = host.querySelector<HTMLInputElement>('input[aria-label="文件名称"]')!
     const target = rowButton(entry.path)
@@ -482,7 +516,7 @@ it('uses the same menu for right click and overflow, with inline creation and co
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(entry)
     await vi.waitFor(() => expect(host.contains(emptyDraft)).toBe(false))
 
-    afterUiEvent(() => more.click())
+    afterUiEvent(() => rootMore.click())
     afterUiEvent(() => menuItems().find((button) => button.textContent === '新建文件…')!.click())
     const named = host.querySelector<HTMLInputElement>('input[aria-label="文件名称"]')!
     named.value = 'draft.md'
@@ -490,7 +524,7 @@ it('uses the same menu for right click and overflow, with inline creation and co
     expect(host.contains(named)).toBe(true)
     afterUiEvent(() => named.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 
-    afterUiEvent(() => more.click())
+    afterUiEvent(() => rootMore.click())
     afterUiEvent(() => menuItems().find((button) => button.textContent === '新建文件夹…')!.click())
     const field = host.querySelector<HTMLInputElement>('.workspace-rows input')!
     expect(host.querySelector('dialog')).toBeNull()
@@ -549,7 +583,6 @@ it('copies and cuts one focused file and pastes into the focused folder or root'
     onRename: async (entry) => entry.path,
     onOpenFile: async () => undefined,
     onOpenWorkspace: () => {},
-    onClose: () => {},
   }), host)
   const row = (path: string) => host.querySelector<HTMLElement>(`[data-workspace-entry="${path}"]`)!
   const select = (path: string) => afterUiEvent(() => row(path).querySelector<HTMLButtonElement>('.workspace-row-button')!.click())
@@ -580,7 +613,7 @@ it('copies and cuts one focused file and pastes into the focused folder or root'
     expect(row(nested.path).classList.contains('workspace-row-cut')).toBe(true)
     await vi.waitFor(() => expect(hint()).toBe('已剪切 · 到 Finder 按 ⌥⌘V 移动'))
     expect(onCopy).toHaveBeenLastCalledWith([nested])
-    afterUiEvent(() => host.querySelector<HTMLElement>('.workspace-title strong')!.click())
+    afterUiEvent(() => host.querySelector<HTMLElement>('.workspace-root-toggle')!.focus())
     const pasteAttempts = onPaste.mock.calls.length
     onPaste.mockRejectedValueOnce(new Error('目标已存在同名文件'))
     expect(press('v')).toBe(true)
@@ -630,7 +663,7 @@ it('copies and cuts one focused file and pastes into the focused folder or root'
     onFileEvent?.({ paths: [nested.path], type: { modify: { kind: 'rename', mode: 'from' } } })
     await vi.waitFor(() => expect(row(nested.path)).toBeNull())
     expect(stopWatching).toHaveBeenCalled()
-    afterUiEvent(() => host.querySelector<HTMLElement>('.workspace-title strong')!.click())
+    afterUiEvent(() => host.querySelector<HTMLElement>('.workspace-root-toggle')!.focus())
     expect(press('v')).toBe(false)
 
     const button = row(source.path).querySelector<HTMLButtonElement>('.workspace-row-button')!
@@ -685,7 +718,6 @@ it('selects files across folders and applies the clipboard action to the selecti
     onRename: async (entry) => entry.path,
     onOpenFile: async () => undefined,
     onOpenWorkspace: () => {},
-    onClose: () => {},
   }), host)
   const button = (path: string) => host.querySelector<HTMLButtonElement>(
     `[data-workspace-entry="${path}"] > .workspace-row-button`,
@@ -720,6 +752,11 @@ it('selects files across folders and applies the clipboard action to the selecti
     expect(selected()).toEqual([first.path, fourth.path])
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(first)
     expect(host.querySelector('[role="menu"]')).toBeNull()
+
+    showMenu(first.path)
+    expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent))
+      .toEqual(['复制选中的 2 个文件', '剪切选中的 2 个文件'])
+    press('Escape')
 
     press('c')
     await vi.waitFor(() => expect(hints()).toEqual([[first.path, '已复制'], [fourth.path, '已复制']]))
@@ -795,7 +832,7 @@ it('selects files across folders and applies the clipboard action to the selecti
     await vi.waitFor(() => expect(hints()).toEqual([[folder.path, '已复制']]))
     expect(overview.entries()).toEqual([first, fourth])
     expect(overview.message()).toBeUndefined()
-    afterUiEvent(() => host.querySelector<HTMLButtonElement>('[aria-label="工作区操作"]')!.click())
+    showMenu(root)
     afterUiEvent(() => menuAction('粘贴').click())
     await vi.waitFor(() => expect(onPaste).toHaveBeenLastCalledWith(folder, root, false))
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -815,7 +852,7 @@ it('selects files across folders and applies the clipboard action to the selecti
 
     await cutFolder()
     const pasteCount = onPaste.mock.calls.length
-    afterUiEvent(() => host.querySelector<HTMLButtonElement>('[aria-label="工作区操作"]')!.click())
+    showMenu(root)
     afterUiEvent(() => menuAction('粘贴').click())
     expect(onPaste).toHaveBeenCalledTimes(pasteCount)
     expect(overview.cutPaths().size).toBe(0)
@@ -869,7 +906,6 @@ it('pastes Finder contents into the focused folder and only moves files from the
     onCreate: async () => {},
     onTrash: async () => {},
     onRename: async (entry) => entry.path,
-    onClose: () => {},
   }), host)
   const button = (path: string) => host.querySelector<HTMLButtonElement>(
     `[data-workspace-entry="${path}"] > .workspace-row-button`,

@@ -113,7 +113,7 @@ pnpm dev:app
 
 The FFmpeg script builds `ffmpeg` and `ffprobe` into `src-tauri/binaries/` and downloads their source on the first run. On other platforms, install the Tauri system dependencies and provide those two executables for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
 
-In the sidebar, choose **Open Folder…** to open a local directory. Choose **Open Demo** to try equations, Mermaid, file previews, and large documents in a separate editable copy.
+In the sidebar, choose **Add folder to workspace**. Each folder appears as a separate root. Choose **Open Demo** to try equations, Mermaid, file previews, and large documents in a separate editable copy.
 
 ### Connect AI
 
