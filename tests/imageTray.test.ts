@@ -33,8 +33,7 @@ async function openTray(append = false) {
   })
   const commit = vi.spyOn(desktopAttachments, 'commitStaged').mockImplementation(async (_doc, _id, picks) =>
     picks.map(index => ({ href: `assets/p${index + 1}.png`, name: `p${index + 1}.png`, image: true })))
-  const end = editor.state.doc.content.size - 1
-  controller.begin(append ? 'end' : { from: end, to: end }, post)
+  controller.begin(append ? 'end' : { from: 1, to: 1 }, post)
   const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
   await vi.waitFor(() => expect(picker.textContent).toContain('共有 3 张图'))
   picker.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))

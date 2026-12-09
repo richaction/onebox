@@ -178,7 +178,7 @@ it('replaces the slash command with a local video picked from the dialog', async
 it('confirms a single-photo X post and keeps the insertion point for another photo', async () => {
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))
-  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '/图片', onUpdate() {} })
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '', onUpdate() {} })
   const { editor } = handle
   const controller = mediaInsertion('image', editor, () => '/vault/doc.md', tray)
   cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
@@ -188,13 +188,14 @@ it('confirms a single-photo X post and keeps the insertion point for another pho
   const download = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([
     { name: 'first.jpg', href: 'assets/a.jpg', image: true },
   ])
-  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)))
-  expect(controller.begin(slashTrigger(editor.state)!)).toBe(true)
+  expect(controller.begin(editor.state.selection)).toBe(true)
   const clipboardData = new DataTransfer()
   const url = 'https://x.com/example/status/123456'
   clipboardData.setData('text/plain', url)
   const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
   const input = picker.querySelector('input')!
+  expect(picker.querySelector('[autofocus]')).toBe(picker.querySelector('.ob-dialog-header'))
+  expect(document.activeElement).not.toBe(input)
   const confirm = picker.querySelector<HTMLButtonElement>('.ob-button-primary')!
   const paste = new ClipboardEvent('paste', { clipboardData, cancelable: true })
   input.dispatchEvent(paste)
@@ -260,10 +261,11 @@ it.each(['image', 'video'] as const)('prefills a pasted %s link and cancels duri
   } finally { vi.useRealTimers() }
 })
 
-it('waits for confirmation after choosing a local image', async () => {
+it('waits for confirmation and appends a local image after existing images', async () => {
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))
-  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '', onUpdate() {} })
+  const existing = '前文\n\n![已有](assets/existing.png)'
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: existing, onUpdate() {} })
   const controller = mediaInsertion('image', handle.editor, () => '/vault/doc.md', tray)
   const previous = pick.file
   cleanup = () => { pick.file = previous; controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
@@ -280,5 +282,5 @@ it('waits for confirmation after choosing a local image', async () => {
   expect(local).not.toHaveBeenCalled()
   picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
   expect(picker.querySelector('.preview-spinner')).toBeTruthy()
-  await vi.waitFor(() => expect(handle.toMarkdown().trim()).toBe('![a.png](assets/a.png)'))
+  await vi.waitFor(() => expect(handle.toMarkdown().trim()).toBe(existing + '\n\n![a.png](assets/a.png)'))
 })

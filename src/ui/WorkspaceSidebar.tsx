@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
+import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { trackMenuPress } from '../core/menuPress'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
 import { desktopWorkspace, workspaceFolderFor, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
@@ -963,12 +964,8 @@ export default function WorkspaceSidebar(props: {
   const EntryIcons = ({ entry }: { entry: WorkspaceEntry }) => (
     <>
       <span class={{ 'workspace-chevron': true, 'has-folder': entry.directory, 'is-open': entry.directory && folderExpanded(entry.path) }} aria-hidden="true" />
-      <span class={{
-        'workspace-entry-icon': true,
-        'is-folder': entry.directory,
-        'is-folder-open': entry.directory && folderExpanded(entry.path),
-        'is-document': entry.markdown,
-      }} aria-hidden="true" />
+      <WorkspaceEntryIcon name={entry.name} directory={entry.directory}
+        open={entry.directory && folderExpanded(entry.path)} />
     </>
   )
 
@@ -1111,7 +1108,7 @@ export default function WorkspaceSidebar(props: {
     return (
       <li>
         <div class="workspace-create-row" aria-busy={pending() ? 'true' : undefined}>
-          <span class={['workspace-entry-icon', { 'is-folder': draft.directory, 'is-document': !draft.directory }]} aria-hidden="true" />
+          <WorkspaceEntryIcon name="文件名.md" directory={draft.directory} />
           <input ref={field} aria-label={label} placeholder={draft.directory ? label : '文件名.md'}
             aria-invalid={!!issue() ? 'true' : 'false'} readonly={pending()} onInput={() => setIssue(undefined)}
             onContextMenu={(event) => event.stopPropagation()}

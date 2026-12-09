@@ -26,8 +26,13 @@ it('remembers a collapsed primary root without hiding other roots', () => {
   const key = `onebox:workspace-root-collapsed:${root}`
   const previous = localStorage.getItem(key)
   localStorage.removeItem(key)
+  const icons = { 'guide.md': 'document', 'photo.JPG': 'image', 'diagram.png': 'image', 'clip.mp4': 'video',
+    'track.flac': 'audio', 'report.pdf': 'pdf', 'data.csv': 'spreadsheet', 'deck.pptx': 'slides',
+    'backup.tar.gz': 'archive', 'app.tsx': 'code', 'unknown.bin': 'file' }
   const mount = () => render(() => createComponent(WorkspaceSidebar, {
-    workspace: { root, demo: root, folders: [linked], entries: [{ path: `${root}/guide.md`, name: 'guide.md', directory: false, markdown: true }] },
+    workspace: { root, demo: root, folders: [linked], entries: Object.keys(icons).map(name => ({
+      path: `${root}/${name}`, name, directory: false, markdown: name.endsWith('.md'),
+    })) },
     visible: true, restoring: false, active: null, revision: 0,
     onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
     onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
@@ -36,8 +41,13 @@ it('remembers a collapsed primary root without hiding other roots', () => {
   const button = () => host.querySelector<HTMLButtonElement>('.workspace-root-toggle')!
   const body = () => host.querySelector<HTMLElement>('.workspace-root-entries')!
   try {
+    for (const [name, icon] of Object.entries(icons)) {
+      expect(host.querySelector(`[data-workspace-entry="${root}/${name}"] [data-file-icon]`)?.getAttribute('data-file-icon')).toBe(icon)
+    }
     expect(button().getAttribute('aria-expanded')).toBe('true')
+    expect(button().querySelector('[data-file-icon="folder-open"]')).not.toBeNull()
     afterUiEvent(() => button().click())
+    expect(button().querySelector('[data-file-icon="folder"]')).not.toBeNull()
     expect(body().hidden).toBe(true)
     expect([...host.querySelectorAll('.workspace-linked-roots > li > .workspace-row')].map(row => row.getAttribute('data-workspace-entry'))).toEqual([root, linked])
     expect(body().contains(host.querySelector(`[data-workspace-entry="${linked}"]`)!)).toBe(false)

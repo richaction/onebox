@@ -409,36 +409,10 @@ body {
 }
 
 .workspace-entry-icon {
-  box-sizing: border-box;
-  flex: 0 0 11px;
-  block-size: 13px;
-  border: 1px solid currentColor;
-  border-radius: 2px;
+  flex: 0 0 16px;
+  inline-size: 16px;
+  block-size: 16px;
   color: var(--ob-text-secondary);
-}
-
-.workspace-entry-icon.is-folder {
-  flex-basis: 15px;
-  block-size: 15px;
-  border: 0;
-  background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M1.5 6V4.25c0-.83.67-1.5 1.5-1.5h2.5l1.5 1.5h6c.83 0 1.5.67 1.5 1.5v5.75c0 .83-.67 1.5-1.5 1.5H3c-.83 0-1.5-.67-1.5-1.5V6Zm0 0h13' stroke='black' stroke-width='1.25' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-
-.workspace-entry-icon.is-folder-open {
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M1.5 12.5V4.4c0-.83.67-1.5 1.5-1.5h2.4l1.55 1.45h5.4c.83 0 1.5.67 1.5 1.5v.75M1.5 12.5l1.7-5.04c.17-.51.65-.86 1.19-.86h9.37c.65 0 1.1.63.9 1.25l-1.39 4.14c-.23.7-.88 1.16-1.62 1.16H2.15a.69.69 0 0 1-.65-.65Z' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-
-.workspace-entry-icon.is-document {
-  position: relative;
-}
-
-.workspace-entry-icon.is-document::after {
-  position: absolute;
-  inset: 4px 2px auto;
-  height: 2px;
-  border-block: 1px solid currentColor;
-  content: '';
 }
 
 .workspace-entry-name {
@@ -842,7 +816,7 @@ body {
 }
 
 .selection-preview-thumbnail .workspace-entry-icon {
-  inline-size: 16px;
+  inline-size: 20px;
   block-size: 20px;
 }
 
@@ -3440,6 +3414,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 @media (prefers-reduced-motion: reduce) { .ob-dialog[open], .ob-dialog::backdrop { animation: none; } }
 
 .ob-dialog-header { position: relative; padding: 18px 52px 4px var(--ob-dialog-pad); }
+.image-picker .ob-dialog-header:focus { outline: none; }
 .ob-dialog-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
 .ob-dialog-description { margin: 2px 0 0; font-size: 13px; color: var(--ob-text-secondary); }
 .ob-dialog-close {
@@ -3556,6 +3531,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .gallery-view[data-layout="rows"] .gallery-row-end { display: block; flex: 10000 1 0; }
 .gallery-menu { position: fixed; z-index: 30; width: 160px; padding: 4px; }
 .gallery-menu .block-menu-item { width: 100%; }
+.ob-dialog.image-picker { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .image-picker-preview { color: var(--ob-text-secondary); font-size: 12px; }
 .image-picker-preview:empty, .image-picker .ob-field-hint:empty { display: none; }
 .image-picker-preview button {
@@ -3569,7 +3545,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   object-fit: contain;
 }
 .image-picker-preview img {
-  display: block; width: auto; height: auto; max-width: 100%; max-height: min(144px, 24vh);
+  display: block; width: auto; height: auto; max-width: 100%; max-height: min(216px, 36dvh);
   margin-inline: auto; border-radius: 6px; object-fit: contain;
 }
 /* Image picking tray */

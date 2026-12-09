@@ -112,9 +112,10 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (!surface.getClientRects().length) return false
     // A renamed or neighboring document can explicitly reuse the same relative assets.
     const sameFolder = path.replace(/[^/\\]+$/, '') === job.path.replace(/[^/\\]+$/, '')
-    if (path !== job.path && !(atCursor && !job.append && (asLink || sameFolder))) return false
+    const append = job.append || (isImage && !asLink)
+    if (path !== job.path && !(atCursor && !append && (asLink || sameFolder))) return false
     const tracked = key.getState(editor.state)
-    const range = job.append ? endOfDocument(editor.state.doc)
+    const range = append ? endOfDocument(editor.state.doc)
       : atCursor ? editor.state.selection : tracked?.id === job.id ? tracked : null
     if (!range) return false
     const href = job.text && sharedHttpsLink(job.text)
@@ -131,7 +132,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         const message = !asLink && notice
         finish()
         if (!editor.state.doc.attrs.gallery) editor.view.focus()
-        else if (job.append) requestAnimationFrame(() => {
+        else if (append) requestAnimationFrame(() => {
           if (surface.isConnected && !editor.isDestroyed && path === documentPath() && editor.state.doc.attrs.gallery) {
             surface.scrollTop = surface.scrollHeight
           }
@@ -156,7 +157,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const pending = (asLink: boolean) => {
     dialog?.close()
     const name = current?.path.split('/').at(-1) ?? '原文档'
-    const append = current?.append
+    const append = current?.append || (isImage && !asLink)
     show(asLink ? '请选择链接的插入位置' : label + '已就绪，待插入', 'ready', button(append ? '追加到末尾' : '插入到光标处', async () => {
       try {
         if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = '请打开「' + name + '」' + (append ? '' : '或同目录的可编辑文档')
@@ -269,11 +270,15 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     notice = ''
     card.replaceChildren()
     anchor({ from: range.from, to: range.to, id: job.id })
-    const { dialog: picker, body, footer } = createDialog({
+    const { dialog: picker, header, body, footer } = createDialog({
       className: kind + '-picker', title: '插入' + label,
       description: isArticle ? '粘贴公开 X 文章的帖子链接，正文和配图会下载到本地'
         : isImage ? '粘贴图片直链或公开 X 图帖链接，或从本机选择图片' : '粘贴在线视频链接，或从本机选择视频文件', onClose: finish,
     })
+    if (isImage) {
+      header.tabIndex = -1
+      header.setAttribute('autofocus', '')
+    }
     dialog = picker
     const { field, input, setError } = dialogField({
       label: label + '链接', icon: 'link',
@@ -418,7 +423,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     }
     document.body.append(picker)
     picker.showModal()
-    input.focus()
+    if (!isImage) input.focus()
     return true
   }
   return { begin, destroy() { finish(); editor.unregisterPlugin(key) } }

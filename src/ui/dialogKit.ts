@@ -63,7 +63,7 @@ export function createDialog(options: { className: string; title: string; descri
   const footer = document.createElement('footer')
   footer.className = 'ob-dialog-footer'
   dialog.append(header, body, footer)
-  return { dialog, body, footer }
+  return { dialog, header, body, footer }
 }
 
 /** A labelled text input with a leading icon and a hint line that doubles as the error message. */

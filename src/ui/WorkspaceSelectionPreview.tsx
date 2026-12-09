@@ -2,6 +2,7 @@ import { convertFileSrc } from '@tauri-apps/api/core'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type WorkspaceEntry } from '../io/tauri'
 import { FilePreviewDialog } from './FilePreview'
+import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { isImagePreview } from './previewImage'
 import type { WorkspaceSelection } from './WorkspaceSidebar'
 
@@ -66,7 +67,7 @@ function ItemPreview(props: {
         }}>
         <span class="selection-preview-thumbnail" ref={thumbnail} aria-hidden="true">
           <Show when={source()} fallback={
-            <span class={['workspace-entry-icon', { 'is-document': props.entry.markdown }]} />
+            <WorkspaceEntryIcon name={props.entry.name} directory={props.entry.directory} />
           }>
             {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setSource(undefined)} />}
           </Show>
