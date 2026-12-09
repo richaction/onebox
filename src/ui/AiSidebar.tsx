@@ -734,7 +734,7 @@ export default function AiSidebar(props: {
                           <Show when={changeReference(message())?.anchor && activePreview()?.index === index && activePreview()?.method === 'below'}>
                             <button type="button" class="ai-subtle" onClick={() => previewRevision(index, 'replace')}>预览替换</button>
                           </Show>
-                          <button type="button" class="ai-subtle" aria-expanded={!!message().reviewing ? 'true' : 'false'}
+                          <button type="button" class="ai-subtle" aria-expanded={message().reviewing ? 'true' : 'false'}
                             onClick={() => updateMessage(index, { reviewing: !message().reviewing })}>{message().reviewing ? '收起编辑' : '编辑建议'}</button>
                           <Show when={activePreview()?.index !== index}>
                             <button type="button" class="ai-subtle" onClick={() => updateMessage(index, { change: 'dismissed', reviewing: false })}>放弃</button>

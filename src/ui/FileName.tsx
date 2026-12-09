@@ -107,7 +107,7 @@ export function NameField(props: {
         <span class="filename-inline-stem">
           <span aria-hidden="true">{draft()}</span>
           <input ref={input} value={stem} type="text" autocomplete="off" spellcheck={false}
-            aria-label="新名称" aria-invalid={!!error() ? 'true' : 'false'} readonly={pending()}
+            aria-label="新名称" aria-invalid={error() ? 'true' : 'false'} readonly={pending()}
             onInput={(event) => {
               setDraft(event.currentTarget.value)
               setError(undefined)
@@ -149,7 +149,7 @@ export default function FileName(props: { name: string; edit?: TitleEdit; back?:
     return (
       <input ref={input}
         value={stem()} type="text" autocomplete="off" spellcheck={false}
-        aria-label="文件名" aria-invalid={!!props.edit?.error ? 'true' : 'false'}
+        aria-label="文件名" aria-invalid={props.edit?.error ? 'true' : 'false'}
         onCompositionStart={() => props.edit?.onPause()}
         onCompositionEnd={(event) => props.edit?.onInput(event.currentTarget.value)}
         onInput={(event) => { if (!event.isComposing) props.edit?.onInput(event.currentTarget.value) }}
