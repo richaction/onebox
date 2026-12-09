@@ -497,6 +497,17 @@ it('shows no link card while Command is held, and dismisses one when Command is 
     expect(preview()).toBeTruthy()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true }))
     expect(preview()).toBeNull()
+
+    // With the side browser open, web links show no card; ⌘-click opens the page there.
+    const page = document.createElement('div')
+    page.className = 'browser-page'
+    document.body.append(page)
+    try {
+      link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+      link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      await vi.advanceTimersByTimeAsync(400)
+      expect(preview()).toBeNull()
+    } finally { page.remove() }
   } finally { vi.useRealTimers() }
 })
 

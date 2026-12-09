@@ -316,7 +316,9 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
     const marker = event.target instanceof Element ? event.target.closest<HTMLElement>(options.openResource ? '[data-footnote-ref], a[href]' : '[data-footnote-ref]') : null
     if (!marker || event.buttons) return
     clearTimeout(timer)
-    if (command(event)) {
+    // With the side browser open, ⌘-click shows the whole page right there; a card would repeat it.
+    const web = /^https?:\/\//iu.test(marker.getAttribute('href') ?? '')
+    if (command(event) || (web && document.querySelector('.browser-page'))) {
       close()
       return
     }
