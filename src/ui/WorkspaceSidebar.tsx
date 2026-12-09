@@ -238,7 +238,12 @@ export default function WorkspaceSidebar(props: {
     const cutAtStart = clipboard()
     const generation = (requests.get(path) ?? 0) + 1
     requests.set(path, generation)
-    setDirectory((draft) => { draft[path] = { entries: draft[path]?.entries, loading: true } })
+    // Set the flag on an existing folder; replacing it would re-run every reader of its entries.
+    setDirectory((draft) => {
+      const folder = draft[path]
+      if (folder) folder.loading = true
+      else draft[path] = { entries: undefined, loading: true }
+    })
     try {
       const entries = await desktopWorkspace.entries(owner(path) ?? root, path)
       if (disposed || requests.get(path) !== generation) return
@@ -274,21 +279,23 @@ export default function WorkspaceSidebar(props: {
     for (const folder of folders) void untrack(() => load(folder))
   })
 
-  createEffect(() => props.renamed, (rename) => {
-    if (!rename) return
+  // The folder is resolved where the workspace is tracked; the callback only writes, through updaters.
+  let applied: typeof props.renamed
+  createEffect(() => props.renamed && { rename: props.renamed, parent: parents(props.renamed.source).at(-1) ?? root }, (change) => {
+    if (!change || change.rename === applied) return
+    applied = change.rename
+    const { rename, parent } = change
     discardClipboard(rename.source)
-    const parent = parents(rename.source).at(-1) ?? root
-    const entries = directories[parent]?.entries
-    if (!entries?.some((entry) => entry.path === rename.source)) return
     setDirectory((draft) => {
-      const entries = draft[parent]?.entries
-      const entry = entries?.find((entry) => entry.path === rename.source)
+      const entry = draft[parent]?.entries?.find((entry) => entry.path === rename.source)
       if (entry) Object.assign(entry, { path: rename.destination, name: rename.name })
     })
-    const order = orders()[parent]
-    if (order?.includes(rename.source)) {
-      saveOrders({ ...orders(), [parent]: order.map((path) => path === rename.source ? rename.destination : path) })
-    }
+    updateOrders((current) => {
+      const order = current[parent]
+      return order?.includes(rename.source)
+        ? { ...current, [parent]: order.map((path) => path === rename.source ? rename.destination : path) }
+        : current
+    })
   }, { defer: true })
 
   const refresh = () => {
@@ -500,6 +507,16 @@ export default function WorkspaceSidebar(props: {
   const saveOrders = (updated: Record<string, string[]>) => {
     setOrders(updated)
     try { localStorage.setItem(orderKey, JSON.stringify(updated)) } catch { /* Keep session order. */ }
+  }
+  /** Changes the saved order from its current value without reading the signal here. */
+  function updateOrders(change: (current: Record<string, string[]>) => Record<string, string[]>) {
+    setOrders((current) => {
+      const updated = change(current)
+      if (updated !== current) {
+        try { localStorage.setItem(orderKey, JSON.stringify(updated)) } catch { /* Keep session order. */ }
+      }
+      return updated
+    })
   }
 
   const placeFile = (folder: string, path: string) => {
@@ -775,11 +792,11 @@ export default function WorkspaceSidebar(props: {
   }
 
   function discardClipboard(path: string) {
-    const current = clipboard()
-    if (current) {
+    setClipboard((current) => {
+      if (!current) return current
       const entries = current.entries.filter(({ entry }) => !childOf(entry.path, path, true))
-      if (entries.length !== current.entries.length) setClipboard(entries.length ? { ...current, entries } : undefined)
-    }
+      return entries.length === current.entries.length ? current : entries.length ? { ...current, entries } : undefined
+    })
     setSelection((paths) => new Set([...paths].filter((selected) => !childOf(selected, path, true))))
   }
 
