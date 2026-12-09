@@ -97,7 +97,7 @@ it('follows web and document links on Command-click while ordinary clicks edit t
     click(false)
     expect(openResource).not.toHaveBeenCalled()
     click(true)
-    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'))
+    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'), expect.not.objectContaining({ external: true }))
     openResource.mockClear()
   }
 })
@@ -115,7 +115,7 @@ it.each(['![山雾](assets/mountain.jpg)', '[![山雾](assets/mountain.jpg)](els
     afterUiEvent(() => image.dispatchEvent(new MouseEvent('click', {
       button: 0, bubbles: true, cancelable: true, detail: 1, metaKey: true,
     })))
-    expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/mountain.jpg')
+    expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/mountain.jpg', expect.not.objectContaining({ external: true }))
     expect(element.querySelector('.editor-image.ProseMirror-selectednode')).toBeNull()
   },
 )
@@ -527,7 +527,7 @@ it.each([false, true])('follows a Command tap once even without click (reordered
     if (reordered) pointer('pointerup', 75)
     pointer('pointerdown', 50)
     if (!reordered) pointer('pointerup', 75)
-    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'))
+    expect(openResource).toHaveBeenCalledExactlyOnceWith(link.getAttribute('href'), expect.not.objectContaining({ external: true }))
     const click = new MouseEvent('click', {
       bubbles: true, cancelable: true, detail: 1, metaKey: true, clientX: 40,
     })
@@ -554,7 +554,7 @@ it('follows distinct Command taps on the same image and only opens each release 
   tap('pointerdown', 50)
   tap('pointerup', 60)
   tap('click', 60)
-  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/demo.png')
+  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/demo.png', expect.not.objectContaining({ external: true }))
 
   tap('pointerup', 80)
   tap('click', 80)

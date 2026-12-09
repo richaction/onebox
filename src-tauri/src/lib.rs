@@ -1,6 +1,7 @@
 mod ai;
 mod ai_network;
 mod attachments;
+mod browser;
 #[cfg(target_os = "macos")]
 mod clipboard;
 mod convert;
@@ -117,6 +118,7 @@ pub fn run() {
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
+        .manage(browser::Browser::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -165,6 +167,12 @@ pub fn run() {
             attachments::resolve_relative_preview,
             attachments::open_web_link,
             web_preview::web_link_preview,
+            browser::browser_open,
+            browser::browser_bounds,
+            browser::browser_visible,
+            browser::browser_history,
+            browser::browser_reload,
+            browser::browser_close,
             attachments::plan_document_transfer,
             attachments::transfer_document,
             workspace::select_workspace_root,

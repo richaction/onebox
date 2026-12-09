@@ -312,7 +312,7 @@ it.each([true, false])('opens the video asset only on a modified click (editable
   expect(openResource).not.toHaveBeenCalled()
   expect(playbackClick).toHaveBeenCalledOnce()
   frame.dispatchEvent(click(true))
-  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4')
+  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4', expect.not.objectContaining({ external: true }))
   expect(playbackClick).toHaveBeenCalledOnce()
 
   openResource.mockClear()
@@ -323,11 +323,11 @@ it.each([true, false])('opens the video asset only on a modified click (editable
     Object.defineProperty(event, 'timeStamp', { value: type === 'pointerdown' ? releaseTime - 10 : releaseTime })
     frame.dispatchEvent(event)
   }
-  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4')
+  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4', expect.not.objectContaining({ external: true }))
   const nativeClick = click(true)
   Object.defineProperty(nativeClick, 'timeStamp', { value: releaseTime })
   frame.dispatchEvent(nativeClick)
-  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4')
+  expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4', expect.not.objectContaining({ external: true }))
   expect(playbackClick).toHaveBeenCalledOnce()
   expect(markdown()).toBe(`前文\n\n${VIDEO}`)
 })

@@ -10,7 +10,8 @@ import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { imageRangeSelectionPlugin, isBlockSelection } from './blockSelection'
 import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
-import { followFootnote, footnoteMarker, linkNavigationPlugin, type LinkPreviewOptions } from './footnoteNavigation'
+import { followFootnote, footnoteMarker, linkNavigationPlugin, linkPosition, type LinkPreviewOptions } from './footnoteNavigation'
+import { browserSourcePlugin } from './browserSource'
 import { editorImage, type ImageDimensions } from './editorImage'
 import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage } from './imageAssetCache'
 import { createCodeHighlight } from './codeHighlight'
@@ -131,13 +132,14 @@ export function createEditor(opts: {
     const link = target.closest(`a[href], ${mediaLinkSelector}`)
     return opts.openResource && linkHref(link) ? link : null
   }
-  const followLink = (view: EditorView, link: Element) => {
+  // ⌘ + click opens a web link in the side browser; ⌘⇧ + click hands it to the default browser.
+  const followLink = (view: EditorView, link: Element, external = false) => {
     if (link instanceof HTMLElement && link.matches(footnoteMarker)) return followFootnote(view, link)
     const href = linkHref(link)
-    if (href) opts.openResource?.(href)
+    if (href) opts.openResource?.(href, external ? { external } : { from: linkPosition(view, link) })
   }
   const commandLink = (event: MouseEvent) => event.button === 0 &&
-    (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey ? linkAt(event.target) : null
+    (event.metaKey || event.ctrlKey) && !event.altKey ? linkAt(event.target) : null
   let handledLink: PointerEvent | undefined
   let lastLinkClick: { link: Element; event: MouseEvent } | undefined
   const followClickedLink = (view: EditorView, link: Element, event: MouseEvent, moved: boolean) => {
@@ -146,12 +148,12 @@ export function createEditor(opts: {
       event.preventDefault()
       return true
     }
-    if (event.button !== 0 || event.altKey || event.shiftKey || (moved && !media) ||
+    if (event.button !== 0 || event.altKey || (event.shiftKey && !event.metaKey && !event.ctrlKey) || (moved && !media) ||
       ((view.editable || media) && !event.metaKey && !event.ctrlKey)) return false
     event.preventDefault()
     if (!moved) {
       lastLinkClick = { link, event }
-      followLink(view, link)
+      followLink(view, link, event.shiftKey)
     }
     return true
   }
@@ -174,6 +176,7 @@ export function createEditor(opts: {
         slashHintPlugin(),
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
+        browserSourcePlugin(),
         listSelectionPlugin(opts.scrollRoot),
         imageRangeSelectionPlugin(),
         new Plugin({
@@ -413,10 +416,10 @@ export function createEditor(opts: {
   const finishLinkTap = (down: PointerEvent, up: PointerEvent) => {
     const link = commandLink(down)
     if (!link || !insideLinkEditor(down) || !insideLinkEditor(up) || link !== linkAt(up.target) ||
-      up.altKey || up.shiftKey || mousePress?.dragged ||
+      up.altKey || mousePress?.dragged ||
       reachesDragThreshold(up.clientX - down.clientX, up.clientY - down.clientY)) return
     handledLink = up
-    if (lastLinkClick?.link !== link || !isClickFromRelease(lastLinkClick.event, up)) followLink(editor.view, link)
+    if (lastLinkClick?.link !== link || !isClickFromRelease(lastLinkClick.event, up)) followLink(editor.view, link, up.shiftKey)
     return true
   }
   const finishMediaTap = (down: PointerEvent, up: PointerEvent) => {
@@ -611,7 +614,7 @@ export function createEditor(opts: {
   {
     let overLink: Element | null = null
     const syncCursor = (event: KeyboardEvent | MouseEvent) => {
-      const follow = !!overLink && !event.altKey && !event.shiftKey &&
+      const follow = !!overLink && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey) &&
         (event.metaKey || event.ctrlKey || (!overLink.matches(mediaLinkSelector) && !editor.view.editable))
       scrollRoot.toggleAttribute('data-follow-link', follow)
     }

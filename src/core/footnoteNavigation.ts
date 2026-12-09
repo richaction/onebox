@@ -6,8 +6,13 @@ import { isRelativeResource } from './attachmentLinks'
 
 const origin = new PluginKey<number | null>('footnote-origin')
 
+/** How a link was opened: `external` asks for the default browser; `from` is the link's document position. */
+export interface LinkOpening { external?: boolean; from?: number }
+
 export interface LinkPreviewOptions {
-  openResource?: (href: string) => void
+  openResource?: (href: string, how?: LinkOpening) => void
+  /** Web links can open in the side browser; the hover card then offers it beside the default browser. */
+  sideBrowser?: boolean
   mountFilePreview?: (href: string, body: HTMLElement, close: () => void) => () => void
   readWebPreview?: (href: string) => Promise<WebLinkPreview>
 }
@@ -73,6 +78,11 @@ export function followFootnote(view: EditorView, marker: HTMLElement) {
     }
   }
   return true
+}
+
+/** Document position of a rendered link, for the side browser to point back at it. */
+export function linkPosition(view: EditorView, link: Element) {
+  try { return view.posAtDOM(link, 0) } catch { return undefined }
 }
 
 function positionPreviewCard(marker: HTMLElement, card: HTMLElement, pointerY: number, close: () => void) {
@@ -252,14 +262,26 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
         body.append(heading)
         if (options.readWebPreview) fillWebSummary(href, body, icon, caption, options.readWebPreview)
       } else return close()
-      open = () => options.openResource?.(href)
+      const from = linkPosition(view, marker)
+      open = () => options.openResource?.(href, { from })
+      if (options.sideBrowser && card.classList.contains('web-hover-preview')) {
+        const external = document.createElement('button')
+        external.type = 'button'
+        external.className = 'link-preview-secondary'
+        external.textContent = '浏览器打开'
+        external.title = '在默认浏览器打开（⌘⇧ + 点击）'
+        external.onclick = () => { close(); options.openResource?.(href, { external: true }) }
+        header.append(external)
+      }
     } else return close()
     card.setAttribute('aria-label', title.textContent || '预览')
     if (open) {
+      const web = card.classList.contains('web-hover-preview')
       const jump = document.createElement('button')
       jump.type = 'button'
-      jump.textContent = href ? '打开' : '跳转'
-      jump.append(previewIcon(card.classList.contains('web-hover-preview') ? 'open' : 'jump'))
+      jump.textContent = !href ? '跳转' : web && options.sideBrowser ? '侧栏打开' : '打开'
+      if (web && options.sideBrowser) jump.title = '在侧栏浏览器打开（⌘ + 点击）'
+      jump.append(previewIcon(web ? 'open' : 'jump'))
       jump.onclick = () => { close(); open() }
       header.append(jump)
     }

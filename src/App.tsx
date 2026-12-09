@@ -4,7 +4,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
-import { WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
+import { BROWSER_PANEL_WIDTH, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
+import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
+import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
+import type { LinkOpening } from './core/footnoteNavigation'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
@@ -120,7 +123,13 @@ export default function App() {
   const [sidebarVisible, setSidebarVisible] = createSignal(restored?.sidebarVisible ?? true)
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
-  createEffect(() => [path(), loading(), preview()] as const, () => { setWechat(undefined) })
+  // The side browser: a page opened from a document link, with the link's text while it still exists.
+  const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
+  createEffect(() => [path(), loading(), preview()] as const, () => {
+    setWechat(undefined)
+    // The page stays when the document changes; it no longer points back into this document.
+    setBrowser((current) => current && { request: current.request })
+  })
   const [aiOpen, setAiOpen] = createSignal(false)
   const [aiQuote, setAiQuote] = createSignal<{ path: string; reference: AiReference | null }>()
   const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('workspace'))
@@ -191,15 +200,17 @@ export default function App() {
   const [sidePin, setSidePin] = createSignal<number>()
   const [sideInstant, setSideInstant] = createSignal(false)
   let sideSwitching = false
-  type Side = 'ai' | 'wechat' | undefined
+  type Side = 'ai' | 'wechat' | 'browser' | undefined
   const sidePanel = (side: Side) => side === 'ai' ? document.getElementById('onebox-ai-sidebar')
-    : side === 'wechat' ? document.querySelector<HTMLElement>('.wechat-panel') : null
+    : side === 'wechat' ? document.querySelector<HTMLElement>('.wechat-panel')
+    : side === 'browser' ? document.querySelector<HTMLElement>('.browser-panel') : null
   const sideWidth = (side: Side) => side === 'ai' ? sidePanel('ai')?.getBoundingClientRect().width || 306
-    : side === 'wechat' ? WECHAT_PANEL_WIDTH : 0
+    : side === 'wechat' ? WECHAT_PANEL_WIDTH
+    : side === 'browser' ? sidePanel('browser')?.getBoundingClientRect().width || BROWSER_PANEL_WIDTH : 0
   const switchSide = async (next: Side, show: () => void) => {
     if (sideSwitching) return
     sideSwitching = true
-    const current: Side = aiOpen() ? 'ai' : wechat() ? 'wechat' : undefined
+    const current: Side = aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
     try {
       const frames = await windowGrowth?.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined)
       if (!frames) {
@@ -223,6 +234,7 @@ export default function App() {
     if (!path() || preview() || aiOpen()) return
     void switchSide('ai', () => {
       setWechat(undefined)
+      setBrowser(undefined)
       setAiOpen(true)
     })
   }
@@ -235,8 +247,42 @@ export default function App() {
     }
     void switchSide('wechat', () => {
       setAiOpen(false)
+      setBrowser(undefined)
       setWechat(snapshot())
     })
+  }
+  const sideBrowserAvailable = mac
+  let browserRequests = 0
+  /** Opens a web page in the side browser; `from` is the document link it came from, if any. */
+  const openBrowser = (url: string, from?: number) => {
+    const view = handle?.editor.view
+    const source = view && from !== undefined && !view.isDestroyed ? linkRangeAt(view.state, from) : undefined
+    if (view && !view.isDestroyed) setBrowserSource(view, source ?? null)
+    const label = source && view ? view.state.doc.textBetween(source.from, source.to).trim() || source.href : undefined
+    const next = { request: { url, id: ++browserRequests }, source: label }
+    if (browser() && !aiOpen() && !wechat()) {
+      setBrowser(next)
+      return
+    }
+    void switchSide('browser', () => {
+      setAiOpen(false)
+      setWechat(undefined)
+      setBrowser(next)
+    })
+  }
+  const clearBrowserSource = () => {
+    const view = handle?.editor.view
+    if (view && !view.isDestroyed) setBrowserSource(view, null)
+  }
+  const closeBrowser = () => {
+    void switchSide(undefined, () => {
+      setBrowser(undefined)
+      clearBrowserSource()
+    })
+  }
+  const revealSource = () => {
+    const view = handle?.editor.view
+    if (!view || view.isDestroyed || !revealBrowserSource(view)) setBrowser((current) => current && { request: current.request })
   }
   const closeWechat = () => {
     void switchSide(undefined, () => setWechat(undefined)).then(() => {
@@ -336,6 +382,8 @@ export default function App() {
 
   const onUpdate = (doc: Node) => {
     if (wechat() && handle) setWechat({ path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) })
+    // The source link was deleted: the page stays, the way back goes.
+    if (browser()?.source && handle && !browserSource(handle.editor.state)) setBrowser((current) => current && { request: current.request })
     if (!path() || readonly()) return
     const large = doc.content.size >= LARGE_DOC_SIZE
     clearTimeout(saveTimer)
@@ -566,9 +614,10 @@ export default function App() {
       return navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshot() })])
     })
 
-  const followLink = (href: string) => {
+  const followLink = (href: string, how?: LinkOpening) => {
     if (/^https?:\/\//i.test(href)) {
-      void desktopAttachments.openWeb(href).catch(() => setFailure('打开失败'))
+      if (sideBrowserAvailable && !how?.external) openBrowser(href, how?.from)
+      else void desktopAttachments.openWeb(href).catch(() => setFailure('打开失败'))
       return
     }
     const source = path()
@@ -755,8 +804,8 @@ export default function App() {
       if (disposed) return true
 
       if (closeDocument) {
-        if (aiOpen() || wechat()) {
-          void switchSide(undefined, () => { setAiOpen(false); setWechat(undefined) })
+        if (aiOpen() || wechat() || browser()) {
+          void switchSide(undefined, () => { setAiOpen(false); setWechat(undefined); setBrowser(undefined) })
         }
         clearDocument(editor)
         setAiQuote(undefined)
@@ -1763,10 +1812,14 @@ export default function App() {
                   onCopyPreview={canCopyImage ? copyPreview : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
+                  sideBrowser={sideBrowserAvailable}
                 />
               </div>
               <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">正在载入公众号排版…</aside>}><WechatPreview path={current().path} doc={current().doc}
                 close={closeWechat} /></Loading>}</Show>
+              <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
+                onSource={revealSource} onClose={closeBrowser}
+                onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure('打开失败'))} />}</Show>
               <Show when={desktop && path()} keyed>
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}

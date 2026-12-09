@@ -127,6 +127,7 @@ export default function EditorShell(props: {
   onCopyMedia?: (media: MediaResource) => void
   onCopyPreview?: (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
+  sideBrowser?: boolean
 }) {
   let linkDialog: HTMLDialogElement | undefined
   let videoTray!: HTMLDivElement
@@ -542,6 +543,7 @@ export default function EditorShell(props: {
       openResource: props.openResource,
       mountFilePreview: props.mountFilePreview,
       readWebPreview: props.readWebPreview,
+      sideBrowser: props.sideBrowser,
       handlePaste(view, event, slice) {
         if (!props.onInsertFiles || !view.editable || !event.clipboardData) return false
         const files = Array.from(event.clipboardData.files)

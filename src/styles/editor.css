@@ -2537,6 +2537,9 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .link-hover-preview > header button:hover { background: var(--ob-bg-hover); }
+/* Web links: 「浏览器打开」 sits before the main 「侧栏打开」. */
+.link-hover-preview > header button + button { margin-inline-start: 0; }
+.link-hover-preview > header .link-preview-secondary { color: var(--ob-text-secondary); }
 @media (prefers-reduced-motion: no-preference) {
   .link-hover-preview { animation: link-preview-appear 100ms ease-out; }
   @keyframes link-preview-appear { from { opacity: 0; } to { opacity: 1; } }
