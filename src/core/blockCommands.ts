@@ -236,6 +236,21 @@ export const MarkdownTaskInput = Extension.create({
   },
 })
 
+/**
+ * ⌘1–⌘6 turn the current block into a heading of that level (again: back to text); ⌘0 makes it
+ * text. Tiptap's ⌘⌥1–⌘⌥6 and ⌘⌥0 (Notion's) keep working too.
+ */
+export const HeadingShortcuts = Extension.create({
+  name: 'oneboxHeadingShortcuts',
+  addKeyboardShortcuts() {
+    const levels = [1, 2, 3, 4, 5, 6] as const
+    return {
+      ...Object.fromEntries(levels.map((level) => [`Mod-${level}`, () => this.editor.commands.toggleHeading({ level })])),
+      'Mod-0': () => this.editor.commands.setParagraph(),
+    }
+  },
+})
+
 export const ViewportGroupEditing = Extension.create({
   name: 'oneboxViewportGroupEditing',
   priority: 1100,

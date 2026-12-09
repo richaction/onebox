@@ -8,7 +8,7 @@ import { isRelativeResource, mediaLinkSelector } from './attachmentLinks'
 import { isClickFromRelease, isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
 import { aiDocumentPlugin, aiInlineSourcePlugin } from './aiDocument'
 import { imageRangeSelectionPlugin, isBlockSelection } from './blockSelection'
-import { MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
+import { HeadingShortcuts, MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, linkPosition, type LinkPreviewOptions } from './footnoteNavigation'
 import { browserSourcePlugin } from './browserSource'
@@ -213,6 +213,7 @@ export function createEditor(opts: {
       ...extensions.map((extension) => extension === MarkdownImage ? inlineImage : extension),
       MarkdownTaskInput,
       ViewportGroupEditing,
+      HeadingShortcuts,
       viewport,
       // Runs before the default Backspace and Delete, which would merge text into a video block.
       Extension.create({ name: 'oneboxVideoBlock', priority: 1000, addProseMirrorPlugins: () => [videoBlockPlugin()] }),

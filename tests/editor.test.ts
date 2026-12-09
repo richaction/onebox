@@ -2870,3 +2870,27 @@ it('extends and shrinks image selections on pointerdown from the original image'
     expect(view.state.selection.from).toBe(7)
   } finally { dispose(); mount.remove() }
 })
+
+it('turns the current line into a heading with ⌘1–⌘6 and back to text with ⌘0 or the same shortcut', () => {
+  const { handle } = mount()
+  handle.loadMarkdown('平台概览')
+  const { editor } = handle
+  editor.commands.setTextSelection(3)
+  const press = (key: string, alt = false) => afterUiEvent(() => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', {
+    key, code: `Digit${key}`, keyCode: 48 + Number(key), altKey: alt, bubbles: true, cancelable: true,
+    // "Mod" is ⌘ on a Mac and Ctrl elsewhere, following the platform the test environment reports.
+    ...(/Mac|iP(hone|[oa]d)/u.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true }),
+  })))
+  press('1')
+  expect(handle.toMarkdown().trim()).toBe('# 平台概览')
+  press('3')
+  expect(handle.toMarkdown().trim()).toBe('### 平台概览')
+  press('3')
+  expect(handle.toMarkdown().trim()).toBe('平台概览')
+  press('2')
+  press('0')
+  expect(handle.toMarkdown().trim()).toBe('平台概览')
+  // Notion's ⌘⌥ shortcuts still work.
+  press('2', true)
+  expect(handle.toMarkdown().trim()).toBe('## 平台概览')
+})
