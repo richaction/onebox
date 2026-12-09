@@ -129,6 +129,21 @@ it('drives the native view from the panel: open, follow page events, hand off, s
     await vi.waitFor(() => expect(sideBrowser.visible).toHaveBeenLastCalledWith(false))
     dialog.remove()
     await vi.waitFor(() => expect(sideBrowser.visible).toHaveBeenLastCalledWith(true))
+
+    // So does a menu that reaches into the page; one beside it does not.
+    vi.spyOn(host.querySelector<HTMLElement>('.browser-page')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(900, 60, 720, 700))
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    const menuRect = vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 200, 200, 300))
+    document.body.append(menu)
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+    expect(sideBrowser.visible).toHaveBeenLastCalledWith(true)
+    menuRect.mockReturnValue(new DOMRect(800, 200, 200, 300))
+    menu.style.left = '800px'
+    await vi.waitFor(() => expect(sideBrowser.visible).toHaveBeenLastCalledWith(false))
+    menu.remove()
+    await vi.waitFor(() => expect(sideBrowser.visible).toHaveBeenLastCalledWith(true))
   } finally {
     dispose()
     host.remove()
@@ -167,5 +182,34 @@ it('drags the divider between the document and a panel, reporting how far the pa
   } finally {
     dispose()
     host.remove()
+  }
+})
+
+it('keeps link cards clear of the side browser, which a native view would draw over', async () => {
+  const { clearOfSideBrowser } = await import('../src/core/footnoteNavigation')
+  const card = document.createElement('section')
+  document.body.append(card)
+  const pane = new DOMRect(0, 0, 900, 800)
+  // No side browser: the card stays where it is.
+  expect(clearOfSideBrowser(card, 700, 360, pane)).toBe(0)
+
+  const page = document.createElement('div')
+  page.className = 'browser-page'
+  document.body.append(page)
+  vi.spyOn(page, 'getBoundingClientRect').mockReturnValue(new DOMRect(900, 60, 720, 700))
+  try {
+    // A link at x=700 would put a 360px card's right edge at 1060, over the page: slide left to end at 892.
+    expect(clearOfSideBrowser(card, 700, 360, pane)).toBe(892 - 1060)
+    expect(card.style.maxWidth).toBe('')
+    // A link far enough left keeps its card in place.
+    expect(clearOfSideBrowser(card, 100, 360, pane)).toBe(0)
+    // A document narrower than the card narrows the card instead.
+    const narrow = new DOMRect(0, 0, 300, 800)
+    vi.spyOn(page, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 60, 720, 700))
+    expect(clearOfSideBrowser(card, 40, 360, narrow)).toBe(8 - 40)
+    expect(card.style.maxWidth).toBe('284px')
+  } finally {
+    page.remove()
+    card.remove()
   }
 })

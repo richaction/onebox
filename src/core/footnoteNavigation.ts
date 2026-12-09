@@ -85,6 +85,24 @@ export function linkPosition(view: EditorView, link: Element) {
   try { return view.posAtDOM(link, 0) } catch { return undefined }
 }
 
+/**
+ * The side browser is a native view that covers anything drawn over it, so a card near it slides
+ * left and, if it must, narrows to stay clear. Returns the shift along the link.
+ */
+export function clearOfSideBrowser(card: HTMLElement, left: number, natural: number, pane: DOMRect | undefined) {
+  const page = card.ownerDocument.querySelector('.browser-page')?.getBoundingClientRect()
+  const maxWidth = (width: string) => { if (card.style.maxWidth !== width) card.style.maxWidth = width }
+  if (!page || page.width <= 0) {
+    maxWidth('')
+    return 0
+  }
+  const start = (pane?.left ?? 0) + 8
+  const end = page.left - 8
+  const width = Math.max(160, Math.min(natural, end - start))
+  maxWidth(width < natural ? `${width}px` : '')
+  return Math.max(start - left, Math.min(0, end - (left + width)))
+}
+
 function positionPreviewCard(marker: HTMLElement, card: HTMLElement, pointerY: number, close: () => void) {
   const scroll = marker.closest('.editor-scroll')
   // A wrapped link can span several lines. Keep the card next to the hovered line.
@@ -111,7 +129,7 @@ function positionPreviewCard(marker: HTMLElement, card: HTMLElement, pointerY: n
     const height = Math.max(0, Math.min(preferred, down ? below : above)) + 'px'
     if (file && card.style.height !== height) card.style.height = height
     if (card.style.maxHeight !== height) card.style.maxHeight = height
-    return { side: down ? 'bottom' : 'top', align: 'start', sideOffset: gap }
+    return { side: down ? 'bottom' : 'top', align: 'start', sideOffset: gap, alignOffset: clearOfSideBrowser(card, link.left, file ? 460 : 360, pane) }
   }, close)
 }
 

@@ -4,7 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
-import { BROWSER_PANEL_WIDTH, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
+import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -200,6 +200,7 @@ export default function App() {
   // While a right panel is open the document keeps its width (sidePin) and the panel takes whatever
   // the window has left, so resizing the window widens or narrows the panel, never the document.
   const [sidePin, setSidePin] = createSignal<number>()
+  const [browserWidth, setBrowserWidth] = createSignal(savedBrowserWidth())
   const [sideInstant, setSideInstant] = createSignal(false)
   let sideSwitching = false
   const pinDocument = () => setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width || undefined)
@@ -226,11 +227,17 @@ export default function App() {
     : side === 'browser' ? document.querySelector<HTMLElement>('.browser-panel') : null
   const sideWidth = (side: Side) => side === 'ai' ? sidePanel('ai')?.getBoundingClientRect().width || 306
     : side === 'wechat' ? WECHAT_PANEL_WIDTH
-    : side === 'browser' ? sidePanel('browser')?.getBoundingClientRect().width || BROWSER_PANEL_WIDTH : 0
+    : side === 'browser' ? sidePanel('browser')?.getBoundingClientRect().width || browserWidth() : 0
   const switchSide = async (next: Side, show: () => void) => {
     if (sideSwitching) return
     sideSwitching = true
     const current: Side = aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
+    // The browser opens next time as wide as it was left (by the divider or the window edge).
+    const leaving = current === 'browser' && next !== 'browser' ? sideWidth('browser') : 0
+    if (leaving >= 360) {
+      setBrowserWidth(Math.round(leaving))
+      saveBrowserWidth(leaving)
+    }
     try {
       const frames = await windowGrowth?.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined)
       if (!frames) {
@@ -1757,7 +1764,7 @@ export default function App() {
 
   return (
     <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined, 'side-instant': sideInstant() }]}
-      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--traffic-light-center': titleBarButtonCenter() }}>
+      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--browser-width': `${browserWidth()}px`, '--traffic-light-center': titleBarButtonCenter() }}>
       <Show when={desktop}>
         <header class={['window-bar', { 'window-bar-mac': mac }]} inert={selectionFilePreviewOpen()}>
           <div class="window-drag-region" data-tauri-drag-region="" aria-hidden="true" />

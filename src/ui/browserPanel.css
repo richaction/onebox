@@ -2,7 +2,7 @@
   position: relative;
   box-sizing: border-box;
   display: flex;
-  flex: 0 0 480px;
+  flex: 0 0 var(--browser-width, 720px);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -90,7 +90,7 @@
 .browser-page { flex: 1; min-height: 0; background: var(--ob-bg-sidebar); }
 
 @container editor-document (width < 660px) {
-  .browser-panel { position: absolute; z-index: 4; inset: 0 0 0 auto; width: min(100%, 480px); }
+  .browser-panel { position: absolute; z-index: 4; inset: 0 0 0 auto; width: min(100%, var(--browser-width, 720px)); }
 }
 
 .editor-browser-source {

@@ -5,6 +5,9 @@ import './browserPanel.css'
 
 export type BrowserRequest = { url: string; id: number }
 
+/** App popups that may reach over the panel: menus, listboxes and popover cards. */
+const POPUPS = '.onebox-popup, [role="menu"], [role="listbox"]'
+
 /**
  * The side browser's chrome. The page itself is a native system web view that Rust lays over
  * `.browser-page`; this component keeps that view on the area's bounds and hides it while a
@@ -55,15 +58,27 @@ export default function BrowserPanel(props: {
     const resize = new ResizeObserver(place)
     resize.observe(page)
     window.addEventListener('resize', place)
-    // A native view covers anything drawn over it, so step aside while a modal dialog is up.
+    // A native view covers anything drawn over it, so step aside while a modal dialog is up or a
+    // menu or popup reaches into the page. (Link cards keep clear of it on their own.)
     let covered = false
+    const check = () => {
+      const area = page.getBoundingClientRect()
+      const overlaps = (element: Element) => {
+        const rect = element.getBoundingClientRect()
+        return rect.width > 0 && rect.right > area.left && rect.left < area.right && rect.bottom > area.top && rect.top < area.bottom
+      }
+      const hide = !!document.querySelector('dialog[open]') ||
+        [...document.querySelectorAll(POPUPS)].some((element) => !page.contains(element) && overlaps(element))
+      if (hide === covered) return
+      covered = hide
+      void sideBrowser.visible(!hide).catch(() => {})
+    }
+    let pending = 0
     const dialogs = new MutationObserver(() => {
-      const modal = !!document.querySelector('dialog[open]')
-      if (modal === covered) return
-      covered = modal
-      void sideBrowser.visible(!modal).catch(() => {})
+      cancelAnimationFrame(pending)
+      pending = requestAnimationFrame(check)
     })
-    dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] })
+    dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'style', 'hidden'] })
     const listening = sideBrowser.events((event) => {
       if (disposed) return
       if (event.kind === 'title') {
@@ -77,6 +92,7 @@ export default function BrowserPanel(props: {
     return () => {
       disposed = true
       cancelAnimationFrame(frame)
+      cancelAnimationFrame(pending)
       resize.disconnect()
       window.removeEventListener('resize', place)
       dialogs.disconnect()
