@@ -22,7 +22,10 @@ export function decodeAiAnswer(raw: string): { answer: string; revision?: AiRevi
     return {
       answer: data.answer,
       revision: typeof patch?.markdown === 'string' && patch.markdown.trim() && patch.markdown.length <= 120_000
-        ? { markdown: patch.markdown, reference: Number.isSafeInteger(patch.reference) ? patch.reference : null }
+        ? {
+          markdown: patch.markdown, reference: Number.isSafeInteger(patch.reference) ? patch.reference : null,
+          ...(patch.placement === 'below' && { placement: 'below' as const }),
+        }
         : undefined,
     }
   } catch { return { answer: raw } }

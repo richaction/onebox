@@ -106,6 +106,30 @@ describe('AI changes in Markdown', () => {
     expect(handle!.toMarkdown()).toBe(original)
   })
 
+  it('adds a below-placed inline suggestion after the selection and keeps the selected link', () => {
+    const original = 'https://nsh.dev/\n\n下段。'
+    const editor = mount(original)
+    editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 })
+    const captured = captureAiReference(editor, 'selection', 'Draft.md')!
+    const reference = { ...captured, anchor: captured.anchor! }
+    const revision = { markdown: 'Native Shell 是一个 Rust 跨平台 UI 框架。', reference: 1, placement: 'below' as const }
+
+    expect(previewInlineAiRevision(editor, reference, revision)).toBe(true)
+    expect(handle!.toMarkdown()).toBe(original)
+    clearAiSource(editor, reference.anchor)
+
+    const nextReference = captureAiReference(editor, 'selection', 'Draft.md')!
+    expect(applyAiRevision(editor, revision, revision.placement, nextReference, 0)).toBeDefined()
+    expect(handle!.toMarkdown()).toBe('https://nsh.dev/\n\nNative Shell 是一个 Rust 跨平台 UI 框架。\n\n下段。')
+  })
+
+  it('reads the placement of a suggestion, defaulting to a rewrite', () => {
+    const decode = (placement?: string) => decodeAiAnswer(JSON.stringify({ answer: 'ok', revision: { markdown: 'x', reference: 1, placement } })).revision
+    expect(decode('below')).toEqual({ markdown: 'x', reference: 1, placement: 'below' })
+    expect(decode('replace')).toEqual({ markdown: 'x', reference: 1 })
+    expect(decode()).toEqual({ markdown: 'x', reference: 1 })
+  })
+
   it('preserves a manually edited passage and does not undo a proposal after another edit inside it', () => {
     const editor = mount('Keep the target sentence.')
     const position = select(editor, 'target')

@@ -238,7 +238,8 @@ export type AiReference = {
   shortened?: true
 }
 
-export type AiRevision = { markdown: string; reference: number | null }
+/** `placement: 'below'` adds the Markdown after the referenced passage instead of rewriting it. */
+export type AiRevision = { markdown: string; reference: number | null; placement?: 'replace' | 'below' }
 export type AiRevisionMethod = 'replace' | 'below'
 export type AiUndo = { anchor: number; original: Slice; reference?: number }
 const REFERENCE_LIMIT = 24_000
@@ -459,7 +460,7 @@ export function showAiRevisionPreview(editor: Editor, owner: PreviewOwner, revis
 }
 
 export function previewInlineAiRevision(editor: Editor, reference: AiReference & { anchor: number }, revision: AiRevision) {
-  return showAiRevisionPreview(editor, reference.anchor, revision, 'replace', reference, 0)
+  return showAiRevisionPreview(editor, reference.anchor, revision, revision.placement ?? 'replace', reference, 0)
 }
 
 export function hasAiRevisionPreview(editor: Editor, owner: symbol) {

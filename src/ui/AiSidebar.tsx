@@ -511,7 +511,7 @@ export default function AiSidebar(props: {
     const editor = props.editor()
     if (!editor || !message?.revision || message.change) return
     const reference = changeReference(message)
-    const method = requestedMethod ?? (reference?.anchor && !reference.shortened ? 'replace' : 'below')
+    const method = requestedMethod ?? (reference?.anchor && !reference.shortened && message.revision.placement !== 'below' ? 'replace' : 'below')
     clearRevisionPreview()
     try {
       if (showAiRevisionPreview(editor, previewOwner, message.revision, method, reference, message.request.insertion)) {

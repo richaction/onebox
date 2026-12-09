@@ -112,7 +112,7 @@ export default function InlineAiEditor(props: {
     }
     const raw = current.final ?? Array.from(current.chunks.values()).at(-1) ?? ''
     const { revision, answer } = decodeAiAnswer(raw)
-    if (!revision || revision.reference !== 1 || revision.markdown.trim() === props.reference.text.trim()) {
+    if (!revision || revision.reference !== 1 || (revision.placement !== 'below' && revision.markdown.trim() === props.reference.text.trim())) {
       setMessage(revision?.reference === 1 ? '建议与原文相同。' : '没有收到针对选区的修改建议，可以调整要求后重试。')
       return
     }
@@ -179,7 +179,7 @@ export default function InlineAiEditor(props: {
       current.thread = await ai.newThread()
       if (job !== current) { releaseJob(current); return }
       const inputText = JSON.stringify({
-        request: `根据以下要求只修改引用 [1]。在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构。将 revision.reference 设为 1。请在 answer 中用一句纯文本简述改动。要求：${request}`,
+        request: `根据以下要求处理引用 [1]，将 revision.reference 设为 1。要改写选区时，revision.placement 设为 replace，在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构；要在选区后补充新内容（如总结、说明、扩写）时，revision.placement 设为 below，revision.markdown 只返回新增内容，选区原文保持不变。需要时可以打开链接或上网查资料。请在 answer 中用一句纯文本简述改动。要求：${request}`,
         references: [{ number: 1, markdown: props.reference.text }],
       })
       const turn = await ai.start(current.thread, inputText, model.model, effort, { serviceTier: serviceTier(model, savedFast()) })
@@ -198,7 +198,7 @@ export default function InlineAiEditor(props: {
     const next = suggestion()
     if (!next) return
     try {
-      if (applyAiRevision(props.editor, next, 'replace', props.reference, 0)) props.close(true)
+      if (applyAiRevision(props.editor, next, next.placement ?? 'replace', props.reference, 0)) props.close(true)
       else setMessage('原文已变化或建议的结构不适合该选区。可重新生成或取消。')
     } catch { setMessage('这条建议无法写入选区。') }
   }
