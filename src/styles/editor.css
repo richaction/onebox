@@ -228,6 +228,11 @@ body {
   touch-action: none;
 }
 .workspace-resize-handle { inset-inline-end: -4px; }
+/* Mostly over the document: the side browser's native view covers the panel from its edge. */
+.panel-divider { inset-inline-start: -6px; }
+.panel-divider::after { inset-inline: 5px auto; }
+.panel-divider-dragging::after { background: var(--ob-text-secondary); }
+.app:has(.panel-divider-dragging) { cursor: col-resize; user-select: none; }
 
 .sidebar-resize-handle::after {
   position: absolute;

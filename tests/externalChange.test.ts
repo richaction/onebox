@@ -488,7 +488,9 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   const separator = element.querySelector('.markdown-export-menu > [role="separator"]')
   expect(separator?.previousElementSibling).toBe(button('PDF'))
   expect(separator?.nextElementSibling).toBe(button('公众号'))
-  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400))
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return new DOMRect(0, 0, this.classList.contains('editor-document') ? 1000 : 600, 400)
+  })
   afterUiEvent(() => button('公众号').click())
   const paper = () => element.querySelector('.wechat-page')?.shadowRoot?.firstElementChild
   await vi.waitFor(() => expect(paper()?.textContent).toContain('第一版'))
@@ -496,6 +498,18 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   const app = element.querySelector<HTMLElement>('.app')!
   await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(true))
   expect(app.style.getPropertyValue('--side-pinned-main')).toBe('600px')
+  // Dragging the divider moves the boundary: the panel widens by what the document gives.
+  const divider = element.querySelector<HTMLElement>('.wechat-panel .panel-divider')!
+  Object.assign(divider, { setPointerCapture() {}, hasPointerCapture: () => true, releasePointerCapture() {} })
+  const pointer = (type: string, clientX: number, buttons = 1) => afterUiEvent(() => divider.dispatchEvent(
+    new PointerEvent(type, { pointerId: 1, button: 0, buttons, clientX, bubbles: true, cancelable: true })))
+  pointer('pointerdown', 600)
+  pointer('pointermove', 540)
+  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('540px')
+  // The panel keeps at least 260px of the 1000px document area.
+  pointer('pointermove', 900)
+  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('740px')
+  pointer('pointerup', 900, 0)
   rect.mockRestore()
   const original = paper()!.innerHTML
   const trigger = element.querySelector<HTMLButtonElement>('.theme-picker-trigger')!

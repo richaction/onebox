@@ -9,6 +9,7 @@ import { prepareWechat, renderWechat, wechatImagePng, wechatThemes, type WechatT
 import { skillFile, themeLibrary } from '../export/gzh'
 import WechatPaper from './WechatPaper'
 import WechatThemePicker from './WechatThemePicker'
+import PanelDivider from './PanelDivider'
 import './wechatPreview.css'
 
 const themeKey = 'onebox.wechat.theme'
@@ -17,7 +18,13 @@ function lastTheme() {
   catch { return wechatThemes[0] }
 }
 
-export default function WechatPreview(props: { doc: DocNode; path: string; close: () => void }) {
+export default function WechatPreview(props: {
+  doc: DocNode
+  path: string
+  close: () => void
+  onResizing?: (resizing: boolean) => void
+  onResizeBy?: (delta: number) => void
+}) {
   const [theme, setTheme] = createSignal<WechatTheme>(lastTheme())
   const [prepared, setPrepared] = createSignal<{ doc: DocNode; path: string; body: HTMLElement }>()
   const [error, setError] = createSignal('')
@@ -104,6 +111,10 @@ export default function WechatPreview(props: { doc: DocNode; path: string; close
   }
   return <aside class="wechat-panel" aria-label="公众号预览" data-activate-on-release
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); props.close() } }}>
+    <Show when={props.onResizing && props.onResizeBy}>
+      <PanelDivider label="调整正文与公众号预览的分界" onResizing={(resizing) => props.onResizing?.(resizing)}
+        onResizeBy={(delta) => props.onResizeBy?.(delta)} />
+    </Show>
     <header>
       <h2>公众号预览</h2>
       <WechatThemePicker theme={theme()} choose={choose} />

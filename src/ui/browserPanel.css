@@ -1,4 +1,5 @@
 .browser-panel {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex: 0 0 480px;

@@ -207,11 +207,18 @@ export default function App() {
     // Panels also close outside switchSide (another document, a removed root).
     if (!open && !sideSwitching) setSidePin(undefined)
   })
-  // Dragging the AI sidebar's divider moves the boundary: the document gives or takes the width.
+  // Dragging a panel's divider moves the boundary: the document gives or takes the width and the
+  // window keeps its size. The panel keeps at least 260px (its CSS minimum).
   let dividerStart: number | undefined
-  const resizingAi = (resizing: boolean) => { dividerStart = resizing ? sidePin() : undefined }
-  const resizeAiBy = (delta: number) => {
-    if (dividerStart !== undefined) setSidePin(Math.max(240, dividerStart - delta))
+  const resizingSide = (resizing: boolean) => {
+    if (resizing && sidePin() === undefined) pinDocument()
+    dividerStart = resizing ? sidePin() : undefined
+  }
+  const resizeSideBy = (delta: number) => {
+    if (dividerStart === undefined) return
+    const room = document.querySelector('.editor-document')?.getBoundingClientRect().width
+    const widest = room ? room - 260 : Infinity
+    setSidePin(Math.round(Math.max(240, Math.min(widest, dividerStart - delta))))
   }
   type Side = 'ai' | 'wechat' | 'browser' | undefined
   const sidePanel = (side: Side) => side === 'ai' ? document.getElementById('onebox-ai-sidebar')
@@ -1834,8 +1841,9 @@ export default function App() {
                 />
               </div>
               <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">正在载入公众号排版…</aside>}><WechatPreview path={current().path} doc={current().doc}
-                close={closeWechat} /></Loading>}</Show>
+                close={closeWechat} onResizing={resizingSide} onResizeBy={resizeSideBy} /></Loading>}</Show>
               <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
+                onResizing={resizingSide} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure('打开失败'))} />}</Show>
               <Show when={desktop && path()} keyed>
@@ -1843,7 +1851,7 @@ export default function App() {
                   editor={() => loading() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}
-                  onResizing={resizingAi} onResizeBy={resizeAiBy} />}
+                  onResizing={resizingSide} onResizeBy={resizeSideBy} />}
               </Show>
             </div>
             <Show when={!openingEntry() && preview()}>

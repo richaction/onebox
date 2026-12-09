@@ -135,3 +135,37 @@ it('drives the native view from the panel: open, follow page events, hand off, s
     mocks.forEach((mock) => mock.mockRestore())
   }
 })
+
+it('drags the divider between the document and a panel, reporting how far the panel widened', async () => {
+  const { createComponent } = await import('solid-js')
+  const { render } = await import('@solidjs/web')
+  const { default: PanelDivider } = await import('../src/ui/PanelDivider')
+  const onResizing = vi.fn()
+  const onResizeBy = vi.fn()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(PanelDivider, { label: '分界', onResizing, onResizeBy }), host)
+  try {
+    const divider = host.querySelector<HTMLElement>('[role="separator"]')!
+    divider.setPointerCapture = () => {}
+    divider.hasPointerCapture = () => true
+    divider.releasePointerCapture = () => {}
+    const pointer = (type: string, clientX: number, buttons = 1) => afterUiEvent(() => divider.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, button: 0, buttons, clientX, bubbles: true, cancelable: true })))
+    pointer('pointerdown', 500)
+    expect(onResizing).toHaveBeenLastCalledWith(true)
+    pointer('pointermove', 440)
+    expect(onResizeBy).toHaveBeenLastCalledWith(60)
+    pointer('pointermove', 530)
+    expect(onResizeBy).toHaveBeenLastCalledWith(-30)
+    pointer('pointerup', 530, 0)
+    expect(onResizing).toHaveBeenLastCalledWith(false)
+
+    onResizeBy.mockClear()
+    afterUiEvent(() => divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(onResizeBy).toHaveBeenCalledExactlyOnceWith(16)
+  } finally {
+    dispose()
+    host.remove()
+  }
+})

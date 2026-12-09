@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { browserAddress, sideBrowser, type BrowserBounds } from '../io/browser'
+import PanelDivider from './PanelDivider'
 import './browserPanel.css'
 
 export type BrowserRequest = { url: string; id: number }
@@ -16,6 +17,8 @@ export default function BrowserPanel(props: {
   onSource: () => void
   onExternal: (url: string) => void
   onClose: () => void
+  onResizing?: (resizing: boolean) => void
+  onResizeBy?: (delta: number) => void
 }) {
   // Filled by the request effect below, which also opens the first page.
   const [address, setAddress] = createSignal('')
@@ -94,6 +97,10 @@ export default function BrowserPanel(props: {
   }
 
   return <aside class="browser-panel" aria-label="侧栏浏览器" data-activate-on-release>
+    <Show when={props.onResizing && props.onResizeBy}>
+      <PanelDivider label="调整正文与侧栏浏览器的分界" onResizing={(resizing) => props.onResizing?.(resizing)}
+        onResizeBy={(delta) => props.onResizeBy?.(delta)} />
+    </Show>
     <header class="browser-toolbar">
       <button type="button" aria-label="后退" title="后退" onClick={() => void sideBrowser.history(-1).catch(fail)}>‹</button>
       <button type="button" aria-label="前进" title="前进" onClick={() => void sideBrowser.history(1).catch(fail)}>›</button>
