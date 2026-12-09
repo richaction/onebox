@@ -1378,7 +1378,7 @@ pub(crate) async fn x_post_photos(text: String) -> Result<Option<serde_json::Val
     tokio::task::spawn_blocking(move || {
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
         let info = onebox_video::images::post_photo_count(&text, scratch.path(), &Probe(Default::default()))?;
-        Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected})))
+        Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected, "thumbnail": p.thumbnail, "initialIndex": p.initial_index})))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -71,7 +71,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     if (width > 0 && height > 0) content.style.setProperty('--preview-media-ratio', String(width / height))
   }
   useNaturalSize()
-  if (media instanceof HTMLImageElement) media.addEventListener('load', useNaturalSize, { once: true })
+  if (media instanceof HTMLImageElement) media.addEventListener('load', useNaturalSize)
 
   function measure() {
     const bounds = viewport.getBoundingClientRect()

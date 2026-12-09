@@ -1306,6 +1306,7 @@ export default function App() {
     }
   }
 
+  let nativeDrag: 'external' | 'ignored' | undefined
   const listenForFileDrops = () => getCurrentWebview().onDragDropEvent(async ({ payload }) => {
     if (disposed) return
     if (payload.type !== 'over' || selectionFilePreviewOpen()) {
@@ -1313,7 +1314,13 @@ export default function App() {
       setDragHasDirectory(false)
       setSidebarDrop(undefined)
     }
-    if (selectionFilePreviewOpen() || payload.type === 'leave') {
+    if (payload.type === 'enter') {
+      nativeDrag = payload.paths.length && !document.querySelector('[data-gallery-press]') ? 'external' : 'ignored'
+    }
+    const ignore = nativeDrag === 'ignored' || (payload.type === 'over' && nativeDrag !== 'external')
+      || (payload.type === 'drop' && (!payload.paths.length || document.querySelector('[data-gallery-press]')))
+    if (payload.type === 'leave' || payload.type === 'drop') nativeDrag = undefined
+    if (ignore || selectionFilePreviewOpen() || payload.type === 'leave') {
       setImportTarget(undefined)
       return
     }
@@ -1340,7 +1347,7 @@ export default function App() {
       ? explicitFolder ?? soleRoot
       : !intoDocument && overContent ? soleRoot : undefined
     const needsWorkspace = !root && !restoringWorkspace() && !intoDocument && (overSidebar || overContent)
-    setImportTarget(payload.type === 'drop' ? undefined : folder ?? (needsWorkspace ? '' : undefined))
+    setImportTarget(payload.type === 'drop' || !overSidebar ? undefined : folder ?? (needsWorkspace ? '' : undefined))
     if (payload.type !== 'drop' || !payload.paths.length) return
     if (!overSidebar && !overContent) return
     const originalDocument = path()

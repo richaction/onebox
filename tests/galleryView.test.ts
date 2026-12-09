@@ -3,6 +3,7 @@ import { render } from '@solidjs/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import EditorShell, { type GalleryControl } from '../src/ui/EditorShell'
 import type { EditorHandle } from '../src/core/editor'
+import { desktopAttachments } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }))
@@ -17,7 +18,7 @@ function mount(markdown: string, slot?: HTMLElement) {
   let handle!: EditorHandle
   let control: GalleryControl | undefined
   const dispose = render(() => createComponent(EditorShell, {
-    markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), imageContext: () => '/vault/album.md',
+    markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), resolveVideo: async href => href, imageContext: () => '/vault/album.md',
     onGallery: (value) => { control = value }, galleryTools: slot && (() => slot),
   }), host)
   cleanup = () => { dispose(); host.remove() }
@@ -34,6 +35,35 @@ it('opens a gallery file as a photo grid and keeps the editor mounted but hidden
   expect(host.querySelector('.gallery-text')!.textContent).toBe('一段说明')
   expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
   expect(host.querySelector('.gallery-count')!.textContent).toBe('画廊 · 3 张')
+})
+
+it('appends the linked image to the visible gallery while the text editor is hidden', async () => {
+  const { host, handle, tiles, order, markdown } = mount('<!--onebox:gallery-->\n\n![海](a.png)\n\n![山](b.png)\n\n末尾说明')
+  handle.loadBlocks(handle.editor.state.doc.toJSON().content, true, { gallery: 'portrait' })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(2))
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  expect(host.querySelector<HTMLElement>('.editor-mount')!.hidden).toBe(true)
+  vi.spyOn(host.querySelector('.ProseMirror')!, 'getClientRects').mockReturnValue([] as unknown as DOMRectList)
+  vi.spyOn(desktopAttachments, 'xPostPhotos').mockResolvedValue({ total: 2, selected: 1, initialIndex: 0 })
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue()
+  const download = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([
+    { href: 'assets/c.jpg', name: 'c.jpg', image: true },
+  ])
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent?.includes('添加图片'))!.click())
+  const picker = document.querySelector<HTMLDialogElement>('.image-picker[open]')!
+  const link = 'https://x.com/example/status/42/photo/1'
+  const input = picker.querySelector('input')!
+  input.value = link
+  input.dispatchEvent(new Event('input'))
+  const confirm = picker.querySelector<HTMLButtonElement>('.ob-button-primary')!
+  await vi.waitFor(() => expect(confirm.textContent).toBe('只插入第 1 张'))
+  confirm.click()
+  await vi.waitFor(() => expect(order()).toEqual(['a.png', 'b.png', 'assets/c.jpg']), { timeout: 2000 })
+  expect(download.mock.calls[0][1]).toBe(link)
+  expect(host.querySelector('.gallery-count')!.textContent).toBe('画廊 · 3 张')
+  expect(markdown().trim()).toMatch(/末尾说明\n\n!\[c\.jpg\]\(assets\/c\.jpg\)$/)
+  expect(handle.editor.state.doc.lastChild!.type.name).toBe('viewportGroup')
+  expect(picker.open).toBe(false)
 })
 
 it('toggles gallery mode as a document change and back', async () => {
@@ -63,11 +93,15 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
   const { tiles } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
   const preview = () => document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')
-  // A single click opens the preview.
+  const cached = tiles()[0].querySelector('img')!
+  vi.spyOn(cached, 'complete', 'get').mockReturnValue(true)
+  vi.spyOn(cached, 'naturalWidth', 'get').mockReturnValue(960)
+  vi.spyOn(cached, 'naturalHeight', 'get').mockReturnValue(1440)
   afterUiEvent(() => tiles()[0].click())
   const shown = () => preview()!.querySelector('.rich-preview-dialog-content img')?.getAttribute('src')
   const status = () => preview()!.querySelector('.rich-preview-pager')!.textContent
-  await vi.waitFor(() => expect(shown()).toBe('a.png'))
+  expect(shown()).toBe('a.png')
+  expect(preview()!.querySelector('img')!.getAttribute('height')).toBe('1440')
   expect(status()).toBe('1 / 3 · 海')
   expect(preview()!.querySelector<HTMLButtonElement>('.rich-preview-step[aria-label^="上一张"]')!.disabled).toBe(true)
   // The same preview as the editor: zoom controls are there too.
@@ -88,13 +122,36 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
 it('deletes with the Delete key and reorders by dragging, both undoable edits', async () => {
   const { tiles, order, markdown, handle } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
-  // Drag 河 before 海: drop on the left half of the first tile.
-  vi.spyOn(tiles()[0], 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
-  const drag = (type: string, target: HTMLElement, x = 0) => afterUiEvent(() =>
-    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX: x })))
-  drag('dragstart', tiles()[2])
-  drag('dragover', tiles()[0], 20)
-  drag('drop', tiles()[0], 20)
+  // Drag 河 into 海's slot. Only the visual order changes before release.
+  tiles().forEach((tile, i) => vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 110, 0, 100, 100)))
+  vi.spyOn(document, 'elementFromPoint').mockReturnValue(tiles()[0])
+  const pointer = (type: string, target: EventTarget, x: number) => afterUiEvent(() =>
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1,
+      pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 20 })))
+  pointer('pointerdown', tiles()[2], 220)
+  pointer('pointermove', window, 20)
+  await vi.waitFor(() => expect(Number(tiles()[2].style.order)).toBeLessThan(Number(tiles()[0].style.order)))
+  expect(tiles()[2].hasAttribute('data-moving')).toBe(true)
+  expect(tiles()[2].querySelector('img')!.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))).toBe(false)
+  expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
+  afterUiEvent(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+  pointer('pointerup', window, 20)
+  expect(document.querySelector('.gallery-drag-preview')).toBeNull()
+  expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
+  pointer('pointerdown', tiles()[2], 220)
+  pointer('pointermove', window, 130)
+  await vi.waitFor(() => expect(Number(tiles()[2].style.order)).toBeLessThan(Number(tiles()[1].style.order)))
+  pointer('lostpointercapture', tiles()[2].parentElement!, 130)
+  expect(tiles()[2].hasAttribute('data-moving')).toBe(true)
+  pointer('pointermove', window, 235)
+  await vi.waitFor(() => expect(Number(tiles()[2].style.order)).toBeGreaterThan(Number(tiles()[1].style.order)))
+  pointer('pointermove', window, 20)
+  await vi.waitFor(() => expect(Number(tiles()[2].style.order)).toBeLessThan(Number(tiles()[0].style.order)))
+  // Release in the gutter. Commit exactly the arrangement already shown.
+  pointer('pointerup', window, 105)
+  expect(document.querySelector('[data-reordering]')).toBeNull()
+  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  expect(document.querySelector('dialog.rich-preview-dialog')).toBeNull()
   expect(order()).toEqual(['c.png', 'a.png', 'b.png'])
   expect(markdown()).toContain('![河](c.png)\n\n![海](a.png)')
   afterUiEvent(() => tiles()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })))
@@ -102,6 +159,43 @@ it('deletes with the Delete key and reorders by dragging, both undoable edits', 
   expect(markdown()).not.toContain('a.png')
   afterUiEvent(() => handle.editor.commands.undo())
   expect(order()).toEqual(['c.png', 'a.png', 'b.png'])
+})
+
+it.each(['held move', 'stationary after release', 'late press', 'mouse only'])('handles the first trackpad drag starting with %s', async gesture => {
+  const { tiles, order } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const [first, second, third] = tiles()
+  tiles().forEach((tile, i) => vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 110, 0, 100, 100)))
+  vi.spyOn(document, 'elementFromPoint').mockReturnValue(first)
+  const send = (type: string, target: EventTarget, x: number, buttons: number, time: number) => {
+    const init = { bubbles: true, cancelable: true, button: 0, buttons, clientX: x, clientY: 20 }
+    const event = type.startsWith('mouse') ? new MouseEvent(type, init)
+      : new PointerEvent(type, { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true })
+    Object.defineProperty(event, 'timeStamp', { value: time })
+    afterUiEvent(() => target.dispatchEvent(event))
+  }
+  send('pointermove', third, 250, 0, 10)
+  // A drag that started outside the gallery must never pick up the hovered tile.
+  send('pointerdown', document.body, 800, 1, 20)
+  send('pointermove', third, 240, 1, 30)
+  expect(third.closest('[data-gallery-press]')).toBeNull()
+  send('pointerup', third, 240, 0, 40)
+  if (gesture === 'late press') {
+    send('pointerdown', third, 240, 1, 35)
+    expect(third.closest('[data-gallery-press]')).toBeNull()
+  } else if (gesture === 'mouse only') {
+    send('mousedown', third, 240, 1, 50)
+  } else if (gesture === 'held move') {
+    send('pointerover', third, 240, 0, 50)
+  }
+  const move = gesture === 'mouse only' ? 'mousemove' : 'pointermove'
+  send(move, third, 230, 1, 60)
+  expect(third.hasAttribute('data-moving')).toBe(true)
+  send(move, second, 135, 1, 70)
+  send(move, first, 25, 1, 80)
+  send(gesture === 'mouse only' ? 'mouseup' : 'pointerup', first, 25, 0, 90)
+  expect(order()).toEqual(['c.png', 'a.png', 'b.png'])
+  expect(document.querySelector('[data-gallery-press], dialog.rich-preview-dialog')).toBeNull()
 })
 
 it('leaves gallery mode with Enter and selects that image in the editor', async () => {

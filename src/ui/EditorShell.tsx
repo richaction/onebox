@@ -173,10 +173,7 @@ export default function EditorShell(props: {
     requestAnimationFrame(() => { if (!editor.isDestroyed) editor.view.focus() })
   }
   const addGalleryImage = () => {
-    const editor = handle?.editor
-    if (!editor || !imageImport) return
-    const end = editor.state.doc.content.size
-    imageImport.begin({ from: end, to: end })
+    imageImport?.begin('end')
   }
   createEffect(() => summary()?.words ?? 0, count => { props.onWordCount?.(count) })
 

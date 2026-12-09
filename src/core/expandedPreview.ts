@@ -141,7 +141,8 @@ export function showExpandedPreview(
     describe()
     const staging = document.createElement('div')
     try {
-      await pager!.show(target, staging)
+      const loading = pager!.show(target, staging)
+      if (loading) await loading
     } catch (error) {
       if (id !== request) return
       release()

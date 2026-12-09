@@ -21,10 +21,10 @@ interface Tile {
   el: HTMLButtonElement
 }
 
-const size = (bytes: number) => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'
+const size = (bytes: number) => bytes === 0 ? '0 KB' : bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB'
 
 /** Opens the tray and resolves with the user's choice, or undefined when cancelled. */
-export function openImageTray(options: { id: string; text: string }): Promise<TrayChoice | undefined> {
+export function openImageTray(options: { id: string; text: string; initialIndex: number | null }): Promise<TrayChoice | undefined> {
   return new Promise(resolve => {
     let settled = false
     let total = 0
@@ -54,7 +54,7 @@ export function openImageTray(options: { id: string; text: string }): Promise<Tr
     const setAll = (pick: (tile: Tile) => boolean) => { for (const tile of tiles) tile.checked = pick(tile); render() }
     tools.append(
       dialogButton('全选', () => setAll(() => true)),
-      dialogButton('全不选', () => setAll(() => false)),
+      dialogButton('清空', () => setAll(() => false)),
       dialogButton('反选', () => setAll(tile => !tile.checked)),
       status,
     )
@@ -87,9 +87,9 @@ export function openImageTray(options: { id: string; text: string }): Promise<Tr
     spacer.className = 'image-tray-spacer'
     footer.append(mode, spacer, dialogButton('取消', () => done()), confirm)
 
-    const ready = () => tiles.filter(tile => tile.state === 'ready')
     function render() {
-      const picked = ready().filter(tile => tile.checked)
+      const picked = tiles.filter(tile => tile.checked)
+      if (picked.length < 2) grid = false
       const loading = tiles.filter(tile => tile.state === 'loading').length
       const failed = tiles.filter(tile => tile.state === 'failed').length
       if (total) {
@@ -97,7 +97,7 @@ export function openImageTray(options: { id: string; text: string }): Promise<Tr
           + (loading ? ' · 还有 ' + loading + ' 张在下载' : '') + (failed ? ' · ' + failed + ' 张失败' : '')
       }
       confirm.textContent = picked.length ? '插入 ' + picked.length + ' 张' : '插入'
-      confirm.disabled = !picked.length
+      confirm.disabled = !picked.length || picked.some(tile => tile.state !== 'ready')
       single.setAttribute('aria-checked', String(!grid))
       grouped.setAttribute('aria-checked', String(grid))
       grouped.disabled = picked.length < 2
@@ -120,7 +120,7 @@ export function openImageTray(options: { id: string; text: string }): Promise<Tr
       check.setAttribute('aria-hidden', 'true')
       el.append(check, number)
       el.setAttribute('aria-label', '第 ' + (index + 1) + ' 张')
-      const tile: Tile = { index, state: 'loading', checked: true, bytes: 0, el }
+      const tile: Tile = { index, state: 'loading', checked: index === options.initialIndex, bytes: 0, el }
       el.onclick = () => { tile.checked = !tile.checked; render() }
       el.ondblclick = () => { if (tile.state === 'ready') showPreview(index) }
       el.onkeydown = event => {

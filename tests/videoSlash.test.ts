@@ -175,7 +175,7 @@ it('replaces the slash command with a local video picked from the dialog', async
   expect(editor.state.doc.lastChild).toBe(editor.state.selection.$from.parent)
 })
 
-it('downloads a pasted X post from the image picker and inserts its local photos in order', async () => {
+it('confirms a single-photo X post and keeps the insertion point for another photo', async () => {
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))
   const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '/图片', onUpdate() {} })
@@ -184,9 +184,9 @@ it('downloads a pasted X post from the image picker and inserts its local photos
   cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
   vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
   vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
+  vi.spyOn(desktopAttachments, 'xPostPhotos').mockResolvedValue({ total: 1, selected: null, initialIndex: 0 })
   const download = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([
     { name: 'first.jpg', href: 'assets/a.jpg', image: true },
-    { name: 'second.png', href: 'assets/b.png', image: true },
   ])
   editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)))
   expect(controller.begin(slashTrigger(editor.state)!)).toBe(true)
@@ -200,12 +200,14 @@ it('downloads a pasted X post from the image picker and inserts its local photos
   input.dispatchEvent(paste)
   expect(paste.defaultPrevented).toBe(false)
   // Emulate the browser's native paste and subsequent input event.
+  vi.useFakeTimers()
   input.value = url
   input.dispatchEvent(new Event('input'))
   expect(download).not.toHaveBeenCalled()
-  expect(confirm.disabled).toBe(false)
-  vi.useFakeTimers()
   try {
+    expect(confirm.disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(confirm.disabled).toBe(false)
     confirm.click()
     expect(picker.querySelector('.preview-spinner')).toBeTruthy()
     expect(download).toHaveBeenCalledExactlyOnceWith('/vault/doc.md', url, expect.any(String), expect.any(Function), { hrefs: [], inlineBytes: 0 })
@@ -214,7 +216,7 @@ it('downloads a pasted X post from the image picker and inserts its local photos
     expect(handle.toMarkdown()).not.toContain('assets/')
     await vi.advanceTimersByTimeAsync(1)
     expect(picker.open).toBe(false)
-    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![second.png](assets/b.png)')
+    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)')
     expect(editor.view.hasFocus()).toBe(true)
     const selected = editor.state.selection
     expect(selected).toBeInstanceOf(NodeSelection)
@@ -222,10 +224,11 @@ it('downloads a pasted X post from the image picker and inserts its local photos
     editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     expect(editor.state.selection.$from.parent.content.size).toBe(0)
     expect(controller.begin(editor.state.selection, url)).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
     download.mockResolvedValueOnce([{ name: 'another.png', href: 'assets/another.png', image: true }])
     document.querySelector<HTMLButtonElement>('dialog[open] .ob-button-primary')!.click()
     await vi.advanceTimersByTimeAsync(400)
-    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![another.png](assets/another.png)\n\n![second.png](assets/b.png)')
+    expect(handle.toMarkdown().trim()).toBe('![first.jpg](assets/a.jpg)\n\n![another.png](assets/another.png)')
 
   } finally { vi.useRealTimers() }
 })
@@ -269,9 +272,11 @@ it('waits for confirmation after choosing a local image', async () => {
   vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
   controller.begin({ from: 1, to: 1 })
   const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
+  vi.spyOn(desktopAttachments, 'stagedUrl').mockImplementation(path => 'asset://' + path)
   pick.file = '/images/a.png'
   picker.querySelector<HTMLButtonElement>('.ob-file-tile')!.click()
   await vi.waitFor(() => expect(picker.querySelector('strong')?.textContent).toBe('a.png'))
+  expect(picker.querySelector('.image-picker-preview img')?.getAttribute('src')).toBe('asset:///images/a.png')
   expect(local).not.toHaveBeenCalled()
   picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
   expect(picker.querySelector('.preview-spinner')).toBeTruthy()

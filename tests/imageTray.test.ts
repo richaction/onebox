@@ -12,7 +12,7 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 const post = 'https://x.com/someone/status/42'
 
 /** Opens the image dialog for a 3-photo post and confirms, which opens the tray. */
-async function openTray() {
+async function openTray(append = false) {
   const mount = document.body.appendChild(document.createElement('div'))
   const notices = document.body.appendChild(document.createElement('div'))
   const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '前文', onUpdate() {} })
@@ -22,7 +22,7 @@ async function openTray() {
   vi.spyOn(editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
   vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
   vi.spyOn(desktopAttachments, 'checkImageBudget').mockResolvedValue(undefined)
-  vi.spyOn(desktopAttachments, 'xPostPhotos').mockResolvedValue({ total: 3, selected: null })
+  vi.spyOn(desktopAttachments, 'xPostPhotos').mockResolvedValue({ total: 3, selected: null, initialIndex: 0 })
   vi.spyOn(desktopAttachments, 'stagedUrl').mockImplementation(path => 'asset://' + path)
   const discard = vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue(undefined)
   let emit!: (event: StageEvent) => void
@@ -34,7 +34,7 @@ async function openTray() {
   const commit = vi.spyOn(desktopAttachments, 'commitStaged').mockImplementation(async (_doc, _id, picks) =>
     picks.map(index => ({ href: `assets/p${index + 1}.png`, name: `p${index + 1}.png`, image: true })))
   const end = editor.state.doc.content.size - 1
-  controller.begin({ from: end, to: end }, post)
+  controller.begin(append ? 'end' : { from: end, to: end }, post)
   const picker = document.querySelector<HTMLDialogElement>('dialog.image-picker[open]')!
   await vi.waitFor(() => expect(picker.textContent).toContain('共有 3 张图'))
   picker.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
@@ -58,10 +58,13 @@ it('lists images as they download, retries a failure, and inserts the ticked one
   finishStage(3)
   expect(tiles().map(tile => tile.dataset.state)).toEqual(['ready', 'failed', 'ready'])
   expect(tiles()[0].querySelector('img')!.getAttribute('src')).toBe('asset:///tmp/s/001.png')
-  // Every image starts ticked; only downloaded ones count.
-  expect(status()).toContain('已选 2 / 3')
+  // The bare post initially selects only the first photo.
+  expect(status()).toContain('已选 1 / 3')
   expect(status()).toContain('1 张失败')
-  expect(confirm().textContent).toBe('插入 2 张')
+  expect(confirm().textContent).toBe('插入 1 张')
+  expect(tiles().map(tile => tile.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false'])
+  button('全选').click()
+  expect(confirm().disabled).toBe(true)
 
   vi.spyOn(desktopAttachments, 'retryStaged').mockResolvedValue({ type: 'item', index: 1, path: '/tmp/s/002.png', bytes: 4096 })
   tiles()[1].click()
@@ -77,7 +80,7 @@ it('lists images as they download, retries a failure, and inserts the ticked one
   expect(tiles().map(tile => tile.querySelector('.image-tray-number')!.textContent)).toEqual(['1', '3', '2'])
 
   button('全选').click()
-  button('反选').click()
+  button('清空').click()
   expect(confirm().disabled).toBe(true)
   button('全选').click()
   tiles()[0].click()
@@ -89,14 +92,17 @@ it('lists images as they download, retries a failure, and inserts the ticked one
 })
 
 it('inserts the picks as one grid paragraph when chosen', async () => {
-  const { editor, button, confirm, emit, finishStage } = await openTray()
+  const { editor, button, confirm, emit, finishStage } = await openTray(true)
+  editor.commands.insertContentAt(editor.state.doc.content.size, { type: 'paragraph', content: [{ type: 'text', text: '新增说明' }] })
+  editor.commands.setTextSelection(1)
   for (const index of [0, 1, 2]) emit({ type: 'item', index, path: `/tmp/s/00${index + 1}.png`, bytes: 1 })
   finishStage(3)
+  button('全选').click()
   button('组合为网格').click()
   confirm().click()
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('p3.png'))
   expect(serializeMarkdown(editor.state.doc).trim())
-    .toBe('前文\n\n![p1.png](assets/p1.png)\n![p2.png](assets/p2.png)\n![p3.png](assets/p3.png)')
+    .toBe('前文\n\n新增说明\n\n![p1.png](assets/p1.png)\n![p2.png](assets/p2.png)\n![p3.png](assets/p3.png)')
 })
 
 it('discards the downloads and steps back to the link dialog when the tray is cancelled', async () => {

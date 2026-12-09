@@ -10,7 +10,7 @@ pub struct Image {
     pub name: String,
 }
 
-fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, String> {
+fn post_photos(value: &Value, selected: Option<usize>, size: &str) -> Result<Vec<Url>, String> {
     let mut urls = Vec::new();
     for (i, media) in value["mediaDetails"]
         .as_array()
@@ -31,7 +31,7 @@ fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, Strin
                     && url.path().starts_with("/media/")
             })
             .ok_or("X 返回了无效的图片地址")?;
-        url.query_pairs_mut().append_pair("name", "orig");
+        url.query_pairs_mut().append_pair("name", size);
         urls.push(url);
     }
     if urls.is_empty() {
@@ -45,6 +45,9 @@ fn post_photos(value: &Value, selected: Option<usize>) -> Result<Vec<Url>, Strin
 pub struct PostPhotos {
     pub total: usize,
     pub selected: Option<usize>,
+    pub thumbnail: Option<String>,
+    /// Zero-based index among photos only (the media position can include videos).
+    pub initial_index: Option<usize>,
 }
 
 /// Looks up an X post link before downloading. Other links, and X links that are
@@ -62,8 +65,21 @@ pub fn post_photo_count(link: &str, dir: &Path, task: &dyn Task) -> Result<Optio
 }
 
 fn count_photos(value: &Value, selected: Option<usize>) -> Option<PostPhotos> {
-    let total = post_photos(value, None).map_or(0, |urls| urls.len());
-    (total > 0).then_some(PostPhotos { total, selected })
+    let total = post_photos(value, None, "orig").map_or(0, |urls| urls.len());
+    if total == 0 {
+        return None;
+    }
+    let thumbnail = post_photos(value, selected, "small")
+        .ok()
+        .and_then(|urls| urls.into_iter().next())
+        .map(String::from);
+    let initial_index = match selected {
+        None => Some(0),
+        Some(position) => value["mediaDetails"].as_array()?.iter().take(x::MAX_MEDIA)
+            .enumerate().filter(|(_, media)| media["type"] == "photo")
+            .position(|(index, _)| index + 1 == position),
+    };
+    Some(PostPhotos { total, selected, thumbnail, initial_index })
 }
 
 pub(crate) fn image_extension(data: &[u8]) -> Option<&'static str> {
@@ -99,7 +115,7 @@ pub fn sources(link: &str, dir: &Path, task: &dyn Task, scope: Scope) -> Result<
     };
     let mut metadata = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     let value = x::metadata(id, metadata.as_file_mut(), task)?;
-    post_photos(&value, if scope == Scope::All { None } else { selected })
+    post_photos(&value, if scope == Scope::All { None } else { selected }, "orig")
 }
 
 /// Downloads one image URL and checks that it really is a supported image.
@@ -132,7 +148,7 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Vec<Image>, S
 #[cfg(test)]
 pub(crate) mod tests_support {
     pub(crate) fn photos(value: &serde_json::Value) -> Vec<String> {
-        super::post_photos(value, None)
+        super::post_photos(value, None, "orig")
             .unwrap()
             .into_iter()
             .map(String::from)
@@ -186,22 +202,24 @@ mod tests {
             {"type":"video","media_url_https":"https://pbs.twimg.com/media/preview.jpg"},
             {"type":"photo","media_url_https":"https://pbs.twimg.com/media/B.png"}
         ]});
-        let all = post_photos(&tweet, None).unwrap();
+        let all = post_photos(&tweet, None, "orig").unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(
             all[0].as_str(),
             "https://pbs.twimg.com/media/A.jpg?name=orig"
         );
-        assert_eq!(post_photos(&tweet, Some(3)).unwrap(), all[1..]);
+        assert_eq!(post_photos(&tweet, Some(3), "orig").unwrap(), all[1..]);
         assert_eq!(
             count_photos(&tweet, Some(3)),
             Some(PostPhotos {
                 total: 2,
-                selected: Some(3)
+                selected: Some(3),
+                initial_index: Some(1),
+                thumbnail: Some("https://pbs.twimg.com/media/B.png?name=small".into()),
             })
         );
         assert_eq!(count_photos(&serde_json::json!({"mediaDetails": []}), None), None);
-        assert!(post_photos(&tweet, Some(2)).is_err());
+        assert!(post_photos(&tweet, Some(2), "orig").is_err());
         assert!(image_extension(b"<!doctype html>").is_none());
     }
 
@@ -223,6 +241,10 @@ mod tests {
         let task = Live(std::env::var("HTTPS_PROXY").ok());
         let info = post_photo_count(&link, dir.path(), &task).unwrap().unwrap();
         println!("photos: {} selected: {:?}", info.total, info.selected);
+        let thumbnail = Url::parse(info.thumbnail.as_deref().unwrap()).unwrap();
+        assert!(thumbnail.query_pairs().any(|(key, value)| key == "name" && value == "small"));
+        let preview = fetch_image(thumbnail, dir.path(), &task).unwrap();
+        assert!(preview.file.as_file().metadata().unwrap().len() > 0);
         let one = download(&link, dir.path(), &task).unwrap();
         assert_eq!(one.len(), usize::from(info.selected.is_some()).max(1).min(info.total));
         println!("downloaded {} · {} bytes", one[0].name, one[0].file.as_file().metadata().unwrap().len());

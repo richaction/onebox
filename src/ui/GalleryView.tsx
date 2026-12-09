@@ -3,6 +3,7 @@
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { bindGalleryDrag } from './galleryDrag'
 import { Portal } from '@solidjs/web'
 import { galleryItems, moveImage, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
 import type { GalleryLayout } from '../core/markdown'
@@ -54,8 +55,7 @@ export default function GalleryView(props: {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
   const [size, setSize] = createSignal<Size>(savedSize())
-  const [dragging, setDragging] = createSignal<string>()
-  const [dropAt, setDropAt] = createSignal<{ key: string; after: boolean }>()
+  let grid!: HTMLDivElement
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
   /** Natural aspect ratios as images load, for the 「原比例」 rows. */
   const [ratios, setRatios] = createSignal<Record<string, number>>({})
@@ -111,18 +111,20 @@ export default function GalleryView(props: {
       count: list.length,
       caption: index => list[index]?.alt ?? '',
       onIndex: index => { current = index },
-      async show(index, target) {
+      show(index, target) {
         const item = list[index]
+        const thumbnail = tileOf(item.key)?.querySelector('img')
         const image = new Image()
-        image.src = tileOf(item.key)?.querySelector('img')?.getAttribute('src') || item.src
+        image.src = thumbnail?.getAttribute('src') || item.src
         image.alt = item.alt
         image.draggable = false
-        await image.decode().catch(() => {})
-        if (image.naturalWidth) {
-          image.width = image.naturalWidth
-          image.height = image.naturalHeight
+        if (thumbnail?.complete && thumbnail.naturalWidth) {
+          image.width = thumbnail.naturalWidth
+          image.height = thumbnail.naturalHeight
+          target.append(image)
+          return
         }
-        target.append(image)
+        return image.decode().catch(() => {}).then(() => { target.append(image) })
       },
     })
   }
@@ -139,22 +141,19 @@ export default function GalleryView(props: {
       openPreview(item.key)
     }
   }
-  const onDragOver = (event: DragEvent, item: ImageItem) => {
-    const source = dragging()
-    if (!source || source === item.key || !props.editable) return
-    event.preventDefault()
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
-    setDropAt({ key: item.key, after: event.clientX > box.left + box.width / 2 })
-  }
-  const onDrop = (event: DragEvent) => {
-    event.preventDefault()
-    const source = byKey(dragging())
-    const target = dropAt()
-    const into = byKey(target?.key)
-    setDragging(undefined)
-    setDropAt(undefined)
-    if (source && into && target) dispatch(moveImage(props.view.state, source.pos, into.pos, target.after))
-  }
+  let drag: ReturnType<typeof bindGalleryDrag> | undefined
+  createEffect(() => props.editable, editable => {
+    if (!editable) return
+    drag = bindGalleryDrag(grid, (from, to, after) => {
+      const source = byKey(from)
+      const target = byKey(to)
+      if (!source || !target || !props.editable) return
+      const tr = moveImage(props.view.state, source.pos, target.pos, after)
+      if (tr && !tr.doc.eq(props.view.state.doc)) props.view.dispatch(tr)
+    })
+    return () => { drag?.destroy(); drag = undefined }
+  })
+  createEffect(() => [props.doc, props.layout, size()], () => drag?.cancel())
 
   createEffect(menu, (open) => {
     if (!open) return
@@ -174,18 +173,14 @@ export default function GalleryView(props: {
     const url = useImage(() => image().src, props.context, props.watchImage)
     const ratio = () => ratios()[image().key] ?? 1
     return (
-      <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={props.editable ? 'true' : 'false'}
+      <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={false}
+        title={props.editable ? '点击查看，拖动排序' : '点击查看'}
         style={{ '--ratio': ratio() }}
         aria-label={image().alt || '图片'}
-        data-drop={dropAt()?.key === image().key ? (dropAt()!.after ? 'after' : 'before') : undefined}
-        data-dragging={dragging() === image().key ? '' : undefined}
         // A click previews straight away; there is no selection state.
         onClick={() => openPreview(image().key)}
         onKeyDown={event => onKey(event, image())}
-        onContextMenu={event => { event.preventDefault(); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}
-        onDragStart={event => { setDragging(image().key); event.dataTransfer?.setData('text/plain', image().src) }}
-        onDragOver={event => onDragOver(event, image())}
-        onDragEnd={() => { setDragging(undefined); setDropAt(undefined) }}>
+        onContextMenu={event => { event.preventDefault(); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}>
         <Show when={url()}>
           <img src={url()} alt={image().alt} decoding="async" loading="lazy" draggable={false}
             onLoad={event => {
@@ -233,7 +228,7 @@ export default function GalleryView(props: {
       <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
         <Portal mount={host()}><Toolbar /></Portal>
       )}</Show>
-      <div class="gallery-grid" onDrop={onDrop} onDragOver={event => { if (dragging()) event.preventDefault() }}>
+      <div class="gallery-grid" ref={grid} data-sortable={props.editable ? '' : undefined}>
         <For each={items()} keyed={item => item.key}>{(item) => (
           <Switch fallback={<ImageTile item={item as () => ImageItem} />}>
             <Match when={item().kind === 'heading'}>
