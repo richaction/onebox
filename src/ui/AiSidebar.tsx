@@ -53,9 +53,14 @@ export default function AiSidebar(props: {
   pickReference: () => Promise<AiReference | undefined>
   onClose: () => void
   onQuoteConsumed: () => void
+  /** Dragging the divider: started (true) or ended (false). */
+  onResizing?: (resizing: boolean) => void
+  /** CSS pixels the divider drag has widened the sidebar by since it started. */
+  onResizeBy?: (delta: number) => void
 }) {
   const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('ai'))
   const [resizingSidebar, setResizingSidebar] = createSignal(false)
+  let resizeStart: number | undefined
   const initial = props.history.conversations.find(({ id }) => id === props.history.active)
   const [conversationId, setConversationId] = createSignal(props.history.active)
   const [conversationUpdatedAt, setConversationUpdatedAt] = createSignal(initial?.updatedAt)
@@ -653,7 +658,16 @@ export default function AiSidebar(props: {
         else props.onClose()
       }}>
       <Show when={props.open}>
-        <WorkspaceResizeHandle sidebar="ai" width={sidebarWidth()} onWidth={setSidebarWidth} onResize={setResizingSidebar} />
+        <WorkspaceResizeHandle sidebar="ai" width={sidebarWidth()}
+          onWidth={(width) => {
+            if (resizeStart !== undefined) props.onResizeBy?.(width - resizeStart)
+            setSidebarWidth(width)
+          }}
+          onResize={(resizing) => {
+            resizeStart = resizing ? sidebarWidth() : undefined
+            setResizingSidebar(resizing)
+            props.onResizing?.(resizing)
+          }} />
       </Show>
       <header class="ai-sidebar-header">
         <AiConversationMenu current={{ id: conversationId(), title: excerpt(messages[0]?.text || '') || '新会话', updatedAt: conversationUpdatedAt() }}

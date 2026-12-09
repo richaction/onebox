@@ -78,8 +78,11 @@
 .ai-sidebar[inert] { margin-inline-end: calc(0px - var(--ai-width)); }
 .side-instant .ai-sidebar { transition: none; }
 /* While the window resizes for a side panel the document keeps its width and the panel takes the rest. */
-.side-pinned .editor-document-main { flex: 0 0 var(--side-pinned-main); }
-.side-pinned :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { flex: 1 1 0; }
+.side-pinned .editor-document-main { flex: 0 1 var(--side-pinned-main); }
+/* The panel absorbs window resizing; the document only gives way once the panel is at its minimum. */
+.side-pinned :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { flex: 1 1 0; min-width: 260px; }
+/* While the window opens or closes a panel, the panel may shrink to nothing. */
+.side-pinned.side-instant :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { min-width: 0; }
 .ai-resize-handle { inset-inline-start: -4px; }
 .ai-resize-handle::after { inset-inline: 3px auto; }
 

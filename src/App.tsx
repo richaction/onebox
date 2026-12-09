@@ -197,9 +197,22 @@ export default function App() {
   // Right-hand panels (AI, WeChat preview) widen the window rather than narrowing the document,
   // and give the room back when they close; switching between them resizes by the difference.
   const windowGrowth = desktop ? createWindowGrowth() : undefined
+  // While a right panel is open the document keeps its width (sidePin) and the panel takes whatever
+  // the window has left, so resizing the window widens or narrows the panel, never the document.
   const [sidePin, setSidePin] = createSignal<number>()
   const [sideInstant, setSideInstant] = createSignal(false)
   let sideSwitching = false
+  const pinDocument = () => setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width || undefined)
+  createEffect(() => aiOpen() || !!wechat() || !!browser(), (open) => {
+    // Panels also close outside switchSide (another document, a removed root).
+    if (!open && !sideSwitching) setSidePin(undefined)
+  })
+  // Dragging the AI sidebar's divider moves the boundary: the document gives or takes the width.
+  let dividerStart: number | undefined
+  const resizingAi = (resizing: boolean) => { dividerStart = resizing ? sidePin() : undefined }
+  const resizeAiBy = (delta: number) => {
+    if (dividerStart !== undefined) setSidePin(Math.max(240, dividerStart - delta))
+  }
   type Side = 'ai' | 'wechat' | 'browser' | undefined
   const sidePanel = (side: Side) => side === 'ai' ? document.getElementById('onebox-ai-sidebar')
     : side === 'wechat' ? document.querySelector<HTMLElement>('.wechat-panel')
@@ -214,17 +227,22 @@ export default function App() {
     try {
       const frames = await windowGrowth?.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined)
       if (!frames) {
+        // The window keeps its size (full screen, or no room): the panel takes its width from the document once.
+        setSidePin(undefined)
         show()
+        if (next) requestAnimationFrame(pinDocument)
         return
       }
       // Hold the document at its width while the window moves; the panel fills whatever is left,
       // so it opens and closes like a drawer pulled out of the window's edge.
       setSideInstant(true)
-      setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width)
+      if (sidePin() === undefined) pinDocument()
       if (next) show()
       await windowGrowth!.animate(frames.from, frames.to).catch(() => {})
-      if (!next) show()
-      setSidePin(undefined)
+      if (!next) {
+        show()
+        setSidePin(undefined)
+      }
       setTimeout(() => setSideInstant(false), 100)
     } finally {
       sideSwitching = false
@@ -1824,7 +1842,8 @@ export default function App() {
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
-                  pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi} />}
+                  pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}
+                  onResizing={resizingAi} onResizeBy={resizeAiBy} />}
               </Show>
             </div>
             <Show when={!openingEntry() && preview()}>

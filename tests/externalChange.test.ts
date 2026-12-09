@@ -488,9 +488,15 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   const separator = element.querySelector('.markdown-export-menu > [role="separator"]')
   expect(separator?.previousElementSibling).toBe(button('PDF'))
   expect(separator?.nextElementSibling).toBe(button('公众号'))
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400))
   afterUiEvent(() => button('公众号').click())
   const paper = () => element.querySelector('.wechat-page')?.shadowRoot?.firstElementChild
   await vi.waitFor(() => expect(paper()?.textContent).toContain('第一版'))
+  // With a panel open the document keeps its width; window resizing goes to the panel.
+  const app = element.querySelector<HTMLElement>('.app')!
+  await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(true))
+  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('600px')
+  rect.mockRestore()
   const original = paper()!.innerHTML
   const trigger = element.querySelector<HTMLButtonElement>('.theme-picker-trigger')!
   expect(trigger.textContent).toBe('摸鱼绿')
@@ -505,5 +511,6 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   await vi.waitFor(() => expect(paper()?.textContent).toContain('新内容'))
   afterUiEvent(() => element.querySelector<HTMLButtonElement>('.wechat-close')!.click())
   await vi.waitFor(() => expect(element.querySelector('.wechat-panel')).toBeNull())
+  await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(false))
   localStorage.removeItem('onebox.wechat.theme')
 })
