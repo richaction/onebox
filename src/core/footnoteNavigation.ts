@@ -310,10 +310,16 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
     stopPosition = positionPreviewCard(marker, card, pointerY, close)
   }
 
+  // ⌘ (Ctrl) over a link means "open it": the card would only be in the way.
+  const command = (event: MouseEvent | KeyboardEvent) => event.metaKey || event.ctrlKey
   view.dom.addEventListener('mouseover', event => {
     const marker = event.target instanceof Element ? event.target.closest<HTMLElement>(options.openResource ? '[data-footnote-ref], a[href]' : '[data-footnote-ref]') : null
     if (!marker || event.buttons) return
     clearTimeout(timer)
+    if (command(event)) {
+      close()
+      return
+    }
     if (marker === anchor && card) return
     close()
     anchor = marker
@@ -335,6 +341,10 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
     if (anchor && !card?.contains(event.target as Node)) close()
   }, { capture: true, signal })
   document.addEventListener('keydown', event => {
+    if ((event.key === 'Meta' || event.key === 'Control') && anchor && !readingCard) {
+      close()
+      return
+    }
     if (event.key === 'Escape' && anchor) {
       if (card?.contains(document.activeElement)) view.focus()
       close()

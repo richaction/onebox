@@ -480,6 +480,26 @@ it('previews a virtualized footnote on hover without moving the editor selection
   } finally { vi.useRealTimers() }
 })
 
+it('shows no link card while Command is held, and dismisses one when Command is pressed', async () => {
+  const { handle, element } = mount(vi.fn(), vi.fn())
+  handle.loadMarkdown('看 [网页](https://example.org/) 的介绍')
+  const link = element.querySelector('a')!
+  const preview = () => document.querySelector<HTMLElement>('.link-hover-preview')
+  vi.useFakeTimers()
+  try {
+    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, metaKey: true }))
+    await vi.advanceTimersByTimeAsync(400)
+    expect(preview()).toBeNull()
+
+    link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await vi.advanceTimersByTimeAsync(400)
+    expect(preview()).toBeTruthy()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Meta', metaKey: true }))
+    expect(preview()).toBeNull()
+  } finally { vi.useRealTimers() }
+})
+
 it.each([true, false])('navigates a footnote across virtual groups and returns to the clicked reference (editable=%s)', (editable) => {
   const { handle, element, onUpdate } = mount()
   const { view } = handle.editor
