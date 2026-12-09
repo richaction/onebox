@@ -182,3 +182,9 @@ describe('AI reply rendering', () => {
     expect(html).not.toContain('<img')
   })
 })
+
+it('words the inline summary without the selection\'s reference number', async () => {
+  const { inlineSummary } = await import('../src/ui/InlineAiEditor')
+  expect(inlineSummary('建议在 [1] 的链接下方补充官网概要。')).toBe('建议在选区的链接下方补充官网概要。')
+  expect(inlineSummary('  改写了\n\n措辞。 ')).toBe('改写了 措辞。')
+})

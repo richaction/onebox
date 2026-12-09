@@ -14,6 +14,11 @@ const actionPaths = {
   stop: 'M4.5 3.5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z',
 }
 
+/** One line for the review bar. The only reference here is the selection, which has no visible number. */
+export function inlineSummary(answer: string) {
+  return answer.replace(/\s*\[1\]\s*/gu, '选区').replace(/\s+/gu, ' ').trim().slice(0, 160)
+}
+
 function ActionIcon(props: { name: keyof typeof actionPaths }) {
   return <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
     stroke-linecap="round" stroke-linejoin="round">
@@ -118,7 +123,7 @@ export default function InlineAiEditor(props: {
     }
     try {
       if (previewInlineAiRevision(props.editor, props.reference, revision)) {
-        setSummary(answer.replace(/\s+/gu, ' ').trim().slice(0, 160) || '修改建议已就绪')
+        setSummary(inlineSummary(answer) || '修改建议已就绪')
         setSuggestion(revision)
         schedule()
         return
@@ -179,7 +184,7 @@ export default function InlineAiEditor(props: {
       current.thread = await ai.newThread()
       if (job !== current) { releaseJob(current); return }
       const inputText = JSON.stringify({
-        request: `根据以下要求处理引用 [1]，将 revision.reference 设为 1。要改写选区时，revision.placement 设为 replace，在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构；要在选区后补充新内容（如总结、说明、扩写）时，revision.placement 设为 below，revision.markdown 只返回新增内容，选区原文保持不变。需要时可以打开链接或上网查资料。请在 answer 中用一句纯文本简述改动。要求：${request}`,
+        request: `根据以下要求处理引用 [1]，将 revision.reference 设为 1。要改写选区时，revision.placement 设为 replace，在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构；要在选区后补充新内容（如总结、说明、扩写）时，revision.placement 设为 below，revision.markdown 只返回新增内容，选区原文保持不变。需要时可以打开链接或上网查资料。请在 answer 中用一句纯文本简述改动，不要写 [1] 这类引用编号，用「选区」指代选中的内容。要求：${request}`,
         references: [{ number: 1, markdown: props.reference.text }],
       })
       const turn = await ai.start(current.thread, inputText, model.model, effort, { serviceTier: serviceTier(model, savedFast()) })
