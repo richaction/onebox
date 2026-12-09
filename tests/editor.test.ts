@@ -2864,6 +2864,10 @@ it('frames only the selected images and clears the frames when a range gains tex
     select(8)
     expect(view.dom.hasAttribute('data-image-range')).toBe(false)
     expect(view.dom.querySelector('[data-image-range-selected]')).toBeNull()
+    // A range around a single image is framed too, instead of showing WebKit's blue tint.
+    select(2)
+    expect(view.dom.hasAttribute('data-image-range')).toBe(true)
+    expect([...view.dom.querySelectorAll('.editor-image[data-image-range-selected] > img')].map(img => img.getAttribute('alt'))).toEqual(['A'])
   } finally { handle.destroy(); mount.remove() }
 })
 

@@ -91,7 +91,8 @@ function imageRangeDecorations(selection: Selection) {
     }
     return false
   })
-  if (onlyImages && images.length >= 2) return DecorationSet.create(selection.$from.doc, images)
+  // One image counts too: otherwise WebKit tints a lone image with the native selection colour.
+  if (onlyImages && images.length) return DecorationSet.create(selection.$from.doc, images)
 }
 
 export function imageRangeSelectionPlugin() {
