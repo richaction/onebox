@@ -27,3 +27,27 @@ export function resolveSavedReasoningEffort(model: AiModel | undefined, value?: 
   const tier = reasoningTier(value)
   return tier ? supportedReasoningEffort(model, tier)?.reasoningEffort : undefined
 }
+
+const fastKey = 'onebox.ai.fast'
+
+/** The model's Fast service tier, as Codex lists it ("priority", named "Fast"). */
+export function fastTier(model: AiModel | undefined) {
+  return model?.serviceTiers?.find(({ id, name }) => /^fast$/iu.test(name) || id === 'priority' || id === 'fast')
+}
+
+/** Fast mode is one switch for every model, like Codex's. */
+export function savedFast() {
+  try { return localStorage.getItem(fastKey) === '1' } catch { return false }
+}
+
+export function saveFast(on: boolean) {
+  try {
+    if (on) localStorage.setItem(fastKey, '1')
+    else localStorage.removeItem(fastKey)
+  } catch { /* Keep the session choice. */ }
+}
+
+/** Service tier to request: the model's Fast tier when Fast mode is on and the model has one. */
+export function serviceTier(model: AiModel | undefined, fast: boolean) {
+  return fast ? fastTier(model)?.id : undefined
+}

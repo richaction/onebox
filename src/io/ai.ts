@@ -8,6 +8,7 @@ export type AiModel = {
   isDefault?: boolean
   defaultReasoningEffort?: string | null
   supportedReasoningEfforts?: { reasoningEffort: string; description?: string }[] | null
+  serviceTiers?: { id: string; name: string; description?: string }[] | null
 }
 type UsageWindow = { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null }
 export type AiUsage = { limitId?: string | null; primary?: UsageWindow | null; secondary?: UsageWindow | null }
@@ -32,7 +33,8 @@ export const ai = {
   logout: () => invoke('ai_logout'),
   newThread: (layout?: boolean) => invoke<string>('ai_new_thread', layout ? { layout } : undefined),
   closeThread: (threadId: string) => invoke('ai_close_thread', { threadId }),
-  start: (threadId: string, text: string, model: string, effort?: string | null, layout?: boolean) => invoke<string>('ai_start_turn', { threadId, text, model, effort, ...(layout && { layout }) }),
+  start: (threadId: string, text: string, model: string, effort?: string | null, options: { layout?: boolean; serviceTier?: string } = {}) =>
+    invoke<string>('ai_start_turn', { threadId, text, model, effort, ...(options.layout && { layout: true }), ...(options.serviceTier && { serviceTier: options.serviceTier }) }),
   stop: (threadId: string, turnId: string) => invoke('ai_stop_turn', { threadId, turnId }),
   events: (callback: (event: AiEvent) => void) => listen<AiEvent>('onebox-ai', ({ payload }) => callback(payload)),
 }

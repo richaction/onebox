@@ -423,3 +423,71 @@ it('saves and closes the menu immediately on a reasoning or model choice', async
     mocks.forEach((mock) => mock.mockRestore())
   }
 })
+
+it('shows Fast and the reasoning effort on the model button, like Codex', async () => {
+  const fast = { id: 'priority', name: 'Fast', description: '2x speed, increased usage' }
+  const model = {
+    model: 'test-fast', defaultReasoningEffort: 'medium',
+    supportedReasoningEfforts: ['low', 'medium', 'high'].map((reasoningEffort) => ({ reasoningEffort })),
+    serviceTiers: [fast],
+  }
+  const plain = { ...model, model: 'test-plain', serviceTiers: [] }
+  const keys = ['onebox.ai.model', 'onebox.ai.fast', `onebox.ai.effort.${model.model}`]
+  const saved = keys.map((key) => localStorage.getItem(key))
+  keys.forEach((key) => localStorage.removeItem(key))
+  localStorage.setItem('onebox.ai.model', model.model)
+  const mocks = [
+    vi.spyOn(ai, 'events').mockResolvedValue(() => {}),
+    vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'pro' }),
+    vi.spyOn(ai, 'models').mockResolvedValue([model, plain]),
+    vi.spyOn(ai, 'usage').mockResolvedValue({}),
+  ]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(AiSidebar, {
+    open: true, loading: false, title: '样例.md', history: { active: 0, next: 0, conversations: [] },
+    editor: () => undefined, quote: undefined, pickReference: async () => undefined, onClose: () => {}, onQuoteConsumed: () => {},
+  }), host)
+  try {
+    const trigger = host.querySelector<HTMLButtonElement>('.ai-model-trigger')!
+    await vi.waitFor(() => expect(trigger.querySelector('.ai-model-effort')?.textContent).toBe('中'))
+    expect(trigger.querySelector('.ai-fast-icon')).toBeNull()
+
+    afterUiEvent(() => trigger.click())
+    const speeds = () => [...host.querySelectorAll<HTMLButtonElement>('.ai-speed-options button')]
+    expect(speeds().map((button) => button.textContent)).toEqual(['标准', 'Fast'])
+    expect(speeds()[0].getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.ai-speed-hint')?.textContent).toBe('Fast：2 倍速度，用量消耗更多')
+    afterUiEvent(() => speeds()[1].click())
+    expect(host.querySelector('.ai-model-popup')).toBeNull()
+    expect(localStorage.getItem('onebox.ai.fast')).toBe('1')
+    expect(trigger.querySelector('.ai-fast-icon')).toBeTruthy()
+    expect(trigger.querySelector('.ai-model-icon')).toBeNull()
+    expect(trigger.getAttribute('aria-label')).toContain('Fast 模式')
+
+    // A model without a Fast tier hides the choice and the mark, but keeps the setting for the next one.
+    afterUiEvent(() => trigger.click())
+    afterUiEvent(() => host.querySelectorAll<HTMLButtonElement>('.ai-model-option')[1].click())
+    expect(trigger.querySelector('.ai-fast-icon')).toBeNull()
+    afterUiEvent(() => trigger.click())
+    expect(host.querySelector('.ai-speed-options')).toBeNull()
+    expect(localStorage.getItem('onebox.ai.fast')).toBe('1')
+  } finally {
+    dispose()
+    host.remove()
+    keys.forEach((key, index) => {
+      const value = saved[index]
+      if (value === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, value)
+    })
+    mocks.forEach((mock) => mock.mockRestore())
+  }
+})
+
+it('requests the Fast tier only when Fast mode is on and the model has it', async () => {
+  const { serviceTier } = await import('../src/core/aiReasoning')
+  const model = { model: 'm', serviceTiers: [{ id: 'priority', name: 'Fast' }] }
+  expect(serviceTier(model, true)).toBe('priority')
+  expect(serviceTier(model, false)).toBeUndefined()
+  expect(serviceTier({ model: 'n' }, true)).toBeUndefined()
+})

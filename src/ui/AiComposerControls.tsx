@@ -2,7 +2,15 @@ import { createMemo, For, Show } from 'solid-js'
 import type { AiAccount, AiModel, AiUsage } from '../io/ai'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
 import { quotaWindows } from '../core/aiQuota'
-import { reasoningLabel, reasoningTiers, supportedReasoningEffort } from '../core/aiReasoning'
+import { fastTier, reasoningLabel, reasoningTiers, supportedReasoningEffort } from '../core/aiReasoning'
+
+/** Codex describes Fast in English ("2x speed, increased usage"); show it in the app's language. */
+function fastHint(description: string) {
+  const speed = /(\d+(?:\.\d+)?)x speed/iu.exec(description)?.[1]
+  const usage = /increased usage/iu.test(description)
+  if (!speed) return description
+  return `Fast：${speed} 倍速度${usage ? '，用量消耗更多' : ''}`
+}
 
 function planName(plan: string) {
   return plan.replace(/(^|_)([a-z])/gu, (_match, prefix: string, letter: string) => (prefix ? ' ' : '') + letter.toUpperCase())
@@ -24,13 +32,23 @@ function modelFamily(model: AiModel) {
   return 'other'
 }
 
-function ModelLabel(props: { text: string; model?: AiModel }) {
+function FastIcon() {
+  return <svg class="ai-fast-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16">
+    <path fill="currentColor" d="M9.3 1.2 3.4 8.6c-.3.4 0 .9.5.9h3.2l-1 5.2c-.1.6.6.9 1 .4l5.9-7.4c.3-.4 0-.9-.5-.9H9.3l1-5.2c.1-.6-.6-.9-1-.4Z" />
+  </svg>
+}
+
+/** Codex's model button: ⚡ in place of the brand mark when Fast is on, the effort in grey after the name. */
+function ModelLabel(props: { text: string; model?: AiModel; fast?: boolean; effort?: string }) {
   return <span class="ai-model-label">
-    <Show when={props.model} keyed>{(model) => {
-      const family = modelFamily(model)
-      return <span class={`ai-model-icon ai-model-icon-${family}`} aria-hidden="true" />
-    }}</Show>
+    <Show when={props.fast} fallback={
+      <Show when={props.model} keyed>{(model) => {
+        const family = modelFamily(model)
+        return <span class={`ai-model-icon ai-model-icon-${family}`} aria-hidden="true" />
+      }}</Show>
+    }><FastIcon /></Show>
     <span class="ai-model-name">{props.text}</span>
+    <Show when={props.effort}><span class="ai-model-effort">{props.effort}</span></Show>
   </span>
 }
 
@@ -46,12 +64,14 @@ export default function AiComposerControls(props: {
   canCancelLogin: boolean
   working: boolean
   effort?: string
+  fast: boolean
   menu?: ComposerMenu | 'conversations'
   accountError: string
   modelError: string
   usageError: string
   onChooseModel: (model: AiModel) => void
   onChooseEffort: (effort: string) => void
+  onChooseFast: (fast: boolean) => void
   onMenu: (menu: ComposerMenu | undefined) => void
   onSignIn: () => void
   onCancelSignIn: () => void
@@ -66,6 +86,8 @@ export default function AiComposerControls(props: {
     return limiting ? `Codex 用量，${limiting.label}剩余 ${limiting.remaining}%` : 'Codex 用量'
   }
   const effort = () => reasoningLabel(props.effort ?? props.model?.defaultReasoningEffort)
+  const fastOption = () => fastTier(props.model)
+  const fast = () => props.fast && !!fastOption()
   const toggle = (menu: ComposerMenu) => {
     if (props.menu === menu) props.onMenu(undefined)
     else open(menu)
@@ -114,9 +136,9 @@ export default function AiComposerControls(props: {
         </section>
       </AiComposerMenu>
       <AiComposerMenu kind="model" open={props.menu === 'model'}
-        label={`AI 模型，${modelLabel()}${effort() ? `，思考强度 ${effort()}` : ''}`}
+        label={`AI 模型，${modelLabel()}${effort() ? `，思考强度 ${effort()}` : ''}${fast() ? '，Fast 模式' : ''}`}
         onToggle={() => toggle('model')} onDismiss={() => dismiss('model')}
-        trigger={<><ModelLabel text={modelLabel()} model={props.model} /><i aria-hidden="true" /></>}>
+        trigger={<><ModelLabel text={modelLabel()} model={props.model} fast={fast()} effort={props.model ? effort() : undefined} /><i aria-hidden="true" /></>}>
         <section aria-label="模型与登录">
           <Show when={props.account} keyed fallback={signIn('使用 ChatGPT 登录')}>
             {(account) => <>
@@ -149,6 +171,22 @@ export default function AiComposerControls(props: {
                   </div>
                 </div>
               </Show>
+              <Show when={fastOption()}>{(option) =>
+                <div class="ai-reasoning">
+                  <div class="ai-reasoning-label">速度</div>
+                  <div class="ai-effort-options ai-speed-options" role="group" aria-label="速度">
+                    <button class="ai-composer-trigger" type="button" aria-pressed={fast() ? 'false' : 'true'}
+                      disabled={props.working} onClick={() => props.onChooseFast(false)}>标准</button>
+                    <button class="ai-composer-trigger" type="button" aria-pressed={fast() ? 'true' : 'false'}
+                      disabled={props.working} title={option().description} onClick={() => props.onChooseFast(true)}>
+                      <FastIcon />{option().name}
+                    </button>
+                  </div>
+                  <Show when={option().description}>
+                    <p class="ai-speed-hint">{fastHint(option().description!)}</p>
+                  </Show>
+                </div>
+              }</Show>
               <Show when={!props.models.length}>
                 <p class="ai-popup-hint">{props.loadingModels ? '正在加载模型…' : props.modelError || '此账号暂无可用模型'}</p>
                 <Show when={!props.loadingModels}>

@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { decodeAiAnswer } from '../core/aiAnswer'
-import { resolveSavedReasoningEffort } from '../core/aiReasoning'
+import { resolveSavedReasoningEffort, savedFast, serviceTier } from '../core/aiReasoning'
 import { aiReferenceRange, applyAiRevision, clearAiSource, previewInlineAiRevision, type AiReference, type AiRevision } from '../core/aiDocument'
 import { ai, type AiEvent } from '../io/ai'
 import { isClickFromRelease } from '../core/buttonClickTolerance'
@@ -182,7 +182,7 @@ export default function InlineAiEditor(props: {
         request: `根据以下要求只修改引用 [1]。在 revision.markdown 中返回该选区的完整替换文本，保留未要求更改的 Markdown 格式和列表结构。将 revision.reference 设为 1。请在 answer 中用一句纯文本简述改动。要求：${request}`,
         references: [{ number: 1, markdown: props.reference.text }],
       })
-      const turn = await ai.start(current.thread, inputText, model.model, effort)
+      const turn = await ai.start(current.thread, inputText, model.model, effort, { serviceTier: serviceTier(model, savedFast()) })
       current.turn = turn
       if (job !== current) releaseJob(current, true)
     } catch (error) {

@@ -113,7 +113,7 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
         })
         if (signal.aborted) { unlisten(); return }
         unsubscribe = unlisten
-        turn = await ai.start(thread, text, model.model, model.defaultReasoningEffort, true)
+        turn = await ai.start(thread, text, model.model, model.defaultReasoningEffort, { layout: true })
         if (signal.aborted) void ai.stop(thread, turn).catch(() => {})
       })().catch(reject)
     })

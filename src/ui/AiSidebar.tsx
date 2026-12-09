@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
-import { resolveSavedReasoningEffort } from '../core/aiReasoning'
+import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, showAiRevisionPreview, undoAiRevision,
@@ -71,6 +71,7 @@ export default function AiSidebar(props: {
     const model = selectedModel()
     return model && resolveSavedReasoningEffort(model, efforts[model.model])
   })
+  const [fast, setFast] = createSignal(savedFast())
   const [menu, setMenu] = createSignal<ComposerMenu | 'conversations'>()
   const [accountError, setAccountError] = createSignal('')
   const [modelError, setModelError] = createSignal('')
@@ -169,6 +170,12 @@ export default function AiSidebar(props: {
     const key = `onebox.ai.effort.${model.model}`
     localStorage.setItem(key, effort)
     setEfforts((draft) => { draft[model.model] = effort })
+    finishModelChoice()
+  }
+
+  function chooseFast(on: boolean) {
+    saveFast(on)
+    setFast(on)
     finishModelChoice()
   }
 
@@ -384,7 +391,7 @@ export default function AiSidebar(props: {
           number: index + 1, title: item.label, markdown: item.text, excerpt: !!item.shortened,
         })),
       })
-      const turn = await ai.start(current.thread, input, model.model, effort)
+      const turn = await ai.start(current.thread, input, model.model, effort, { serviceTier: serviceTier(model, fast()) })
       if (disposed || job !== current) {
         if (disposed) void ai.stop(current.thread, turn).catch(() => {})
         return
@@ -813,6 +820,7 @@ export default function AiSidebar(props: {
           </AiComposerMenu>
           <AiComposerControls account={account()} models={models()} model={selectedModel()} usage={usage()}
             effort={selectedEffort()} menu={menu()} onMenu={setMenu} onChooseEffort={chooseEffort}
+            fast={fast()} onChooseFast={chooseFast}
             loadingAccount={loadingAccount()} loadingModels={loadingModels()} loadingUsage={loadingUsage()}
             working={working()} signingIn={signingIn()} canCancelLogin={!!login()}
             accountError={accountError()} modelError={modelError()} usageError={usageError()}

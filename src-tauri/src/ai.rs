@@ -311,6 +311,7 @@ pub async fn ai_models(app: AppHandle) -> Reply {
                 "model": item["model"], "displayName": item["displayName"], "isDefault": item["isDefault"],
                 "defaultReasoningEffort": item["defaultReasoningEffort"],
                 "supportedReasoningEfforts": item["supportedReasoningEfforts"],
+                "serviceTiers": item["serviceTiers"],
             })));
             let next = &result["nextCursor"];
             if !next.is_string() || *next == cursor { break; }
@@ -379,6 +380,7 @@ pub async fn ai_start_turn(
     model: String,
     effort: Option<String>,
     layout: Option<bool>,
+    service_tier: Option<String>,
 ) -> Reply {
     if text.trim().is_empty() || text.len() > 130_000 {
         return Err("消息过长或为空，请缩短内容后重试。".into());
@@ -392,9 +394,17 @@ pub async fn ai_start_turn(
     {
         return Err("请选择该模型支持的思考强度。".into());
     }
+    if service_tier
+        .as_ref()
+        .is_some_and(|value| value.trim().is_empty() || value.len() > 40)
+    {
+        return Err("请选择该模型支持的速度。".into());
+    }
     with_client(app, move |client| {
         let result = client.call("turn/start", json!({
             "threadId": thread_id, "environments": [], "model": model, "effort": effort,
+            // Only this turn: a model's tier id (e.g. "priority") is Fast; null keeps the thread's standard speed.
+            "serviceTierForTurn": service_tier,
             "input": [{ "type": "text", "text": text }],
             "outputSchema": if layout == Some(true) {
                 json!({ "type": "object", "additionalProperties": false, "required": ["html"], "properties": { "html": { "type": "string" } } })
