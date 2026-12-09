@@ -429,19 +429,30 @@ it('uses the same menu for right click and overflow, with inline creation and co
     const rowButton = (path: string) => host.querySelector<HTMLButtonElement>(
       `[data-workspace-entry="${path}"] > .workspace-row-button`,
     )!
-    for (const [item, stem] of [[entry, 'note'], [folder, 'folder']] as const) {
-      const button = rowButton(item.path)
-      afterUiEvent(() => button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
-      afterUiEvent(() => button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
-      if (item.directory) expect(button.getAttribute('aria-expanded')).toBe('true')
-      afterUiEvent(() => button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 })))
-      const input = host.querySelector<HTMLInputElement>('.filename-field input')!
-      expect(document.activeElement).toBe(input)
-      expect(input.value).toBe(stem)
-      expect([input.selectionStart, input.selectionEnd]).toEqual([stem.length, stem.length])
-      afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    }
+    const clickRow = (path: string, detail: number, type = 'click') =>
+      afterUiEvent(() => rowButton(path).dispatchEvent(new MouseEvent(type, { bubbles: true, detail })))
+    clickRow(entry.path, 1)
+    clickRow(entry.path, 2)
+    clickRow(entry.path, 2, 'dblclick')
+    const input = host.querySelector<HTMLInputElement>('.filename-field input')!
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('note')
+    expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4])
+    afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(entry)
+
+    clickRow(folder.path, 1)
+    expect(rowButton(folder.path).getAttribute('aria-expanded')).toBe('true')
+    clickRow(folder.path, 2)
+    clickRow(folder.path, 2, 'dblclick')
+    expect(rowButton(folder.path).getAttribute('aria-expanded')).toBe('false')
+    expect(host.querySelector('.filename-field input')).toBeNull()
+    clickRow(folder.path, 3)
+    expect(rowButton(folder.path).getAttribute('aria-expanded')).toBe('true')
+    afterUiEvent(() => rowButton(folder.path).dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })))
+    const folderName = host.querySelector<HTMLInputElement>('.filename-field input')!
+    expect(folderName.value).toBe('folder')
+    afterUiEvent(() => folderName.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 
     // AppKit can report detail=2 on the first click of an adjacent row.
     afterUiEvent(() => rowButton(folder.path).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))

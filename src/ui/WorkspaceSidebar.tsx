@@ -1032,9 +1032,9 @@ export default function WorkspaceSidebar(props: {
                     const modified = event.shiftKey || event.metaKey || event.ctrlKey
                     // AppKit can count A, B, A as clicks 1, 2, 3 across a row boundary.
                     const button = event.currentTarget
-                    const repeat = event.detail > 1 && lastRowClick?.button === button &&
+                    const repeat = !entry.directory && event.detail > 1 && lastRowClick?.button === button &&
                       lastRowClick.count + 1 === event.detail
-                    lastRowClick = !modified && event.detail > 0 ? { button, count: event.detail, repeat } : undefined
+                    lastRowClick = !entry.directory && !modified && event.detail > 0 ? { button, count: event.detail, repeat } : undefined
                     if ((!modified && repeat) || (event.ctrlKey && controlClick === entry.path)) return
                     if (entry.directory && modified) return
                     button.focus({ preventScroll: true })
@@ -1047,7 +1047,7 @@ export default function WorkspaceSidebar(props: {
                     }
                   }}
                   onDblClick={(event) => {
-                    if (!isRoot(entry.path) && lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
+                    if (!entry.directory && lastRowClick?.button === event.currentTarget && lastRowClick.repeat) setRenaming(entry.path)
                   }}
                 >
                   <EntryIcons entry={entry} />
