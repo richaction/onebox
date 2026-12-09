@@ -1,0 +1,200 @@
+//! Reads a public web page's text over the user's own network for the AI, as a fallback for
+//! sites the AI's hosted browsing cannot reach (some block AI fetchers, some only serve users in
+//! a region). Only public addresses: links in a document must not pull intranet pages into a
+//! request that goes to a remote model.
+
+use crate::ai_network::Network;
+use dom_query::{Document, Selection};
+use serde::Serialize;
+use std::io::Read;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::process::{Command, Stdio};
+use tauri::Url;
+
+const BODY_LIMIT: u64 = 2 * 1024 * 1024;
+const TEXT_LIMIT: usize = 8_000;
+const REDIRECTS: usize = 3;
+
+#[derive(Serialize, Debug, PartialEq)]
+pub(crate) struct PageText {
+    url: String,
+    title: String,
+    text: String,
+}
+
+fn public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let [a, b, ..] = v.octets();
+            !(v.is_unspecified() || v.is_loopback() || v.is_private() || v.is_link_local()
+                || v.is_multicast() || v.is_broadcast() || v.is_documentation()
+                || (a == 100 && (64..128).contains(&b)) || a == 0 || a >= 240)
+        }
+        IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return public(IpAddr::V4(v4));
+            }
+            let first = v.segments()[0];
+            !(v.is_unspecified() || v.is_loopback() || v.is_multicast()
+                || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+/// The address to connect to, checked to be public; curl is pinned to it so DNS cannot change
+/// between the check and the request.
+fn public_address(url: &Url) -> Result<(String, u16, IpAddr), String> {
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return Err("只读取公开的 http/https 网页".into());
+    }
+    let host = url.host_str().ok_or("网址缺少域名")?.trim_start_matches('[').trim_end_matches(']').to_string();
+    let port = url.port_or_known_default().ok_or("网址端口无效")?;
+    let addresses: Vec<IpAddr> = (host.as_str(), port).to_socket_addrs().map_err(|_| "无法解析网址域名".to_string())?
+        .map(|address| address.ip()).collect();
+    let first = *addresses.first().ok_or("无法解析网址域名")?;
+    if addresses.iter().any(|ip| !public(*ip)) {
+        return Err("不读取本机或内网地址".into());
+    }
+    Ok((host, port, first))
+}
+
+/// One request without following redirects: (status, redirect target, body).
+fn fetch(url: &Url, proxy: &Network) -> Result<(u16, Option<String>, Vec<u8>), String> {
+    let (host, port, ip) = public_address(url)?;
+    let pin = match ip {
+        IpAddr::V4(v) => format!("{host}:{port}:{v}"),
+        IpAddr::V6(v) => format!("{host}:{port}:[{v}]"),
+    };
+    let mut command = Command::new("curl");
+    proxy.apply(&mut command);
+    let mut request = command
+        .args([
+            "--disable", "--globoff", "--silent", "--compressed",
+            "--proto", "=http,https",
+            "--connect-timeout", "5", "--max-time", "12",
+            "--resolve", &pin,
+            "--header", "Accept: text/html,application/xhtml+xml",
+            "--header", "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
+            "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            "--write-out", "%{stderr}%{http_code} %{redirect_url}",
+            "--url", url.as_str(),
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    let mut body = Vec::new();
+    let read = request.stdout.take().expect("piped stdout").take(BODY_LIMIT).read_to_end(&mut body);
+    if body.len() as u64 == BODY_LIMIT || read.is_err() {
+        let _ = request.kill();
+    }
+    let mut trailer = String::new();
+    let _ = request.stderr.take().expect("piped stderr").read_to_string(&mut trailer);
+    let _ = request.wait();
+    let (code, redirect) = trailer.trim().split_once(' ').unwrap_or((trailer.trim(), ""));
+    let status = code.parse().unwrap_or(0);
+    if status == 0 {
+        return Err("网页没有响应".into());
+    }
+    Ok((status, Some(redirect.to_string()).filter(|r| !r.is_empty()), body))
+}
+
+/// Visible text in reading order: headings marked with #, one block per line, no scripts, menus or
+/// page chrome when the page marks its main content.
+pub(crate) fn page_text(html: &str) -> (String, String) {
+    let doc = Document::from(html);
+    let title = doc.select("head meta[property='og:title']").attr("content").map(|s| s.to_string())
+        .unwrap_or_else(|| doc.select("head title").text().to_string());
+    doc.select("script, style, noscript, template, svg, iframe, form, button, nav, [aria-hidden='true'], [hidden]").remove();
+    let main = doc.select("main, article, [role='main']");
+    let root: Selection = if main.exists() { main.first() } else { doc.select("body") };
+    let mut lines: Vec<String> = Vec::new();
+    for node in root.select("h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, dt, dd, td, th, figcaption").iter() {
+        // Text of nested blocks is collected from the inner element.
+        if node.select("p, li, pre, blockquote, h1, h2, h3, h4, h5, h6").exists() && !node.is("li, td, th, dd") { continue }
+        let text = node.text().split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() || lines.last() == Some(&text) { continue }
+        let level = (1..=6).find(|level| node.is(&format!("h{level}")));
+        lines.push(match level { Some(level) => format!("{} {text}", "#".repeat(level)), None => text });
+    }
+    let mut text = lines.join("\n");
+    let visible = root.text().split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() * 2 < visible.chars().count() {
+        // Pages laid out mostly with divs: the blocks missed most of it, so take all visible text.
+        text = visible;
+    }
+    let text: String = text.chars().take(TEXT_LIMIT).collect();
+    (title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(), text)
+}
+
+#[tauri::command]
+pub(crate) async fn web_page_text(href: String) -> Result<PageText, String> {
+    let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let proxy = Network::resolve();
+        for _ in 0..=REDIRECTS {
+            let (status, redirect, body) = fetch(&url, &proxy)?;
+            if (300..400).contains(&status) {
+                // Each hop is checked again: a public page may not redirect to an internal one.
+                url = url.join(&redirect.ok_or("网页跳转缺少地址")?).map_err(|_| "网页跳转地址无效".to_string())?;
+                continue;
+            }
+            if !(200..300).contains(&status) {
+                return Err(format!("网页返回 {status}"));
+            }
+            let (title, text) = page_text(&String::from_utf8_lossy(&body));
+            if text.is_empty() {
+                return Err("网页没有可读的正文".into());
+            }
+            return Ok(PageText { url: url.to_string(), title, text });
+        }
+        Err("网页跳转次数过多".into())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_main_text_in_order_without_scripts_or_menus() {
+        let (title, text) = page_text(r#"<html><head><title> SpaceCut ·  Agent 剪辑 </title><script>var x=1</script></head>
+            <body><nav><a>菜单</a></nav><main><h1>给视频创作者的剪辑工具</h1><p>一次买断，
+            永久调用素材。</p><ul><li>一键接入</li><li>MCP Ready</li></ul><button>下载</button></main>
+            <footer>版权</footer></body></html>"#);
+        assert_eq!(title, "SpaceCut · Agent 剪辑");
+        assert!(text.starts_with("# 给视频创作者的剪辑工具\n一次买断， 永久调用素材。\n一键接入\nMCP Ready"), "{text}");
+        assert!(!text.contains("菜单") && !text.contains("下载") && !text.contains("var x"), "{text}");
+    }
+
+    #[test]
+    fn falls_back_to_visible_text_for_div_layouts() {
+        let long = "内容".repeat(150);
+        let (_, text) = page_text(&format!("<body><div><span>{long}</span></div><script>no()</script></body>"));
+        assert_eq!(text, long);
+    }
+
+    #[test]
+    #[ignore = "reads a live page: ONEBOX_TEST_PAGE_URL"]
+    fn live_page() {
+        let url = std::env::var("ONEBOX_TEST_PAGE_URL").unwrap();
+        let page = tauri::async_runtime::block_on(web_page_text(url)).unwrap();
+        println!("{} · {} chars\n{}", page.title, page.text.chars().count(), page.text.chars().take(600).collect::<String>());
+    }
+
+    #[test]
+    fn keeps_to_public_addresses() {
+        for ip in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"] {
+            assert!(!public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["104.21.1.1", "8.8.8.8", "2606:4700::1111"] {
+            assert!(public(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(public_address(&Url::parse("http://127.0.0.1:8080/").unwrap()).is_err());
+        assert!(public_address(&Url::parse("http://localhost/").unwrap()).is_err());
+        assert!(public_address(&Url::parse("file:///etc/passwd").unwrap()).is_err());
+    }
+}
