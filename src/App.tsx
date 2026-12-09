@@ -2,6 +2,7 @@ import { IMAGE_EXTENSIONS } from './core/mediaLinks'
 import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { createWindowGrowth } from './core/windowGrowth'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
@@ -177,11 +178,34 @@ export default function App() {
     setSidebarVisible((visible) => !visible)
   }
 
-  const openAi = () => {
-    if (path() && !preview()) {
-      setWechat(undefined)
-      setAiOpen(true)
+  // The AI sidebar widens the window rather than narrowing the document, and gives the room back on close.
+  const windowGrowth = desktop ? createWindowGrowth() : undefined
+  const [aiInstant, setAiInstant] = createSignal(false)
+  let aiToggling = false
+  const aiPanelWidth = () => document.getElementById('onebox-ai-sidebar')?.getBoundingClientRect().width || 306
+  const showAi = async (open: boolean) => {
+    if (aiToggling) return
+    aiToggling = true
+    try {
+      const plan = open ? windowGrowth?.planGrow(aiPanelWidth()) : windowGrowth?.planShrink(aiPanelWidth())
+      const resize = await plan?.catch(() => undefined)
+      if (open ? !path() || preview() : !aiOpen()) return
+      if (resize) {
+        // The window takes the width at once, so the panel must not slide in over the document.
+        setAiInstant(true)
+        setTimeout(() => setAiInstant(false), 100)
+      }
+      if (open) setWechat(undefined)
+      setAiOpen(open)
+      resize?.()
+    } finally {
+      aiToggling = false
     }
+  }
+  const openAi = () => {
+    if (!path() || preview()) return
+    if (aiOpen()) setWechat(undefined)
+    else void showAi(true)
   }
 
   const sendToAiSidebar = (range?: Range, kind: 'selection' | 'block' = 'selection') => {
@@ -199,8 +223,7 @@ export default function App() {
   }
   const closeAi = () => {
     if (!aiOpen()) return
-    setAiOpen(false)
-    queueMicrotask(() => {
+    void showAi(false).then(() => {
       if (!aiOpen() && aiToggle?.isConnected) aiToggle.focus({ preventScroll: true })
     })
   }
@@ -1505,7 +1528,7 @@ export default function App() {
   )
 
   return (
-    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar() }]}
+    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'ai-sidebar-instant': aiInstant() }]}
       style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--traffic-light-center': titleBarButtonCenter() }}>
       <Show when={desktop}>
         <header class={['window-bar', { 'window-bar-mac': mac }]} inert={selectionFilePreviewOpen()}>

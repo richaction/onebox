@@ -76,6 +76,7 @@
   font-size: 13px;
 }
 .ai-sidebar[inert] { margin-inline-end: calc(0px - var(--ai-width)); }
+.ai-sidebar-instant .ai-sidebar { transition: none; }
 .ai-resize-handle { inset-inline-start: -4px; }
 .ai-resize-handle::after { inset-inline: 3px auto; }
 
