@@ -30,13 +30,10 @@
   border-radius: 6px;
   color: var(--ob-text-secondary);
   background: transparent;
-  font: inherit;
-  font-size: 16px;
-  line-height: 1;
   cursor: pointer;
 }
 .browser-toolbar > button:hover { color: var(--ob-text); background: var(--ob-bg-hover); }
-.browser-toolbar > .browser-close { font-size: 19px; }
+.browser-toolbar svg { inline-size: 16px; block-size: 16px; }
 .browser-address { position: relative; flex: 1; min-width: 0; margin-inline: 4px; }
 .browser-address input {
   box-sizing: border-box;
@@ -84,7 +81,7 @@
 .browser-source:hover { color: var(--ob-text); background: var(--ob-bg-hover); }
 .browser-source span { flex: none; }
 .browser-source b { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.browser-source i { flex: none; margin-inline-start: auto; font-style: normal; }
+.browser-source svg { flex: none; inline-size: 14px; block-size: 14px; margin-inline-start: auto; }
 .browser-error { margin: 8px 12px; color: var(--ob-danger, #c4372d); }
 /* The native web view is laid over this area. */
 .browser-page { flex: 1; min-height: 0; background: var(--ob-bg-sidebar); }

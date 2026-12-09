@@ -5,6 +5,20 @@ import './browserPanel.css'
 
 export type BrowserRequest = { url: string; id: number }
 
+/** Toolbar icons on one 16px grid and stroke, so they line up (font glyphs each sit differently). */
+const icons = {
+  back: 'M10 3.5 5.5 8l4.5 4.5',
+  forward: 'M6 3.5 10.5 8 6 12.5',
+  reload: 'M12.5 8a4.5 4.5 0 1 1-1.3-3.2M12.5 3v2.6H9.9',
+  external: 'M9.5 3.5h3v3M12.5 3.5 7.5 8.5M11 9.5v2.5a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V5.5A.5.5 0 0 1 4 5h2.5',
+  close: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+  source: 'M6 4.5 3 7.5l3 3M3 7.5h6.5a3 3 0 0 1 0 6H8',
+}
+function Icon(props: { name: keyof typeof icons }) {
+  return <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+    stroke-linecap="round" stroke-linejoin="round"><path d={icons[props.name]} /></svg>
+}
+
 /** App popups that may reach over the panel: menus, listboxes and popover cards. */
 const POPUPS = '.onebox-popup, [role="menu"], [role="listbox"]'
 
@@ -118,9 +132,9 @@ export default function BrowserPanel(props: {
         onResizeBy={(delta) => props.onResizeBy?.(delta)} />
     </Show>
     <header class="browser-toolbar">
-      <button type="button" aria-label="后退" title="后退" onClick={() => void sideBrowser.history(-1).catch(fail)}>‹</button>
-      <button type="button" aria-label="前进" title="前进" onClick={() => void sideBrowser.history(1).catch(fail)}>›</button>
-      <button type="button" aria-label="刷新" title="刷新" onClick={() => void sideBrowser.reload().catch(fail)}>⟳</button>
+      <button type="button" aria-label="后退" title="后退" onClick={() => void sideBrowser.history(-1).catch(fail)}><Icon name="back" /></button>
+      <button type="button" aria-label="前进" title="前进" onClick={() => void sideBrowser.history(1).catch(fail)}><Icon name="forward" /></button>
+      <button type="button" aria-label="刷新" title="刷新" onClick={() => void sideBrowser.reload().catch(fail)}><Icon name="reload" /></button>
       <form class="browser-address" onSubmit={(event) => { event.preventDefault(); go() }}>
         <input ref={field} type="text" inputmode="url" spellcheck={false} aria-label="网址" value={address()}
           onInput={(event) => setAddress(event.currentTarget.value)}
@@ -133,13 +147,13 @@ export default function BrowserPanel(props: {
           }} />
         <Show when={loading()}><span class="browser-loading" role="status" aria-label="正在加载" /></Show>
       </form>
-      <button type="button" aria-label="在默认浏览器打开" title="在默认浏览器打开" onClick={() => props.onExternal(current())}>↗</button>
-      <button type="button" class="browser-close" aria-label="关闭侧栏浏览器" title="关闭" onClick={() => props.onClose()}>×</button>
+      <button type="button" aria-label="在默认浏览器打开" title="在默认浏览器打开" onClick={() => props.onExternal(current())}><Icon name="external" /></button>
+      <button type="button" aria-label="关闭侧栏浏览器" title="关闭" onClick={() => props.onClose()}><Icon name="close" /></button>
     </header>
     <Show when={props.source}>{(source) =>
       <button type="button" class="browser-source" title={title() ? `${title()} · 回到文档中的链接` : '回到文档中的链接'}
         onClick={() => props.onSource()}>
-        <span>来自：</span><b>{source()}</b><i aria-hidden="true">⤺</i>
+        <span>来自：</span><b>{source()}</b><Icon name="source" />
       </button>
     }</Show>
     <Show when={error()}><p class="browser-error" role="alert">{error()}</p></Show>
