@@ -1620,6 +1620,46 @@ body {
   letter-spacing: -0.01em;
 }
 
+/* Typora-style level hint: hovering a heading shows "h2" in the margin beside its first line. */
+@property --ob-heading-line {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+.ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  position: relative;
+  /* Registered, so it is computed in the heading's own font size. */
+  --ob-heading-line: calc(var(--ob-heading-line-height) * 1em);
+}
+.ProseMirror :is(h1, h2, h3, h4, h5, h6):hover::before {
+  /* A block first child: absolutely placed, it keeps its static top, the heading's first line. */
+  display: block;
+  position: absolute;
+  inset-inline-end: calc(100% + 10px);
+  box-sizing: border-box;
+  block-size: 18px;
+  margin-block-start: calc((var(--ob-heading-line) - 18px) / 2);
+  padding: 0 4px;
+  border: 1px solid var(--ob-border);
+  border-radius: 4px;
+  color: var(--ob-text-faint);
+  font: 500 11px/16px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ProseMirror h1:hover::before { content: 'h1'; }
+.ProseMirror h2:hover::before { content: 'h2'; }
+.ProseMirror h3:hover::before { content: 'h3'; }
+.ProseMirror h4:hover::before { content: 'h4'; }
+.ProseMirror h5:hover::before { content: 'h5'; }
+.ProseMirror h6:hover::before { content: 'h6'; }
+@media (max-width: 600px) {
+  /* The page margin is too narrow to hold it. */
+  .ProseMirror :is(h1, h2, h3, h4, h5, h6):hover::before { display: none; }
+}
+
 .ProseMirror :is(h1, h2, h3) {
   margin: 0;
   padding-block: var(--ob-heading-space);
