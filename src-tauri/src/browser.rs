@@ -141,7 +141,12 @@ pub async fn browser_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String
 pub async fn browser_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     match current(&app) {
         Some(view) if visible => view.show().map_err(|e| e.to_string()),
-        Some(view) => view.hide().map_err(|e| e.to_string()),
+        Some(view) => {
+            view.hide().map_err(|e| e.to_string())?;
+            // Typing in the page left focus on it; hidden, it hands focus back to the editor.
+            crate::focus_editor_if_unfocused(&app);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
@@ -166,7 +171,11 @@ pub async fn browser_reload(app: AppHandle) -> Result<(), String> {
 pub async fn browser_close(app: AppHandle) -> Result<(), String> {
     let view = app.state::<Browser>().0.lock().map_err(|e| e.to_string())?.take();
     match view {
-        Some(view) => view.close().map_err(|e| e.to_string()),
+        Some(view) => {
+            view.close().map_err(|e| e.to_string())?;
+            crate::focus_editor_if_unfocused(&app);
+            Ok(())
+        }
         None => Ok(()),
     }
 }

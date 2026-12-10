@@ -32,6 +32,36 @@ use tauri::{
 #[cfg(target_os = "macos")]
 const QUIT: &str = "onebox-quit";
 
+/// With the side browser the editor's web view is a child view (Tauri's `unstable` multi-webview),
+/// and wry then never makes it the first responder: after the window activates, or once the side
+/// browser hides, AppKit can leave keyboard focus on the window's empty content view, so keys and
+/// ⌘Z reach nothing until a click. Give focus to the editor unless a web view already has it.
+pub(crate) fn focus_editor_if_unfocused(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    if let Some(editor) = app.get_webview("main") {
+        let _ = editor.with_webview(|webview| {
+            use objc2::ClassType;
+            use objc2_app_kit::{NSView, NSWindow};
+            use objc2_foundation::NSObjectProtocol;
+            use objc2_web_kit::WKWebView;
+            let Some(window) = (unsafe { webview.ns_window().cast::<NSWindow>().as_ref() }) else { return };
+            let Some(view) = (unsafe { webview.inner().cast::<NSView>().as_ref() }) else { return };
+            // A web view's focus is the WKWebView itself or one of its inner views.
+            let mut responder = window.firstResponder().and_then(|r| r.downcast::<NSView>().ok());
+            while let Some(current) = responder {
+                if current.isKindOfClass(WKWebView::class()) {
+                    return;
+                }
+                // SAFETY: read on the main thread inside `with_webview`, while the window is alive.
+                responder = unsafe { current.superview() };
+            }
+            window.makeFirstResponder(Some(view));
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 #[tauri::command]
 async fn title_bar_button_center(window: tauri::WebviewWindow) -> Option<f64> {
     #[cfg(target_os = "macos")]
@@ -114,6 +144,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::DragDrop(drag) = event {
                 window.state::<workspace::HoveredPaths>().update(drag);
+            }
+            if let tauri::WindowEvent::Focused(true) = event {
+                focus_editor_if_unfocused(window.app_handle());
             }
         })
         // With child web views (the side browser) Tauri reports drags per web view instead of per
