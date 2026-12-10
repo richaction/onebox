@@ -208,6 +208,72 @@ pub(crate) async fn update_workspace_folder(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RootRename {
+    workspace: Option<WorkspaceRoot>,
+    destination: PathBuf,
+    active_document: Option<PathBuf>,
+}
+
+/// Renames `folder`, one of `roots`, on disk and replaces it in place in `roots`.
+fn rename_root(roots: &mut [PathBuf], folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let index = roots.iter().position(|p| p == folder).ok_or("这个根目录已不在工作区中")?;
+    let parent = folder.parent().ok_or("找不到上级目录")?;
+    let destination = parent.join(rename_leaf(folder, name, true)?);
+    if destination == folder {
+        return Ok(destination);
+    }
+    if !case_only_rename(folder, &destination).map_err(|e| e.to_string())? {
+        ensure_absent(&destination).map_err(|_| "同一位置已有同名文件夹".to_string())?;
+    }
+    rename_noclobber(folder, &destination).map_err(|e| e.to_string())?;
+    roots[index] = destination.clone();
+    Ok(destination)
+}
+
+/// Renames a root folder on disk and points the workspace at its new name. The folder keeps its
+/// place among the roots; links inside it are relative and stay valid.
+#[tauri::command]
+pub(crate) async fn rename_workspace_root(
+    app: AppHandle,
+    root: PathBuf,
+    folder: PathBuf,
+    name: String,
+    active_document: Option<PathBuf>,
+) -> Result<RootRename, String> {
+    let settings = workspace_preference(&app)?;
+    let demo = demo_workspace_path(&app)?.canonicalize().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
+        let mut roots = active_roots(&settings)?;
+        if !roots.contains(&root) {
+            return Err("工作区已切换".into());
+        }
+        if demo.as_ref() == Some(&folder) {
+            return Err("示例工作区不能改名".into());
+        }
+        let destination = rename_root(&mut roots, &folder, &name)?;
+        if destination == folder {
+            return Ok(RootRename { workspace: workspace_root(&app, &roots)?, destination, active_document });
+        }
+        let workspace = match workspace_root(&app, &roots).and_then(|workspace| save_roots(&settings, &roots).map(|_| workspace)) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                let undo = rename_noclobber(&destination, &folder).map_err(|e| e.to_string());
+                return Err(report_rollback(error, undo));
+            }
+        };
+        let active_document = active_document.map(|path| match path.strip_prefix(&folder) {
+            Ok(rest) => destination.join(rest),
+            Err(_) => path,
+        });
+        Ok(RootRename { workspace, destination, active_document })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // Finder paths enter the filesystem scope only on drop. During hover, accept
 // exactly the OS-provided payload for type detection without granting access.
 #[derive(Default)]
@@ -1869,6 +1935,27 @@ pub(crate) async fn rename_workspace_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renames_a_root_folder_in_place_among_the_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (first, vault, other) = (base.join("Notes"), base.join("Vault"), base.join("Taken"));
+        for folder in [&first, &vault, &other] { fs::create_dir(folder).unwrap() }
+        fs::write(vault.join("a.md"), "# A").unwrap();
+        let mut roots = vec![first.clone(), vault.clone()];
+
+        assert_eq!(rename_root(&mut roots, &vault, "Taken").unwrap_err(), "同一位置已有同名文件夹");
+        assert!(rename_root(&mut roots, &vault, "a/b").is_err());
+        assert!(rename_root(&mut roots, &base.join("Elsewhere"), "X").is_err());
+        assert_eq!(roots, vec![first.clone(), vault.clone()]);
+
+        let renamed = rename_root(&mut roots, &vault, "笔记库").unwrap();
+        assert_eq!(renamed, base.join("笔记库"));
+        assert_eq!(roots, vec![first, renamed.clone()]);
+        assert!(!vault.exists());
+        assert_eq!(fs::read_to_string(renamed.join("a.md")).unwrap(), "# A");
+    }
 
 
     #[test]

@@ -95,6 +95,11 @@ export const desktopWorkspace = {
   restoreRoot: () => invoke<WorkspaceRoot | null>('restore_workspace_root'),
   updateFolder: (root: string, path: string, remove: boolean) =>
     invoke<WorkspaceRoot | null>('update_workspace_folder', { root, path, remove }),
+  /** Renames a root folder on disk; the workspace follows it. */
+  renameRoot: (root: string, folder: string, name: string, activeDocument: string | null) =>
+    invoke<{ workspace: WorkspaceRoot | null; destination: string; activeDocument: string | null }>('rename_workspace_root', {
+      root, folder, name, activeDocument,
+    }),
   droppedDirectories: (paths: string[]) => invoke<string[]>('dropped_workspace_directories', { paths }),
   clearRoot: () => invoke<void>('clear_workspace_root'),
   create: (root: string, folder: string, name: string, directory: boolean) =>

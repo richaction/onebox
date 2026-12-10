@@ -589,6 +589,22 @@ body {
   font-size: 13px;
 }
 
+.workspace-root-rename-input {
+  box-sizing: border-box;
+  inline-size: calc(100% - 24px);
+  margin: 0 12px 10px;
+  padding: 6px 9px;
+  border: 1px solid var(--ob-border);
+  border-radius: 7px;
+  outline: none;
+  color: var(--ob-text);
+  background: var(--ob-bg);
+  font: inherit;
+  font-size: 13px;
+}
+.workspace-root-rename-input:focus { border-color: var(--ob-focus); }
+.workspace-root-rename-dialog code { font-size: 12px; overflow-wrap: anywhere; color: var(--ob-text-secondary); }
+
 .workspace .workspace-trash-confirm {
   color: light-dark(#a52b27, #ff9c94);
 }

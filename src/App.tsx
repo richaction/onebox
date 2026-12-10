@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
+import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
@@ -975,6 +976,63 @@ export default function App() {
     }
   }
 
+  /** After a rename on disk: every open path under `source` now lives under `destination`. */
+  const relocateOpenPaths = (source: string, destination: string, directory: boolean, activeDocument: string | null) => {
+    const relocate = (path: string) => (path === source || (directory && inWorkspace(path, source)))
+      ? destination + path.slice(source.length) : path
+    setLinkHistory((history) => history.map((link) => ({
+      ...link, source: relocate(link.source), target: relocate(link.target),
+    })))
+    setTitleDraft((draft) => {
+      if (!draft) return draft
+      const target = relocate(draft.entry.path)
+      return target === draft.entry.path ? draft
+        : { ...draft, entry: { ...draft.entry, path: target, name: nameOf(target) } }
+    })
+    if (activeDocument) setPath(activeDocument)
+    setPreview((currentPreview) => {
+      if (!currentPreview) return currentPreview
+      const target = relocate(currentPreview.path)
+      return target === currentPreview.path ? currentPreview
+        : { ...currentPreview, path: target, name: nameOf(target) }
+    })
+    setPendingOpen((pending) => {
+      if (!pending) return pending
+      const target = relocate(pending.entry.path)
+      return target === pending.entry.path ? pending
+        : { ...pending, entry: { ...pending.entry, path: target, name: nameOf(target) } }
+    })
+  }
+
+  /** Renames a root folder on disk (the user has confirmed) and follows it everywhere in the app. */
+  const renameRoot = async (folder: string, name: string) => {
+    const current = workspace()
+    if (!current) return
+    let result: Awaited<ReturnType<typeof desktopWorkspace.renameRoot>> | undefined
+    let cause: unknown
+    await runFileAction(async () => {
+      try {
+        if (!await flush()) throw new Error('当前文档保存失败')
+        result = await desktopWorkspace.renameRoot(current.root, folder, name, path())
+      } catch (error) {
+        cause = error
+        return false
+      }
+      const { destination, activeDocument } = result
+      if (destination === folder) return true
+      relocateOpenPaths(folder, destination, true, activeDocument)
+      moveWorkspaceMemory(folder, destination)
+      setWorkspace(result.workspace ?? undefined)
+      refreshWorkspace()
+      if (activeDocument) setWorkspaceReveal(activeDocument)
+      setFailure(undefined)
+      if (import.meta.env.DEV) await invoke('remember_document', { path: path() })
+      return true
+    }, '重命名失败')
+    if (!result) throw cause ?? new Error('请等待当前文件操作完成')
+    return result.destination
+  }
+
   const renameEntry = async (entry: WorkspaceEntry, stem: string) => {
     const root = folderFor(entry.path)
     let result: Awaited<ReturnType<typeof desktopWorkspace.rename>> | undefined
@@ -989,31 +1047,8 @@ export default function App() {
       }
       const { destination, activeDocument, activeDocumentChanged } = result
       if (destination !== entry.path) {
-        const relocate = (path: string) => (path === entry.path || (entry.directory && inWorkspace(path, entry.path)))
-          ? destination + path.slice(entry.path.length) : path
-        setLinkHistory((history) => history.map((link) => ({
-          ...link, source: relocate(link.source), target: relocate(link.target),
-        })))
         if (root) setWorkspaceRename({ source: entry.path, destination, name: nameOf(destination) })
-        setTitleDraft((draft) => {
-          if (!draft) return draft
-          const target = relocate(draft.entry.path)
-          return target === draft.entry.path ? draft
-            : { ...draft, entry: { ...draft.entry, path: target, name: nameOf(target) } }
-        })
-        if (activeDocument) setPath(activeDocument)
-        setPreview((currentPreview) => {
-          if (!currentPreview) return currentPreview
-          const target = relocate(currentPreview.path)
-          return target === currentPreview.path ? currentPreview
-            : { ...currentPreview, path: target, name: nameOf(target) }
-        })
-        setPendingOpen((pending) => {
-          if (!pending) return pending
-          const target = relocate(pending.entry.path)
-          return target === pending.entry.path ? pending
-            : { ...pending, entry: { ...pending.entry, path: target, name: nameOf(target) } }
-        })
+        relocateOpenPaths(entry.path, destination, entry.directory, activeDocument)
         if (root) {
           setWorkspaceReveal(destination)
           refreshWorkspace()
@@ -1770,7 +1805,7 @@ export default function App() {
         return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
       }}
       onOpenDemo={import.meta.env.DEV ? () => void openDemoWorkspace() : undefined}
-      onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry}
+      onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}
       onPasteSystem={mac ? pasteWorkspaceClipboard : undefined}
     />

@@ -254,6 +254,61 @@ it('refreshes a folder in the tree when a file is added outside Onebox', async (
   await vi.waitFor(() => expect(element.querySelector(`[data-workspace-entry="${added.path}"]`)).toBeTruthy())
 })
 
+it('renames a referenced root folder on disk after confirming, keeping its open document', async () => {
+  const { write } = setup('第一版')
+  const cloud = '/cloud/Vault'
+  const renamed = '/cloud/笔记库'
+  const note = { ...doc, path: cloud + '/doc.md' }
+  const dialog = await import('@tauri-apps/plugin-dialog')
+  vi.mocked(dialog.open).mockResolvedValueOnce(cloud)
+  vi.spyOn(desktopWorkspace, 'updateFolder').mockImplementation(async () => ({ root, entries: [doc], folders: [cloud] }))
+  vi.mocked(desktopWorkspace.entries).mockImplementation(async (owner, path) => {
+    if (path === cloud && owner === cloud) return [note]
+    if (path === renamed && owner === renamed) return [{ ...note, path: renamed + '/doc.md' }]
+    return [doc]
+  })
+  const renameRoot = vi.spyOn(desktopWorkspace, 'renameRoot').mockImplementation(async (_, __, ___, active) => ({
+    workspace: { root, entries: [doc], folders: [renamed] }, destination: renamed,
+    activeDocument: active?.replace(cloud, renamed) ?? null,
+  }))
+  const element = mount()
+  const click = (button: HTMLButtonElement) => afterUiEvent(() => button.click())
+  const row = (path: string) => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${path}"] > .workspace-row-button`)
+  const choose = (label: string) => click(Array.from(element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(button => button.textContent === label)!)
+  await vi.waitFor(() => expect(row(doc.path)).toBeTruthy())
+  click(element.querySelector<HTMLButtonElement>('.workspace-title button')!)
+  await vi.waitFor(() => expect(row(cloud)).toBeTruthy())
+  click(row(cloud)!)
+  await vi.waitFor(() => expect(row(note.path)).toBeTruthy())
+  click(row(note.path)!)
+  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版'))
+  const editor = (element.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor
+  afterUiEvent(() => editor.commands.insertContent('修改'))
+
+  // Remembered sidebar state keyed by the old path moves with the folder.
+  localStorage.setItem(`onebox:workspace-root-collapsed:${cloud}`, '1')
+  click(element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${cloud}"] > .workspace-row-action`)!)
+  choose('重命名…')
+  const confirm = element.querySelector<HTMLDialogElement>('dialog.workspace-root-rename-dialog')!
+  expect(confirm.textContent).toContain(cloud)
+  const field = confirm.querySelector<HTMLInputElement>('input')!
+  const submit = confirm.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  expect(field.value).toBe('Vault')
+  expect(submit.disabled).toBe(true)
+  afterUiEvent(() => { field.value = ' 笔记库 '; field.dispatchEvent(new InputEvent('input', { bubbles: true })) })
+  click(submit)
+  await vi.waitFor(() => expect(element.querySelector('dialog.workspace-root-rename-dialog')).toBeNull())
+  // Unsaved edits were written first, then the folder renamed with the open document's path.
+  expect(write).toHaveBeenCalledWith(note.path, expect.stringContaining('修改'), expect.any(String))
+  expect(renameRoot).toHaveBeenCalledWith(root, cloud, '笔记库', note.path)
+  await vi.waitFor(() => expect(row(renamed)).toBeTruthy())
+  expect(row(cloud)).toBeNull()
+  expect(element.querySelector('.ProseMirror')?.textContent).toContain('修改')
+  expect(localStorage.getItem(`onebox:workspace-root-collapsed:${renamed}`)).toBe('1')
+  expect(localStorage.getItem(`onebox:workspace-root-collapsed:${cloud}`)).toBeNull()
+  localStorage.removeItem(`onebox:workspace-root-collapsed:${renamed}`)
+})
+
 it('adds an external folder, edits its original document and removes only the reference', async () => {
   const { write } = setup('第一版')
   const cloud = '/cloud/notes'

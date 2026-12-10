@@ -143,6 +143,8 @@ export default function WorkspaceSidebar(props: {
   onOpen: (entry: WorkspaceEntry) => void
   onOpenFile: (folder?: string) => Promise<string | undefined>
   onUpdateFolder?: (removePath?: string) => Promise<void>
+  /** Renames a root folder on disk; resolves to its new path. */
+  onRenameRoot?: (folder: string, name: string) => Promise<string | undefined>
   onOpenWorkspace: () => void
   onRevealLocation: (path: string) => Promise<void>
   onOpenDemo?: () => void
@@ -217,6 +219,7 @@ export default function WorkspaceSidebar(props: {
   const [creation, setCreation] = createSignal<Creation>()
   const [renaming, setRenaming] = createSignal<string>()
   const [trashEntry, setTrashEntry] = createSignal<WorkspaceEntry>()
+  const [renamingRoot, setRenamingRoot] = createSignal<WorkspaceEntry>()
   let tree!: HTMLElement
   let selectionAnchor: string | undefined
   let controlClick: string | undefined
@@ -784,6 +787,10 @@ export default function WorkspaceSidebar(props: {
         setError('复制路径失败')
       }
     } })
+    // A root is a referenced folder: renaming it renames the real folder, so it asks first.
+    if (available && isRoot(entry.path) && props.onRenameRoot && props.workspace?.demo !== entry.path) {
+      actions.push({ label: '重命名…', run: () => setRenamingRoot(entry), separator: true })
+    }
     if (isRoot(entry.path) && props.onUpdateFolder) actions.push({
       label: '从工作区移除', separator: true,
       run: () => props.onUpdateFolder!(entry.path).catch(reason => setError(String(reason))),
@@ -1181,6 +1188,54 @@ export default function WorkspaceSidebar(props: {
     )
   }
 
+  const RootRenameDialog = ({ entry }: { entry: WorkspaceEntry }) => {
+    let dialog!: HTMLDialogElement
+    let field!: HTMLInputElement
+    const [name, setName] = createSignal(entry.name)
+    const [pending, setPending] = createSignal(false)
+    const [issue, setIssue] = createSignal<string>()
+    onSettled(() => {
+      dialog.showModal()
+      field.focus()
+      field.select()
+    })
+    const unchanged = () => !name().trim() || name().trim() === entry.name
+    const confirm = async () => {
+      if (pending() || unchanged()) return
+      setPending(true)
+      setIssue(undefined)
+      try {
+        const destination = await props.onRenameRoot!(entry.path, name().trim())
+        if (destination && destination !== entry.path) forgetFolder(entry)
+        setRenamingRoot(undefined)
+      } catch (err) {
+        setIssue(err instanceof Error ? err.message : String(err))
+      } finally {
+        setPending(false)
+      }
+    }
+    return (
+      <dialog class="workspace-trash-dialog workspace-root-rename-dialog" ref={dialog} aria-label="重命名根目录"
+        onCancel={(event) => { event.preventDefault(); if (!pending()) setRenamingRoot(undefined) }}>
+        <header><strong>重命名根目录</strong></header>
+        <form onSubmit={(event) => { event.preventDefault(); void confirm() }}>
+          <input ref={field} class="workspace-root-rename-input" type="text" aria-label="新名称" spellcheck={false}
+            value={name()} disabled={pending()} onInput={(event) => { setName(event.currentTarget.value); setIssue(undefined) }} />
+          <p class="workspace-trash-description">
+            会直接修改硬盘上的文件夹名：<br /><code>{entry.path}</code><br />
+            坚果云等同步软件和其他应用会把它当作新文件夹；外部指向旧路径的链接会失效。文件夹里的文档和相对链接不受影响。
+          </p>
+          <Show when={issue()}><p class="workspace-move-error" role="alert">{issue()}</p></Show>
+          <footer>
+            <button type="button" disabled={pending()} onClick={() => setRenamingRoot(undefined)}>取消</button>
+            <button type="submit" class="workspace-confirm" disabled={pending() || unchanged()}>
+              {pending() ? '正在重命名…' : '重命名'}</button>
+          </footer>
+        </form>
+      </dialog>
+    )
+  }
+
   const RootDropZone = () => (
     <Show when={props.rootDrop}>
       <div class={['workspace-root-drop', { 'is-active': props.rootDrop === 'active' }]}>
@@ -1231,6 +1286,7 @@ export default function WorkspaceSidebar(props: {
         {(current) => <ContextMenu at={current} actions={actionsFor(current)} close={closeContext} />}
       </Show>
       <Show when={trashEntry()} keyed>{(entry) => <TrashDialog entry={entry} />}</Show>
+      <Show when={renamingRoot()} keyed>{(entry) => <RootRenameDialog entry={entry} />}</Show>
     </aside>
   )
 }
