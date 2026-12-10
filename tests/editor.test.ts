@@ -2932,7 +2932,7 @@ it('unlinks a link from its context menu, keeping the text', () => {
     markdown: '看 [Native Shell](https://nsh.dev/) 的介绍', onReady: value => { handle = value }, onUpdate() {},
   }), host)
   try {
-    vi.spyOn(handle.editor.view, 'posAtCoords').mockReturnValue({ pos: 5, inside: -1 })
+    const posAtCoords = vi.spyOn(handle.editor.view, 'posAtCoords').mockReturnValue({ pos: 5, inside: -1 })
     const menuEntries = () => [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].map(el => el.textContent)
     const link = host.querySelector('.ProseMirror a')!
     afterUiEvent(() => link.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
@@ -2943,10 +2943,18 @@ it('unlinks a link from its context menu, keeping the text', () => {
     expect(handle.editor.commands.undo()).toBe(true)
     expect(handle.toMarkdown().trim()).toBe('看 [Native Shell](https://nsh.dev/) 的介绍')
 
-    // Plain text offers no such item.
-    afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    // Not on the link itself, but the caret lands in it: still offered, no selection needed.
     const plain = host.querySelector('.ProseMirror p')!
-    afterUiEvent(() => plain.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: 1, clientY: 1 })))
+    const rightClick = (clientX: number) => {
+      afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      afterUiEvent(() => plain.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX, clientY: 1 })))
+    }
+    rightClick(2)
+    expect(handle.editor.state.selection.empty).toBe(true)
+    expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(true)
+    // Plain text offers no such item.
+    posAtCoords.mockReturnValue({ pos: 1, inside: -1 })
+    rightClick(1)
     expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(false)
   } finally { dispose(); host.remove() }
 })

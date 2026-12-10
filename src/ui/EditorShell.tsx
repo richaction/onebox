@@ -753,6 +753,8 @@ export default function EditorShell(props: {
           : point ? nearestCaret(view, point.pos, y) : caretAtEditorPoint(view, x, y)
         if (caret instanceof TextSelection && !caret.eq(selection)) view.dispatch(view.state.tr.setSelection(caret))
       }
+      // No link under the pointer: the one holding the caret, if any. No selection needed.
+      if (!contextMenu.link && view.state.selection.empty) contextMenu.link = linkRangeAt(view.state, view.state.selection.from)
       if (!view.hasFocus()) view.focus()
       showMenu({ x, y, above: y, contextMenu, inTable: editor.isActive('table') })
     }
