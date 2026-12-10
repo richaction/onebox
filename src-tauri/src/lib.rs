@@ -116,6 +116,15 @@ pub fn run() {
                 window.state::<workspace::HoveredPaths>().update(drag);
             }
         })
+        // With child web views (the side browser) Tauri reports drags per web view instead of per
+        // window. Only the editor's own view counts: a drop on the side browser is the page's.
+        .on_webview_event(|webview, event| {
+            if let tauri::WebviewEvent::DragDrop(drag) = event {
+                if webview.label() == "main" {
+                    webview.state::<workspace::HoveredPaths>().update(drag);
+                }
+            }
+        })
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
