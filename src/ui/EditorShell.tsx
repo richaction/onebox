@@ -107,7 +107,8 @@ export default function EditorShell(props: {
   onReady: (handle: EditorHandle) => void
   onDispose?: (handle: EditorHandle) => void
   onUpdate: (doc: DocumentNode) => void
-  onWordCount?: (count: number) => void
+  /** Receives, once, a reader for the live word count (read it where it is shown, no relay). */
+  onWordCount?: (count: () => number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
   onInsertFiles?: (files: File[], range?: Range) => void
@@ -179,7 +180,7 @@ export default function EditorShell(props: {
   const addGalleryImage = () => {
     imageImport?.begin('end')
   }
-  createEffect(() => summary()?.words ?? 0, count => { props.onWordCount?.(count) })
+  props.onWordCount?.(() => summary()?.words ?? 0)
 
   const [popup, setPopup] = createSignal<Popup>()
   // ProseMirror can dispatch several transactions before Solid commits a render.

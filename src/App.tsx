@@ -106,7 +106,9 @@ export default function App() {
   const [path, setPath] = createSignal<string | null>(restored?.path ?? null)
   const [readonly, setReadonly] = createSignal(restored?.readonly ?? false)
   const [loading, setLoading] = createSignal(false)
-  const [wordCount, setWordCount] = createSignal(0)
+  // EditorShell hands over its word count reader when it mounts (a setup write, on purpose).
+  // (Wrapped: Solid 2 reads a function given to createSignal as a computation.)
+  const [wordCount, setWordCount] = createSignal<{ read: () => number }>({ read: () => 0 }, { ownedWrite: true })
   const [exportStatus, setExportStatus] = createSignal('')
   const [gallery, setGallery] = createSignal<GalleryControl>()
   const [galleryTools, setGalleryTools] = createSignal<HTMLElement>()
@@ -1825,7 +1827,7 @@ export default function App() {
                   onReady={onReady}
                   onDispose={onEditorDispose}
                   onUpdate={onUpdate}
-                  onWordCount={setWordCount}
+                  onWordCount={(read) => setWordCount({ read })}
                   onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
                   inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
@@ -1900,7 +1902,7 @@ export default function App() {
         <span>{loadingStatus() && (openingEntry() || loading()) ? '正在载入' : saving() ? '正在保存' : workspaceMoving() ? '正在移动' : workspaceImporting() ? '正在导入' : activeFile() && (preview() || readonly()) ? '只读' : ''}</span>
         <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
         <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
-          <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().toLocaleString()} 字</span>
+          <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().read().toLocaleString()} 字</span>
         </Show>
       </footer>
     </main>

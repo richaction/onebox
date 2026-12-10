@@ -521,8 +521,12 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   expect(trigger.textContent).toBe('少数派')
   expect(trigger.getAttribute('aria-expanded')).toBe('false')
   await vi.waitFor(() => { expect(paper()?.textContent).toContain('第一版'); expect(paper()!.innerHTML).not.toBe(original) })
+  const words = () => Number(element.querySelector('.document-word-count')?.textContent?.replace(/\D/gu, ''))
+  const before = words()
   afterUiEvent(() => editor.commands.insertContent('新内容'))
   await vi.waitFor(() => expect(paper()?.textContent).toContain('新内容'))
+  // The word count reads the editor's count directly, in step with the text.
+  expect(words()).toBe(before + 3)
   afterUiEvent(() => element.querySelector<HTMLButtonElement>('.wechat-close')!.click())
   await vi.waitFor(() => expect(element.querySelector('.wechat-panel')).toBeNull())
   await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(false))
