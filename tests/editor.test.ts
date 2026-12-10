@@ -2924,3 +2924,29 @@ it('turns the current line into a heading with ⌘1–⌘6 and back to text with
   press('2', true)
   expect(handle.toMarkdown().trim()).toBe('## 平台概览')
 })
+
+it('unlinks a link from its context menu, keeping the text', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '看 [Native Shell](https://nsh.dev/) 的介绍', onReady: value => { handle = value }, onUpdate() {},
+  }), host)
+  try {
+    vi.spyOn(handle.editor.view, 'posAtCoords').mockReturnValue({ pos: 5, inside: -1 })
+    const menuEntries = () => [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].map(el => el.textContent)
+    const link = host.querySelector('.ProseMirror a')!
+    afterUiEvent(() => link.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+    const entry = [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].find(el => el.textContent.includes('取消链接'))
+    expect(entry, menuEntries().join(' | ')).toBeDefined()
+    afterUiEvent(() => entry!.click())
+    expect(handle.toMarkdown().trim()).toBe('看 Native Shell 的介绍')
+    expect(handle.editor.commands.undo()).toBe(true)
+    expect(handle.toMarkdown().trim()).toBe('看 [Native Shell](https://nsh.dev/) 的介绍')
+
+    // Plain text offers no such item.
+    afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    const plain = host.querySelector('.ProseMirror p')!
+    afterUiEvent(() => plain.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: 1, clientY: 1 })))
+    expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(false)
+  } finally { dispose(); host.remove() }
+})

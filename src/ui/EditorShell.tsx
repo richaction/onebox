@@ -18,7 +18,8 @@ import {
   type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
-import type { LinkPreviewOptions } from '../core/footnoteNavigation'
+import { linkPosition, type LinkPreviewOptions } from '../core/footnoteNavigation'
+import { linkRangeAt, type BrowserSource } from '../core/browserSource'
 import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
@@ -41,7 +42,7 @@ interface Popup {
   trigger?: NonNullable<ReturnType<typeof slashTrigger>>
   searchHint?: { x: number; y: number }
   inTable: boolean
-  contextMenu?: { range?: Range; kind?: 'selection' | 'block' }
+  contextMenu?: { range?: Range; kind?: 'selection' | 'block'; link?: BrowserSource }
   media?: MediaTarget
   selection: Selection
 }
@@ -50,10 +51,11 @@ interface Popup {
 type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
-  (MenuItem & { galleryMode: true })
+  (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
+const unlinkAction: Action = { label: '取消链接', search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
@@ -246,6 +248,8 @@ export default function EditorShell(props: {
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
       sections.unshift(['行内格式', formatActions, 'inline'])
     }
+    // Right-clicking a link offers to unlink it first: the text stays, the link goes.
+    if (contextMenu?.link && handle?.editor.isEditable) sections.unshift(['链接', [unlinkAction]])
     const actions = []
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
@@ -413,6 +417,17 @@ export default function EditorShell(props: {
       closeMenu()
       if (editor.isEditable && action?.kind === item.gallery) {
         editor.view.dispatch(changeGallery(editor.state, action))
+        editor.view.focus()
+      }
+      return
+    }
+    if ('unlink' in item) {
+      closeMenu()
+      const link = current.contextMenu?.link
+      // The link may have moved or gone since the menu opened; find it again where it was.
+      const range = link && editor.isEditable ? linkRangeAt(editor.state, link.from) : undefined
+      if (range && range.href === link!.href) {
+        editor.view.dispatch(editor.state.tr.removeMark(range.from, range.to, editor.schema.marks.link))
         editor.view.focus()
       }
       return
@@ -725,6 +740,11 @@ export default function EditorShell(props: {
       const insideSelection = !selection.empty && (selectedNode?.contains(event.target as Node) ||
         (point && point.pos >= selection.from && point.pos <= selection.to))
       const contextMenu: NonNullable<Popup['contextMenu']> = {}
+      const anchor = target?.closest('a[href]')
+      if (anchor && view.dom.contains(anchor) && !anchor.matches('[data-footnote-ref], [data-footnote-back]')) {
+        const at = linkPosition(view, anchor)
+        contextMenu.link = at === undefined ? undefined : linkRangeAt(view.state, at)
+      }
       if (insideSelection) {
         contextMenu.range = { from: selection.from, to: selection.to }
         contextMenu.kind = selection instanceof TextSelection ? 'selection' : 'block'
