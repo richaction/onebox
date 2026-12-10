@@ -1,20 +1,15 @@
-//! The side browser: a system web view (WKWebView on macOS) embedded in the main window beside
-//! the document. It shows remote pages only. Tauri refuses IPC from remote origins and the view
-//! has no capability, so pages cannot reach Onebox's commands, files or documents.
+//! The side browser: a system WKWebView that Onebox lays over the panel beside the document, as a
+//! plain subview of the main window. It is not a Tauri web view: it has no IPC at all, so pages
+//! cannot reach Onebox's commands, files or documents, and the editor's own web view stays the
+//! window's content view (Tauri's multi-webview mode changed drag-and-drop and keyboard focus).
 
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl};
+use tauri::{AppHandle, Emitter, Url};
 
-const LABEL: &str = "browser";
 const EVENT: &str = "onebox-browser";
 /// Keeps the side browser's cookies and storage apart from the app's own web view (macOS 14+).
 #[cfg(target_os = "macos")]
 const DATA_STORE: [u8; 16] = *b"onebox-browser-1";
-
-#[derive(Default)]
-pub struct Browser(Mutex<Option<Webview>>);
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct Bounds {
@@ -22,15 +17,6 @@ pub struct Bounds {
     y: f64,
     width: f64,
     height: f64,
-}
-
-impl Bounds {
-    fn rect(self) -> Rect {
-        Rect {
-            position: LogicalPosition::new(self.x, self.y).into(),
-            size: LogicalSize::new(self.width.max(1.0), self.height.max(1.0)).into(),
-        }
-    }
 }
 
 #[derive(Clone, Serialize)]
@@ -68,116 +54,343 @@ fn emit(app: &AppHandle, event: BrowserEvent) {
     let _ = app.emit_to("main", EVENT, event);
 }
 
-fn current(app: &AppHandle) -> Option<Webview> {
-    app.state::<Browser>().0.lock().ok()?.clone()
+/// Onebox's own page address: the side browser must never load it.
+fn own_origin(app: &AppHandle) -> Url {
+    app.config().build.dev_url.clone().unwrap_or_else(|| Url::parse("tauri://localhost").expect("static URL"))
 }
 
-fn build(app: &AppHandle, url: Url, bounds: Bounds) -> Result<Webview, String> {
-    let window = app.get_window("main").ok_or("找不到主窗口。")?;
-    let own = app.config().build.dev_url.clone()
-        .unwrap_or_else(|| Url::parse("tauri://localhost").expect("static URL"));
-    let navigation_origin = own.clone();
-    let opened = app.clone();
-    let loads = app.clone();
-    let titles = app.clone();
-    let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(url))
-        .on_navigation(move |url| {
-            if web_address(url, &navigation_origin) { return true }
-            if !matches!(url.scheme(), "http" | "https" | "about" | "blob" | "data") { hand_to_system(url) }
-            matches!(url.scheme(), "about" | "blob" | "data")
-        })
-        // Links meant for a new window open in place: the side browser has a single page.
-        .on_new_window(move |url, _features| {
-            if web_address(&url, &own) {
-                if let Some(view) = current(&opened) {
-                    tauri::async_runtime::spawn(async move { let _ = view.navigate(url); });
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::{emit, hand_to_system, web_address, Bounds, BrowserEvent, DATA_STORE};
+    use block2::DynBlock;
+    use objc2::{
+        define_class, msg_send, rc::Retained, runtime::{AnyClass, ProtocolObject}, sel, ClassType, DefinedClass,
+        MainThreadMarker, MainThreadOnly,
+    };
+    use objc2_app_kit::{NSView, NSWindow};
+    use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID};
+    use objc2_web_kit::{
+        WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+        WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+        WKWindowFeatures,
+    };
+    use std::cell::RefCell;
+    use tauri::{AppHandle, Manager, Url};
+    use tokio::sync::oneshot;
+
+    struct View {
+        web: Retained<WKWebView>,
+        _delegate: Retained<Delegate>,
+    }
+
+    thread_local! {
+        // Main-thread only: AppKit objects never leave the main thread.
+        static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+    }
+
+    struct Ivars {
+        app: AppHandle,
+        own: Url,
+    }
+
+    fn url_of(url: Option<Retained<NSURL>>) -> Option<Url> {
+        url.and_then(|url| url.absoluteString()).and_then(|text| Url::parse(&text.to_string()).ok())
+    }
+
+    fn load(web: &WKWebView, url: &Url) {
+        if let Some(address) = NSURL::URLWithString(&NSString::from_str(url.as_str())) {
+            unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&address)) };
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OneboxSideBrowserDelegate"]
+        #[ivars = Ivars]
+        struct Delegate;
+
+        unsafe impl NSObjectProtocol for Delegate {}
+
+        unsafe impl WKNavigationDelegate for Delegate {
+            #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+            fn decide_action(&self, web: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+                let Some(url) = url_of(unsafe { action.request().URL() }) else {
+                    decide.call((WKNavigationActionPolicy::Cancel,));
+                    return;
+                };
+                if matches!(url.scheme(), "about" | "blob" | "data") {
+                    decide.call((WKNavigationActionPolicy::Allow,));
+                } else if web_address(&url, &self.ivars().own) {
+                    // A link meant for a new window opens in place: the side browser has one page.
+                    if unsafe { action.targetFrame() }.is_none() {
+                        load(web, &url);
+                        decide.call((WKNavigationActionPolicy::Cancel,));
+                    } else {
+                        decide.call((WKNavigationActionPolicy::Allow,));
+                    }
+                } else {
+                    if !matches!(url.scheme(), "http" | "https") {
+                        hand_to_system(&url);
+                    }
+                    decide.call((WKNavigationActionPolicy::Cancel,));
                 }
-            } else if !matches!(url.scheme(), "about" | "blob" | "data") {
-                hand_to_system(&url);
             }
-            NewWindowResponse::Deny
+
+            #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+            fn decide_response(&self, _web: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+                // What the page cannot show is a download: the default browser handles those.
+                if unsafe { response.canShowMIMEType() } {
+                    decide.call((WKNavigationResponsePolicy::Allow,));
+                } else {
+                    if let Some(url) = url_of(unsafe { response.response().URL() }) {
+                        hand_to_system(&url);
+                    }
+                    decide.call((WKNavigationResponsePolicy::Cancel,));
+                }
+            }
+
+            #[unsafe(method(webView:didStartProvisionalNavigation:))]
+            fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if let Some(url) = url_of(unsafe { web.URL() }) {
+                    emit(&self.ivars().app, BrowserEvent::Loading { url: url.to_string() });
+                }
+            }
+
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                self.settle(web);
+            }
+
+            #[unsafe(method(webView:didFailNavigation:withError:))]
+            fn failed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &objc2_foundation::NSError) {
+                self.settle(web);
+            }
+
+            #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+            fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, _error: &objc2_foundation::NSError) {
+                self.settle(web);
+            }
+        }
+
+        unsafe impl WKUIDelegate for Delegate {
+            #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+            fn create(&self, web: &WKWebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WKWebView {
+                // window.open() and target=_blank: load here instead of opening a window.
+                if let Some(url) = url_of(unsafe { action.request().URL() }) {
+                    if web_address(&url, &self.ivars().own) {
+                        load(web, &url);
+                    }
+                }
+                // No new web view: WebKit then opens nothing.
+                std::ptr::null_mut()
+            }
+        }
+    );
+
+    impl Delegate {
+        fn new(mtm: MainThreadMarker, app: AppHandle, own: Url) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Ivars { app, own });
+            unsafe { msg_send![super(this), init] }
+        }
+
+        /// Loading stopped (finished or failed): report where the page is and its title.
+        fn settle(&self, web: &WKWebView) {
+            let app = &self.ivars().app;
+            if let Some(url) = url_of(unsafe { web.URL() }) {
+                emit(app, BrowserEvent::Loaded { url: url.to_string() });
+            }
+            if let Some(title) = unsafe { web.title() } {
+                emit(app, BrowserEvent::Title { title: title.to_string() });
+            }
+        }
+    }
+
+    /// A separate cookie and storage store where the system has them (macOS 14+).
+    fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
+        let class: &AnyClass = WKWebsiteDataStore::class();
+        let available: bool = unsafe { msg_send![class, respondsToSelector: sel!(dataStoreForIdentifier:)] };
+        if available {
+            let identifier = NSUUID::from_bytes(DATA_STORE);
+            unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm) }
+        } else {
+            unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
+        }
+    }
+
+    /// The editor's web view and the window content view that holds it.
+    fn editor_views(app: &AppHandle) -> Option<(Retained<NSView>, Retained<NSView>)> {
+        let window = app.get_webview_window("main")?;
+        let ns_window = window.ns_window().ok()? as *mut NSWindow;
+        let ns_window = unsafe { ns_window.as_ref()? };
+        let content = ns_window.contentView()?;
+        // The editor's WKWebView is the first web view inside the content view.
+        let editor = content.subviews().iter().find(|view| view.isKindOfClass(WKWebView::class()))?;
+        Some((content, editor))
+    }
+
+    /// Converts the panel's CSS rectangle (top-left origin) into the content view's coordinates.
+    fn frame(parent: &NSView, bounds: Bounds) -> NSRect {
+        let height = parent.bounds().size.height;
+        let y = if parent.isFlipped() { bounds.y } else { height - bounds.y - bounds.height };
+        NSRect::new(NSPoint::new(bounds.x, y), NSSize::new(bounds.width.max(1.0), bounds.height.max(1.0)))
+    }
+
+    fn with_view<T>(f: impl FnOnce(&WKWebView) -> T) -> Option<T> {
+        VIEW.with(|view| view.borrow().as_ref().map(|view| f(&view.web)))
+    }
+
+    /// Hands keyboard focus back to the editor when the side browser had it.
+    fn release_focus(app: &AppHandle, web: &WKWebView) {
+        let Some((_, editor)) = editor_views(app) else { return };
+        let Some(window) = web.window() else { return };
+        let mut responder = window.firstResponder().and_then(|r| r.downcast::<NSView>().ok());
+        while let Some(view) = responder {
+            if std::ptr::eq(&*view, &**web as &NSView) {
+                window.makeFirstResponder(Some(&editor));
+                return;
+            }
+            responder = unsafe { view.superview() };
+        }
+    }
+
+    /// Runs `f` on the main thread and returns its result.
+    async fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce(MainThreadMarker) -> T + Send + 'static) -> Result<T, String> {
+        let (send, receive) = oneshot::channel();
+        app.run_on_main_thread(move || {
+            let mtm = MainThreadMarker::new().expect("main thread");
+            let _ = send.send(f(mtm));
         })
-        .on_download(|_view, event| {
-            if let DownloadEvent::Requested { url, .. } = event { hand_to_system(&url) }
-            false
+        .map_err(|e| e.to_string())?;
+        receive.await.map_err(|_| "主线程任务被取消".to_owned())
+    }
+
+    pub async fn open(app: &AppHandle, url: Url, bounds: Bounds, own: Url) -> Result<(), String> {
+        let app = app.clone();
+        on_main(&app.clone(), move |mtm| {
+            if with_view(|web| {
+                if let Some(parent) = unsafe { web.superview() } {
+                    web.setFrame(frame(&parent, bounds));
+                }
+                web.setHidden(false);
+                load(web, &url);
+            }).is_some() {
+                return Ok(());
+            }
+            let (content, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
+            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+            unsafe { configuration.setWebsiteDataStore(&data_store(mtm)) };
+            let web = unsafe {
+                WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame(&content, bounds), &configuration)
+            };
+            let delegate = Delegate::new(mtm, app.clone(), own);
+            unsafe {
+                web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            }
+            // Above the editor, inside the same content view.
+            content.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
+            load(&web, &url);
+            VIEW.with(|view| *view.borrow_mut() = Some(View { web, _delegate: delegate }));
+            Ok(())
         })
-        .on_page_load(move |_view, payload| {
-            let url = payload.url().to_string();
-            emit(&loads, match payload.event() {
-                PageLoadEvent::Started => BrowserEvent::Loading { url },
-                PageLoadEvent::Finished => BrowserEvent::Loaded { url },
+        .await?
+    }
+
+    pub async fn bounds(app: &AppHandle, bounds: Bounds) -> Result<(), String> {
+        on_main(app, move |_| {
+            with_view(|web| if let Some(parent) = unsafe { web.superview() } { web.setFrame(frame(&parent, bounds)) });
+        })
+        .await
+    }
+
+    pub async fn visible(app: &AppHandle, visible: bool) -> Result<(), String> {
+        let app = app.clone();
+        on_main(&app.clone(), move |_| {
+            with_view(|web| {
+                if !visible {
+                    release_focus(&app, web);
+                }
+                web.setHidden(!visible);
             });
         })
-        .on_document_title_changed(move |_view, title| emit(&titles, BrowserEvent::Title { title }));
-    #[cfg(target_os = "macos")]
-    let builder = builder.data_store_identifier(DATA_STORE);
-    let rect = bounds.rect();
-    window.add_child(builder, rect.position, rect.size).map_err(|e| format!("无法打开侧栏浏览器。{e}"))
+        .await
+    }
+
+    pub async fn history(app: &AppHandle, step: i8) -> Result<(), String> {
+        on_main(app, move |_| {
+            with_view(|web| unsafe { if step < 0 { web.goBack() } else { web.goForward() } });
+        })
+        .await
+    }
+
+    pub async fn reload(app: &AppHandle) -> Result<(), String> {
+        on_main(app, |_| { with_view(|web| unsafe { web.reload() }); }).await
+    }
+
+    pub async fn close(app: &AppHandle) -> Result<(), String> {
+        let app = app.clone();
+        on_main(&app.clone(), move |_| {
+            if let Some(view) = VIEW.with(|view| view.borrow_mut().take()) {
+                release_focus(&app, &view.web);
+                unsafe {
+                    view.web.stopLoading();
+                    view.web.setNavigationDelegate(None);
+                    view.web.setUIDelegate(None);
+                }
+                view.web.removeFromSuperview();
+            }
+        })
+        .await
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    use super::Bounds;
+    use tauri::{AppHandle, Url};
+
+    const UNSUPPORTED: &str = "当前平台暂不支持侧栏浏览器。";
+    pub async fn open(_: &AppHandle, _: Url, _: Bounds, _: Url) -> Result<(), String> { Err(UNSUPPORTED.into()) }
+    pub async fn bounds(_: &AppHandle, _: Bounds) -> Result<(), String> { Ok(()) }
+    pub async fn visible(_: &AppHandle, _: bool) -> Result<(), String> { Ok(()) }
+    pub async fn history(_: &AppHandle, _: i8) -> Result<(), String> { Ok(()) }
+    pub async fn reload(_: &AppHandle) -> Result<(), String> { Ok(()) }
+    pub async fn close(_: &AppHandle) -> Result<(), String> { Ok(()) }
 }
 
 #[tauri::command]
 pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds) -> Result<(), String> {
     let url = parse(&url)?;
-    if let Some(view) = current(&app) {
-        view.set_bounds(bounds.rect()).map_err(|e| e.to_string())?;
-        view.show().map_err(|e| e.to_string())?;
-        return view.navigate(url).map_err(|e| e.to_string());
-    }
-    let view = build(&app, url, bounds)?;
-    *app.state::<Browser>().0.lock().map_err(|e| e.to_string())? = Some(view);
-    Ok(())
+    let own = own_origin(&app);
+    platform::open(&app, url, bounds, own).await
 }
 
 #[tauri::command]
 pub async fn browser_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String> {
-    match current(&app) {
-        Some(view) => view.set_bounds(bounds.rect()).map_err(|e| e.to_string()),
-        None => Ok(()),
-    }
+    platform::bounds(&app, bounds).await
 }
 
 /// Hidden, not destroyed: reopening keeps the page and its history.
 #[tauri::command]
 pub async fn browser_visible(app: AppHandle, visible: bool) -> Result<(), String> {
-    match current(&app) {
-        Some(view) if visible => view.show().map_err(|e| e.to_string()),
-        Some(view) => {
-            view.hide().map_err(|e| e.to_string())?;
-            // Typing in the page left focus on it; hidden, it hands focus back to the editor.
-            crate::focus_editor_if_unfocused(&app);
-            Ok(())
-        }
-        None => Ok(()),
-    }
+    platform::visible(&app, visible).await
 }
 
 #[tauri::command]
 pub async fn browser_history(app: AppHandle, step: i8) -> Result<(), String> {
-    match current(&app) {
-        Some(view) if step != 0 => view.eval(format!("history.go({})", step.signum())).map_err(|e| e.to_string()),
-        _ => Ok(()),
-    }
+    if step == 0 { return Ok(()) }
+    platform::history(&app, step).await
 }
 
 #[tauri::command]
 pub async fn browser_reload(app: AppHandle) -> Result<(), String> {
-    match current(&app) {
-        Some(view) => view.reload().map_err(|e| e.to_string()),
-        None => Ok(()),
-    }
+    platform::reload(&app).await
 }
 
 #[tauri::command]
 pub async fn browser_close(app: AppHandle) -> Result<(), String> {
-    let view = app.state::<Browser>().0.lock().map_err(|e| e.to_string())?.take();
-    match view {
-        Some(view) => {
-            view.close().map_err(|e| e.to_string())?;
-            crate::focus_editor_if_unfocused(&app);
-            Ok(())
-        }
-        None => Ok(()),
-    }
+    platform::close(&app).await
 }
 
 #[cfg(test)]

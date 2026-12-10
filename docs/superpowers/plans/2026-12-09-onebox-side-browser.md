@@ -10,7 +10,7 @@
 
 ## 设计原则
 
-1. **用系统内核，不打包浏览器。** macOS 用系统的 WKWebView，Windows 以后用 WebView2，都由 Tauri 作为原生子视图嵌进主窗口。不用 `<iframe>`：GitHub、X、知乎等大量网站禁止被嵌入 iframe，会白屏；原生视图没有这个限制，登录和 Cookie 也正常。
+1. **用系统内核，不打包浏览器。** macOS 用系统的 WKWebView（Onebox 自己创建并嵌进主窗口），Windows 以后用 WebView2。不用 `<iframe>`：GitHub、X、知乎等大量网站禁止被嵌入 iframe，会白屏；原生视图没有这个限制，登录和 Cookie 也正常。
 2. **两种浏览器分工明确。** 侧栏用于「边写边查」，默认浏览器用于「正经上网」。每个入口都能选两边之一，侧栏里随时能把当前页交给默认浏览器。
 3. **网页碰不到 Onebox。** 侧栏网页是远程内容，不能调用 Onebox 的任何内部功能，也不能读写文件或文档。
 4. **沿用右侧面板的规矩。** 它是继 AI、公众号排版之后的第三个右侧面板，打开时窗口加宽、正文宽度不变，三者之间互切时窗口只按宽度差变化。
@@ -80,13 +80,13 @@
 
 ## 6. 安全
 
-- [ ] 侧栏浏览器与主界面是两个独立的视图，标签名为 `browser`。Tauri 会拒绝远程网页调用 Onebox 的任何内部命令，我们也不为它配置任何权限。
+- [x] 侧栏浏览器不是 Tauri 网页视图，没有任何 IPC 通道，网页无从调用 Onebox 的命令。
 - [ ] 网页不能读取本地文件、不能调用 AI、不能改文档。
 - [ ] 第一期不往网页里注入任何脚本，只在用户点后退、前进时执行 `history.back()` 或 `history.forward()`。
 
 ## 7. 实现
 
-- [ ] Tauri 打开 `unstable` 特性，使用 `Window::add_child` 嵌入子视图。
+- [x] 不用 Tauri 的多网页视图（`unstable` 特性）：它会把编辑器自己的网页视图也变成子视图，连带改变拖放授权和键盘焦点。改为在 Rust 里用 objc2 创建一个系统 WKWebView，作为普通子视图叠在主窗口的内容视图上；编辑器保持原来的结构。
 - [ ] `src-tauri/src/browser.rs`：命令 `browser_open(url, bounds)`、`browser_bounds(bounds)`、`browser_visible(visible)`、`browser_history(step)`、`browser_reload()`、`browser_close()`；通过事件 `onebox-browser` 把「开始加载、加载完成、标题、当前网址」告诉前端。
 - [ ] `src/ui/BrowserPanel.tsx`：工具栏、来源行、占位区域（测量位置交给原生视图）。
 - [ ] `src/core/browserSource.ts`：记录来源链接位置并高亮的编辑器插件。
