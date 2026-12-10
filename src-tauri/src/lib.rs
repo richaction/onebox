@@ -122,6 +122,15 @@ pub fn run() {
             if let tauri::WebviewEvent::DragDrop(drag) = event {
                 if webview.label() == "main" {
                     webview.state::<workspace::HoveredPaths>().update(drag);
+                    // tauri-plugin-fs scopes dropped paths only for window drag events; grant
+                    // them the same way for the editor's web view.
+                    if let tauri::DragDropEvent::Drop { paths, .. } = drag {
+                        use tauri_plugin_fs::FsExt;
+                        let scope = webview.fs_scope();
+                        for path in paths {
+                            let _ = if path.is_file() { scope.allow_file(path) } else { scope.allow_directory(path, true) };
+                        }
+                    }
                 }
             }
         })
