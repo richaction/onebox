@@ -20,6 +20,7 @@ import {
 import { createEditor, type EditorHandle } from '../core/editor'
 import { linkPosition, type LinkPreviewOptions } from '../core/footnoteNavigation'
 import { linkRangeAt, type BrowserSource } from '../core/browserSource'
+import { bareUrlAt } from '../core/linkText'
 import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
@@ -42,7 +43,7 @@ interface Popup {
   trigger?: NonNullable<ReturnType<typeof slashTrigger>>
   searchHint?: { x: number; y: number }
   inTable: boolean
-  contextMenu?: { range?: Range; kind?: 'selection' | 'block'; link?: BrowserSource }
+  contextMenu?: { range?: Range; kind?: 'selection' | 'block'; link?: BrowserSource; bareUrl?: BrowserSource }
   media?: MediaTarget
   selection: Selection
 }
@@ -51,11 +52,13 @@ interface Popup {
 type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
-  (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true })
+  (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
 const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const unlinkAction: Action = { label: '取消链接', search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
+const linkifyAction: Action = { label: '转为链接', search: '转为链接 网址 link', icon: '↗', linkify: true }
+const addLinkAction: Action = { label: '添加链接…', search: '添加链接 超链接 link', icon: '↗', addLink: true }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
 const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
@@ -248,8 +251,14 @@ export default function EditorShell(props: {
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
       sections.unshift(['行内格式', formatActions, 'inline'])
     }
-    // Right-clicking a link offers to unlink it first: the text stays, the link goes.
-    if (contextMenu?.link && handle?.editor.isEditable) sections.unshift(['链接', [unlinkAction]])
+    // Links lead the menu: unlink one, turn a typed address into one, or link the selected text.
+    if (contextMenu && handle?.editor.isEditable) {
+      const linkActions = contextMenu.link ? [unlinkAction] : contextMenu.bareUrl ? [linkifyAction]
+        : contextMenu.kind === 'selection' && !selection.$from.parent.type.spec.code ? [addLinkAction] : []
+      // After the inline formats when text is selected, otherwise at the top.
+      const formats = sections.findIndex(([label]) => label === '行内格式')
+      if (linkActions.length) sections.splice(formats + 1, 0, ['链接', linkActions])
+    }
     const actions = []
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
@@ -419,6 +428,22 @@ export default function EditorShell(props: {
         editor.view.dispatch(changeGallery(editor.state, action))
         editor.view.focus()
       }
+      return
+    }
+    if ('linkify' in item) {
+      closeMenu()
+      const url = current.contextMenu?.bareUrl
+      const range = url && editor.isEditable ? bareUrlAt(editor.state, url.from) : undefined
+      if (range && range.from === url!.from && range.href === url!.href) {
+        editor.view.dispatch(editor.state.tr.addMark(range.from, range.to, editor.schema.marks.link.create({ href: range.href })))
+        editor.view.focus()
+      }
+      return
+    }
+    if ('addLink' in item) {
+      const range = current.contextMenu?.range
+      closeMenu()
+      if (range && editor.isEditable) linkDialog = insertLinkDialog(editor, range, editor.state.doc.textBetween(range.from, range.to, ' '))
       return
     }
     if ('unlink' in item) {
@@ -755,6 +780,8 @@ export default function EditorShell(props: {
       }
       // No link under the pointer: the one holding the caret, if any. No selection needed.
       if (!contextMenu.link && view.state.selection.empty) contextMenu.link = linkRangeAt(view.state, view.state.selection.from)
+      // Or an address typed as plain text around the caret.
+      if (!contextMenu.link && view.state.selection.empty) contextMenu.bareUrl = bareUrlAt(view.state, view.state.selection.from)
       if (!view.hasFocus()) view.focus()
       showMenu({ x, y, above: y, contextMenu, inTable: editor.isActive('table') })
     }

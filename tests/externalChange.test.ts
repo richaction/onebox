@@ -527,6 +527,14 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   await vi.waitFor(() => expect(paper()?.textContent).toContain('新内容'))
   // The word count reads the editor's count directly, in step with the text.
   expect(words()).toBe(before + 3)
+  // Focus left on the page itself (as after a menu closes in WebKit): ⌘Z still undoes the document.
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  expect(document.activeElement).toBe(document.body)
+  const mod = /Mac|iP(hone|[oa]d)/u.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true }
+  afterUiEvent(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true, ...mod })))
+  expect(editor.getText()).not.toContain('新内容')
+  afterUiEvent(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', shiftKey: true, bubbles: true, cancelable: true, ...mod })))
+  expect(editor.getText()).toContain('新内容')
   afterUiEvent(() => element.querySelector<HTMLButtonElement>('.wechat-close')!.click())
   await vi.waitFor(() => expect(element.querySelector('.wechat-panel')).toBeNull())
   await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(false))

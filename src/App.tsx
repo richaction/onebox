@@ -1505,6 +1505,17 @@ export default function App() {
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
     switch (event.key.toLowerCase()) {
+      case 'z': {
+        // Focus can end up on the page itself (after a menu closes, say). ⌘Z then belongs to the
+        // document rather than to nothing; text fields and the editor handle it themselves.
+        const active = document.activeElement
+        const typing = active instanceof HTMLElement && (active.isContentEditable || active.matches('input, textarea, select'))
+        if (event.defaultPrevented || typing || document.querySelector('dialog[open]') || !handle || !editorIsEditable()) break
+        event.preventDefault()
+        if (event.shiftKey) handle.editor.commands.redo()
+        else handle.editor.commands.undo()
+        break
+      }
       case '\\':
         if (document.querySelector('dialog[open]')) return
         event.preventDefault()

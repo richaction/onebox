@@ -939,9 +939,9 @@ it('applies inline formats to selected text from the context menu', () => {
     rightClick()
     // 「插入 ›」 leads the context menu, above the AI actions; neither shows a section heading.
     expect(Array.from(document.querySelectorAll('.block-menu-results [role="group"]'), (el) => el.getAttribute('aria-label')).slice(0, 4))
-      .toEqual(['插入', 'AI', '行内格式', '转换区块'])
+      .toEqual(['插入', 'AI', '行内格式', '链接'])
     expect(Array.from(document.querySelectorAll('.block-menu-results .block-menu-section'), (el) => el.textContent).slice(0, 2))
-      .toEqual(['行内格式', '转换区块'])
+      .toEqual(['行内格式', '链接'])
     expect(buttons().map((button) => button.title)).toEqual(['高亮', '粗体', '斜体', '下划线', '删除线'])
     afterUiEvent(() => buttons()[1].click())
     expect(mounted.toMarkdown()).toBe('before **example** after')
@@ -2940,7 +2940,10 @@ it('unlinks a link from its context menu, keeping the text', () => {
     expect(entry, menuEntries().join(' | ')).toBeDefined()
     afterUiEvent(() => entry!.click())
     expect(handle.toMarkdown().trim()).toBe('看 Native Shell 的介绍')
-    expect(handle.editor.commands.undo()).toBe(true)
+    // Focus is back in the text, so ⌘Z right away undoes the unlink.
+    expect(handle.editor.view.hasFocus()).toBe(true)
+    const mod = /Mac|iP(hone|[oa]d)/u.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true }
+    afterUiEvent(() => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', keyCode: 90, bubbles: true, cancelable: true, ...mod })))
     expect(handle.toMarkdown().trim()).toBe('看 [Native Shell](https://nsh.dev/) 的介绍')
 
     // Not on the link itself, but the caret lands in it: still offered, no selection needed.
@@ -2957,4 +2960,59 @@ it('unlinks a link from its context menu, keeping the text', () => {
     rightClick(1)
     expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(false)
   } finally { dispose(); host.remove() }
+})
+
+it('turns a typed web address into a link, and links selected text, from the context menu', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '## https://nsh.dev/\n\n官网介绍', onReady: value => { handle = value }, onUpdate() {},
+  }), host)
+  try {
+    const view = handle.editor.view
+    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 8, inside: -1 })
+    const entry = (label: string) => [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].find(el => el.textContent.includes(label))
+    const rightClick = (target: Element) => {
+      afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: 5, clientY: 5 })))
+    }
+    // The caret in a typed address: one click makes it a link, no selection needed.
+    rightClick(host.querySelector('.ProseMirror h2')!)
+    expect(entry('添加链接')).toBeUndefined()
+    afterUiEvent(() => entry('转为链接')!.click())
+    expect(view.dom.querySelector('h2 a')?.getAttribute('href')).toBe('https://nsh.dev/')
+    // A link whose text is its address is written in Markdown's short autolink form.
+    expect(handle.toMarkdown()).toContain('## <https://nsh.dev/>')
+    // Now a link, it offers unlinking instead.
+    rightClick(host.querySelector('.ProseMirror h2 a')!)
+    expect(entry('取消链接')).toBeDefined()
+    expect(entry('转为链接')).toBeUndefined()
+
+    // Selected words: 添加链接… opens the dialog with them as the label.
+    const paragraph = view.state.doc.child(1)
+    const start = view.state.doc.child(0).nodeSize + 1
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + paragraph.content.size)))
+    posAtCoords.mockReturnValue({ pos: start + 1, inside: -1 })
+    rightClick(host.querySelector('.ProseMirror p')!)
+    afterUiEvent(() => entry('添加链接')!.click())
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.link-dialog')!
+    const [address, label] = [...dialog.querySelectorAll('input')]
+    expect(label.value).toBe('官网介绍')
+    expect(address.value).toBe('')
+    dialog.close()
+  } finally { dispose(); host.remove() }
+})
+
+it('fills the address when the selected text is one', async () => {
+  const { insertLinkDialog } = await import('../src/ui/insertLinkDialog')
+  const mount = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: 'https://nsh.dev/', onUpdate() {} })
+  try {
+    const dialog = insertLinkDialog(handle.editor, { from: 1, to: 17 }, 'https://nsh.dev/')
+    const [address, label] = [...dialog.querySelectorAll('input')]
+    expect(address.value).toBe('https://nsh.dev/')
+    expect(label.value).toBe('')
+    expect(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false)
+    dialog.close()
+  } finally { handle.destroy(); mount.remove() }
 })

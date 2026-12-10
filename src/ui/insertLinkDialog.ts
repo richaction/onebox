@@ -1,3 +1,4 @@
+import { asWebAddress } from '../core/linkText'
 import type { Editor, Range } from '@tiptap/core'
 import { createDialog, dialogButton, dialogField } from './dialogKit'
 
@@ -6,10 +7,13 @@ export function insertLinkDialog(editor: Editor, range: Range, selectedText: str
   const { dialog, body, footer } = createDialog({ className: 'link-dialog', title: '插入超链接', onClose: () => dialog.close() })
   const href = dialogField({ label: '链接地址', icon: 'link', placeholder: 'https://' })
   const label = dialogField({ label: '显示文字', icon: 'type', placeholder: '可选，留空则显示链接地址' })
-  label.input.value = selectedText
+  // Selected text that is itself an address fills the address; other text becomes the label.
+  const address = asWebAddress(selectedText)
+  href.input.value = address ?? ''
+  label.input.value = address && selectedText.trim() === address ? '' : selectedText
   const done = dialogButton('插入', undefined, 'primary')
   done.type = 'submit'
-  done.disabled = true
+  done.disabled = !address
   href.input.addEventListener('input', () => { done.disabled = !href.input.value.trim() })
   const form = document.createElement('form')
   form.noValidate = true
