@@ -1,9 +1,8 @@
-import { MarkdownMath } from './mathNode'
 import { Extension, getSchema, Mark, type Extensions } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import type { Schema } from '@tiptap/pm/model'
 import {
-  FootnoteDefinition, FootnoteReference, MarkdownDocument, MarkdownImage, MarkdownListItem,
+  FootnoteDefinition, FootnoteReference, MarkdownDocument, MarkdownImage, MarkdownListItem, MarkdownMath,
   markdownTableExtensions, ViewportGroup,
 } from './markdownNodes'
 

@@ -20,8 +20,14 @@ function trimPreviewAssets(): Plugin {
       sequential: true,
       async handler() {
         // Flyfish copies its full offline asset set before this hook.
-        await Promise.all(['vendor/design', 'wasm/typst', 'renderers/typst.iife.js', 'vendor/drawio']
-          .map((path) => rm(resolve(previewAssets, path), { recursive: true, force: true })))
+        const unused = [
+          'vendor/design', 'wasm/typst', 'renderers/typst.iife.js', 'vendor/drawio',
+          // preview-frame.html loads the IIFE entry and its versioned CAD runtime.
+          'flyfish-file-viewer-web-full.amd.js', 'wasm/cad/0.8.0',
+          'wasm/cad/libredwg-web.wasm', 'wasm/cad/libredwg-web.js',
+          'wasm/cad/dwg-worker.js', 'wasm/cad/dwfv-render.wasm',
+        ]
+        await Promise.all(unused.map(path => rm(resolve(previewAssets, path), { recursive: true, force: true })))
       },
     },
   }
@@ -34,7 +40,18 @@ export default defineConfig({
   build: {
     target: 'esnext',
     license: true,
-    rolldownOptions: { input: { main: 'index.html', preview: 'preview-frame.html' } },
+    rolldownOptions: {
+      input: { main: 'index.html', preview: 'preview-frame.html' },
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'prosemirror', test: /\/node_modules\/prosemirror-[^/]+\// },
+            { name: 'chart-core', test: /\/node_modules\/echarts\/lib\/core\//, priority: 1 },
+            { name: 'chart-series', test: /\/node_modules\/echarts\/lib\/chart\// },
+          ],
+        },
+      },
+    },
   },
   worker: { format: 'es' },
   optimizeDeps: {

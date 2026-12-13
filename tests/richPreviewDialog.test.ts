@@ -1,6 +1,38 @@
 import { expect, it, vi } from 'vitest'
 import { showExpandedPreview } from '../src/core/expandedPreview'
 
+it('centers the next gallery image and sends wheel events only to the current image', async () => {
+  const trigger = document.body.appendChild(document.createElement('button'))
+  const destroy = showExpandedPreview(trigger, 'image', () => {}, () => {}, {
+    index: 0, count: 2,
+    show(_, target) {
+      const image = target.appendChild(document.createElement('img'))
+      image.getBoundingClientRect = () => new DOMRect(100, 100, 200, 100)
+      document.querySelector<HTMLElement>('.rich-preview-dialog-viewport')!.getBoundingClientRect =
+        () => new DOMRect(0, 0, 640, 480)
+    },
+  })
+  try {
+    const viewport = document.querySelector<HTMLElement>('.rich-preview-dialog-viewport')!
+    const first = viewport.querySelector('img')!
+    const content = first.parentElement!
+    const wheel = async (deltaX: number, deltaY: number) => {
+      viewport.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, cancelable: true }))
+      await new Promise(requestAnimationFrame)
+    }
+    await wheel(35, 0)
+    expect(content.style.transform).toContain('-35px')
+    document.querySelector<HTMLButtonElement>('[aria-label^="下一张"]')!.click()
+    expect(content.style.transform).toBe('')
+    await wheel(0, 45)
+    expect(viewport.querySelector('img')!.style.transform).toContain('scale(')
+    expect(first.style.transform).toBe('')
+  } finally {
+    destroy()
+    trigger.remove()
+  }
+})
+
 it('opens an expanded chart and releases its renderer when closed or unmounted', () => {
   const trigger = document.createElement('button')
   document.body.append(trigger)

@@ -1,5 +1,6 @@
-import { InputRule, Node } from '@tiptap/core'
+import { InputRule } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
+import { MarkdownMath } from './markdownNodes'
 import { mathSource } from './mathMarkdown'
 import { paintPreview } from './previewPaint'
 import { openSourceDialog, sourceEditButton } from './sourceDialog'
@@ -11,27 +12,7 @@ const formulaCache = new Map<string, string>()
 
 const richCommands = /\\(?:href|url|includegraphics|html\w*|class|cssId|style)\b/u
 
-export const MarkdownMath = Node.create({
-  name: 'math',
-  inline: true,
-  group: 'inline',
-  atom: true,
-  addAttributes() {
-    return { latex: { default: '', rendered: false }, display: { default: false, rendered: false } }
-  },
-  parseHTML() {
-    return [{
-      tag: 'span[data-math]',
-      getAttrs: (element) => ({ latex: element.dataset.math, display: element.hasAttribute('data-display') }),
-    }]
-  },
-  renderHTML({ node }) {
-    const { latex, display } = node.attrs
-    return ['span', { 'data-math': latex, ...(display ? { 'data-display': '' } : {}) }, mathSource(latex, display)]
-  },
-  renderText({ node }) {
-    return mathSource(node.attrs.latex, node.attrs.display)
-  },
+export const EditorMath = MarkdownMath.extend({
   addInputRules() {
     return [new InputRule({
       find: /(?<![\\$])(\$\$?)([^$\s](?:[^$]*[^$\s])?)\1$/u,

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { EditorState } from '@tiptap/pm/state'
 import MarkdownIt from 'markdown-it'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { serializeDocument } from '../src/core/serializeDocument'
 import { galleryItems, moveImage, setGallery, setImageAlt, suggestsGallery } from '../src/core/galleryModel'
 import { parseMarkdown, serializeMarkdown, serializeMarkdownForFile, splitGalleryMarker } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
@@ -10,6 +11,36 @@ const doc = (markdown: string) => parseMarkdown(markdown, schema)
 const state = (markdown: string) => EditorState.create({ schema, doc: doc(markdown) })
 const markdown = (s: EditorState) => serializeMarkdown(s.doc).trim()
 const imagePos = (s: EditorState, src: string) => galleryItems(s.doc).find(item => item.kind === 'image' && item.src === src)!.pos
+
+it('preserves document attributes across large saves and clears the previous worker batch', async () => {
+  // Run the real worker handler in-process, since happy-dom has no module workers.
+  const workerScope = { location, onmessage: (_event: MessageEvent) => {}, postMessage: (_data: unknown) => {} }
+  const terminate = vi.fn()
+  const worker = {
+    onmessage: (_event: MessageEvent) => {},
+    postMessage(data: unknown) { workerScope.onmessage(new MessageEvent('message', { data })) },
+    terminate,
+  }
+  workerScope.postMessage = data => worker.onmessage(new MessageEvent('message', { data }))
+  const makeWorker = vi.fn(function () { return worker })
+  vi.stubGlobal('self', workerScope)
+  vi.stubGlobal('Worker', makeWorker)
+  vi.useFakeTimers()
+  try {
+    await import('../src/core/markdownWorker')
+    for (const marker of ['<!--onebox:gallery rows-->', '<!--onebox:gallery-->', '']) {
+      const source = doc(marker + '\n\n![图](a.png)\n\n' + '文'.repeat(32763))
+      expect(source.content.size).toBe(32768)
+      expect(await serializeDocument(source)).toBe(serializeMarkdownForFile(source))
+    }
+    expect(makeWorker).toHaveBeenCalledTimes(1)
+    vi.runAllTimers()
+    expect(terminate).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('keeps gallery mode in an invisible first-line comment', () => {
   const file = '<!--onebox:gallery-->\n\n# 相册\n\n![a](a.png)'

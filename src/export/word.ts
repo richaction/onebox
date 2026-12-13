@@ -6,7 +6,6 @@ import {
 } from 'docx'
 import { listMarkerCharacters } from '../core/listLayout'
 import { exportFont } from './fonts'
-import { htmlToRuns } from 'docx/html'
 import { richLanguage } from '../core/richBlock'
 import type { ExportDocument } from './document'
 
@@ -69,6 +68,7 @@ async function wordImage(img: HTMLImageElement, maxWidth: number) {
 export async function exportWord(doc: DocNode, { body, title }: ExportDocument) {
   const images = [...body.querySelectorAll('img')]
   const formulas = [...body.querySelectorAll('[data-math]')]
+  const mathConverter = formulas.length ? await import('docx/html') : undefined
   const css = getComputedStyle(document.documentElement)
   const ratio = (name: string) => Number(css.getPropertyValue('--md-' + name))
   const contentWidth = parseFloat(css.getPropertyValue('--md-content-width'))
@@ -95,8 +95,8 @@ export async function exportWord(doc: DocNode, { body, title }: ExportDocument) 
     let runs: ParagraphChild[]
     if (n.type.name === 'image') runs = [await wordImage(images[picture++], width)]
     else if (n.type.name === 'math') {
-      const math = formulas[formula++].querySelector('math')
-      runs = math ? [...htmlToRuns(math.outerHTML)] : [new TextRun(String(n.attrs.latex))]
+      const math = formulas[formula++]?.querySelector('math')
+      runs = math && mathConverter ? [...mathConverter.htmlToRuns(math.outerHTML)] : [new TextRun(String(n.attrs.latex))]
     }
     else if (n.type.name === 'footnoteReference' && noteIds.has(n.attrs.label)) runs = [new FootnoteReferenceRun(noteIds.get(n.attrs.label)!)]
     else if (n.type.name === 'hardBreak') runs = [new TextRun({ break: 1 })]
