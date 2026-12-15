@@ -23,6 +23,8 @@ function trimPreviewAssets(): Plugin {
         const unused = [
           'vendor/design', 'wasm/typst', 'renderers/typst.iife.js', 'vendor/drawio',
           // preview-frame.html loads the IIFE entry and its versioned CAD runtime.
+          'index.d.ts', 'iife.d.ts', 'global.d.ts', 'asset-pack-base.d.ts', 'controller-options.d.ts',
+          'index.js', 'iife.js', 'global.js', 'asset-pack-base.js', 'controller-options.js',
           'flyfish-file-viewer-web-full.amd.js', 'wasm/cad/0.8.0',
           'wasm/cad/libredwg-web.wasm', 'wasm/cad/libredwg-web.js',
           'wasm/cad/dwg-worker.js', 'wasm/cad/dwfv-render.wasm',

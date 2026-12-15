@@ -264,6 +264,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   let poster: string | undefined
   let player: HTMLElement | undefined
   let video: HTMLVideoElement | undefined
+  let releaseCaptions: (() => void) | undefined
   const editing = editor && bindVideoEditing(dom, card, frame, asset, editor, () => {
     if (!video) return
     if (video.paused) void video.play().catch(() => {})
@@ -276,6 +277,8 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   const stop = () => {
     if (!player) return
+    releaseCaptions?.()
+    releaseCaptions = undefined
     if (video) {
       video.onerror = video.onloadedmetadata = null
       video.onplay = video.onpause = video.onended = null
@@ -321,6 +324,10 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       trimVideoSkin(skin, () => alive && player === element, !!editor)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url
+      const path = editor?.document
+      if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
+        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href)
+      }).catch(() => { if (video === media) setStatus('字幕组件加载失败') })
       cover.hidden = true
       setStatus()
     } catch {

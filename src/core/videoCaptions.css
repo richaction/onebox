@@ -1,0 +1,79 @@
+.video-card:has(> .video-captions:not([hidden])) .video-frame {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  --media-border-radius: 0;
+}
+.video-captions {
+  container-type: inline-size;
+  background: #080808;
+  color: white;
+  text-align: center;
+  border-radius: 0 0 var(--ob-media-content-radius) var(--ob-media-content-radius);
+  padding: 10px 4%;
+  user-select: none;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.video-captions > div { font: 500 clamp(13px, 3.4cqw, 18px)/1.4 system-ui, sans-serif; }
+.video-captions[data-mode=both] > [lang=en] {
+  color: #ccc;
+  font-size: clamp(12px, 2.9cqw, 15px);
+  font-weight: 400;
+  margin-top: 3px;
+}
+.video-captions:not([hidden]) > div { min-height: 2lh; align-content: center; }
+.video-captions[data-mode=zh] > [lang=en],
+.video-captions[data-mode=en] > [lang=zh] { display: none; }
+.video-cc, .video-cc-menu {
+  position: absolute;
+  z-index: 5;
+  right: 16px;
+  color: white;
+  border: 1px solid #ffffff40;
+  background: #181818f5;
+  font: 13px/1.4 system-ui, sans-serif;
+  user-select: none;
+}
+.video-cc {
+  top: 16px;
+  padding: 3px 7px;
+  font-weight: 650;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.video-cc[data-active=true] { background: white; color: #111; }
+.video-card:not(:hover, :focus-within) .video-cc[aria-expanded=false] { opacity: 0; }
+.video-cc-menu {
+  top: 46px;
+  padding: 5px;
+  width: min(188px, 85%);
+  box-shadow: 0 6px 24px #0003;
+  border-radius: 10px;
+  max-height: min(360px, 48vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.video-cc-menu button {
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  text-align: left;
+  width: 100%;
+  padding: 6px 10px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.video-cc-menu button:hover { background: #ffffff20; }
+.video-cc-menu button[aria-pressed=true]::after { content: '✓'; float: right; }
+.video-cc-offset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-block: 1px solid #ffffff25;
+  font-variant-numeric: tabular-nums;
+  margin: 4px;
+  padding-block: 2px;
+}
+.video-cc-offset button { width: auto; font-size: 16px; }
+.video-cc-menu [role=status] { padding: 7px 10px; color: #ddd; overflow-wrap: anywhere; }

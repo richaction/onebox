@@ -12,6 +12,7 @@ mod markdown;
 mod md_images;
 mod pdf;
 mod staging;
+mod subtitles;
 mod web_preview;
 mod web_page;
 mod workspace;
@@ -176,6 +177,8 @@ pub fn run() {
             staging::commit_staged,
             staging::discard_staged,
             attachments::video_asset_path,
+            subtitles::video_subtitles,
+            subtitles::transcribe_video,
             attachments::import_inline_attachment,
             attachments::check_image_budget,
             attachments::read_image,

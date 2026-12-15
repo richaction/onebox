@@ -91,7 +91,7 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
   const { source, images } = layoutInput(body)
   const text = JSON.stringify({ theme: theme.name, skill, index, library, common, article: source.innerHTML })
   if (new TextEncoder().encode(text).length > 130000) throw new Error('文章超过当前精排长度，可使用本地排版')
-  const thread = await ai.newThread(true)
+  const thread = await ai.newThread('layout')
   let unsubscribe: (() => void) | undefined
   let turn: string | undefined
   let final = ''
@@ -113,7 +113,7 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
         })
         if (signal.aborted) { unlisten(); return }
         unsubscribe = unlisten
-        turn = await ai.start(thread, text, model.model, model.defaultReasoningEffort, { layout: true })
+        turn = await ai.start(thread, text, model.model, model.defaultReasoningEffort, { purpose: 'layout' })
         if (signal.aborted) void ai.stop(thread, turn).catch(() => {})
       })().catch(reject)
     })
