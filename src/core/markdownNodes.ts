@@ -3,6 +3,7 @@ import { ListItem } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
 import { Plugin } from '@tiptap/pm/state'
 import { tableEditingKey } from '@tiptap/pm/tables'
+import { mathSource } from './mathMarkdown'
 import { trackTablePointerSelection } from './tablePointerSelection'
 
 export const MarkdownDocument = Node.create({
@@ -21,6 +22,29 @@ export const ViewportGroup = Node.create({
   content: 'block+',
   renderHTML() {
     return ['div', { class: 'viewport-group' }, 0]
+  },
+})
+
+export const MarkdownMath = Node.create({
+  name: 'math',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  addAttributes() {
+    return { latex: { default: '', rendered: false }, display: { default: false, rendered: false } }
+  },
+  parseHTML() {
+    return [{
+      tag: 'span[data-math]',
+      getAttrs: (element) => ({ latex: element.dataset.math, display: element.hasAttribute('data-display') }),
+    }]
+  },
+  renderHTML({ node }) {
+    const { latex, display } = node.attrs
+    return ['span', { 'data-math': latex, ...(display ? { 'data-display': '' } : {}) }, mathSource(latex, display)]
+  },
+  renderText({ node }) {
+    return mathSource(node.attrs.latex, node.attrs.display)
   },
 })
 

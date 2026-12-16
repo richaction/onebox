@@ -45,7 +45,7 @@ pub async fn export_markdown(app: AppHandle, request: Request<'_>) -> Result<(),
         .and_then(|v| v.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "pdf" | "docx" | "html") {
+    if !matches!(extension.as_str(), "pdf" | "docx" | "html" | "vtt") {
         return Err("导出文件扩展名无效".into());
     }
     let InvokeBody::Raw(bytes) = request.body() else {

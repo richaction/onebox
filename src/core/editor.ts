@@ -22,7 +22,8 @@ import {
 } from './editorCaret'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 import type { ViewportMetrics } from './metrics'
-import { MarkdownImage } from './markdownNodes'
+import { MarkdownImage, MarkdownMath } from './markdownNodes'
+import { EditorMath } from './mathNode'
 import { previewSelectedObject } from './previewActivation'
 import { richLanguage } from './richBlock'
 import { extensions, schema } from './schema'
@@ -210,7 +211,11 @@ export function createEditor(opts: {
     element: opts.element,
     editable: opts.editable ?? true,
     extensions: [
-      ...extensions.map((extension) => extension === MarkdownImage ? inlineImage : extension),
+      ...extensions.map(extension => {
+        if (extension === MarkdownImage) return inlineImage
+        if (extension === MarkdownMath) return EditorMath
+        return extension
+      }),
       MarkdownTaskInput,
       ViewportGroupEditing,
       HeadingShortcuts,

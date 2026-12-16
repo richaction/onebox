@@ -12,6 +12,8 @@ mod markdown;
 mod md_images;
 mod pdf;
 mod staging;
+mod subtitle_plugins;
+mod subtitles;
 mod web_preview;
 mod web_page;
 mod workspace;
@@ -78,6 +80,8 @@ fn editor_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // Tauri's first submenu ends with the native Quit action. Route Quit through
     // CloseRequested so the webview can finish saving before the process exits.
     if let Some(MenuItemKind::Submenu(group)) = menu.items()?.first() {
+        group.insert(&MenuItem::with_id(app, "onebox-settings", "设置…", true, Some("CmdOrCtrl+,"))?, 2)?;
+        group.insert(&tauri::menu::PredefinedMenuItem::separator(app)?, 3)?;
         if let Some(native_quit) = group.items()?.last() {
             group.remove(native_quit)?;
             group.append(&MenuItem::with_id(
@@ -157,6 +161,11 @@ pub fn run() {
             staging::commit_staged,
             staging::discard_staged,
             attachments::video_asset_path,
+            subtitle_plugins::subtitle_plugins,
+            subtitle_plugins::check_subtitle_updates,
+            subtitle_plugins::manage_subtitle_plugin,
+            subtitles::video_subtitles,
+            subtitles::transcribe_video,
             attachments::import_inline_attachment,
             attachments::check_image_budget,
             attachments::read_image,
@@ -199,7 +208,10 @@ pub fn run() {
 
     #[cfg(target_os = "macos")]
     let builder = builder.menu(editor_menu).on_menu_event(|app, event| {
-        if event.id() == QUIT {
+        if event.id() == "onebox-settings" {
+            use tauri::Emitter;
+            let _ = app.emit_to("main", "onebox-settings", ());
+        } else if event.id() == QUIT {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.close();
             }

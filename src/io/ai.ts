@@ -21,6 +21,8 @@ export type AiEvent =
   | { method: 'item/agentMessage/delta'; params: { threadId: string; turnId: string; itemId: string; delta: string } }
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
 
+type Purpose = 'layout' | 'subtitles'
+
 export const ai = {
   account: () => invoke<AiAccount | null>('ai_account'),
   models: () => invoke<AiModel[]>('ai_models'),
@@ -31,10 +33,10 @@ export const ai = {
   login: () => invoke<string>('ai_login'),
   cancelLogin: (loginId: string) => invoke('ai_cancel_login', { loginId }),
   logout: () => invoke('ai_logout'),
-  newThread: (layout?: boolean) => invoke<string>('ai_new_thread', layout ? { layout } : undefined),
+  newThread: (purpose?: Purpose) => invoke<string>('ai_new_thread', { purpose }),
   closeThread: (threadId: string) => invoke('ai_close_thread', { threadId }),
-  start: (threadId: string, text: string, model: string, effort?: string | null, options: { layout?: boolean; serviceTier?: string } = {}) =>
-    invoke<string>('ai_start_turn', { threadId, text, model, effort, ...(options.layout && { layout: true }), ...(options.serviceTier && { serviceTier: options.serviceTier }) }),
+  start: (threadId: string, text: string, model: string, effort?: string | null, options: { purpose?: Purpose; serviceTier?: string } = {}) =>
+    invoke<string>('ai_start_turn', { threadId, text, model, effort, ...options }),
   stop: (threadId: string, turnId: string) => invoke('ai_stop_turn', { threadId, turnId }),
   events: (callback: (event: AiEvent) => void) => listen<AiEvent>('onebox-ai', ({ payload }) => callback(payload)),
 }

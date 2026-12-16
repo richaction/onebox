@@ -163,18 +163,20 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     })
   }
 
-  viewport.addEventListener('wheel', (event) => {
+  const captureWheel = content.dataset.kind === 'echarts'
+  const onWheel = (event: WheelEvent) => {
     const { deltaMode, deltaX, deltaY } = event
     if (!geometry || (!deltaX && !deltaY) || !Number.isFinite(deltaX) || !Number.isFinite(deltaY)) return
     event.preventDefault()
-    if (content.dataset.kind === 'echarts') event.stopPropagation()
+    if (captureWheel) event.stopPropagation()
     const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? geometry.viewport.height : 1
     if (Math.abs(deltaX) > Math.abs(deltaY)) pan(-deltaX * unit, -deltaY * unit)
     else {
       const delta = Math.max(-180, Math.min(180, deltaY * unit))
       zoom(scale * Math.exp(-delta * 0.002), { x: event.clientX, y: event.clientY })
     }
-  }, { passive: false, capture: content.dataset.kind === 'echarts' })
+  }
+  viewport.addEventListener('wheel', onWheel, { passive: false, capture: captureWheel })
 
   viewport.onkeydown = (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -246,6 +248,15 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     destroy() {
       cancelAnimationFrame(frame)
       resize.disconnect()
+      viewport.removeEventListener('wheel', onWheel, captureWheel)
+      viewport.onkeydown = viewport.onmousemove = null
+      viewport.onpointerdown = viewport.onpointermove = viewport.onpointerup = null
+      viewport.onpointercancel = viewport.onlostpointercapture = null
+      delete viewport.dataset.panning
+      // Gallery pages reuse the viewport and content, but each image starts fitted.
+      content.style.removeProperty('transform')
+      content.style.removeProperty('--preview-media-base')
+      content.style.removeProperty('--preview-media-ratio')
       diagram?.destroy()
       diagram = undefined
       media.removeEventListener('load', useNaturalSize)

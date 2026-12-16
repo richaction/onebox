@@ -700,6 +700,19 @@ body {
   border-top: 1px solid var(--ob-border);
 }
 
+.plugin-settings-button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  margin: -4px -5px -4px -4px;
+  padding: 4px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.plugin-settings-button:hover { background: var(--ob-bg-hover); color: var(--ob-text); }
+
 .statusbar span:first-child {
   flex: 1;
   overflow: hidden;

@@ -1,0 +1,121 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { activeCue, parseSubtitle, segmentWords, subtitleVtt } from '../src/core/subtitleTimeline'
+import { translateTrack } from '../src/io/subtitleTranslation'
+import { ai, type AiEvent } from '../src/io/ai'
+import { attachCaptions } from '../src/core/videoCaptions'
+import { invoke } from '@tauri-apps/api/core'
+
+vi.mock('@tauri-apps/api/core', async importOriginal => ({
+  ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+}))
+afterEach(() => { vi.restoreAllMocks() })
+
+const source = '1\r\n00:00:04,880 --> 00:00:05,800\r\nOkay.\r\n\r\n2\r\n00:00:06,800 --> 00:00:07,720\r\nCalendar.'
+it('preserves times through VTT and SRT, including gaps and backward seeks', () => {
+  const { cues } = parseSubtitle(source)
+  expect(activeCue(cues, 6.8)?.en).toBe('Calendar.')
+  expect(activeCue(cues, 5.8)).toBeUndefined()
+  expect(activeCue(cues, 4.88)?.en).toBe('Okay.')
+  expect(activeCue(cues, 3)).toBeUndefined()
+  expect(parseSubtitle(subtitleVtt(cues)).cues).toEqual(cues)
+  expect(() => parseSubtitle('WEBVTT\n\n')).toThrow()
+})
+it('keeps an isolated leading word with its sentence after a long pause', () => {
+  const { cues } = segmentWords([
+    { start: 73, end: 73.6, text: ' map?' },
+    { start: 73.6, end: 73.68, text: ' Can' },
+    { start: 75.6, end: 75.68, text: ' you' },
+    { start: 75.68, end: 76.8, text: ' help?' },
+  ])
+  expect(cues.map(c => c.en)).toEqual(['map?', 'Can you help?'])
+  expect(activeCue(cues, 74.5)).toBeUndefined()
+  expect(activeCue(cues, 75.6)).toBe(cues[1])
+})
+it('uses the original language for Chinese and leaves no overlaps', () => {
+  const t = segmentWords([{ text: '这是中文。', start: 2, end: 3 }, { text: '第二句。', start: 3, end: 5 }])
+  expect(t.language).toBe('zh')
+  expect(t.cues[0].end).toBe(3)
+  expect(activeCue(t.cues, 3)?.zh).toBe('第二句。')
+})
+
+function stubTranslation(lines: {id: number; text: string}[]) {
+  let receive: (event: AiEvent) => void
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock', isDefault: true }])
+  vi.spyOn(ai, 'newThread').mockResolvedValue('thread')
+  vi.spyOn(ai, 'events').mockImplementation(async listener => { receive = listener; return () => {} })
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+  vi.spyOn(ai, 'start').mockImplementation(async () => {
+    receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+      item: { id: 'test', type: 'agentMessage', text: JSON.stringify({ lines }) } } })
+    receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } })
+    return 'turn'
+  })
+}
+
+it('uses a dedicated GPT thread and binds translations by id without sending timestamps', async () => {
+  stubTranslation([{ id: 1, text: '日历' }, { id: 0, text: '好。' }])
+  const input = parseSubtitle(source)
+  const output = await translateTrack(input, new AbortController().signal, () => {})
+  expect(ai.newThread).toHaveBeenCalledWith('subtitles')
+  expect(vi.mocked(ai.start).mock.calls[0][1]).not.toContain('4.88')
+  expect(output.cues[0]).toEqual({ ...input.cues[0], zh: '好。' })
+  expect(output.cues[1].zh).toBe('日历')
+  expect(input.cues[0].zh).toBe('')
+  expect(ai.closeThread).toHaveBeenCalledWith('thread')
+})
+it('rejects repeated ids instead of misaligning subtitles', async () => {
+  stubTranslation([{ id: 0, text: '好' }, { id: 0, text: '重复' }])
+  await expect(translateTrack(parseSubtitle(source), new AbortController().signal, () => {})).rejects.toThrow(/编号/)
+  expect(ai.closeThread).toHaveBeenCalled()
+})
+it('renders both languages below the frame and clears the panel on seek and destroy', async () => {
+  const track = parseSubtitle(source)
+  track.cues.forEach(c => { c.zh = '中文' })
+  vi.mocked(invoke).mockResolvedValue(JSON.stringify(track))
+  const card = document.createElement('div')
+  const video = card.appendChild(document.createElement('video'))
+  const destroy = attachCaptions(card, video, 'a.md', 'a.mp4')
+  try {
+    await vi.waitFor(() => expect(card.querySelector('.video-cc')!.textContent).toBe('CC'))
+    const panel = card.querySelector<HTMLElement>('.video-captions')!
+    expect(panel.previousElementSibling).toBe(video)
+    video.currentTime = 5
+    video.dispatchEvent(new Event('seeked'))
+    expect(panel.textContent).toBe('中文Okay.')
+    card.querySelector<HTMLButtonElement>('button[aria-pressed=false]')!.click()
+    expect(panel.hidden).toBe(true)
+    video.currentTime = 6
+    video.dispatchEvent(new Event('seeked'))
+    expect(panel.textContent).toBe('')
+  } finally { destroy() }
+  expect(card.childElementCount).toBe(1)
+})
+
+it('round trips Chinese and English as two switchable tracks', () => {
+  const cues = [{ start: 3, end: 5, zh: '你好，世界！', en: 'Hello, world!' }]
+  expect(parseSubtitle(subtitleVtt(cues)).cues).toEqual(cues)
+})
+
+it('keeps local captions when GPT is unavailable, even across a video remount', async () => {
+  const { watchSubtitles } = await import('../src/io/videoSubtitles')
+  vi.spyOn(ai, 'models').mockResolvedValue([])
+  const writes: string[] = []
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === 'subtitle_plugins') return { supported: true, qwen: { ready: true } }
+    if (name === 'transcribe_video') return JSON.stringify({ words: [{ start: 1, end: 2, text: 'Hello' }] })
+    if (name === 'video_subtitles' && args && 'content' in args) writes.push(String(args.content))
+    return null
+  })
+  const source = { document: '/sample.md', href: 'clip.mp4' }
+  const listen = vi.fn()
+  const first = watchSubtitles(source, listen)
+  await vi.waitFor(() => expect(listen).toHaveBeenLastCalledWith({}))
+  const done = first.start('bilingual')
+  first.destroy()
+  const second = watchSubtitles(source, listen)
+  await done
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0]).cues[0].en).toBe('Hello')
+  expect(listen.mock.lastCall?.[0].error).toMatch(/登录/)
+  second.destroy()
+})

@@ -1,6 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
-import { expect, it, vi } from 'vitest'
+import type { Window as HappyWindow } from 'happy-dom'
+import { beforeAll, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { createEditor } from '../src/core/editor'
 import { desktopAttachments, desktopDocuments, desktopWorkspace } from '../src/io/tauri'
@@ -12,6 +13,25 @@ vi.mock('@tauri-apps/api/core', async (load) => ({
 }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }))
+
+// Navigation exercises the frame boundary, without running the external viewer.
+beforeAll(() => {
+  const { settings } = (window as unknown as HappyWindow).happyDOM
+  const { enableIframePageLoading, fetch } = settings
+  const previous = fetch.interceptor
+  settings.enableIframePageLoading = true
+  fetch.interceptor = {
+    async beforeAsyncRequest({ request, window }) {
+      if (request.url === new URL('/preview-frame.html', location.href).href) {
+        return new window.Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } })
+      }
+    },
+  }
+  return () => {
+    settings.enableIframePageLoading = enableIframePageLoading
+    fetch.interceptor = previous
+  }
+})
 
 it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return path through a renamed Markdown document and %s attachment', async (name) => {
   const root = '/notes'
