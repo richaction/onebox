@@ -246,19 +246,48 @@ fn manage(
     remove_legacy(root, engine)
 }
 
-fn bytes(dir: &Path) -> u64 {
+/// Stage numbers count operations, not elapsed time. Only model files have a
+/// known total. Hugging Face writes partial blobs under .cache before renaming.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Progress {
+    stage: &'static str,
+    step: u8,
+    steps: u8,
+    bytes: u64,
+    total: u64,
+}
+
+fn model_bytes(dir: &Path, weight: &str) -> u64 {
     fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                bytes(&entry.path())
-            } else {
+            let kind = entry.file_type().ok();
+            if kind.is_some_and(|t| t.is_dir()) {
+                model_bytes(&entry.path(), weight)
+            } else if kind.is_some_and(|t| t.is_file())
+                && (entry.file_name() == weight
+                    || entry
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "incomplete"))
+            {
                 entry.metadata().map_or(0, |m| m.len())
+            } else {
+                0
             }
         })
         .sum()
+}
+
+fn measure(dir: &Path, engine: Engine, progress: &mut Progress) {
+    progress.bytes = 0;
+    progress.total = 0;
+    for (name, weight, size) in engine.models() {
+        progress.bytes += model_bytes(&dir.join(name), weight).min(*size);
+        progress.total += size;
+    }
 }
 
 fn install(
@@ -266,7 +295,7 @@ fn install(
     previous: Option<&Path>,
     engine: Engine,
     cancel: &AtomicBool,
-    notify: impl Fn(String),
+    notify: impl Fn(Progress),
 ) -> Result<(), String> {
     let network = Network::resolve();
     let scratch = tempfile::tempdir_in(dir).map_err(io)?;
@@ -278,51 +307,58 @@ fn install(
             Ok(())
         }
     };
-    let run = |cmd: &mut Command, stage: &str, download: bool| -> Result<(), String> {
-        check()?;
-        notify(format!("{stage}…"));
-        network.apply(cmd);
-        cmd.current_dir(dir)
-            .env("UV_PYTHON_INSTALL_DIR", dir.join("python"))
-            .env("UV_PYTHON_BIN_DIR", tmp)
-            .env("UV_NO_CONFIG", "1")
-            .env("UV_NO_CACHE", "1")
-            .env("HF_HOME", tmp)
-            .env("TMPDIR", tmp)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(if cfg!(test) {
-                Stdio::inherit()
-            } else {
-                Stdio::null()
-            });
-        let mut child = cmd.spawn().map_err(|e| format!("{stage}失败（{e}）"))?;
-        let mut tick = Instant::now();
-        loop {
-            if let Err(err) = check() {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err);
+    let run =
+        |cmd: &mut Command, step: u8, stage: &'static str, download: bool| -> Result<(), String> {
+            check()?;
+            let mut progress = Progress {
+                stage,
+                step,
+                steps: 6,
+                bytes: 0,
+                total: 0,
+            };
+            if download {
+                measure(dir, engine, &mut progress);
             }
-            if let Some(status) = child.try_wait().map_err(io)? {
-                return if status.success() {
-                    Ok(())
+            notify(progress);
+            network.apply(cmd);
+            cmd.current_dir(dir)
+                .env("UV_PYTHON_INSTALL_DIR", dir.join("python"))
+                .env("UV_PYTHON_BIN_DIR", tmp)
+                .env("UV_NO_CONFIG", "1")
+                .env("UV_NO_CACHE", "1")
+                .env("HF_HOME", tmp)
+                .env("TMPDIR", tmp)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(if cfg!(test) {
+                    Stdio::inherit()
                 } else {
-                    Err(format!("{stage}失败，请检查网络和磁盘空间后重试"))
-                };
+                    Stdio::null()
+                });
+            let mut child = cmd.spawn().map_err(|e| format!("{stage}失败（{e}）"))?;
+            let mut tick = Instant::now();
+            loop {
+                if let Err(err) = check() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+                if let Some(status) = child.try_wait().map_err(io)? {
+                    return if status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!("{stage}失败，请检查网络和磁盘空间后重试"))
+                    };
+                }
+                if download && tick.elapsed() >= Duration::from_millis(500) {
+                    measure(dir, engine, &mut progress);
+                    notify(progress);
+                    tick = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(120));
             }
-            if download && tick.elapsed() >= Duration::from_secs(1) {
-                let size: u64 = engine
-                    .models()
-                    .iter()
-                    .map(|(name, _, _)| bytes(&dir.join(name)))
-                    .sum();
-                notify(format!("{stage} · 已就绪 {:.2} GB", size as f64 / 1e9));
-                tick = Instant::now();
-            }
-            std::thread::sleep(Duration::from_millis(120));
-        }
-    };
+        };
     let wheel = tmp.join("uv.whl");
     run(
         Command::new("/usr/bin/curl")
@@ -341,6 +377,7 @@ fn install(
             ])
             .arg(&wheel)
             .arg(UV),
+        1,
         "下载安装工具",
         false,
     )?;
@@ -354,6 +391,7 @@ fn install(
             .arg("*/scripts/uv")
             .arg("-d")
             .arg(tmp),
+        2,
         "准备安装工具",
         false,
     )?;
@@ -367,6 +405,7 @@ fn install(
             "3.12",
             "env",
         ]),
+        3,
         "准备独立 Python 环境",
         false,
     )?;
@@ -381,6 +420,7 @@ fn install(
                 "socksio",
                 "huggingface-hub",
             ]),
+        4,
         "安装识别引擎",
         false,
     )?;
@@ -390,6 +430,7 @@ fn install(
     };
     run(
         Command::new(&python).args(["-I", "-c", &format!("import soundfile, numpy; {import}")]),
+        5,
         "验证运行环境",
         false,
     )?;
@@ -398,7 +439,7 @@ fn install(
     if let Some(old) = previous {
         models.arg(old);
     }
-    run(&mut models, "下载并校验模型", true)?;
+    run(&mut models, 6, "下载并校验模型", true)?;
     check()
 }
 
@@ -408,7 +449,7 @@ pub async fn manage_subtitle_plugin(
     engine: Engine,
     remove: bool,
     id: String,
-    updates: tauri::ipc::Channel<String>,
+    updates: tauri::ipc::Channel<Progress>,
 ) -> Result<(), String> {
     if !SUPPORTED {
         return Err("本地识别暂仅支持 Apple Silicon".into());
@@ -448,7 +489,7 @@ mod tests {
         }
         manage(root, engine, false, |dir, old| {
             install(dir, old, engine, &AtomicBool::new(false), |s| {
-                println!("{s}")
+                println!("{s:?}")
             })
         })
         .unwrap();
@@ -489,6 +530,34 @@ mod tests {
                 .set_len(*len)
                 .unwrap();
         }
+    }
+
+    #[test]
+    fn progress_counts_partial_and_reused_weights_without_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let models = Engine::Qwen.models();
+        let mut progress = Progress {
+            stage: "test",
+            step: 6,
+            steps: 6,
+            bytes: 0,
+            total: 0,
+        };
+        let first = root.join(models[0].0);
+        let partial = first.join(".cache/huggingface/download");
+        fs::create_dir_all(&partial).unwrap();
+        fs::write(partial.join("hash.incomplete"), [0; 80]).unwrap();
+        fs::write(first.join("config.json"), [0; 32]).unwrap();
+        measure(root, Engine::Qwen, &mut progress);
+        assert_eq!(progress.bytes, 80);
+        assert_eq!(progress.total, models[0].2 + models[1].2);
+        fs::rename(partial.join("hash.incomplete"), first.join(models[0].1)).unwrap();
+        let second = root.join(models[1].0);
+        fs::create_dir(&second).unwrap();
+        fs::write(second.join(models[1].1), [0; 100]).unwrap();
+        measure(root, Engine::Qwen, &mut progress);
+        assert_eq!(progress.bytes, 180);
     }
 
     #[test]
@@ -550,7 +619,7 @@ mod tests {
         let engine = Engine::Qwen;
         manage(&root, engine, false, |dir, old| {
             install(dir, old, engine, &AtomicBool::new(false), |s| {
-                println!("{s}")
+                println!("{s:?}")
             })
         })
         .unwrap();

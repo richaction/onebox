@@ -1528,7 +1528,7 @@ export default function App() {
   }
 
   const openSettings = () => {
-    if (!document.querySelector('dialog[open]')) void import('./ui/subtitlePlugins').then(m => m.openPluginSettings())
+    if (!document.querySelector('dialog[open]')) void import('./ui/settings').then(m => m.openSettings(path() && !preview() ? openAi : undefined))
   }
 
   const onKeydown = (event: KeyboardEvent) => {

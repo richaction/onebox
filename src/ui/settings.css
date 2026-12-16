@@ -1,0 +1,73 @@
+.ob-dialog.settings-window {
+  width: min(860px, calc(100vw - 48px));
+  height: min(600px, calc(100dvh - 64px));
+  border-radius: 16px;
+  overflow: hidden;
+}
+.settings-window[open] { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+.settings-window .ob-dialog-header {
+  position: static;
+  padding: 28px 12px;
+  background: var(--ob-bg-sidebar);
+  border-right: 1px solid var(--ob-table-border);
+  outline: none;
+  overflow: auto;
+}
+.settings-window .ob-dialog-title { font-size: 17px; margin: 0 12px 22px; }
+.settings-window .ob-dialog-close { top: 18px; right: 18px; }
+.settings-window [role=tablist] { display: grid; gap: 4px; }
+.settings-window [role=tab] {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.settings-window [role=tab]:hover { background: var(--ob-bg-hover); }
+.settings-window [role=tab][aria-selected=true] { background: var(--ob-bg-active); font-weight: 600; }
+.settings-window .ob-dialog-body {
+  min-height: 0;
+  padding: 40px clamp(24px, 5vw, 54px);
+  overflow: auto;
+}
+.settings-window [role=tabpanel] > h2 { margin: 0 0 28px; font-size: 22px; font-weight: 600; }
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  border-block: 1px solid var(--ob-table-border);
+  padding: 20px 0;
+  font-weight: 500;
+}
+.settings-row > div { overflow-wrap: anywhere; }
+.settings-window p { color: var(--ob-text-secondary); font-size: 13px; font-weight: 400; }
+.settings-row p { margin: 4px 0 0; }
+.settings-row select {
+  padding: 6px 10px;
+  border: 1px solid var(--ob-border);
+  border-radius: 7px;
+  background: var(--ob-bg-overlay);
+  color: inherit;
+  font: inherit;
+}
+@media (max-width: 700px) {
+  .settings-window[open] { grid-template-columns: 144px minmax(0, 1fr); }
+  .settings-window .ob-dialog-body { padding: 26px 20px; }
+}
+@media (max-width: 520px) {
+  .ob-dialog.settings-window { width: calc(100vw - 16px); grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .settings-window .ob-dialog-header { padding: 14px 8px 8px; border: 0; }
+  .settings-window .ob-dialog-title { margin-bottom: 12px; }
+  .settings-window [role=tablist] { display: flex; flex-wrap: wrap; }
+  .settings-window [role=tab] { padding: 0 8px; gap: 6px; }
+  .settings-window .ob-dialog-close { top: 12px; right: 12px; }
+  .settings-window [role=tabpanel] > h2 { display: none; }
+}
