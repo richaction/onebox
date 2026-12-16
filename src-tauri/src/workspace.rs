@@ -1,3 +1,5 @@
+pub(crate) mod asset_cleanup;
+
 #[cfg(target_os = "macos")]
 use crate::clipboard::write_files_to_pasteboard;
 use crate::{

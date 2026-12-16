@@ -905,6 +905,24 @@ export default function App() {
     if (opened) requestAnimationFrame(() => handle?.editor.view.focus())
   }
 
+  const cleanAssets = (folder: string) => runFileAction(async () => {
+    const root = folderFor(folder)
+    if (!root || !await flush()) return false
+    const { openAssetCleanup } = await import('./ui/assetCleanup')
+    const removed = await openAssetCleanup(root, folder, flush)
+    if (!removed.length) return true
+    const contains = (file?: string | null) => !!file && removed.includes(file)
+    if (contains(preview()?.path)) {
+      setPreview(undefined)
+      if (!path()) setEmptyAfterDeletion(true)
+    }
+    if (contains(pendingOpen()?.entry.path)) setPendingOpen(undefined)
+    if (contains(workspaceReveal())) setWorkspaceReveal(undefined)
+    setSelectionReset(version => version + 1)
+    refreshWorkspace()
+    return true
+  }, '附件操作失败')
+
   const trashWorkspaceEntry = async (entry: WorkspaceEntry) => {
     const current = workspace()
     if (!current || busy) throw new Error('请等待当前文件操作完成')
@@ -1816,7 +1834,7 @@ export default function App() {
         return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
       }}
       onOpenDemo={import.meta.env.DEV ? () => void openDemoWorkspace() : undefined}
-      onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
+      onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onCleanAssets={cleanAssets} onRename={renameEntry} onRenameRoot={renameRoot}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}
       onPasteSystem={mac ? pasteWorkspaceClipboard : undefined}
     />

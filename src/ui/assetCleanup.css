@@ -1,0 +1,30 @@
+.ob-dialog.asset-cleanup { width: min(480px, calc(100vw - 32px)); }
+.asset-cleanup .ob-dialog-body { gap: 8px; font-size: 13px; }
+.asset-cleanup .asset-location {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ob-text-secondary);
+}
+.asset-cleanup label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.asset-cleanup input { margin: 0; accent-color: var(--ob-accent); }
+.asset-cleanup label > :last-child {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--ob-text-secondary);
+  white-space: nowrap;
+}
+.asset-list { max-height: min(320px, 40dvh); overflow: auto; border-block: 1px solid var(--ob-table-border); }
+.asset-list label:hover { background: var(--ob-bg-hover); }
+.asset-list label:has(:checked) { background: var(--ob-bg-active); }
+.asset-thumb { flex: none; display: grid; place-items: center; color: var(--ob-text-secondary); }
+.asset-thumb, .asset-thumb img { width: 32px; height: 32px; border-radius: 5px; object-fit: cover; }
+.asset-thumb + span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-cleanup .ob-button-primary:not(:disabled) { background: light-dark(#c33232, #c33a35); }

@@ -149,6 +149,7 @@ export default function WorkspaceSidebar(props: {
   onRevealLocation: (path: string) => Promise<void>
   onOpenDemo?: () => void
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
+  onCleanAssets?: (folder: string) => void
   onTrash: (entry: WorkspaceEntry) => Promise<void>
   onRename: (entry: WorkspaceEntry, stem: string) => Promise<string>
   displayName?: (entry: WorkspaceEntry) => string
@@ -751,6 +752,9 @@ export default function WorkspaceSidebar(props: {
         } },
       )
       if (clipboard() || props.onPasteSystem) actions.push({ label: '粘贴', run: () => void paste(entry.path) })
+      if (props.onCleanAssets && entry.name === 'assets' && !isRoot(entry.path)) {
+        actions.push({ label: '清理未引用附件…', separator: true, run: () => props.onCleanAssets?.(entry.path) })
+      }
     }
     if (available && !isRoot(entry.path)) {
       const items = !entry.directory && selection().has(entry.path)

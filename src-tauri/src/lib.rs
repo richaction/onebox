@@ -212,6 +212,7 @@ pub fn run() {
             workspace::clear_workspace_root,
             workspace::create_workspace_entry,
             workspace::trash_workspace_entry,
+            workspace::asset_cleanup::workspace_unused_assets,
             workspace::open_workspace_attachment,
             workspace::reveal_workspace_location,
             workspace::workspace_file_applications,

@@ -54,6 +54,12 @@ interface TransferPlan {
   source_hash: string
 }
 
+export interface UnusedAsset {
+  name: string
+  bytes: number
+  hash: string
+}
+
 export interface WorkspaceEntry {
   path: string
   name: string
@@ -104,6 +110,8 @@ export const desktopWorkspace = {
   clearRoot: () => invoke<void>('clear_workspace_root'),
   create: (root: string, folder: string, name: string, directory: boolean) =>
     invoke<WorkspaceEntry>('create_workspace_entry', { root, folder, name, directory }),
+  unusedAssets: (folder: string, selected?: UnusedAsset[]) =>
+    invoke<UnusedAsset[]>('workspace_unused_assets', { folder, selected: selected ?? null }),
   trash: (root: string, path: string) => invoke<void>('trash_workspace_entry', { root, path }),
   importFiles: (root: string, folder: string, paths: string[]) =>
     invoke<{ paths: string[]; failed: number }>('import_workspace_files', { root, folder, paths }),

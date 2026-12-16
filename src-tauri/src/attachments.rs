@@ -127,10 +127,12 @@ pub(crate) fn copy_with_hash(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+pub(crate) const ASSET_HASH_LEN: usize = 12;
+
 /// Asset file name: a short prefix of the content hash. The full hash is still
 /// used to verify content, so a prefix collision fails instead of overwriting.
 fn hash_name(hash: &str, ext: &str) -> String {
-    let hash = &hash[..hash.len().min(12)];
+    let hash = &hash[..hash.len().min(ASSET_HASH_LEN)];
     if ext.is_empty() {
         hash.to_owned()
     } else {
