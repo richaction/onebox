@@ -5,7 +5,7 @@ import { parseSubtitle, segmentWords, subtitleVtt, type Track } from '../core/su
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
-type Action = 'qwen' | 'whisper' | 'bilingual' | 'translate' | File
+type Action = 'qwen' | 'bilingual' | 'translate' | File
 type State = { track?: Track; progress?: string; error?: string }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
@@ -62,8 +62,12 @@ function session(source: Source, release: () => void) {
         await persist(track)
       } else if (action !== 'translate') {
         const id = 'subtitle:' + crypto.randomUUID()
-        const engine = action === 'whisper' ? 'whisper' : 'qwen'
-        progress(engine === 'qwen' ? 'Qwen 识别与对齐中…' : 'Whisper 识别中…')
+        const engine = 'qwen'
+        progress('检查字幕插件…')
+        const { ensurePlugin } = await import('../ui/subtitlePlugins')
+        if (!await ensurePlugin(engine, signal)) return
+        signal.throwIfAborted()
+        progress('Qwen 识别与对齐中…')
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         const data = await invoke<string>('transcribe_video', { ...source, id, engine })

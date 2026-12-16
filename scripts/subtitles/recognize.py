@@ -12,21 +12,9 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 ROOT = Path(__file__).resolve().parent
 QWEN = ROOT / "Qwen3-ASR-1.7B-8bit"
 ALIGNER = ROOT / "Qwen3-ForcedAligner-0.6B-8bit"
-WHISPER = ROOT / "whisper-large-v3-mlx-8bit"
 
 
-def recognize(engine, source):
-    if engine == "whisper":
-        import mlx_whisper
-
-        audio, rate = sf.read(source, dtype="float32")
-        assert rate == 16000
-        result = mlx_whisper.transcribe(audio, path_or_hf_repo=str(WHISPER),
-                                        word_timestamps=True, verbose=None, temperature=0.0)
-        words = [dict(text=w["word"], start=w["start"], end=w["end"])
-                 for s in result["segments"] for w in s["words"]]
-        return result["text"], words
-
+def recognize(source):
     from mlx_audio.stt import load
     model = load(str(QWEN))
     aligner = load(str(ALIGNER))
@@ -64,8 +52,8 @@ def recognize(engine, source):
 
 
 if __name__ == "__main__":
-    engine, source, output = sys.argv[1:]
+    _, source, output = sys.argv[1:]
     started = time.monotonic()
-    text, words = recognize(engine, source)
+    text, words = recognize(source)
     Path(output).write_text(json.dumps(dict(text=text, words=words,
         seconds=time.monotonic() - started), ensure_ascii=False), encoding="utf8")

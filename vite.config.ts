@@ -1,4 +1,4 @@
-import { rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileViewerRenderers } from '@file-viewer/vite-plugin'
 import { defineConfig } from 'vitest/config'
@@ -20,6 +20,9 @@ function trimPreviewAssets(): Plugin {
       sequential: true,
       async handler() {
         // Flyfish copies its full offline asset set before this hook.
+        // Keep the full offline manifest for the presentation renderer, without pretty-print whitespace.
+        const manifest = resolve(previewAssets, 'flyfish-viewer-assets.json')
+        await writeFile(manifest, JSON.stringify(JSON.parse(await readFile(manifest, 'utf8'))))
         const unused = [
           'vendor/design', 'wasm/typst', 'renderers/typst.iife.js', 'vendor/drawio',
           // preview-frame.html loads the IIFE entry and its versioned CAD runtime.

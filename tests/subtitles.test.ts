@@ -101,6 +101,7 @@ it('keeps local captions when GPT is unavailable, even across a video remount', 
   vi.spyOn(ai, 'models').mockResolvedValue([])
   const writes: string[] = []
   vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === 'subtitle_plugins') return { supported: true, qwen: { ready: true } }
     if (name === 'transcribe_video') return JSON.stringify({ words: [{ start: 1, end: 2, text: 'Hello' }] })
     if (name === 'video_subtitles' && args && 'content' in args) writes.push(String(args.content))
     return null

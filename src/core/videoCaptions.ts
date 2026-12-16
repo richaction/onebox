@@ -140,7 +140,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     }
     button('导入 SRT / VTT…', () => picker.click())
     button('本地识别 · Qwen', () => void job.start('qwen'))
-    button('本地识别 · Whisper', () => void job.start('whisper'))
   })
   return () => {
     job.destroy()

@@ -1,6 +1,7 @@
 import { IMAGE_EXTENSIONS } from './core/mediaLinks'
 import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
@@ -1526,6 +1527,10 @@ export default function App() {
     autoSaveHintTimer = setTimeout(() => setAutoSaveHint(false), AUTO_SAVE_HINT_MS)
   }
 
+  const openSettings = () => {
+    if (!document.querySelector('dialog[open]')) void import('./ui/subtitlePlugins').then(m => m.openPluginSettings())
+  }
+
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
     if (event.key === 'Escape' && loading()) {
@@ -1540,6 +1545,9 @@ export default function App() {
     }
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.isComposing) return
     switch (event.key.toLowerCase()) {
+      case ',':
+        if (desktop) { event.preventDefault(); openSettings() }
+        break
       case 'z': {
         // Focus can end up on the page itself (after a menu closes, say). ⌘Z then belongs to the
         // document rather than to nothing; text fields and the editor handle it themselves.
@@ -1597,6 +1605,7 @@ export default function App() {
         if (!disposed) setRestoringWorkspace(false)
       })
     }
+    const settingsMenu = mac ? listen('onebox-settings', openSettings).catch(() => undefined) : undefined
     window.addEventListener('keydown', onKeydown)
     const onWindowFocus = () => {
       if (!loading()) handle?.refreshImages()
@@ -1624,6 +1633,7 @@ export default function App() {
       setFailure('保存失败')
     })
     return () => {
+      void settingsMenu?.then(unlisten => unlisten?.())
       window.removeEventListener('keydown', onKeydown)
       window.removeEventListener('focus', onWindowFocus)
       void listener.then((unlisten) => unlisten?.())
@@ -1949,6 +1959,14 @@ export default function App() {
         <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
         <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
           <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().read().toLocaleString()} 字</span>
+        </Show>
+        <Show when={desktop}>
+          <button type="button" class="plugin-settings-button" aria-label="设置" title="设置" onClick={openSettings}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.4"/>
+              <path d="M9.8 2h4.4l.7 2.5 2.1 1.2 2.5-.6 2.2 3.8-1.8 1.9v2.4l1.8 1.9-2.2 3.8-2.5-.6-2.1 1.2-.7 2.5H9.8l-.7-2.5L7 18.3l-2.5.6-2.2-3.8 1.8-1.9v-2.4L2.3 8.9l2.2-3.8 2.5.6 2.1-1.2Z"/>
+            </svg>
+          </button>
         </Show>
       </footer>
     </main>

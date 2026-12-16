@@ -20,11 +20,10 @@ use tauri::{AppHandle, Manager};
 
 const LIMIT: u64 = 16 * 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     Qwen,
-    Whisper,
 }
 
 fn video(app: AppHandle, document: String, href: String) -> Result<PathBuf, String> {
@@ -131,15 +130,9 @@ fn recognize(
     engine: Engine,
     cancelled: &AtomicBool,
 ) -> Result<String, String> {
-    let (name, weights) = match engine {
-        Engine::Qwen => ("qwen", "Qwen3-ASR-1.7B-8bit/model.safetensors"),
-        Engine::Whisper => ("whisper", "whisper-large-v3-mlx-8bit/weights.npz"),
-    };
-    if !runtime.join(weights).is_file() || !runtime.join("recognize.py").is_file() {
-        return Err(format!(
-            "请先安装本地识别组件：sh scripts/subtitles/install.sh {name}（Apple Silicon）"
-        ));
-    }
+    let runtime = crate::subtitle_plugins::installed(runtime, engine)
+        .ok_or("请在设置中安装或修复字幕插件")?;
+    let name = engine.name();
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let audio = scratch.path().join("audio.wav");
     let output = scratch.path().join("transcript.json");
@@ -172,7 +165,7 @@ fn recognize(
     )?;
     run(
         Command::new(runtime.join("env/bin/python"))
-            .current_dir(runtime)
+            .current_dir(&runtime)
             .args(["-I", "recognize.py", name])
             .arg(audio)
             .arg(&output),
@@ -183,6 +176,19 @@ fn recognize(
         return Err("识别结果过大，请分段处理".into());
     }
     fs::read_to_string(output).map_err(|e| e.to_string())
+}
+
+// A plugin must not be replaced or removed while a recognition process uses it.
+pub(crate) fn begin(jobs: &MediaJobs, id: &str) -> Result<Arc<AtomicBool>, String> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
+        if !id.starts_with("subtitle:") || active.keys().any(|key| key.starts_with("subtitle:")) {
+            return Err("字幕识别或插件管理正在进行，请稍后重试".into());
+        }
+        active.insert(id.to_owned(), cancelled.clone());
+    }
+    Ok(cancelled)
 }
 
 #[tauri::command]
@@ -200,14 +206,7 @@ pub async fn transcribe_video(
         .map_err(|e| e.to_string())?
         .join("subtitles");
     let jobs = app.state::<MediaJobs>();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    {
-        let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
-        if !id.starts_with("subtitle:") || active.keys().any(|key| key.starts_with("subtitle:")) {
-            return Err("已有视频正在识别，请稍后重试".into());
-        }
-        active.insert(id.clone(), cancelled.clone());
-    }
+    let cancelled = begin(&jobs, &id)?;
     let result =
         tokio::task::spawn_blocking(move || recognize(&runtime, &source, engine, &cancelled)).await;
     jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);

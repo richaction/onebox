@@ -1,0 +1,24 @@
+.ob-dialog.plugin-panel { width: min(460px, calc(100vw - 32px)); }
+.plugin-panel .ob-dialog-body { gap: 10px; }
+.plugin-heading, .plugin-note, .plugin-ready, .plugin-status {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--ob-text-secondary);
+}
+.plugin-heading { font-weight: 600; }
+.plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--ob-border);
+}
+.plugin-name { flex: 1; font-weight: 600; font-size: 15px; }
+.plugin-name > div { margin-top: 3px; }
+.plugin-ready { color: light-dark(#21794e, #7ac89d); }
+.plugin-row .ob-button { height: 29px; padding: 0 11px; font-size: 13px; }
+.plugin-row .plugin-remove { color: var(--ob-text-secondary); border-color: transparent; }
+.plugin-panel .plugin-remove:hover, .plugin-error { color: light-dark(#c33232, #ff918a); }
+.plugin-panel .plugin-danger:not(:disabled) { background: #c33232; }
+.plugin-status:empty { display: none; }
+.plugin-panel .ob-dialog-footer > .plugin-note { flex: 1; }
