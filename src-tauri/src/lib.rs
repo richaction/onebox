@@ -181,6 +181,7 @@ pub fn run() {
             staging::discard_staged,
             attachments::video_asset_path,
             subtitle_plugins::subtitle_plugins,
+            subtitle_plugins::check_subtitle_updates,
             subtitle_plugins::manage_subtitle_plugin,
             subtitles::video_subtitles,
             subtitles::transcribe_video,

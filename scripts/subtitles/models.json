@@ -1,0 +1,12 @@
+[
+  [
+    "Qwen3-ASR-1.7B-8bit",
+    "a8379a2e2f9e313c9292cdf1af4055ab56d50d55",
+    "bf304b009cc7eca79283056f787b44c952d24ac22cec787b39732bba3c23c13c"
+  ],
+  [
+    "Qwen3-ForcedAligner-0.6B-8bit",
+    "0e1a68e91d815300c7c9754b2a7639378b23db15",
+    "be19ef8ac4326d032e7673342930b14c2df30bd68c1632493b0f563e30829f91"
+  ]
+]

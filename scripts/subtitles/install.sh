@@ -10,5 +10,6 @@ test "${1:-qwen}" = qwen || { echo 'usage: install.sh [qwen]' >&2; exit 1; }
 uv pip install --python "$dir/env/bin/python" mlx-audio==0.6.11 soundfile socksio
 install -m 644 "$(dirname "$0")/recognize.py" "$dir/recognize.py"
 install -m 644 "$(dirname "$0")/models.py" "$dir/models.py"
+models=$(cat "$(dirname "$0")/models.json")
 cd "$dir"
-env/bin/python -I models.py
+env/bin/python -I models.py "$models"

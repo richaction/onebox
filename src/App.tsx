@@ -1587,6 +1587,7 @@ export default function App() {
   onSettled(() => {
     if (!desktop) return
     if (mac) {
+      void import('./ui/subtitlePlugins').then(m => m.checkPluginsDaily()).catch(() => {})
       void invoke<number | null>('title_bar_button_center').then((center) => {
         if (!disposed && center !== null && center > 0 && Number.isFinite(center)) setTitleBarButtonCenter(`${center}px`)
       }).catch(() => {})

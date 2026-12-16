@@ -88,3 +88,9 @@
   .plugin-card { padding: 14px; }
   .plugin-row .plugin-controls { width: 100%; justify-content: flex-end; }
 }
+.plugin-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 26px; }
+.plugin-header h2 { margin: 0; font-size: 22px; font-weight: 600; }
+.plugin-header .ob-button { height: 30px; font-size: 13px; }
+.plugin-header + [role=status]:not(:empty) { margin: -14px 0 18px; text-align: right; }
+.plugin-release { margin-top: 16px; padding: 12px 14px; background: var(--ob-bg-hover); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.plugin-release > div + div { margin-top: 4px; }

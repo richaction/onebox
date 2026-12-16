@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { openSettings } from '../src/ui/settings'
-import { ensurePlugin } from '../src/ui/subtitlePlugins'
+import { checkPluginsDaily, ensurePlugin } from '../src/ui/subtitlePlugins'
 import { watchSubtitles } from '../src/io/videoSubtitles'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
 afterEach(() => {
+  localStorage.removeItem('onebox.plugins.lastCheckDay')
   vi.resetAllMocks()
   document.body.replaceChildren()
 })
@@ -19,7 +20,11 @@ function button(text: string) {
 function setup(installed = false) {
   const catalog = {
     supported: true,
-    qwen: { ready: installed, version: installed ? 'legacy' : null, latest: '1.0.0' },
+    qwen: {
+      ready: installed, version: installed ? 'legacy' : null, latest: '1.0.0',
+      revision: 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55', latestRevision: 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55',
+      mlxAudio: '0.6.11', latestMlxAudio: '0.6.11', canInstall: true,
+    },
   }
   const actions: string[] = []
   vi.mocked(invoke).mockImplementation(async (name, args) => {
@@ -81,7 +86,11 @@ it('updates a legacy install and requires explicit confirmation before removal',
   const update = await vi.waitFor(() => button('更新'))
   update.click()
   document.querySelector<HTMLButtonElement>('.plugin-action .ob-button-primary')!.click()
-  await vi.waitFor(() => expect(document.body.textContent).toContain('v1.0.0'))
+  await vi.waitFor(() => button('重新安装'))
+  expect(document.body.textContent).not.toContain('v1.0.0')
+  expect(document.body.textContent).toContain('Qwen3-ASR-1.7B')
+  expect(document.body.textContent).toContain('a8379a2')
+  expect(document.body.textContent).toContain('MLX Audio 0.6.11')
   button('卸载').click()
   button('取消').click()
   expect(actions).toEqual(['qwen-install'])
@@ -183,4 +192,77 @@ it('switches from an indeterminate step to real model bytes, even across setting
   expect(document.querySelector('.plugin-badge')?.textContent).toBe('已安装')
   document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
   await reopened
+})
+
+it('checks installed plugins once per local day without starting an update', async () => {
+  const { catalog, actions } = setup()
+  await checkPluginsDaily()
+  expect(invoke).not.toHaveBeenCalledWith('check_subtitle_updates')
+  Object.assign(catalog.qwen, { ready: true, version: '1.0.0' })
+  await Promise.all([checkPluginsDaily(), checkPluginsDaily()])
+  await checkPluginsDaily()
+  const checks = () => vi.mocked(invoke).mock.calls.filter(([name]) => name === 'check_subtitle_updates')
+  expect(checks()).toHaveLength(1)
+  localStorage.setItem('onebox.plugins.lastCheckDay', 'yesterday')
+  await checkPluginsDaily()
+  expect(checks()).toHaveLength(2)
+  expect(actions).toEqual([])
+})
+
+it('shows signed release details and submits only the version explicitly confirmed', async () => {
+  const { catalog } = setup(true)
+  catalog.qwen.version = '1.0.0'
+  let finish!: () => void
+  const managed = vi.fn()
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === 'subtitle_plugins') return catalog
+    if (name === 'check_subtitle_updates') {
+      await new Promise<void>(resolve => { finish = resolve })
+      Object.assign(catalog.qwen, { latest: '1.10.0', latestMlxAudio: '0.6.12', latestRevision: 'b8379a2e2f9e313c9292cdf1af4055ab56d50d55', runtimeMb: 200, notes: '修复时间轴对齐' })
+    }
+    if (name === 'manage_subtitle_plugin') {
+      managed(args)
+      catalog.qwen.version = '1.10.0'
+    }
+  })
+  const done = openSettings()
+  await vi.waitFor(() => expect(button('检查更新').hidden).toBe(false))
+  button('检查更新').click()
+  expect(button('正在检查…').disabled).toBe(true)
+  finish()
+  await vi.waitFor(() => button('更新'))
+  expect(document.querySelector('.plugin-details')?.textContent).toContain('0.6.11 → 0.6.12')
+  expect(document.querySelector('.plugin-details')?.textContent).toContain('a8379a2 → b8379a2')
+  expect(document.body.textContent).not.toContain('1.10.0')
+  expect(document.querySelector('.plugin-release')?.textContent).toContain('200 MB')
+  expect(document.querySelector('.plugin-release')?.textContent).toContain('修复时间轴对齐')
+  button('更新').click()
+  expect(managed).not.toHaveBeenCalled()
+  expect(button('检查更新').disabled).toBe(true)
+  document.querySelector<HTMLButtonElement>('.plugin-action .ob-button-primary')!.click()
+  await vi.waitFor(() => button('重新安装'))
+  expect(managed).toHaveBeenCalledWith(expect.objectContaining({ targetVersion: '1.10.0' }))
+  document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
+  await done
+})
+
+it('distinguishes an unreachable feed from a successful up-to-date check and allows retry', async () => {
+  const { catalog } = setup(true)
+  catalog.qwen.version = '1.0.0'
+  let offline = true
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === 'subtitle_plugins') return catalog
+    if (offline) throw '无法连接插件更新源'
+  })
+  const done = openSettings()
+  await vi.waitFor(() => button('重新安装'))
+  button('检查更新').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('无法连接插件更新源'))
+  expect(document.body.textContent).not.toContain('已是最新兼容版本')
+  expect(document.querySelector('.plugin-badge')?.textContent).toBe('已安装')
+  offline = false
+  button('检查更新').click()
+  await vi.waitFor(() => expect(document.body.textContent).toContain('已是最新兼容版本'))
+  document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
+  await done
 })

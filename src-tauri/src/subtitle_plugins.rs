@@ -1,5 +1,7 @@
-//! Built-in catalog, optional on-disk plugins. The webview can select an engine,
+//! Signed catalog, optional on-disk plugins. The webview can select an engine,
 //! never a package, executable, directory or URL. Only a verified install becomes active.
+mod release;
+
 use crate::{
     ai_network::Network,
     attachments::MediaJobs,
@@ -18,6 +20,7 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 const SUPPORTED: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+#[cfg(test)]
 const WORKER: &str = include_str!("../../scripts/subtitles/recognize.py");
 const MODELS: &str = include_str!("../../scripts/subtitles/models.py");
 const UV: &str = "https://files.pythonhosted.org/packages/6d/bc/81ab953b7261ae6be40874b1f283a10873871e02eb353d354614dd8da96b/uv-0.12.5-py3-none-macosx_11_0_arm64.whl";
@@ -28,13 +31,6 @@ impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Qwen => "qwen",
-        }
-    }
-
-    // Bump the catalog version when the worker, dependencies or weights change.
-    fn package(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Qwen => ("1.0.0", "mlx-audio==0.6.11"),
         }
     }
 
@@ -114,10 +110,41 @@ pub fn installed(root: &Path, engine: Engine) -> Option<PathBuf> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Info {
     version: Option<String>,
-    latest: &'static str,
+    latest: String,
+    notes: String,
+    revision: Option<String>,
+    latest_revision: String,
+    mlx_audio: Option<String>,
+    latest_mlx_audio: String,
+    runtime_mb: u32,
+    can_install: bool,
     ready: bool,
+}
+
+// Read the active MLX snapshot and environment, including pre-plugin installs.
+// Never label the installed model with the version of a pending release.
+fn model_revision(dir: &Path, name: &str) -> Option<String> {
+    let metadata = dir
+        .join(name)
+        .join(".cache/huggingface/download/config.json.metadata");
+    let data = fs::read_to_string(metadata).ok()?;
+    let rev = data.lines().next()?;
+    release::hex(rev, 40).then(|| rev.to_owned())
+}
+
+fn mlx_version(dir: &Path) -> Option<String> {
+    let packages = fs::read_dir(dir.join("env/lib/python3.12/site-packages")).ok()?;
+    packages.flatten().find_map(|entry| {
+        let file = entry.file_name();
+        let v = file
+            .to_str()?
+            .strip_prefix("mlx_audio-")?
+            .strip_suffix(".dist-info")?;
+        release::version(v).map(|_| v.to_owned())
+    })
 }
 
 fn info(root: &Path, engine: Engine) -> Info {
@@ -126,10 +153,27 @@ fn info(root: &Path, engine: Engine) -> Info {
         Some(slot) => Some(fs::read_to_string(base.join(slot).join(OWNER)).unwrap_or_default()),
         None => legacy(root, engine).then(|| "legacy".into()),
     };
+    let candidate = release::latest(root);
+    let installed = installed(root, engine);
+    let can_install =
+        version.as_deref().and_then(release::version) <= release::version(&candidate.version);
     Info {
+        latest: if can_install {
+            candidate.version
+        } else {
+            version.clone().unwrap_or_default()
+        },
         version,
-        latest: engine.package().0,
-        ready: installed(root, engine).is_some(),
+        notes: candidate.notes,
+        revision: installed
+            .as_deref()
+            .and_then(|dir| model_revision(dir, &candidate.models[0].0)),
+        latest_revision: candidate.models[0].1.clone(),
+        mlx_audio: installed.as_deref().and_then(mlx_version),
+        latest_mlx_audio: candidate.mlx_audio,
+        runtime_mb: candidate.runtime_mb,
+        can_install,
+        ready: installed.is_some(),
     }
 }
 
@@ -140,12 +184,25 @@ pub struct Catalog {
 }
 
 #[tauri::command]
-pub fn subtitle_plugins(app: AppHandle) -> Result<Catalog, String> {
+pub async fn subtitle_plugins(app: AppHandle) -> Result<Catalog, String> {
     let root = root(&app)?;
-    Ok(Catalog {
+    tokio::task::spawn_blocking(move || Catalog {
         supported: SUPPORTED,
         qwen: info(&root, Engine::Qwen),
     })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn check_subtitle_updates(app: AppHandle) -> Result<(), String> {
+    if !SUPPORTED {
+        return Err("本地识别暂仅支持 Apple Silicon".into());
+    }
+    let root = root(&app)?;
+    tokio::task::spawn_blocking(move || release::check(&root))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn io(e: std::io::Error) -> String {
@@ -198,8 +255,8 @@ fn remove_legacy(root: &Path, engine: Engine) -> Result<(), String> {
 fn manage(
     root: &Path,
     engine: Engine,
-    remove: bool,
-    prepare: impl FnOnce(&Path, Option<&Path>) -> Result<(), String>,
+    target_version: Option<&str>,
+    prepare: impl FnOnce(&Path, Option<&Path>, &release::Release) -> Result<(), String>,
 ) -> Result<(), String> {
     let base = root.join(engine.name());
     fs::create_dir_all(root).map_err(io)?;
@@ -213,19 +270,28 @@ fn manage(
     let current = active(&base);
     let target = if current == Some("a") { "b" } else { "a" };
     let dir = base.join(target);
-    clear_slot(&dir)?;
-    if remove {
+    let Some(expected) = target_version else {
+        clear_slot(&dir)?;
         remove_legacy(root, engine)?;
         if let Some(slot) = current {
             clear_slot(&base.join(slot))?;
             fs::remove_file(base.join("active")).map_err(io)?;
         }
         return Ok(());
+    };
+    // Never accept a package or an unconfirmed newer release from the webview.
+    let candidate = release::latest(root);
+    let installed_version = current
+        .and_then(|slot| fs::read_to_string(base.join(slot).join(OWNER)).ok())
+        .and_then(|v| release::version(&v));
+    if candidate.version != expected || installed_version > release::version(expected) {
+        return Err("可用插件版本已变化，请重新检查更新".into());
     }
+    clear_slot(&dir)?;
     fs::create_dir(&dir).map_err(io)?;
-    fs::write(dir.join(OWNER), engine.package().0).map_err(io)?;
+    fs::write(dir.join(OWNER), &candidate.version).map_err(io)?;
     let activate = || {
-        prepare(&dir, installed(root, engine).as_deref())?;
+        prepare(&dir, installed(root, engine).as_deref(), &candidate)?;
         if !complete(&dir, engine) {
             return Err("字幕插件文件不完整".into());
         }
@@ -294,6 +360,7 @@ fn install(
     dir: &Path,
     previous: Option<&Path>,
     engine: Engine,
+    release: &release::Release,
     cancel: &AtomicBool,
     notify: impl Fn(Progress),
 ) -> Result<(), String> {
@@ -415,7 +482,7 @@ fn install(
             .args(["pip", "install", "--only-binary", ":all:", "--python"])
             .arg(&python)
             .args([
-                engine.package().1,
+                &format!("mlx-audio=={}", release.mlx_audio),
                 "soundfile",
                 "socksio",
                 "huggingface-hub",
@@ -424,22 +491,36 @@ fn install(
         "安装识别引擎",
         false,
     )?;
-    fs::write(dir.join("recognize.py"), WORKER).map_err(io)?;
+    fs::write(dir.join("recognize.py"), &release.worker).map_err(io)?;
     let import = match engine {
         Engine::Qwen => "from mlx_audio.stt import load",
     };
     run(
-        Command::new(&python).args(["-I", "-c", &format!("import soundfile, numpy; {import}")]),
+        Command::new(&python).args([
+            "-I",
+            "-c",
+            &format!("import soundfile, numpy, runpy; {import}; runpy.run_path('recognize.py')"),
+        ]),
         5,
         "验证运行环境",
         false,
     )?;
     let mut models = Command::new(python);
-    models.args(["-I", "-c", MODELS]);
+    models
+        .args(["-I", "-c", MODELS])
+        .arg(serde_json::to_string(&release.models).map_err(|e| e.to_string())?);
     if let Some(old) = previous {
         models.arg(old);
     }
     run(&mut models, 6, "下载并校验模型", true)?;
+    if mlx_version(dir).as_ref() != Some(&release.mlx_audio)
+        || release
+            .models
+            .iter()
+            .any(|(name, revision, _)| model_revision(dir, name).as_ref() != Some(revision))
+    {
+        return Err("模型或识别引擎版本校验失败，已保留原版本".into());
+    }
     check()
 }
 
@@ -448,6 +529,7 @@ pub async fn manage_subtitle_plugin(
     app: AppHandle,
     engine: Engine,
     remove: bool,
+    target_version: Option<String>,
     id: String,
     updates: tauri::ipc::Channel<Progress>,
 ) -> Result<(), String> {
@@ -458,8 +540,13 @@ pub async fn manage_subtitle_plugin(
     let jobs = app.state::<MediaJobs>();
     let cancel = begin(&jobs, &id)?;
     let result = tokio::task::spawn_blocking(move || {
-        manage(&root, engine, remove, |dir, old| {
-            install(dir, old, engine, &cancel, |msg| {
+        let target = if remove {
+            None
+        } else {
+            Some(target_version.as_deref().ok_or("缺少插件版本")?)
+        };
+        manage(&root, engine, target, |dir, old, release| {
+            install(dir, old, engine, release, &cancel, |msg| {
                 let _ = updates.send(msg);
             })
         })
@@ -487,13 +574,22 @@ mod tests {
             fs::remove_file(root.join(name).join(file)).unwrap();
             fs::copy(source.join(name).join(file), root.join(name).join(file)).unwrap();
         }
-        manage(root, engine, false, |dir, old| {
-            install(dir, old, engine, &AtomicBool::new(false), |s| {
+        if let Some(feed) = std::env::var_os("ONEBOX_TEST_RELEASE") {
+            release::accept(root, &fs::read(feed).unwrap()).unwrap();
+            assert_ne!(info(root, engine).latest, release::builtin().version);
+        }
+        let target = info(root, engine).latest;
+        manage(root, engine, Some(&target), |dir, old, release| {
+            install(dir, old, engine, release, &AtomicBool::new(false), |s| {
                 println!("{s:?}")
             })
         })
         .unwrap();
         let installed = installed(root, engine).unwrap();
+        let current = info(root, engine);
+        assert_eq!(current.version, Some(target));
+        assert_eq!(current.revision, Some(current.latest_revision));
+        assert_eq!(current.mlx_audio, Some(current.latest_mlx_audio));
         assert_ne!(installed, root);
         assert!(!root.join("env").exists());
         if let Some(wav) = std::env::var_os("ONEBOX_TEST_WAV") {
@@ -508,7 +604,7 @@ mod tests {
                 .success());
             assert!(output.metadata().unwrap().len() > 100);
         }
-        manage(root, engine, true, |_, _| unreachable!()).unwrap();
+        manage(root, engine, None, |_, _, _| unreachable!()).unwrap();
         assert!(complete(&source, engine));
     }
 
@@ -565,23 +661,29 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let engine = Engine::Qwen;
-        let prepare = |dir: &Path, _: Option<&Path>| {
+        let target = release::builtin().version;
+        let prepare = |dir: &Path, _: Option<&Path>, _: &release::Release| {
             fixture(dir, engine);
             Ok(())
         };
-        manage(root, engine, false, prepare).unwrap();
+        manage(root, engine, Some(&target), prepare).unwrap();
         let before = installed(root, engine).unwrap();
-        assert!(manage(root, engine, false, |_, old| {
+        assert!(manage(root, engine, Some("0.0.1"), |_, _, _| unreachable!()).is_err());
+        fs::write(before.join(OWNER), "999999999.0.0").unwrap();
+        assert!(!info(root, engine).can_install);
+        assert!(manage(root, engine, Some(&target), |_, _, _| unreachable!()).is_err());
+        fs::write(before.join(OWNER), &target).unwrap();
+        assert!(manage(root, engine, Some(&target), |_, old, _| {
             assert_eq!(old, Some(before.as_path()));
             Err("已取消安装".into())
         })
         .is_err());
-        assert!(manage(root, engine, false, |_, _| Ok(())).is_err());
+        assert!(manage(root, engine, Some(&target), |_, _, _| Ok(())).is_err());
         assert_eq!(installed(root, engine).unwrap(), before);
-        manage(root, engine, false, prepare).unwrap();
+        manage(root, engine, Some(&target), prepare).unwrap();
         assert_ne!(installed(root, engine).unwrap(), before);
         assert!(!before.exists());
-        manage(root, engine, true, |_, _| unreachable!()).unwrap();
+        manage(root, engine, None, |_, _, _| unreachable!()).unwrap();
         assert!(info(root, engine).version.is_none());
     }
 
@@ -592,7 +694,7 @@ mod tests {
         fixture(root, Engine::Qwen);
         fs::write(root.join("keep.vtt"), "WEBVTT").unwrap();
         assert_eq!(info(root, Engine::Qwen).version.as_deref(), Some("legacy"));
-        manage(root, Engine::Qwen, true, |_, _| unreachable!()).unwrap();
+        manage(root, Engine::Qwen, None, |_, _, _| unreachable!()).unwrap();
         assert!(!info(root, Engine::Qwen).ready);
         assert!(!root.join("env").exists());
         assert!(root.join("keep.vtt").exists());
@@ -603,7 +705,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("qwen/a");
         fs::create_dir_all(&path).unwrap();
-        assert!(manage(tmp.path(), Engine::Qwen, true, |_, _| unreachable!()).is_err());
+        assert!(manage(tmp.path(), Engine::Qwen, None, |_, _, _| unreachable!()).is_err());
         assert!(path.is_dir());
         let jobs = MediaJobs::default();
         begin(&jobs, "subtitle:recognize").unwrap();
@@ -617,14 +719,19 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("插件 test");
         let engine = Engine::Qwen;
-        manage(&root, engine, false, |dir, old| {
-            install(dir, old, engine, &AtomicBool::new(false), |s| {
-                println!("{s:?}")
-            })
-        })
+        manage(
+            &root,
+            engine,
+            Some(&release::builtin().version),
+            |dir, old, release| {
+                install(dir, old, engine, release, &AtomicBool::new(false), |s| {
+                    println!("{s:?}")
+                })
+            },
+        )
         .unwrap();
         assert!(info(&root, engine).ready);
-        manage(&root, engine, true, |_, _| unreachable!()).unwrap();
+        manage(&root, engine, None, |_, _, _| unreachable!()).unwrap();
         assert!(installed(&root, engine).is_none());
     }
 }
