@@ -23,7 +23,7 @@ import { insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
-import { EditorState, Selection } from '@tiptap/pm/state'
+import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
 import { serializeDocument } from './core/serializeDocument'
@@ -37,6 +37,7 @@ import ViewerFrame from './ui/ViewerFrame'
 import PreviewLoading, { createLoadingHint } from './ui/PreviewLoading'
 import MarkdownExport from './ui/MarkdownExport'
 import FileName, { splitName, type TitleEdit } from './ui/FileName'
+import type { AssetCheckActions } from './ui/AssetCheckDialog'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
 import WorkspaceResizeHandle, { initialSidebarWidth } from './ui/WorkspaceResizeHandle'
@@ -932,6 +933,78 @@ export default function App() {
     if (!deleted) throw cause ?? new Error('删除失败')
   }
 
+  // A pending autosave may contain the only reference to an attachment.
+  const withSavedDocument = async <T,>(action: (editor: EditorHandle) => Promise<T>): Promise<T> => {
+    let value: T | undefined
+    let cause: unknown
+    const done = await runFileAction(async editor => {
+      try {
+        if (!await flush()) throw new Error('当前文档未保存，请先处理保存错误或文件冲突')
+        value = await action(editor)
+        return true
+      } catch (error) {
+        cause = error
+        return false
+      }
+    }, '附件操作失败')
+    if (!done) throw cause ?? new Error('请等待当前文件操作完成后重试')
+    return value!
+  }
+
+  const assetCheck: AssetCheckActions = {
+    scan: () => withSavedDocument(() => desktopWorkspace.checkAssets()),
+    trash: (roots, items) => withSavedDocument(async () => {
+      const result = await desktopWorkspace.trashUnused(roots, items)
+      const removed = new Set(result.removed)
+      if (removed.has(preview()?.path ?? '')) {
+        setPreview(undefined)
+        setEmptyAfterDeletion(true)
+      }
+      if (removed.has(pendingOpen()?.entry.path ?? '')) setPendingOpen(undefined)
+      if (removed.has(workspaceReveal() ?? '')) setWorkspaceReveal(undefined)
+      return result
+    }),
+    source: ({ document, href }, replace) => withSavedDocument(async editor => {
+      if (!folderFor(document)) throw new Error('文档已移出工作区')
+      if (path() !== document && !await readDocument(editor, document)) throw new Error('无法打开引用文档')
+      setPreview(undefined)
+      setEmptyAfterDeletion(false)
+      setLinkHistory([])
+      revealLinkedFile(document)
+      flushSolid()
+      const view = editor.editor.view
+      const { state } = view
+      let match: Range | undefined
+      let image = false
+      state.doc.descendants((node, pos) => {
+        if (!node.isInline) return
+        const picture = node.type.name === 'image' && node.attrs.src === href
+        if (picture) image = true
+        if (!match && (picture || node.marks.some(mark => mark.type.name === 'link' && mark.attrs.href === href))) {
+          match = { from: pos, to: pos + node.nodeSize }
+        }
+      })
+      if (!match) throw new Error('无法在文档中定位该引用，请重新扫描')
+      if (!replace) {
+        view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, match.from, match.to)).scrollIntoView())
+        requestAnimationFrame(() => { if (!view.isDestroyed) view.focus() })
+        return true
+      }
+      if (readonly()) throw new Error('只读文档无法重新关联')
+      const chosen = await open({ title: '选择替换文件并更新本文档中的相同链接', multiple: false, filters: image ? IMAGE_FILTERS : undefined })
+      if (typeof chosen !== 'string') return false
+      const file = await desktopAttachments.import(document, chosen, documentImageReferences(state.doc))
+      if (image && !file.image) throw new Error('请选择图片文件')
+      if (view.state.doc !== state.doc) throw new Error('文档已更改，请重新扫描')
+      const suffix = href.match(/[?#].*$/u)?.[0] ?? ''
+      view.dispatch(rewriteAttachmentLinks(view.state, { [href]: file.href + suffix }))
+      editor.refreshImages()
+      if (!await flush()) throw new Error('重新关联后保存失败，请检查文档')
+      refreshWorkspace()
+      return true
+    }),
+  }
+
   const openWorkspaceEntry = (entry: WorkspaceEntry) => {
     const current = workspace()
     if (!current) return
@@ -1810,7 +1883,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
-      onUpdateFolder={updateFolder}
+      assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={(target) => {
         const root = folderFor(target)
         return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)

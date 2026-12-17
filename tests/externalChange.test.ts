@@ -595,3 +595,95 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(false))
   localStorage.removeItem('onebox.wechat.theme')
 })
+
+it('checks assets manually after saving and only trashes confirmed unused files', async () => {
+  const { write } = setup('第一版')
+  const source = { document: doc.path, href: 'assets/shared.pdf' }
+  const unused = root + '/assets/free.pdf'
+  const initial = {
+    roots: [root], documents: 1, issues: [], assets: {
+      [unused]: { version: 'free', size: 4096, sources: [] },
+      [root + '/assets/shared.pdf']: { version: 'shared', size: 10, sources: [source] },
+      [root + '/assets/gone.pdf']: { version: null, size: 0, sources: [{ ...source, href: 'assets/gone.pdf' }] },
+    },
+  }
+  const scan = vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValueOnce(initial)
+    .mockResolvedValue({ ...initial, assets: {} })
+  const trash = vi.spyOn(desktopWorkspace, 'trashUnused').mockResolvedValue({ removed: [unused], error: null })
+  const element = mount()
+  const editor = await openDocument(element)
+  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
+  editor.view.dispatch(editor.state.tr.insertText('新内容', 1))
+  expect(scan).not.toHaveBeenCalled()
+  click('.workspace-options')
+  click('[role="menuitem"]')
+  await vi.waitFor(() => expect(element.querySelector('.asset-check-row')?.textContent).toContain('free.pdf'))
+  expect(write).toHaveBeenCalledBefore(scan)
+  expect(scan).toHaveBeenCalledTimes(1)
+  click('.asset-check-filters button:first-child')
+  expect(element.querySelectorAll('.asset-check-row')).toHaveLength(3)
+  expect(element.querySelectorAll('.asset-check-row input')).toHaveLength(1)
+  click('.asset-check footer input')
+  click('.asset-check footer .workspace-trash-confirm')
+  expect(trash).not.toHaveBeenCalled()
+  expect(element.querySelectorAll('.asset-check-row')).toHaveLength(1)
+  click('.asset-check footer button:first-of-type')
+  expect(trash).not.toHaveBeenCalled()
+  click('.asset-check footer .workspace-trash-confirm')
+  click('.asset-check footer .workspace-trash-confirm')
+  await vi.waitFor(() => expect(element.querySelector('.asset-check-notice')?.textContent).toContain('1 个附件'))
+  expect(trash).toHaveBeenCalledExactlyOnceWith([root], [{ path: unused, version: 'free' }])
+  expect(scan).toHaveBeenCalledTimes(2)
+  expect(element.querySelector('.asset-check-row')).toBeNull()
+})
+
+it('scopes a folder check without allowing cleanup when a workspace root is offline', async () => {
+  setup('第一版')
+  const folder = { path: root + '/assets', directory: true, name: 'assets', markdown: false }
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, entries: [doc, folder] })
+  const unused = { version: '1', size: 10, sources: [] }
+  vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValue({
+    roots: [root, '/offline'], documents: 1, issues: ['目录不可用：/offline'], assets: {
+      [folder.path + '/a.pdf']: unused,
+      [root + '/other/assets/b.pdf']: unused,
+    },
+  })
+  const element = mount()
+  const selector = '[data-workspace-entry="/notes/assets"]'
+  await vi.waitFor(() => expect(element.querySelector(selector)).toBeTruthy())
+  afterUiEvent(() => element.querySelector(selector)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+  afterUiEvent(() => [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === '附件检查…')!.click())
+  await vi.waitFor(() => expect(element.querySelector('.asset-check-row')?.textContent).toContain('a.pdf'))
+  expect(element.querySelectorAll('.asset-check-row')).toHaveLength(1)
+  expect(element.querySelector('.asset-check-summary')?.textContent).toContain('扫描不完整')
+  expect(element.querySelectorAll('.asset-check input:enabled')).toHaveLength(0)
+  expect(element.querySelector('.asset-check .workspace-trash-confirm:disabled')).toBeTruthy()
+})
+
+it('relinks a missing asset in its source document while preserving the page fragment', async () => {
+  const { write } = setup('第一版')
+  const dialog = await import('@tauri-apps/plugin-dialog')
+  const { desktopAttachments } = await import('../src/io/tauri')
+  const href = 'assets/lost.pdf#page=3'
+  vi.mocked(desktopDocuments.open).mockResolvedValue({
+    id: 2, total: 1, readonly: false, version: '第一版',
+    blocks: [{ type: 'paragraph', content: [{ type: 'text', text: '报告', marks: [{ type: 'link', attrs: { href } }] }] }],
+  })
+  const scan = vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValue({
+    roots: [root], documents: 1, issues: [], assets: {
+      [root + '/assets/lost.pdf']: { version: null, size: 0, sources: [{ document: doc.path, href }] },
+    },
+  })
+  vi.mocked(dialog.open).mockResolvedValue('/local/report.pdf')
+  vi.spyOn(desktopAttachments, 'import').mockResolvedValue({ name: 'report.pdf', href: 'assets/new.pdf', image: false })
+  const element = mount()
+  await vi.waitFor(() => expect(element.querySelector('.workspace-options')).toBeTruthy())
+  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
+  click('.workspace-options')
+  click('[role="menuitem"]')
+  await vi.waitFor(() => expect(element.querySelector('.asset-check-row details')?.textContent).toContain('重新关联'))
+  expect(element.querySelector('.asset-check-filters [aria-pressed=true]')?.textContent).toContain('失效引用')
+  click('.asset-check-row details button + button')
+  await vi.waitFor(() => expect(write).toHaveBeenCalledWith(doc.path, expect.stringContaining('assets/new.pdf#page=3'), '第一版'))
+  expect(scan).toHaveBeenCalledTimes(2)
+})

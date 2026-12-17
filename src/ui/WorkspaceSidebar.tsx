@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
+import AssetCheckDialog, { type AssetCheckActions } from './AssetCheckDialog'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { trackMenuPress } from '../core/menuPress'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
@@ -149,6 +150,7 @@ export default function WorkspaceSidebar(props: {
   onRevealLocation: (path: string) => Promise<void>
   onOpenDemo?: () => void
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
+  assetCheck?: AssetCheckActions
   onTrash: (entry: WorkspaceEntry) => Promise<void>
   onRename: (entry: WorkspaceEntry, stem: string) => Promise<string>
   displayName?: (entry: WorkspaceEntry) => string
@@ -218,6 +220,7 @@ export default function WorkspaceSidebar(props: {
   const [context, setContext] = createSignal<SidebarContext>()
   const [creation, setCreation] = createSignal<Creation>()
   const [renaming, setRenaming] = createSignal<string>()
+  const [assetFolder, setAssetFolder] = createSignal<string>()
   const [trashEntry, setTrashEntry] = createSignal<WorkspaceEntry>()
   const [renamingRoot, setRenamingRoot] = createSignal<WorkspaceEntry>()
   let tree!: HTMLElement
@@ -716,13 +719,14 @@ export default function WorkspaceSidebar(props: {
     const entries = overviewEntries()
     if (notice?.paths.size === entries.length && entries.every(({ path }) => notice.paths.has(path))) return notice.message
   }
+  const selectOnly = (path: string) => {
+    selectionAnchor = path
+    setKeepOverview(false)
+    setSelection(new Set([path]))
+  }
   onSettled(() => {
     props.onSelectionReady?.({
-      selectOnly: (path) => {
-        selectionAnchor = path
-        setKeepOverview(false)
-        setSelection(new Set([path]))
-      },
+      selectOnly,
       entries: overviewEntries,
       showOverview,
       remove: removeFromOverview,
@@ -740,6 +744,9 @@ export default function WorkspaceSidebar(props: {
 
   const actionsFor = ({ entry, trigger }: SidebarContext) => {
     const actions: SidebarAction[] = []
+    if (trigger.classList.contains('workspace-options')) {
+      return [{ label: '附件检查…', run: () => setAssetFolder('') }]
+    }
     const available = entry.accessible !== false
     if (available && entry.directory) {
       actions.push(
@@ -750,6 +757,9 @@ export default function WorkspaceSidebar(props: {
           if (path) placeFile(entry.path, path)
         } },
       )
+      if (props.assetCheck && entry.name.toLowerCase() === 'assets') {
+        actions.push({ label: '附件检查…', run: () => setAssetFolder(entry.path) })
+      }
       if (clipboard() || props.onPasteSystem) actions.push({ label: '粘贴', run: () => void paste(entry.path) })
     }
     if (available && !isRoot(entry.path)) {
@@ -1261,6 +1271,10 @@ export default function WorkspaceSidebar(props: {
             if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
             else props.onOpenWorkspace()
           }}>添加文件夹或拖入</button>
+        <Show when={root && props.assetCheck}>
+          <button type="button" class="workspace-options" title="工作区操作" aria-haspopup="menu" data-activate-on-release
+            aria-label="工作区操作" onClick={event => showContext(event, { ...roots[0], name: '工作区' })}>···</button>
+        </Show>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
@@ -1284,6 +1298,12 @@ export default function WorkspaceSidebar(props: {
       <span class="workspace-clipboard-announcement" role="status">{clipboardHint()?.message}</span>
       <Show when={context()} keyed>
         {(current) => <ContextMenu at={current} actions={actionsFor(current)} close={closeContext} />}
+      </Show>
+      <Show when={assetFolder() !== undefined && props.assetCheck}>
+        <AssetCheckDialog folder={assetFolder()!} actions={props.assetCheck!} owner={owner}
+          onClose={() => setAssetFolder(undefined)}
+          onOpen={entry => { selectOnly(entry.path); props.onOpen(entry) }}
+          onRemoved={paths => { paths.forEach(discardClipboard); refresh() }} />
       </Show>
       <Show when={trashEntry()} keyed>{(entry) => <TrashDialog entry={entry} />}</Show>
       <Show when={renamingRoot()} keyed>{(entry) => <RootRenameDialog entry={entry} />}</Show>

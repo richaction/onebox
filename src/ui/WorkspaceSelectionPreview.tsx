@@ -6,22 +6,10 @@ import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { isImagePreview } from './previewImage'
 import type { WorkspaceSelection } from './WorkspaceSidebar'
 
-function ItemPreview(props: {
-  entry: WorkspaceEntry
-  root?: string
-  cut: boolean
-  onRemove: () => void
-  onOpen: (trigger: HTMLButtonElement) => void
-}) {
+export function FileThumbnail(props: { entry: WorkspaceEntry; root?: string }) {
   let thumbnail!: HTMLSpanElement
   const [source, setSource] = createSignal<string>()
   const image = () => isImagePreview(props.entry.name)
-  const kind = () => {
-    const dot = props.entry.name.lastIndexOf('.')
-    const extension = dot > 0 ? props.entry.name.slice(dot + 1).toUpperCase() : ''
-    return [extension, image() ? '图片' : '文件'].filter(Boolean).join(' ')
-  }
-
   onSettled(() => {
     if (!image()) return
     let disposed = false
@@ -44,6 +32,31 @@ function ItemPreview(props: {
     }
   })
 
+  return (
+    <span class="selection-preview-thumbnail" ref={thumbnail} aria-hidden="true">
+      <Show when={source()} fallback={
+        <WorkspaceEntryIcon name={props.entry.name} directory={props.entry.directory} />
+      }>
+        {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setSource(undefined)} />}
+      </Show>
+    </span>
+  )
+}
+
+function ItemPreview(props: {
+  entry: WorkspaceEntry
+  root?: string
+  cut: boolean
+  onRemove: () => void
+  onOpen: (trigger: HTMLButtonElement) => void
+}) {
+  const image = () => isImagePreview(props.entry.name)
+  const kind = () => {
+    const dot = props.entry.name.lastIndexOf('.')
+    const extension = dot > 0 ? props.entry.name.slice(dot + 1).toUpperCase() : ''
+    return [extension, image() ? '图片' : '文件'].filter(Boolean).join(' ')
+  }
+
   const remove = (button: HTMLButtonElement) => {
     const item = button.parentElement
     const next = item?.nextElementSibling ?? item?.previousElementSibling
@@ -65,13 +78,7 @@ function ItemPreview(props: {
           if (event.ctrlKey || event.metaKey) remove(event.currentTarget)
           else if (!event.shiftKey) props.onOpen(event.currentTarget)
         }}>
-        <span class="selection-preview-thumbnail" ref={thumbnail} aria-hidden="true">
-          <Show when={source()} fallback={
-            <WorkspaceEntryIcon name={props.entry.name} directory={props.entry.directory} />
-          }>
-            {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setSource(undefined)} />}
-          </Show>
-        </span>
+        <FileThumbnail entry={props.entry} root={props.root} />
         <span class="selection-preview-description">
           <strong>{props.entry.name}</strong>
           <small>{kind()}</small>
