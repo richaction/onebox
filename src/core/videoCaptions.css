@@ -16,6 +16,7 @@
   --media-border-radius: 0;
 }
 .video-captions {
+  position: relative;
   container-type: inline-size;
   background: #080808;
   color: white;
@@ -57,11 +58,16 @@
 .document-video.ProseMirror-selectednode:has(.video-caption-edit) {
   -webkit-user-drag: none;
 }
+/* The preview stays in flow and determines both bar heights throughout editing. */
+.video-captions:has(> .video-caption-edit) > [lang] { visibility: hidden; }
 .video-caption-edit {
-  position: relative;
+  position: absolute;
+  inset: 0;
+  padding: inherit;
   margin: 0;
   --actions-space: 54px;
 }
+.video-card[data-fullscreen] .video-caption-edit { transform: translateZ(0); }
 .video-captions[data-mode=both] .video-caption-edit { --actions-space: 78px; }
 .video-caption-edit div[lang] { position: relative; }
 .video-caption-edit div[lang] > span { visibility: hidden; }
@@ -95,7 +101,7 @@
 .video-caption-actions {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: 4%;
   transform: translateY(-50%);
   display: flex;
 }
@@ -123,7 +129,7 @@
 .video-caption-edit [role=status]:not(:empty) {
   position: absolute;
   bottom: calc(100% + 10px);
-  right: 0;
+  right: 4%;
   z-index: 5;
   max-width: 100%;
   font: 12px/1.4 system-ui, sans-serif;

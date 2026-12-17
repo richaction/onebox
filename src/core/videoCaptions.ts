@@ -41,6 +41,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   let editing: (() => void) | undefined
   let busy = false
   const paint = (seconds = media.currentTime, force = false) => {
+    if (editing) return
     const cue = track && mode !== 'off' ? activeCue(track.cues, seconds - shift / 1000) : undefined
     if (!force && previous === cue) return
     previous = cue
@@ -88,9 +89,9 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     cc.disabled = true
     editing = editCaption(panel, cue, track.language, language, text => job.edit(cue, text), () => {
       if (!editing) return
+      editing()
       editing = undefined
       cc.disabled = false
-      panel.replaceChildren(zh, en)
       paint(media.currentTime, true)
     }, offset)
   }
