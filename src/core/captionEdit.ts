@@ -4,6 +4,7 @@ import type { Cue, Language } from './subtitleTimeline'
 export function editCaption(
   panel: HTMLElement, cue: Cue, language: Language, focus: Language,
   save: (value: Pick<Cue, 'zh' | 'en'>) => Promise<void>, close: () => void,
+  offset = cue[focus].length,
 ) {
   const doc = panel.ownerDocument
   const form = doc.createElement('form')
@@ -56,7 +57,7 @@ export function editCaption(
   form.append(tools, message)
   panel.replaceChildren(form)
   fields[focus].focus({ preventScroll: true })
-  fields[focus].select()
+  fields[focus].setSelectionRange(offset, offset)
 
   let translation: AbortController | undefined
   const lock = (busy: boolean) => {

@@ -22,7 +22,6 @@
   text-align: center;
   border-radius: 0 0 var(--ob-media-content-radius) var(--ob-media-content-radius);
   padding: 6px 4% 7px;
-  user-select: none;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
@@ -48,7 +47,11 @@
 .video-card[data-fullscreen] .video-captions[data-mode=both] div[lang=en] { font-size: clamp(15px, 1.35vw, 28px); }
 .video-captions[data-mode=zh] > [lang=en],
 .video-captions[data-mode=en] > [lang|=zh] { display: none; }
-.video-captions > [lang]:not(:empty) { cursor: text; }
+.video-captions > [lang]:not(:empty) {
+  cursor: text;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .video-caption-edit {
   position: relative;
   margin: 0;
@@ -71,7 +74,10 @@
   font: inherit;
   text-align: center;
   color: inherit;
+  caret-color: white;
+  cursor: text;
   background: transparent;
+  -webkit-user-select: text;
   user-select: text;
   scrollbar-width: none;
 }

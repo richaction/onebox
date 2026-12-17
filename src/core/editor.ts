@@ -369,7 +369,7 @@ export function createEditor(opts: {
       event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || view.composing || !(target instanceof Element) ||
       target.closest('dialog[open]')) return
     const inDocument = view.dom.contains(target)
-    if (inDocument && target.closest('hr, .chart-surface, .markdown-math, .editor-image img, .editor-image-controls, .editor-image-resize, .video-frame, .editor-video-resize')) return
+    if (inDocument && target.closest('hr, .chart-surface, .markdown-math, .editor-image img, .editor-image-controls, .editor-image-resize, .video-frame, .video-captions, .editor-video-resize')) return
 
     const isChart = (node: Node) => node.type.name === 'codeBlock' && richLanguage(String(node.attrs.language ?? '')) !== undefined
     const video = !!markedVideo(selection.node)

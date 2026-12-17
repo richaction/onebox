@@ -201,12 +201,37 @@ async function editableVideo() {
   return { card, pause, edit, track, writes, destroy: () => { dispose(); card.remove() } }
 }
 
+it.each(['en', 'zh-CN'])('places a collapsed caret at the double-click in %s and leaves subsequent selection to the textarea', async lang => {
+  const { card, edit, destroy } = await editableVideo()
+  const previous = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint')
+  try {
+    const line = card.querySelector(`.video-captions > [lang="${lang}"]`)!
+    const offset = lang === 'en' ? 2 : 0
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true, value: () => ({ offsetNode: line.firstChild, offset }),
+    })
+    const field = edit(lang)
+    expect([field.selectionStart, field.selectionEnd]).toEqual([offset, offset])
+    field.setSelectionRange(1, 1)
+    expect(field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))).toBe(true)
+    field.click()
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 1])
+    field.setRangeText('!', 1, 1, 'end')
+    expect(field.value).toBe(lang === 'en' ? 'O!kay.' : '好!的。')
+  } finally {
+    if (previous) Object.defineProperty(document, 'caretPositionFromPoint', previous)
+    else Reflect.deleteProperty(document, 'caretPositionFromPoint')
+    destroy()
+  }
+})
+
 it('pauses to correct one cue without changing its timing, translation or Markdown, and respects IME and Escape', async () => {
   const { card, pause, edit, track, writes, destroy } = await editableVideo()
   try {
     const input = edit('en')
     expect(pause).toHaveBeenCalledOnce()
     expect(document.activeElement).toBe(input)
+    expect(input.selectionStart).toBe(input.selectionEnd)
     input.value = 'All right.'
     input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }))
     expect(writes).toHaveLength(0)

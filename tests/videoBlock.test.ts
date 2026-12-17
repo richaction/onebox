@@ -165,6 +165,23 @@ it('continues writing below a video that was just inserted', () => {
   expect(selection instanceof TextSelection && !markedVideo(selection.$from.parent)).toBe(true)
 })
 
+it('keeps a click in a subtitle field from refocusing the document after video selection', () => {
+  open(VIDEO)
+  const card = mount!.querySelector('.video-card')!
+  card.querySelector('.video-frame')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  expect(selectedVideo()).toBe(true)
+  const panel = card.appendChild(document.createElement('div'))
+  panel.className = 'video-captions'
+  const field = panel.appendChild(document.createElement('textarea'))
+  field.focus()
+  field.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0,
+  }))
+  expect(document.activeElement).toBe(field)
+  expect(selectedVideo()).toBe(true)
+  expect(markdown()).toBe(VIDEO)
+})
+
 it.each(['.document-video', '.video-card'])('keeps %s whitespace unselected and clears a direct selection', async (selector) => {
   const source = `前文\n\n${VIDEO}\n\n后文`
   open(source)

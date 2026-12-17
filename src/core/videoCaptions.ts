@@ -80,7 +80,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   }
   doc.addEventListener('pointerdown', outside, true)
   cc.onclick = () => toggle(menu.hidden)
-  function edit(language: Language) {
+  function edit(language: Language, offset?: number) {
     const cue = previous
     if (!track || !cue?.[language] || editing || busy) return
     media.pause()
@@ -92,10 +92,18 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       cc.disabled = false
       panel.replaceChildren(zh, en)
       paint(media.currentTime, true)
-    })
+    }, offset)
   }
   for (const [line, language] of [[zh, 'zh'], [en, 'en']] as const) {
-    line.ondblclick = () => edit(language)
+    line.ondblclick = event => {
+      event.preventDefault()
+      // Hit-test the displayed text before the inline controls change its wrapping.
+      const { clientX: x, clientY: y } = event
+      const caret = doc.caretPositionFromPoint?.(x, y)
+      const range = caret ? undefined : doc.caretRangeFromPoint?.(x, y)
+      const node = caret?.offsetNode ?? range?.startContainer
+      edit(language, node === line.firstChild ? caret?.offset ?? range?.startOffset : undefined)
+    }
     line.onkeydown = event => {
       if (event.key !== 'Enter' || event.isComposing) return
       event.preventDefault()
