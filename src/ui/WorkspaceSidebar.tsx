@@ -32,6 +32,8 @@ function ancestors(root: string, path: string) {
 
 const nameOf = (path: string) => path.split(/[/\\]/u).filter(Boolean).at(-1) ?? path
 
+const isAssetsFolder = (entry: WorkspaceEntry) => entry.directory && entry.name.toLowerCase() === 'assets'
+
 interface SidebarContext {
   x: number
   y: number
@@ -441,12 +443,22 @@ export default function WorkspaceSidebar(props: {
   }
 
   const orderedEntries = (folder: string) => {
-    const entries = (directories[folder]?.entries ?? []).filter((entry) => entry.name !== '.DS_Store')
+    // Saved orders also include automatically placed entries, so keep assets last
+    // even when an older order ranks it ahead of newly added documents.
+    const entries: WorkspaceEntry[] = []
+    const assets: WorkspaceEntry[] = []
+    for (const entry of directories[folder]?.entries ?? []) {
+      if (entry.name === '.DS_Store') continue
+      if (isAssetsFolder(entry)) assets.push(entry)
+      else entries.push(entry)
+    }
     const order = orders()[folder]
-    if (!Array.isArray(order)) return entries
-    const ranks = new Map(order.map((path, index) => [path, index]))
-    return entries.sort((first, second) =>
-      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+    if (Array.isArray(order)) {
+      const ranks = new Map(order.map((path, index) => [path, index]))
+      entries.sort((first, second) =>
+        (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+    }
+    return entries.concat(assets)
   }
 
   const collectFiles = (
@@ -757,7 +769,7 @@ export default function WorkspaceSidebar(props: {
           if (path) placeFile(entry.path, path)
         } },
       )
-      if (props.assetCheck && entry.name.toLowerCase() === 'assets') {
+      if (props.assetCheck && isAssetsFolder(entry)) {
         actions.push({ label: '附件检查…', run: () => setAssetFolder(entry.path) })
       }
       if (clipboard() || props.onPasteSystem) actions.push({ label: '粘贴', run: () => void paste(entry.path) })
@@ -921,6 +933,12 @@ export default function WorkspaceSidebar(props: {
       return
     }
     if (!anchor || isRoot(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
+    // Only advertise drop positions that agree with the sidebar order.
+    if (isAssetsFolder(entry)) {
+      if (canMoveTo(entry, parent)) return { folder: parent, anchor: parent, edge: 'inside' }
+      return
+    }
+    if (folder && nameOf(folder).toLowerCase() === 'assets') return { folder: parent, anchor, edge: 'before' }
     return { folder: parent, anchor, edge: ratio < 0.5 ? 'before' : 'after' }
   }
 

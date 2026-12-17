@@ -223,6 +223,41 @@ it('saves the document title after a click moves focus to another control', asyn
   }
 })
 
+it('puts assets folders after all siblings, even with an old saved order and newly added files', async () => {
+  const root = '/asset-order'
+  const reader = root + '/Reader'
+  const entry = (parent: string, name: string, directory = false) => ({
+    path: parent + '/' + name, name, directory, markdown: name.endsWith('.md'),
+  })
+  const children = [entry(reader, 'assets', true), entry(reader, 'notes', true),
+    entry(reader, 'a.md'), entry(reader, 'b.md'), entry(reader, 'new.pdf')]
+  const load = vi.spyOn(desktopWorkspace, 'entries').mockResolvedValue(children)
+  const key = 'onebox:workspace-order:' + root
+  const saved = JSON.stringify({ [reader]: ['b.md', 'assets', 'notes', 'a.md'].map(name => reader + '/' + name) })
+  localStorage.setItem(key, saved)
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, entries: [entry(root, 'Assets', true), entry(root, 'Reader', true),
+      entry(root, 'assets'), entry(root, 'last.md')] },
+    visible: true, restoring: false, active: null, revision: 0,
+    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  const names = (path: string) => [...host.querySelectorAll(`ul[data-workspace-folder="${path}"] > li > .workspace-row`)]
+    .map(row => row.querySelector('.workspace-entry-name')?.textContent)
+  try {
+    expect(names(root)).toEqual(['Reader', 'assets', 'last.md', 'Assets'])
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>(`[data-workspace-entry="${reader}"] > button`)!.click())
+    await vi.waitFor(() => expect(names(reader)).toEqual(['b.md', 'notes', 'a.md', 'new.pdf', 'assets']))
+    expect(localStorage.getItem(key)).toBe(saved)
+  } finally {
+    dispose()
+    host.remove()
+    load.mockRestore()
+    localStorage.removeItem(key)
+  }
+})
+
 it('keeps the sidebar steady on open and remembers contextual placement after remount', async () => {
   const root = '/pin-test'
   const folder = { path: `${root}/folder`, name: 'folder', directory: true, markdown: false }
