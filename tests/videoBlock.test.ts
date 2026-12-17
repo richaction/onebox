@@ -204,7 +204,7 @@ it.each([true, false])('clears selection at the edge of a video-only document (e
   expect(markdown()).toBe(VIDEO)
 })
 
-it('selects the picture on the first click and plays it on the next', async () => {
+it('selects and plays on the first click, then pauses on one click even after losing focus', async () => {
   open(`前文\n\n${VIDEO}`)
   const video = await vi.waitFor(() => {
     const video = mount!.querySelector('video')
@@ -212,6 +212,7 @@ it('selects the picture on the first click and plays it on the next', async () =
     return video!
   })
   const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
+  const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
   let paused = true
   let ended = false
   vi.spyOn(video, 'paused', 'get').mockImplementation(() => paused)
@@ -228,13 +229,18 @@ it('selects the picture on the first click and plays it on the next', async () =
   const click = () => frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
   click()
   expect(selectedVideo()).toBe(true)
-  expect(play).not.toHaveBeenCalled()
-  click()
   expect(play).toHaveBeenCalledOnce()
 
   paused = false
   video.dispatchEvent(new Event('play'))
   expect(card.hasAttribute('data-playing')).toBe(true)
+  handle!.editor.view.dom.blur()
+  const controls = frame.appendChild(document.createElement('media-controls-content'))
+  controls.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  controls.remove()
+  expect(pause).not.toHaveBeenCalled()
+  click()
+  expect(pause).toHaveBeenCalledOnce()
   // Resizing works while it plays, and playback carries on in the same player.
   const grip = card.querySelector('.editor-video-resize')!
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))

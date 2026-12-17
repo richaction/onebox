@@ -28,6 +28,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   menu.className = 'video-cc-menu'
   menu.hidden = panel.hidden = top.hidden = true
   card.append(panel, cc, menu)
+  // In fullscreen the height is fixed, so reserve the mirrored bar before sizing the video.
+  const bars = new ResizeObserver(([entry]) => {
+    card.style.setProperty('--caption-height', entry.borderBoxSize[0].blockSize + 'px')
+  })
+  bars.observe(panel, { box: 'border-box' })
   let track: Track | undefined
   let mode: Mode = 'off'
   let shift = 0
@@ -90,7 +95,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     })
   }
   for (const [line, language] of [[zh, 'zh'], [en, 'en']] as const) {
-    line.title = '双击修改字幕'
     line.ondblclick = () => edit(language)
     line.onkeydown = event => {
       if (event.key !== 'Enter' || event.isComposing) return
@@ -149,6 +153,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     if (changed) {
       const keepMode = state.edited && track !== undefined
       track = next
+      zh.title = next?.language === 'zh' ? '双击修改原文' : '双击修改译文'
+      en.title = next?.language === 'en' ? '双击修改原文' : '双击修改译文'
       select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
     }
     menu.replaceChildren()
@@ -197,6 +203,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     card.removeEventListener('keydown', escape)
     for (const name of events) media.removeEventListener(name, sync)
     if (frame !== undefined) media.cancelVideoFrameCallback(frame)
+    bars.disconnect()
+    card.style.removeProperty('--caption-height')
     top.remove()
     panel.remove()
     cc.remove()

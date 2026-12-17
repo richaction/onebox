@@ -37,6 +37,7 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   getPos: () => number | undefined
   select: () => void
   preview?: () => void
+  previewOnFirstClick?: boolean
   edit?: () => void
   acceptsTap?: (event: MouseEvent) => boolean
 }, keyboardTarget = surface) {
@@ -54,8 +55,12 @@ export function bindPreviewActivation(surface: HTMLElement, actions: {
   }
   const click = (count: number) => {
     if (actions.view().composing) return
-    if (actions.preview && count !== 0 && isSelected()) actions.preview()
-    else actions.select()
+    if (!actions.preview || count === 0) return actions.select()
+    if (!isSelected()) {
+      actions.select()
+      if (!actions.previewOnFirstClick) return
+    }
+    actions.preview()
   }
   surface.dataset.objectPreviewSurface = ''
   if (actions.preview) previews.set(surface, actions.preview)

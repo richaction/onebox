@@ -24,8 +24,7 @@ it('plays a document video in a Video.js player and recovers from a load error',
   })
   await vi.waitFor(() => expect(preview.dom.querySelector('video-player')?.getAttribute('poster')).toBe('asset://localhost/assets/cover.png'))
   expect(preview.dom.hasAttribute(OWN_INPUT_ATTRIBUTE)).toBe(true)
-  // Fullscreen, picture-in-picture and casting are left out of the editor's player, including their
-  // shortcuts. Without the double-click fullscreen gesture a click on the picture plays or pauses at once.
+  // The stock shortcuts target the inner skin and would leave the captions behind.
   await vi.waitFor(() => {
     const skin = preview.dom.querySelector('video-skin')!
     const root = skin.shadowRoot ?? skin
@@ -35,7 +34,8 @@ it('plays a document video in a Video.js player and recovers from a load error',
     }
     expect(root.querySelector<HTMLElement & { disabled: boolean }>('media-hotkey[keys="k"]')?.disabled).toBe(false)
     if (skin.shadowRoot) expect(skin.shadowRoot.querySelector('style[data-onebox-trim]')?.textContent).toContain(OMITTED_VIDEO_CONTROLS)
-    for (const name of ['fullscreen', 'pip', 'airplay', 'cast']) expect(OMITTED_VIDEO_CONTROLS).toContain(`media-${name}-button`)
+    for (const name of ['pip', 'airplay', 'cast']) expect(OMITTED_VIDEO_CONTROLS).toContain(`media-${name}-button`)
+    expect(root.querySelector('button.media-fullscreen-button')).toBeTruthy()
   })
   // Playback keys belong to the player, not the editor.
   expect(preview.stopEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))).toBe(true)
@@ -49,6 +49,46 @@ it('plays a document video in a Video.js player and recovers from a load error',
   retry.click()
   await vi.waitFor(() => expect(preview.dom.querySelector('video-player video')).toBeTruthy())
   expect(retry.hidden).toBe(true)
+})
+
+it('takes the complete video card fullscreen and exits without replacing the player', async () => {
+  const preview = videoPreview(document, { href: 'assets/clip.mp4', name: '片段' }, resolve)
+  document.body.append(preview.dom)
+  const card = preview.dom.querySelector<HTMLElement>('.video-card')!
+  let active: HTMLElement | null = null
+  const change = (target: HTMLElement | null) => {
+    active = target
+    card.dispatchEvent(new Event('fullscreenchange'))
+  }
+  const previous = Object.getOwnPropertyDescriptor(document, 'fullscreenElement')
+  const exit = Object.getOwnPropertyDescriptor(document, 'exitFullscreen')
+  cleanup = () => {
+    preview.destroy()
+    preview.dom.remove()
+    if (previous) Object.defineProperty(document, 'fullscreenElement', previous)
+    else Reflect.deleteProperty(document, 'fullscreenElement')
+    if (exit) Object.defineProperty(document, 'exitFullscreen', exit)
+    else Reflect.deleteProperty(document, 'exitFullscreen')
+  }
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => active })
+  document.exitFullscreen = async () => change(null)
+  card.requestFullscreen = async () => change(card)
+  const button = await vi.waitFor(() => {
+    const skin = card.querySelector('video-skin')
+    const button = (skin?.shadowRoot ?? skin)?.querySelector<HTMLButtonElement>('button.media-fullscreen-button')
+    expect(button?.title).toBe('全屏')
+    return button!
+  })
+  const media = card.querySelector('video')!
+  media.currentTime = 8
+  button.click()
+  expect(document.fullscreenElement).toBe(card)
+  expect(button.title).toBe('退出全屏')
+  button.click()
+  expect(document.fullscreenElement).toBeNull()
+  expect(card.hasAttribute('data-fullscreen')).toBe(false)
+  expect(card.querySelector('video')).toBe(media)
+  expect(media.currentTime).toBe(8)
 })
 
 it('never discards a click inside the player as a stale editor click', async () => {

@@ -109,8 +109,7 @@ export function sharedVideoLink(text: string, automatic = false): string | undef
   if (standalone && (explicitXMedia(url) === 'video' || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
 }
 
-// Not needed in the editor for now: fullscreen, picture-in-picture and casting (AirPlay / Google Cast).
-export const OMITTED_VIDEO_CONTROLS = 'media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button'
+export const OMITTED_VIDEO_CONTROLS = 'media-pip-button, media-airplay-button, media-cast-button'
 const OMITTED_VIDEO_SHORTCUTS = [
   'media-hotkey[action="toggleFullscreen"]',
   'media-hotkey[action="togglePictureInPicture"]',
@@ -120,11 +119,19 @@ const OMITTED_VIDEO_SHORTCUTS = [
 ].join(', ')
 
 /** Trims the packaged skin to the controls the editor uses, once it has rendered. */
-function trimVideoSkin(skin: Element, alive: () => boolean, editorPlayback: boolean, frames = 60) {
+function trimVideoSkin(skin: Element, alive: () => boolean, editorPlayback: boolean, fullscreen: HTMLButtonElement, frames = 60) {
   const root = skin.shadowRoot ?? skin
   if (!root.querySelector('media-play-button')) {
-    if (frames > 0 && alive()) requestAnimationFrame(() => trimVideoSkin(skin, alive, editorPlayback, frames - 1))
+    if (frames > 0 && alive()) requestAnimationFrame(() => trimVideoSkin(skin, alive, editorPlayback, fullscreen, frames - 1))
     return
+  }
+  // The stock action targets the skin alone and would leave our captions outside fullscreen.
+  const stock = root.querySelector('media-fullscreen-button')
+  if (stock) {
+    fullscreen.className = stock.className
+    fullscreen.replaceChildren(...Array.from(stock.children, icon => icon.cloneNode(false)))
+    if (stock.nextElementSibling?.matches('media-tooltip')) stock.nextElementSibling.remove()
+    stock.replaceWith(fullscreen)
   }
   for (const element of root.querySelectorAll<HTMLElement & { disabled: boolean }>(OMITTED_VIDEO_SHORTCUTS)) element.disabled = true
   if (editorPlayback) {
@@ -161,8 +168,9 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   const disposeActivation = bindPreviewActivation(frame, {
     view: () => view,
     getPos,
-    select: () => selectPreviewObject(view, getPos),
+    select: () => { if (!card.hasAttribute('data-fullscreen')) selectPreviewObject(view, getPos) },
     preview: togglePlayback,
+    previewOnFirstClick: true,
     acceptsTap: (event) => !event.composedPath().some(target => target instanceof Element &&
       target.matches('button, input, media-controls-content, media-controls-group, media-error-dialog, .media-popup')),
   })
@@ -272,6 +280,26 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   })
   let slowTimer: ReturnType<typeof setTimeout> | undefined
   const setStatus = (message = '') => { clearTimeout(slowTimer); status.textContent = message }
+  const fullscreen = doc.createElement('button')
+  fullscreen.type = 'button'
+  const syncFullscreen = () => {
+    const active = doc.fullscreenElement === card
+    card.toggleAttribute('data-fullscreen', active)
+    fullscreen.toggleAttribute('data-fullscreen', active)
+    fullscreen.title = active ? '退出全屏' : '全屏'
+    fullscreen.setAttribute('aria-label', fullscreen.title)
+  }
+  card.addEventListener('fullscreenchange', syncFullscreen)
+  syncFullscreen()
+  fullscreen.onclick = async () => {
+    try {
+      if (doc.fullscreenElement === card) await doc.exitFullscreen()
+      else await card.requestFullscreen()
+    } catch {
+      setStatus('无法切换全屏')
+      slowTimer = setTimeout(() => setStatus(), 2500)
+    }
+  }
   const fit = (width: number, height: number) => {
     if (width && height) dom.style.setProperty('--video-ratio', String(width / height))
   }
@@ -321,7 +349,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       player = element
       video = media
       frame.prepend(element)
-      trimVideoSkin(skin, () => alive && player === element, !!editor)
+      trimVideoSkin(skin, () => alive && player === element, !!editor, fullscreen)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url
       const path = editor?.document

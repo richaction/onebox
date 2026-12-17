@@ -10,48 +10,60 @@ export function editCaption(
   form.className = 'video-caption-edit'
   form.setAttribute('aria-label', '修改当前字幕')
   const fields = { zh: doc.createElement('textarea'), en: doc.createElement('textarea') }
-  const fit = (input: HTMLTextAreaElement) => {
-    input.style.height = 'auto'
-    input.style.height = input.scrollHeight + 2 + 'px'
-  }
+  const bilingual = panel.dataset.mode === 'both'
   for (const key of ['zh', 'en'] as const) {
     if (!cue[key]) continue
     const field = fields[key]
+    field.value = cue[key]
+    if (!bilingual && key !== focus) continue
     field.rows = 1
     field.lang = key === 'zh' ? 'zh-CN' : 'en'
-    field.setAttribute('aria-label', key === 'zh' ? '中文字幕' : '英文字幕')
-    field.value = cue[key]
-    field.oninput = () => fit(field)
-    form.append(field)
+    field.title = key === language ? '原文' : '译文'
+    field.setAttribute('aria-label', (key === 'zh' ? '中文' : '英文') + field.title)
+    // Keep the original line wrapping in flow. Draft text scrolls inside that space.
+    const row = doc.createElement('div')
+    row.lang = field.lang
+    const original = doc.createElement('span')
+    original.textContent = cue[key]
+    row.append(original, field)
+    form.append(row)
   }
   const tools = doc.createElement('div')
+  tools.className = 'video-caption-actions'
   const message = doc.createElement('span')
   message.setAttribute('role', 'status')
-  tools.append(message)
-  const button = (label: string) => {
+  const button = (label: string, d: string) => {
     const el = doc.createElement('button')
     el.type = 'button'
-    el.textContent = label
+    el.title = label
+    el.setAttribute('aria-label', label)
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('aria-hidden', 'true')
+    const path = doc.createElementNS(svg.namespaceURI!, 'path')
+    path.setAttribute('d', d)
+    svg.append(path)
+    el.append(svg)
     tools.append(el)
     return el
   }
-  const translate = button('重译这一句')
-  translate.hidden = !cue.en || !cue.zh
-  translate.title = language === 'en' ? '仅将这句英文发给 GPT，更新中文草稿' : '仅将这句中文发给 GPT，更新英文草稿'
-  const cancel = button('取消')
-  const submit = button('保存')
+  const translate = button('重译这一句', 'M2 5h13M8.5 2v3M12 5c-1 5-4 9-9 12M5 9c1 2 3 4 6 6M12 22l5-12 5 12M14 18h6')
+  translate.hidden = !bilingual
+  translate.title = language === 'en' ? '重译这一句 · 仅将这句英文发给 GPT，更新中文草稿' : '重译这一句 · 仅将这句中文发给 GPT，更新英文草稿'
+  const cancel = button('取消', 'M6 6l12 12M18 6 6 18')
+  const submit = button('保存', 'M4 12l5 5L20 6')
   submit.type = 'submit'
-  form.append(tools)
+  form.append(tools, message)
   panel.replaceChildren(form)
   fields[focus].focus({ preventScroll: true })
   fields[focus].select()
-  for (const field of Object.values(fields)) if (field.parentElement) fit(field)
 
   let translation: AbortController | undefined
   const lock = (busy: boolean) => {
     fields.zh.readOnly = fields.en.readOnly = translate.disabled = submit.disabled = busy
     cancel.disabled = busy && !translation
-    cancel.textContent = translation ? '停止重译' : '取消'
+    cancel.title = translation ? '停止重译' : '取消'
+    cancel.setAttribute('aria-label', cancel.title)
   }
   const text = (key: Language) => fields[key].value.trim().replace(/[\r\n]+/g, ' ')
   const exit = () => {
@@ -72,7 +84,7 @@ export function editCaption(
       const result = await translateTrack({ language, cues: [{ ...cue, [language]: text(language) }] }, task.signal, () => {})
       task.signal.throwIfAborted()
       fields[target].value = result.cues[0][target]
-      fit(fields[target])
+      fields[target].scrollTop = 0
       message.textContent = '已重译，保存后生效'
     } catch (err) {
       message.textContent = task.signal.aborted ? '' : err instanceof Error ? err.message : String(err)

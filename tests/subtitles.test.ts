@@ -221,6 +221,25 @@ it('pauses to correct one cue without changing its timing, translation or Markdo
   } finally { destroy() }
 })
 
+it('edits a translation directly with inline icons and leaves the source untouched', async () => {
+  const { card, edit, track, writes, destroy } = await editableVideo()
+  try {
+    expect(card.querySelector<HTMLElement>('[lang=en]')?.title).toBe('双击修改原文')
+    expect(card.querySelector<HTMLElement>('[lang=zh-CN]')?.title).toBe('双击修改译文')
+    const input = edit('zh-CN')
+    expect(document.activeElement).toBe(input)
+    const icons = [...card.querySelectorAll<HTMLButtonElement>('.video-caption-actions button')]
+    expect(icons.map(el => el.getAttribute('aria-label'))).toEqual(['重译这一句', '取消', '保存'])
+    expect(icons.every(el => el.querySelector('svg') && !el.textContent)).toBe(true)
+    input.value = '可以。'
+    input.dispatchEvent(new Event('input'))
+    expect(card.querySelector('.video-caption-edit [lang=zh-CN] > span')?.textContent).toBe('好的。')
+    icons[2].click()
+    await vi.waitFor(() => expect(card.querySelector('.video-captions')?.textContent).toBe('可以。Okay.'))
+    expect(JSON.parse(writes[0]).cues[0]).toEqual({ ...track.cues[0], zh: '可以。' })
+  } finally { destroy() }
+})
+
 it('sends only the corrected sentence for retranslation and lets the user review before saving', async () => {
   stubTranslation([{ id: 0, text: '开始吧。' }])
   const { card, edit, writes, destroy } = await editableVideo()
@@ -244,6 +263,8 @@ it('preserves a failed edit for retry and keeps the previous display mode', asyn
     const english = [...card.querySelectorAll<HTMLButtonElement>('.video-cc-menu button')].find(button => button.textContent === 'English')!
     english.click()
     const input = edit('en')
+    expect(card.querySelectorAll('textarea')).toHaveLength(1)
+    expect(card.querySelector<HTMLButtonElement>('button[aria-label="重译这一句"]')?.hidden).toBe(true)
     input.value = 'Another line.'
     vi.mocked(invoke).mockRejectedValueOnce(new Error('写入失败'))
     const submit = () => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
