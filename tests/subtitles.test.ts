@@ -210,7 +210,19 @@ it.each(['en', 'zh-CN'])('places a collapsed caret at the double-click in %s and
     Object.defineProperty(document, 'caretPositionFromPoint', {
       configurable: true, value: () => ({ offsetNode: line.firstChild, offset }),
     })
+    const focused: number[][] = []
+    card.addEventListener('focus', event => {
+      const field = event.target
+      if (field instanceof HTMLTextAreaElement) focused.push([field.selectionStart, field.selectionEnd])
+    }, true)
+    for (const detail of [1, 2]) {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail })
+      line.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(true)
+    }
     const field = edit(lang)
+    // Setting the caret after focus can make WebKit scroll the surrounding document.
+    expect(focused).toEqual([[offset, offset]])
     expect([field.selectionStart, field.selectionEnd]).toEqual([offset, offset])
     field.setSelectionRange(1, 1)
     expect(field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))).toBe(true)

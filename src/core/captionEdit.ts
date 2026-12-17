@@ -18,6 +18,8 @@ export function editCaption(
     field.value = cue[key]
     if (!bilingual && key !== focus) continue
     field.rows = 1
+    field.spellcheck = false
+    field.setAttribute('autocorrect', 'off')
     field.lang = key === 'zh' ? 'zh-CN' : 'en'
     field.title = key === language ? '原文' : '译文'
     field.setAttribute('aria-label', (key === 'zh' ? '中文' : '英文') + field.title)
@@ -55,9 +57,10 @@ export function editCaption(
   const submit = button('保存', 'M4 12l5 5L20 6')
   submit.type = 'submit'
   form.append(tools, message)
+  // WebKit reveals a selection made after focus even with preventScroll.
+  fields[focus].setSelectionRange(offset, offset)
   panel.replaceChildren(form)
   fields[focus].focus({ preventScroll: true })
-  fields[focus].setSelectionRange(offset, offset)
 
   let translation: AbortController | undefined
   const lock = (busy: boolean) => {

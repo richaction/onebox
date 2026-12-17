@@ -52,6 +52,11 @@
   -webkit-user-select: none;
   user-select: none;
 }
+/* ProseMirror makes the selected block draggable. Let WebKit handle text gestures directly. */
+.ProseMirror-selectednode:has(> .document-video .video-caption-edit),
+.document-video.ProseMirror-selectednode:has(.video-caption-edit) {
+  -webkit-user-drag: none;
+}
 .video-caption-edit {
   position: relative;
   margin: 0;
@@ -72,6 +77,7 @@
   border-radius: 4px;
   resize: none;
   font: inherit;
+  text-wrap: wrap;
   text-align: center;
   color: inherit;
   caret-color: white;

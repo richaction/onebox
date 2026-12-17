@@ -95,6 +95,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     }, offset)
   }
   for (const [line, language] of [[zh, 'zh'], [en, 'en']] as const) {
+    // Keep the focusable preview from scrolling into view before the double-click.
+    line.onmousedown = event => { if (event.button === 0) event.preventDefault() }
     line.ondblclick = event => {
       event.preventDefault()
       // Hit-test the displayed text before the inline controls change its wrapping.
