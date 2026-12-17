@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import MarkdownIt from 'markdown-it'
 import { markedVideo, sharedVideoLink, videoParagraph } from '../src/core/video'
 import { parseMarkdown, serializeMarkdown } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
@@ -14,7 +15,15 @@ describe('video attachments', () => {
   it.each([null, 'assets/cover.png'])('round trips the local link and cover (%s)', poster => {
     const asset = { name: '武汉 [现场]', href: 'assets/video.mp4', poster }
     const doc = schema.nodeFromJSON({ type: 'doc', content: [videoParagraph(asset)] })
-    const restored = parseMarkdown(serializeMarkdown(doc), schema)
+    const markdown = serializeMarkdown(doc)
+    const standard = document.createElement('div')
+    standard.innerHTML = new MarkdownIt('commonmark').render(markdown)
+    const link = standard.querySelector('p > a')!
+    expect(link.getAttribute('href')).toBe(asset.href)
+    if (poster) expect(link.querySelector('img')?.getAttribute('src')).toBe(poster)
+    else expect(link.textContent).toBe(asset.name)
+    expect(markdown).not.toContain('onebox-subtitles')
+    const restored = parseMarkdown(markdown, schema)
     expect(markedVideo(restored.firstChild!)).toMatchObject({ href: asset.href, name: asset.name, ...(poster && { poster }) })
     expect(relativeReferences(restored).map(ref => ref.href)).toEqual(poster ? [asset.href, poster] : [asset.href])
     expect(markedVideo(parseMarkdown('[普通附件](assets/video.mp4)', schema).firstChild!)).toBeUndefined()

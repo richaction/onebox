@@ -1,4 +1,5 @@
-import { activeCue, type Track } from './subtitleTimeline'
+import { activeCue, type Language, type Track } from './subtitleTimeline'
+import { editCaption } from './captionEdit'
 import { exportSubtitles, watchSubtitles } from '../io/videoSubtitles'
 import './videoCaptions.css'
 
@@ -6,6 +7,10 @@ type Mode = 'off' | 'zh' | 'en' | 'both'
 
 export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path: string, href: string) {
   const doc = card.ownerDocument
+  const top = doc.createElement('div')
+  top.className = 'video-letterbox'
+  top.setAttribute('aria-hidden', 'true')
+  card.prepend(top)
   const panel = doc.createElement('div')
   panel.className = 'video-captions'
   const zh = doc.createElement('div')
@@ -21,19 +26,22 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   cc.setAttribute('aria-expanded', 'false')
   const menu = doc.createElement('div')
   menu.className = 'video-cc-menu'
-  menu.hidden = panel.hidden = true
+  menu.hidden = panel.hidden = top.hidden = true
   card.append(panel, cc, menu)
   let track: Track | undefined
   let mode: Mode = 'off'
   let shift = 0
   let frame: number | undefined
   let previous: ReturnType<typeof activeCue>
+  let editing: (() => void) | undefined
+  let busy = false
   const paint = (seconds = media.currentTime, force = false) => {
     const cue = track && mode !== 'off' ? activeCue(track.cues, seconds - shift / 1000) : undefined
     if (!force && previous === cue) return
     previous = cue
     zh.textContent = mode === 'en' ? '' : cue?.zh ?? ''
     en.textContent = mode === 'zh' ? '' : cue?.en ?? ''
+    for (const line of [zh, en]) line.tabIndex = line.textContent ? 0 : -1
   }
   function sync() {
     paint()
@@ -52,7 +60,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   for (const name of events) media.addEventListener(name, sync)
   function select(value: Mode) {
     mode = value
-    panel.hidden = mode === 'off'
+    top.hidden = panel.hidden = mode === 'off'
     panel.dataset.mode = value
     cc.dataset.active = String(!panel.hidden)
     paint(media.currentTime, true)
@@ -67,6 +75,30 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   }
   doc.addEventListener('pointerdown', outside, true)
   cc.onclick = () => toggle(menu.hidden)
+  function edit(language: Language) {
+    const cue = previous
+    if (!track || !cue?.[language] || editing || busy) return
+    media.pause()
+    toggle(false)
+    cc.disabled = true
+    editing = editCaption(panel, cue, track.language, language, text => job.edit(cue, text), () => {
+      if (!editing) return
+      editing = undefined
+      cc.disabled = false
+      panel.replaceChildren(zh, en)
+      paint(media.currentTime, true)
+    })
+  }
+  for (const [line, language] of [[zh, 'zh'], [en, 'en']] as const) {
+    line.title = '双击修改字幕'
+    line.ondblclick = () => edit(language)
+    line.onkeydown = event => {
+      if (event.key !== 'Enter' || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      edit(language)
+    }
+  }
   const escape = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); toggle(false); cc.focus() }
   }
@@ -94,15 +126,31 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     div.setAttribute('role', 'status')
     menu.append(div)
   }
+  const progressRow = doc.createElement('div')
+  progressRow.className = 'video-cc-job'
+  const status = doc.createElement('span')
+  status.setAttribute('role', 'status')
+  const meter = doc.createElement('progress')
   const job = watchSubtitles({ document: path, href }, state => {
     const next = state.track
-    const dual = next?.cues.every(c => c.en && c.zh)
-    if (next !== track) {
-      track = next
-      select(dual ? 'both' : next?.language ?? 'off')
-    }
+    const changed = next !== track
+    busy = !!state.progress
     cc.textContent = state.progress ? '…' : 'CC'
     cc.title = state.progress ?? '字幕'
+    if (state.progress) {
+      status.textContent = state.progress
+      meter.setAttribute('aria-label', state.progress)
+      if (state.fraction === undefined) meter.removeAttribute('value')
+      else meter.value = state.fraction
+      // Keep focus on Cancel and preserve the bar transition between streamed lines.
+      if (!changed && progressRow.parentNode === menu) return
+    }
+    const dual = next?.cues.every(c => c.en && c.zh)
+    if (changed) {
+      const keepMode = state.edited && track !== undefined
+      track = next
+      select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
+    }
     menu.replaceChildren()
     if (state.error) note(state.error)
     if (next) {
@@ -128,8 +176,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       menu.append(row)
     }
     if (state.progress) {
-      note(state.progress)
-      button('取消', () => job.cancel())
+      progressRow.replaceChildren(status, button('取消', () => job.cancel()), meter)
+      menu.append(progressRow)
       return
     }
     if (!next) {
@@ -142,11 +190,14 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     button('本地识别 · Qwen', () => void job.start('qwen'))
   })
   return () => {
+    editing?.()
+    editing = undefined
     job.destroy()
     doc.removeEventListener('pointerdown', outside, true)
     card.removeEventListener('keydown', escape)
     for (const name of events) media.removeEventListener(name, sync)
     if (frame !== undefined) media.cancelVideoFrameCallback(frame)
+    top.remove()
     panel.remove()
     cc.remove()
     menu.remove()

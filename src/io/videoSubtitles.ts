@@ -1,12 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
-import { parseSubtitle, segmentWords, subtitleVtt, type Track } from '../core/subtitleTimeline'
+import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
 type Action = 'qwen' | 'bilingual' | 'translate' | File
-type State = { track?: Track; progress?: string; error?: string }
+type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
 const sessions = new Map<string, ReturnType<typeof session>>()
@@ -22,10 +22,12 @@ function session(source: Source, release: () => void) {
   const listeners = new Set<(state: State) => void>()
   let state: State = { progress: '读取字幕…' }
   let job: AbortController | undefined
+  let lastSaved: string | undefined
+  let saving = false
   function update(next: State) {
     state = next
     for (const fn of listeners) fn(state)
-    if (!listeners.size && !job) release()
+    if (!listeners.size && !job && !saving) release()
   }
   const message = (error: unknown) => error instanceof Error ? error.message : String(error)
   async function load() {
@@ -37,29 +39,51 @@ function session(source: Source, release: () => void) {
           !track.cues.every((c, i) => c.start >= 0 && Number.isFinite(c.start) && Number.isFinite(c.end) &&
             c.end > c.start && (!i || c.start >= track.cues[i - 1].end) &&
             typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error('字幕文件格式不正确')
+      lastSaved = content
       update({ track })
     } catch (e) { update({ error: message(e) }) }
   }
   void load()
 
+  async function persist(next: Track) {
+    const content = JSON.stringify({ oneboxSubtitles: 1, ...next })
+    await invoke('video_subtitles', { ...source, content, expected: lastSaved })
+    lastSaved = content
+  }
+
+  async function edit(cue: Cue, text: Pick<Cue, 'zh' | 'en'>) {
+    if (state.progress || saving) throw new Error('请等待字幕任务完成')
+    const track = state.track
+    if (!track || !track.cues.includes(cue)) throw new Error('字幕已更改，请重新编辑')
+    if (cue.zh === text.zh && cue.en === text.en) return
+    const next = { ...track, cues: track.cues.map(item => item === cue ? { ...item, zh: text.zh, en: text.en } : item) }
+    saving = true
+    try {
+      await persist(next)
+      update({ track: next, edited: true })
+    } finally {
+      saving = false
+      if (!listeners.size) release()
+    }
+  }
+
   async function start(action: Action) {
-    if (state.progress) return
+    if (state.progress || saving) return
     job = new AbortController()
     const { signal } = job
     let track = state.track
     let error: string | undefined
-    const progress = (progress: string) => update({ track, progress })
-    const persist = async (next: Track) => {
+    const progress = (progress: string, fraction?: number) => update({ track, progress, fraction })
+    const saveTrack = async (next: Track) => {
       signal.throwIfAborted()
-      const content = JSON.stringify({ oneboxSubtitles: 1, ...next })
-      await invoke('video_subtitles', { ...source, content })
+      await persist(next)
+      track = next
     }
     try {
       if (typeof action !== 'string') {
         progress('导入字幕…')
         if (action.size > 4 * 1024 * 1024) throw new Error('字幕文件超过 4 MB')
-        track = parseSubtitle(await action.text())
-        await persist(track)
+        await saveTrack(parseSubtitle(await action.text()))
       } else if (action !== 'translate') {
         const id = 'subtitle:' + crypto.randomUUID()
         const engine = 'qwen'
@@ -73,16 +97,14 @@ function session(source: Source, release: () => void) {
         const data = await invoke<string>('transcribe_video', { ...source, id, engine })
         signal.removeEventListener('abort', cancel)
         signal.throwIfAborted()
-        track = segmentWords(JSON.parse(data).words)
         // Save the original first so a failed or cancelled translation is resumable.
-        await persist(track)
+        await saveTrack(segmentWords(JSON.parse(data).words))
       }
       if (track && (action === 'translate' || action === 'bilingual')) {
         signal.throwIfAborted()
         const total = track.cues.length
         progress('GPT 翻译中…')
-        track = await translateTrack(track, signal, n => progress('GPT 翻译 ' + n + '/' + total))
-        await persist(track)
+        await saveTrack(await translateTrack(track, signal, n => progress(`GPT 翻译 ${n}/${total}`, n / total)))
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)
@@ -96,10 +118,10 @@ function session(source: Source, release: () => void) {
       listeners.add(fn)
       fn(state)
       return {
-        start, cancel: () => job?.abort(),
+        start, edit, cancel: () => job?.abort(),
         destroy() {
           listeners.delete(fn)
-          if (!listeners.size && !job && !state.progress) release()
+          if (!listeners.size && !job && !saving && !state.progress) release()
         },
       }
     },

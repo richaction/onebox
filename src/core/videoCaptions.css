@@ -1,6 +1,18 @@
+.video-card:has(> .video-captions:not([hidden])) {
+  display: grid;
+  /* The two flexible rows share the caption height, including wrapped lines. */
+  grid-template: 1fr auto 1fr / minmax(0, 1fr);
+}
+.video-letterbox {
+  background: #080808;
+  border-radius: var(--ob-media-content-radius) var(--ob-media-content-radius) 0 0;
+}
 .video-card:has(> .video-captions:not([hidden])) .video-frame {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
+  width: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+.video-card:has(> .video-captions:not([hidden])) .video-skin {
   --media-border-radius: 0;
 }
 .video-captions {
@@ -9,21 +21,62 @@
   color: white;
   text-align: center;
   border-radius: 0 0 var(--ob-media-content-radius) var(--ob-media-content-radius);
-  padding: 10px 4%;
+  padding: 6px 4% 7px;
   user-select: none;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
-.video-captions > div { font: 500 clamp(13px, 3.4cqw, 18px)/1.4 system-ui, sans-serif; }
+.video-captions > div {
+  font: 500 clamp(13px, 3.4cqw, 18px)/1.3 system-ui, sans-serif;
+  min-height: 1lh;
+}
 .video-captions[data-mode=both] > [lang=en] {
   color: #ccc;
   font-size: clamp(12px, 2.9cqw, 15px);
   font-weight: 400;
-  margin-top: 3px;
+  margin-top: 2px;
 }
-.video-captions:not([hidden]) > div { min-height: 2lh; align-content: center; }
 .video-captions[data-mode=zh] > [lang=en],
-.video-captions[data-mode=en] > [lang=zh] { display: none; }
+.video-captions[data-mode=en] > [lang|=zh] { display: none; }
+.video-captions > [lang]:not(:empty) { cursor: text; }
+.video-caption-edit {
+  display: grid;
+  gap: 4px;
+  color: #fff;
+  font: 13px/1.35 system-ui, sans-serif;
+  text-wrap: wrap;
+}
+.video-caption-edit textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  max-height: 100px;
+  resize: none;
+  font: 15px/1.35 system-ui, sans-serif;
+  text-align: center;
+  user-select: text;
+  color: inherit;
+  background: #fff1;
+  border: 1px solid #ffffff25;
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+.video-caption-edit textarea:focus { outline: none; border-color: #75bcff; }
+.video-caption-edit > div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.video-caption-edit [role=status] { flex: 1; min-width: 0; color: #ddd; text-align: start; font-size: 12px; }
+.video-caption-edit [role=status]:not(:empty) { min-width: min(140px, 100%); }
+.video-caption-edit button {
+  cursor: pointer;
+  color: inherit;
+  background: #fff1;
+  border: 0;
+  font: inherit;
+  padding: 4px 9px;
+  border-radius: 5px;
+}
+.video-caption-edit button:hover { background: #fff3; }
+.video-caption-edit button[type=submit] { background: #fff; color: #111; }
+.video-caption-edit button:disabled { opacity: .5; cursor: default; }
 .video-cc, .video-cc-menu {
   position: absolute;
   z-index: 5;
@@ -53,6 +106,16 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+/* Anchor to the top bar even when a wrapped subtitle changes its height. */
+.video-letterbox:not([hidden]) ~ .video-cc {
+  grid-row: 1 / 2;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.video-letterbox:not([hidden]) ~ .video-cc-menu {
+  grid-row: 1 / 2;
+  top: calc(50% + 17px);
+}
 .video-cc-menu button {
   border: 0;
   background: transparent;
@@ -77,3 +140,30 @@
 }
 .video-cc-offset button { width: auto; font-size: 16px; }
 .video-cc-menu [role=status] { padding: 7px 10px; color: #ddd; overflow-wrap: anywhere; }
+.video-cc-job { display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 0 4px 6px; }
+.video-cc-job [role=status] { padding: 5px 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.video-cc-job button { padding: 5px 4px; font-size: 12px; }
+.video-cc-job progress {
+  appearance: none;
+  grid-column: 1 / -1;
+  width: calc(100% - 8px);
+  min-width: 0;
+  height: 4px;
+  margin: 3px 4px 0;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #ffffff30;
+}
+.video-cc-job progress::-webkit-progress-bar { background: transparent; }
+.video-cc-job progress::-webkit-progress-value { background: #75bcff; border-radius: 4px; transition: width .2s; }
+.video-cc-job progress::-moz-progress-bar { background: #75bcff; border-radius: 4px; }
+.video-cc-job progress:indeterminate {
+  background: linear-gradient(#75bcff 0 0) 0 0 / 36% 100% no-repeat #ffffff30;
+  animation: video-cc-busy 1.1s ease-in-out infinite alternate;
+}
+@keyframes video-cc-busy { to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .video-cc-job progress:indeterminate { animation: none; background-position: center; }
+  .video-cc-job progress::-webkit-progress-value { transition: none; }
+}

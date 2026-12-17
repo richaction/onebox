@@ -1,10 +1,28 @@
 import { ai, type AiModel } from './ai'
 import type { Track } from '../core/subtitleTimeline'
 
-async function translateBatch(text: string, model: AiModel, signal: AbortSignal) {
+// Only count complete line objects from the structured response. The final
+// message is still validated as a whole before any translations are saved.
+function streamedLines(prefix: string, offset: number, size: number) {
+  const end = prefix.lastIndexOf('}')
+  try {
+    const { lines } = JSON.parse(prefix.slice(0, end + 1) + ']}')
+    if (!Array.isArray(lines) || lines.length >= size) return 0
+    const ids = new Set<number>()
+    for (const { id, text } of lines) {
+      if (!Number.isInteger(id) || id < offset || id >= offset + size || typeof text !== 'string' || !text.trim()) return 0
+      ids.add(id)
+    }
+    return ids.size
+  } catch { return 0 } // A brace can also be part of an unfinished subtitle string.
+}
+
+async function translateBatch(text: string, model: AiModel, signal: AbortSignal, onLine: (prefix: string) => void) {
   const thread = await ai.newThread('subtitles')
   let turn: string | undefined
   let output = ''
+  let prefix = ''
+  let itemId: string | undefined
   let unsubscribe: (() => void) | undefined
   const result = Promise.withResolvers<string>()
   void result.promise.catch(() => {}) // Cancellation may arrive before turn/start returns.
@@ -16,6 +34,14 @@ async function translateBatch(text: string, model: AiModel, signal: AbortSignal)
       if (event.method === 'disconnected') return result.reject(new Error('GPT 连接中断'))
       if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
       if (event.method === 'turn/started') turn = event.params.turn.id
+      if (event.method === 'item/agentMessage/delta' && !signal.aborted) {
+        if (itemId !== event.params.itemId) {
+          itemId = event.params.itemId
+          prefix = ''
+        }
+        prefix += event.params.delta
+        if (event.params.delta.includes('}')) onLine(prefix)
+      }
       if (event.method === 'item/completed' && event.params.item.type === 'agentMessage' &&
           event.params.item.phase !== 'commentary') output = event.params.item.text
       if (event.method === 'turn/completed') {
@@ -47,7 +73,14 @@ export async function translateTrack(track: Track, signal: AbortSignal, progress
     signal.throwIfAborted()
     const lines = cues.slice(offset, offset + size).map((c, i) => ({ id: offset + i, text: c[language] }))
     const context = translated.slice(Math.max(0, offset - 3), offset).map(({ en, zh }) => ({ en, zh }))
-    const result = await translateBatch(JSON.stringify({ target, context, lines }), model, signal)
+    let reported = 0
+    const result = await translateBatch(JSON.stringify({ target, context, lines }), model, signal, prefix => {
+      const count = streamedLines(prefix, offset, lines.length)
+      if (count > reported) {
+        reported = count
+        progress(offset + count)
+      }
+    })
     signal.throwIfAborted()
     if (!Array.isArray(result) || result.length !== lines.length) throw new Error('字幕翻译数量不符')
     const byId = new Map(result.map(item => [item.id, item.text]))

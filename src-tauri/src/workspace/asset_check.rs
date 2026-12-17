@@ -184,6 +184,14 @@ fn scan(roots: Vec<PathBuf>) -> Report {
             }
         }
     }
+    // Subtitle edits live beside videos and are read implicitly, without a Markdown link.
+    report.assets.retain(|path, asset| {
+        !asset.sources.is_empty()
+            || !path
+                .as_os_str()
+                .as_encoded_bytes()
+                .ends_with(crate::subtitles::CACHE_SUFFIX.as_bytes())
+    });
     report
 }
 
@@ -308,6 +316,11 @@ mod tests {
         let image = assets.join("图 1.png");
         fs::write(&image, b"picture").unwrap();
         fs::write(assets.join("movie.mp4"), b"video").unwrap();
+        fs::write(
+            assets.join("movie.mp4.onebox-subtitles.json"),
+            b"edited captions",
+        )
+        .unwrap();
         fs::write(assets.join("free.pdf"), b"").unwrap();
         fs::write(assets.join(".DS_Store"), b"hidden").unwrap();
         fs::create_dir(assets.join(".private")).unwrap();

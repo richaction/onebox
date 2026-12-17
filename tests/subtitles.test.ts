@@ -68,6 +68,53 @@ it('rejects repeated ids instead of misaligning subtitles', async () => {
   await expect(translateTrack(parseSubtitle(source), new AbortController().signal, () => {})).rejects.toThrow(/编号/)
   expect(ai.closeThread).toHaveBeenCalled()
 })
+
+it('shows an indeterminate recognition bar, then advances with complete translated lines', async () => {
+  const recognition = Promise.withResolvers<string>()
+  vi.mocked(invoke).mockImplementation(async name => {
+    if (name === 'subtitle_plugins') return { supported: true, qwen: { ready: true } }
+    if (name === 'transcribe_video') return recognition.promise
+    return null
+  })
+  let receive!: (event: AiEvent) => void
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock' }])
+  vi.spyOn(ai, 'newThread').mockResolvedValue('cc')
+  vi.spyOn(ai, 'events').mockImplementation(async listener => { receive = listener; return () => {} })
+  vi.spyOn(ai, 'start').mockResolvedValue('turn')
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+  const card = document.createElement('div')
+  const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'progress.md', 'clip.mp4')
+  const bar = () => card.querySelector('progress')
+  const delta = (text: string) => receive({ method: 'item/agentMessage/delta', params: {
+    threadId: 'cc', turnId: 'turn', itemId: 'result', delta: text,
+  } })
+  try {
+    await vi.waitFor(() => expect(bar()).toBeNull())
+    card.querySelector<HTMLButtonElement>('.video-cc')!.click()
+    card.querySelector<HTMLButtonElement>('.video-cc-menu button')!.click()
+    await vi.waitFor(() => expect(bar()?.getAttribute('aria-label')).toContain('Qwen'))
+    expect(bar()?.hasAttribute('value')).toBe(false)
+    recognition.resolve(JSON.stringify({ words: [
+      { start: 1, end: 2, text: 'Okay.' }, { start: 3, end: 4, text: 'Calendar.' },
+    ] }))
+    await vi.waitFor(() => expect(ai.start).toHaveBeenCalled())
+    const cancel = card.querySelector('.video-cc-job button')
+    expect(bar()?.getAttribute('aria-label')).toContain('GPT')
+    delta('{"lines":[{"id":1,"text":"日}')
+    expect(bar()?.hasAttribute('value')).toBe(false)
+    delta('历"},{"id":0,')
+    expect(bar()?.value).toBe(.5)
+    expect(card.querySelector('.video-cc-job button')).toBe(cancel)
+    expect(bar()?.getAttribute('aria-label')).toContain('1/2')
+    receive({ method: 'item/completed', params: { threadId: 'cc', turnId: 'turn', item: {
+      type: 'agentMessage', id: 'result', text: '{"lines":[{"id":1,"text":"日}历"},{"id":0,"text":"好"}]}',
+    } } })
+    receive({ method: 'turn/completed', params: { threadId: 'cc', turn: { id: 'turn', status: 'completed' } } })
+    await vi.waitFor(() => expect(bar()).toBeNull())
+    expect(card.querySelector('.video-captions')?.getAttribute('data-mode')).toBe('both')
+  } finally { destroy() }
+})
+
 it('renders both languages below the frame and clears the panel on seek and destroy', async () => {
   const track = parseSubtitle(source)
   track.cues.forEach(c => { c.zh = '中文' })
@@ -78,12 +125,16 @@ it('renders both languages below the frame and clears the panel on seek and dest
   try {
     await vi.waitFor(() => expect(card.querySelector('.video-cc')!.textContent).toBe('CC'))
     const panel = card.querySelector<HTMLElement>('.video-captions')!
+    const top = card.querySelector<HTMLElement>('.video-letterbox')!
+    expect(top.nextElementSibling).toBe(video)
+    expect(top.hidden).toBe(false)
     expect(panel.previousElementSibling).toBe(video)
     video.currentTime = 5
     video.dispatchEvent(new Event('seeked'))
     expect(panel.textContent).toBe('中文Okay.')
     card.querySelector<HTMLButtonElement>('button[aria-pressed=false]')!.click()
     expect(panel.hidden).toBe(true)
+    expect(top.hidden).toBe(true)
     video.currentTime = 6
     video.dispatchEvent(new Event('seeked'))
     expect(panel.textContent).toBe('')
@@ -118,4 +169,97 @@ it('keeps local captions when GPT is unavailable, even across a video remount', 
   expect(JSON.parse(writes[0]).cues[0].en).toBe('Hello')
   expect(listen.mock.lastCall?.[0].error).toMatch(/登录/)
   second.destroy()
+})
+
+async function editableVideo() {
+  const track = parseSubtitle(source)
+  track.cues[0].zh = '好的。'
+  track.cues[1].zh = '日历。'
+  const original = JSON.stringify({ oneboxSubtitles: 1, ...track })
+  let saved = original
+  const writes: string[] = []
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command !== 'video_subtitles') throw new Error('unexpected command ' + command)
+    if (args && 'content' in args) {
+      expect(args.expected).toBe(saved)
+      saved = String(args.content)
+      writes.push(saved)
+    }
+    return saved
+  })
+  const card = document.body.appendChild(document.createElement('div'))
+  const video = card.appendChild(document.createElement('video'))
+  const pause = vi.spyOn(video, 'pause')
+  const dispose = attachCaptions(card, video, 'edit.md', 'assets/edit.mp4')
+  await vi.waitFor(() => expect(card.querySelector('.video-captions')?.getAttribute('data-mode')).toBe('both'))
+  video.currentTime = 5
+  video.dispatchEvent(new Event('seeked'))
+  const edit = (lang: string) => {
+    card.querySelector<HTMLElement>(`.video-captions > [lang="${lang}"]`)!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    return card.querySelector<HTMLTextAreaElement>(`textarea[lang="${lang}"]`)!
+  }
+  return { card, pause, edit, track, writes, destroy: () => { dispose(); card.remove() } }
+}
+
+it('pauses to correct one cue without changing its timing, translation or Markdown, and respects IME and Escape', async () => {
+  const { card, pause, edit, track, writes, destroy } = await editableVideo()
+  try {
+    const input = edit('en')
+    expect(pause).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(input)
+    input.value = 'All right.'
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }))
+    expect(writes).toHaveLength(0)
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
+    await vi.waitFor(() => expect(card.querySelector('.video-captions')?.textContent).toBe('好的。All right.'))
+    expect(JSON.parse(writes[0]).cues).toEqual([{ ...track.cues[0], en: 'All right.' }, track.cues[1]])
+    const chinese = edit('zh-CN')
+    chinese.value = '未保存'
+    chinese.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+    expect(writes).toHaveLength(1)
+    expect(card.querySelector('.video-captions')?.textContent).toBe('好的。All right.')
+  } finally { destroy() }
+})
+
+it('sends only the corrected sentence for retranslation and lets the user review before saving', async () => {
+  stubTranslation([{ id: 0, text: '开始吧。' }])
+  const { card, edit, writes, destroy } = await editableVideo()
+  try {
+    edit('en').value = 'Let’s start.'
+    card.querySelector<HTMLButtonElement>('.video-caption-edit button')!.click()
+    await vi.waitFor(() => expect(card.querySelector<HTMLTextAreaElement>('textarea[lang=zh-CN]')?.value).toBe('开始吧。'))
+    expect(JSON.parse(vi.mocked(ai.start).mock.calls[0][1])).toEqual({
+      target: 'zh', context: [], lines: [{ id: 0, text: 'Let’s start.' }],
+    })
+    expect(writes).toHaveLength(0)
+    card.querySelector<HTMLButtonElement>('.video-caption-edit button[type=submit]')!.click()
+    await vi.waitFor(() => expect(card.querySelector('.video-captions')?.textContent).toBe('开始吧。Let’s start.'))
+    expect(writes).toHaveLength(1)
+  } finally { destroy() }
+})
+
+it('preserves a failed edit for retry and keeps the previous display mode', async () => {
+  const { card, edit, writes, destroy } = await editableVideo()
+  try {
+    const english = [...card.querySelectorAll<HTMLButtonElement>('.video-cc-menu button')].find(button => button.textContent === 'English')!
+    english.click()
+    const input = edit('en')
+    input.value = 'Another line.'
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('写入失败'))
+    const submit = () => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' }))
+    submit()
+    await vi.waitFor(() => expect(card.querySelector('.video-caption-edit [role=status]')?.textContent).toBe('写入失败'))
+    expect(input.value).toBe('Another line.')
+    expect(writes).toHaveLength(0)
+    submit()
+    await vi.waitFor(() => expect(card.querySelector('.video-captions')?.textContent).toBe('Another line.'))
+    expect(card.querySelector('.video-captions')?.getAttribute('data-mode')).toBe('en')
+    const second = document.createElement('div')
+    const media = second.appendChild(document.createElement('video'))
+    media.currentTime = 5
+    const dispose = attachCaptions(second, media, 'edit.md', 'assets/edit.mp4')
+    try {
+      expect(second.querySelector('.video-captions')?.textContent).toBe('好的。Another line.')
+    } finally { dispose() }
+  } finally { destroy() }
 })
