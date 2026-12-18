@@ -4,7 +4,6 @@ use std::io::{self, Read};
 const MIB: usize = 1024 * 1024;
 pub(crate) const DOCUMENT_LIMIT: u64 = 32 * MIB as u64;
 pub(crate) const INPUT_LIMIT: usize = 32 * MIB;
-const OPTIMIZE_ABOVE: usize = MIB;
 const IMAGE_LIMIT: usize = 8 * MIB;
 
 // Repack only the zlib stream. Even the original PNG row filters stay intact.
@@ -73,15 +72,14 @@ pub(crate) fn prepare(input: impl Read) -> Result<Vec<u8>, String> {
     if bytes.len() > INPUT_LIMIT {
         return Err("单张原图超过 32 MiB，请选择其他图片或使用链接".into());
     }
-    if bytes.len() > OPTIMIZE_ABOVE {
-        if let Some(smaller) = repack_png(&bytes) {
-            bytes = smaller;
-        }
+    // Paste waits for this result. Preserve the original bytes (and asset hash)
+    // unless lossless compression is needed to fit the single-image limit.
+    if bytes.len() <= IMAGE_LIMIT {
+        return Ok(bytes);
     }
-    if bytes.len() > IMAGE_LIMIT {
-        return Err("保留原画质后单张仍超过 8 MiB，请选择其他图片或使用链接".into());
-    }
-    Ok(bytes)
+    repack_png(&bytes)
+        .filter(|packed| packed.len() <= IMAGE_LIMIT)
+        .ok_or_else(|| "保留原画质后单张仍超过 8 MiB，请选择其他图片或使用链接".into())
 }
 
 #[cfg(test)]
@@ -97,18 +95,19 @@ mod tests {
         file.extend_from_slice(&crc32fast::hash(&file[start..]).to_be_bytes());
     }
 
-    #[test]
-    fn optimizes_a_large_rgba_png_without_changing_rows_or_metadata() {
+    fn uncompressed_png(height: u32) -> (Vec<u8>, Vec<u8>, usize) {
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        chunk(&mut png, b"IHDR", &[0, 0, 2, 0, 0, 0, 3, 0, 8, 6, 0, 0, 0]);
+        let mut header = [0, 0, 2, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0];
+        header[4..8].copy_from_slice(&height.to_be_bytes());
+        chunk(&mut png, b"IHDR", &header);
         chunk(&mut png, b"sRGB", &[0]);
         chunk(&mut png, b"tEXt", b"Description\0Original screenshot");
-        let prefix = png.clone();
+        let start = png.len();
         let mut row = vec![0];
         for i in 0..512 {
             row.extend_from_slice(&[190, 65, 20, (i % 256) as u8]);
         }
-        let pixels = row.repeat(768);
+        let pixels = row.repeat(height as usize);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::none());
         encoder.write_all(&pixels).unwrap();
         let data = encoder.finish().unwrap();
@@ -116,11 +115,24 @@ mod tests {
             chunk(&mut png, b"IDAT", segment);
         }
         chunk(&mut png, b"IEND", &[]);
+        (png, pixels, start)
+    }
+
+    #[test]
+    fn keeps_compressible_png_bytes_when_already_within_limit() {
+        let (png, _, _) = uncompressed_png(768);
+        assert!(png.len() > MIB && png.len() <= IMAGE_LIMIT);
+        assert_eq!(prepare(png.as_slice()).unwrap(), png);
+    }
+
+    #[test]
+    fn optimizes_an_oversized_rgba_png_without_changing_rows_or_metadata() {
+        let (png, pixels, start) = uncompressed_png(4096);
+        assert!(png.len() > IMAGE_LIMIT);
         let optimized = prepare(png.as_slice()).unwrap();
-        assert!(png.len() > MIB && optimized.len() < png.len() / 5);
-        assert!(optimized.starts_with(&prefix));
+        assert!(optimized.len() <= IMAGE_LIMIT);
+        assert!(optimized.starts_with(&png[..start]));
         assert!(optimized.ends_with(&png[png.len() - 12..]));
-        let start = prefix.len();
         let length = u32::from_be_bytes(optimized[start..start + 4].try_into().unwrap()) as usize;
         let mut recovered = Vec::new();
         ZlibDecoder::new(&optimized[start + 8..start + 8 + length])
