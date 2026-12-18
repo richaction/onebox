@@ -7,7 +7,7 @@ import type { DragDropEvent } from '@tauri-apps/api/webview'
 import type { Editor } from '@tiptap/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
-import { ChangedOnDisk, desktopDocuments, desktopWorkspace, type WorkspaceWatchEvent } from '../src/io/tauri'
+import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, type WorkspaceWatchEvent } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/plugin-dialog', { spy: true })
@@ -32,7 +32,7 @@ const root = '/notes'
 const doc = { name: 'doc.md', path: root + '/doc.md', markdown: true, directory: false }
 
 // A fake disk: a version is simply the file's text.
-function setup(initial: string) {
+function setup(initial: string, gallery?: 'portrait') {
   vi.spyOn(desktopWorkspace, 'droppedDirectories').mockResolvedValue([])
   const disk = { text: initial, files: [doc] }
   const watchers: ((event: WorkspaceWatchEvent) => void)[] = []
@@ -43,7 +43,7 @@ function setup(initial: string) {
     return async () => {}
   })
   vi.spyOn(desktopDocuments, 'open').mockImplementation(async () => ({
-    id: 1, total: 1, readonly: false, version: disk.text,
+    id: 1, total: 1, readonly: false, version: disk.text, gallery,
     blocks: [{ type: 'paragraph', content: [{ type: 'text', text: disk.text }] }],
   }))
   vi.spyOn(desktopDocuments, 'release').mockResolvedValue(undefined)
@@ -85,6 +85,49 @@ function mount() {
   cleanup = () => { dispose(); element.remove() }
   return element
 }
+
+it('delays gallery paste feedback, updates the batch count and clears it on failure', async () => {
+  setup('第一版', 'portrait')
+  const element = mount()
+  const editor = await openDocument(element)
+  const grid = await vi.waitFor(() => {
+    const grid = element.querySelector('.gallery-grid[data-sortable]')
+    expect(grid).toBeTruthy()
+    return grid!
+  })
+  const status = () => element.querySelector('.attachment-status')?.textContent
+  const first = new File(['large'], 'large.png', { type: 'image/png' })
+  Object.defineProperty(first, 'size', { value: 9 * 1024 * 1024 })
+  const second = new File(['small'], 'small.jpg', { type: 'image/jpeg' })
+  let finish!: () => void
+  let fail!: () => void
+  vi.spyOn(desktopAttachments, 'importFile')
+    .mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ href: 'assets/first.png', name: first.name, image: true })
+    }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('写入失败')) }))
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [first, second] } })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    afterUiEvent(() => grid.dispatchEvent(event))
+    expect(event.defaultPrevented).toBe(true)
+    await vi.advanceTimersByTimeAsync(299)
+    expect(status()).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(status()).toContain('无损压缩图片 · 1/2')
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(status()).toBe('正在处理图片 · 2/2')
+    fail()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(status()).toBeUndefined()
+    expect(editor.isEditable).toBe(true)
+    expect(element.textContent).toContain('写入失败')
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('reloads the open document when it changes on disk without local edits', async () => {
   const { editExternally, write } = setup('第一版')

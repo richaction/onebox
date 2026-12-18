@@ -117,6 +117,7 @@ export default function EditorShell(props: {
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
   onInsertFiles?: (files: File[], range?: Range | 'end') => void
+  attachmentStatus?: string
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
   showSelectionToolbar?: boolean
@@ -952,6 +953,12 @@ export default function EditorShell(props: {
 
   return (
     <div class="editor-shell">
+      <Show when={props.attachmentStatus}>
+        <div class="attachment-status" role="status">
+          <span class="preview-spinner" aria-hidden="true" />
+          {props.attachmentStatus}
+        </div>
+      </Show>
       <div class="video-job-tray" ref={videoTray} />
       <div class="editor-scroll" ref={scrollRoot}
         onPointerMove={props.showSelectionToolbar ? hoverSelection : undefined}

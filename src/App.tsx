@@ -57,6 +57,18 @@ function nameOf(path: string) {
   return path.split(path.startsWith('/') ? '/' : '\\').at(-1) ?? path
 }
 
+function attachmentProgress(file: File | string, current = 1, total = 1) {
+  const name = typeof file === 'string' ? nameOf(file) : file.name
+  const mime = typeof file === 'string' ? '' : file.type
+  const ext = name.split('.').at(-1)?.toLowerCase() ?? ''
+  const image = mime.startsWith('image/') || IMAGE_EXTENSIONS.includes(ext)
+  // md_images::prepare only tries lossless repacking above the single-image limit.
+  const largePng = typeof file !== 'string' && file.size > 8 * 1024 * 1024 &&
+    (mime === 'image/png' || (!mime && ext === 'png'))
+  const action = largePng ? '正在尝试无损压缩图片' : image ? '正在处理图片' : '正在导入附件'
+  return total > 1 ? `${action} · ${current}/${total}` : `${action}…`
+}
+
 function inWorkspace(path: string, root: string) {
   const sep = root.startsWith('/') ? '/' : '\\'
   return path.startsWith(root.endsWith(sep) ? root : root + sep)
@@ -154,6 +166,8 @@ export default function App() {
   const [importTarget, setImportTarget] = createSignal<string>()
   const [workspaceImporting, setWorkspaceImporting] = createSignal(false)
   const [importMessage, setImportMessage] = createSignal<string>()
+  const [attachmentMessage, setAttachmentMessage] = createSignal<string>()
+  const showAttachmentHint = createLoadingHint(() => !!attachmentMessage())
   const [mediaCopyMessage, setMediaCopyMessage] = createSignal<string>()
   const [failure, setFailure] = createSignal<string>()
   /** Path of the open document when it changed on disk while it had unsaved edits. */
@@ -446,6 +460,7 @@ export default function App() {
       return false
     } finally {
       busy = false
+      setAttachmentMessage(undefined)
       if (handle && !disposed && !handle.editor.isDestroyed) setEditable(handle, editorIsEditable())
       queueMicrotask(resumeFileActions)
     }
@@ -1413,6 +1428,7 @@ export default function App() {
     void runFileAction(async (editor) => {
       const chosen = await open({ multiple: false, filters: kind === 'image' ? IMAGE_FILTERS : undefined })
       if (typeof chosen !== 'string') return true
+      setAttachmentMessage(attachmentProgress(chosen))
       const attachment = await desktopAttachments.import(document, chosen, documentImageReferences(editor.editor.state.doc))
       insertAttachments(editor, [attachment], range)
       setFailure(undefined)
@@ -1424,6 +1440,7 @@ export default function App() {
     const document = path()
     if (!document) return
     void runFileAction(async editor => {
+      setAttachmentMessage('正在处理图片…')
       const references = documentImageReferences(editor.editor.state.doc)
       const replacements = new Map<string, string>()
       const local = [...sources.keys()].filter(src => !src.startsWith('data:'))
@@ -1438,6 +1455,7 @@ export default function App() {
         if (src.length > 45 * 1024 * 1024) throw new Error('单张原图超过 32 MiB，请选择其他图片或使用链接')
         const blob = await (await fetch(src)).blob()
         const file = new File([blob], name, { type: blob.type })
+        setAttachmentMessage(attachmentProgress(file, replacements.size + 1, sources.size - local.length))
         const image = await desktopAttachments.importFile(document, file, references)
         if (!image.image) throw new Error('无法识别剪贴板中的图片格式')
         replacements.set(src, image.href)
@@ -1460,6 +1478,7 @@ export default function App() {
       try {
         for (const file of files) {
           if (typeof file === 'string' && isVideoFile(file)) {
+            setAttachmentMessage(undefined)
             try {
               imported.push(await desktopAttachments.localVideo(document, file, crypto.randomUUID(), (fraction) => {
                 setImportMessage(`正在把 ${nameOf(file)} 转换为 MP4 ${Math.floor(fraction * 100)}%`)
@@ -1469,6 +1488,7 @@ export default function App() {
             }
             continue
           }
+          setAttachmentMessage(attachmentProgress(file, imported.length + 1, files.length))
           const attachment = await (typeof file === 'string'
             ? desktopAttachments.import(document, file, references) : desktopAttachments.importFile(document, file, references))
           imported.push(attachment)
@@ -1985,6 +2005,7 @@ export default function App() {
                   inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
+                  attachmentStatus={showAttachmentHint() ? attachmentMessage() : undefined}
                   onPasteImages={desktop ? pasteImages : undefined}
                   imageContext={path}
                   onGallery={setGallery}

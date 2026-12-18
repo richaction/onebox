@@ -1335,6 +1335,28 @@ body {
   min-width: 0;
 }
 
+.attachment-status {
+  position: absolute;
+  z-index: 5;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--ob-border);
+  border-radius: 10px;
+  background: var(--ob-bg-overlay);
+  box-shadow: var(--ob-shadow-menu);
+  color: var(--ob-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
 .editor-scroll {
   flex: 1;
   min-height: 0;
