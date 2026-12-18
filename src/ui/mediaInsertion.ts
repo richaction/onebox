@@ -1,11 +1,10 @@
 import type { Editor, JSONContent, Range } from '@tiptap/core'
-import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { open } from '@tauri-apps/plugin-dialog'
 import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
-import { blockInsertionRange, insertAttachmentBlocks } from '../core/blockCommands'
+import { blockInsertionRange, endOfDocument, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
 import { IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
@@ -17,11 +16,6 @@ import { imagePickerPreview } from './imagePickerPreview'
 interface Anchor extends Range { id: string }
 type MediaKind = 'image' | 'video' | 'article'
 const minimumFeedbackMs = 400
-
-function endOfDocument(doc: Node): Range {
-  const end = doc.content.size - (doc.lastChild?.type.name === 'viewportGroup' ? 1 : 0)
-  return { from: end, to: end }
-}
 
 const button = (label: string, action: () => void, primary = false) =>
   dialogButton(label, action, primary ? 'primary' : 'secondary')

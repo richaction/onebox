@@ -3,6 +3,7 @@
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { bindGalleryPaste } from './galleryPaste'
 import { bindGalleryDrag } from './galleryDrag'
 import { Portal } from '@solidjs/web'
 import { galleryItems, moveImage, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
@@ -47,6 +48,9 @@ export default function GalleryView(props: {
   watchImage?: WatchImage
   /** Opens the insert-image dialog at the end of the document. */
   onAddImage?: () => void
+  onPasteFiles?: (files: File[]) => void
+  onPasteLink: (url: string) => boolean
+  onCopyImage?: (src: string) => void
   /** Leaves gallery mode; with a position, selects that image in the editor. */
   onExit: (pos?: number) => void
   /** A slot in the document title bar for the gallery controls. */
@@ -111,6 +115,7 @@ export default function GalleryView(props: {
       count: list.length,
       caption: index => list[index]?.alt ?? '',
       onIndex: index => { current = index },
+      onCopy: props.onCopyImage ? index => props.onCopyImage?.(list[index].src) : undefined,
       show(index, target) {
         const item = list[index]
         const thumbnail = tileOf(item.key)?.querySelector('img')
@@ -130,7 +135,10 @@ export default function GalleryView(props: {
   }
 
   const onKey = (event: KeyboardEvent, item: ImageItem) => {
-    if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c' && props.onCopyImage) {
+      event.preventDefault()
+      props.onCopyImage(item.src)
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
       event.preventDefault()
       remove(item)
     } else if (event.key === 'Enter') {
@@ -141,6 +149,9 @@ export default function GalleryView(props: {
       openPreview(item.key)
     }
   }
+  createEffect(() => props.editable && props.onPasteFiles, insert => {
+    if (insert) return bindGalleryPaste(grid, () => props.toolbarHost?.(), insert, props.onPasteLink)
+  })
   let drag: ReturnType<typeof bindGalleryDrag> | undefined
   createEffect(() => props.editable, editable => {
     if (!editable) return
@@ -215,7 +226,7 @@ export default function GalleryView(props: {
           )}</For>
         </div>
         <Show when={props.editable && props.onAddImage}>
-          <button type="button" class="gallery-action" onClick={() => props.onAddImage?.()}>＋ 添加图片</button>
+          <button type="button" class="gallery-action" title="也可直接粘贴图片（⌘V / Ctrl+V）" onClick={() => props.onAddImage?.()}>＋ 添加图片</button>
         </Show>
         <button type="button" class="gallery-action" title="退出画廊模式（⌘⇧G）" onClick={() => props.onExit()}>退出</button>
       </div>
@@ -253,6 +264,9 @@ export default function GalleryView(props: {
           <Portal>
             <div class="gallery-menu block-menu" role="menu" style={{ left: open().x + 'px', top: open().y + 'px' }}>
               <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>查看</button>
+              <Show when={props.onCopyImage}>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onCopyImage?.(target.src))}>复制图片</button>
+              </Show>
               <Show when={props.editable}>
                 <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>编辑说明</button>
               </Show>

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import EditorShell, { type GalleryControl } from '../src/ui/EditorShell'
 import type { EditorHandle } from '../src/core/editor'
 import { desktopAttachments } from '../src/io/tauri'
+import { endOfDocument, insertAttachmentBlocks } from '../src/core/blockCommands'
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }))
@@ -13,12 +14,13 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 
 const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
 
-function mount(markdown: string, slot?: HTMLElement) {
+function mount(markdown: string, slot?: HTMLElement,
+  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia'> = {}) {
   const host = document.body.appendChild(document.createElement('div'))
   let handle!: EditorHandle
   let control: GalleryControl | undefined
   const dispose = render(() => createComponent(EditorShell, {
-    markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), resolveVideo: async href => href, imageContext: () => '/vault/album.md',
+    ...clipboard, markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), resolveVideo: async href => href, imageContext: () => '/vault/album.md',
     onGallery: (value) => { control = value }, galleryTools: slot && (() => slot),
   }), host)
   cleanup = () => { dispose(); host.remove() }
@@ -234,4 +236,75 @@ it('enables the gallery controls once the editor turns editable again after load
   afterUiEvent(() => handle.editor.setEditable(true, false))
   expect(layoutButtons().some(button => button.disabled)).toBe(false)
   expect(addImage()).toBeTruthy()
+})
+
+function pasteTo(target: EventTarget, files: File[], itemsOnly = false) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: {
+    files: itemsOnly ? [] : files, items: files.map(file => ({ kind: 'file', getAsFile: () => file })),
+    getData: () => '',
+  } })
+  afterUiEvent(() => target.dispatchEvent(event))
+  return event.defaultPrevented
+}
+
+it('pastes image files in order at the end of a grouped gallery as a single undo step', async () => {
+  const insert = vi.fn((files: File[], range: unknown) => {
+    expect(range).toBe('end')
+    const { editor } = handle
+    insertAttachmentBlocks(editor, endOfDocument(editor.state.doc), files.map(file => ({
+      type: 'paragraph', content: [{ type: 'image', attrs: { src: 'assets/' + file.name } }],
+    })))
+  })
+  const { handle, tiles, order, markdown } = mount(album, undefined, { onInsertFiles: insert })
+  handle.loadBlocks(handle.editor.state.doc.toJSON().content, true, { gallery: 'portrait' })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const before = markdown()
+  const images = [new File(['png'], 'one.png', { type: 'image/png' }), new File(['jpg'], 'two.jpg')]
+  expect(pasteTo(document.body, [...images, new File(['file'], 'a.txt')])).toBe(true)
+  expect(insert).toHaveBeenCalledWith(images, 'end')
+  await vi.waitFor(() => expect(order()).toEqual(['a.png', 'b.png', 'c.png', 'assets/one.png', 'assets/two.jpg']))
+  expect(markdown().indexOf('一段说明')).toBeLessThan(markdown().indexOf('assets/one.png'))
+  expect(handle.editor.state.doc.lastChild?.type.name).toBe('viewportGroup')
+  afterUiEvent(() => handle.editor.commands.undo())
+  expect(markdown()).toBe(before)
+})
+
+it('receives WebKit image items on paste and leaves inputs, dialogs and other panels alone', async () => {
+  const insert = vi.fn()
+  const { host, tiles, control } = mount(album, undefined, { onInsertFiles: insert })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const files = [new File(['image'], 'clipboard', { type: 'image/png' })]
+  const tile = tiles()[0]
+  tile.focus()
+  tile.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true }))
+  expect(pasteTo(document.activeElement!, files, true)).toBe(true)
+  expect(insert).toHaveBeenCalledWith(files, 'end')
+  await vi.waitFor(() => expect(document.activeElement).toBe(tile))
+  const input = host.appendChild(document.createElement('input'))
+  expect(pasteTo(input, files)).toBe(false)
+  expect(pasteTo(host.appendChild(document.createElement('button')), files)).toBe(false)
+  const dialog = host.appendChild(document.createElement('dialog'))
+  dialog.showModal()
+  expect(pasteTo(document.body, files)).toBe(false)
+  dialog.close()
+  expect(pasteTo(tile, [])).toBe(false)
+  afterUiEvent(() => control().toggle())
+  expect(pasteTo(document.body, files)).toBe(false)
+  expect(insert).toHaveBeenCalledOnce()
+})
+
+it('copies the original gallery image from the menu or the current preview page', async () => {
+  const copy = vi.fn()
+  const { tiles } = mount(album, undefined, { onCopyMedia: copy })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const button = [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent === '复制图片')
+  afterUiEvent(() => button!.click())
+  expect(copy).toHaveBeenCalledWith({ kind: 'image', href: 'a.png' })
+  afterUiEvent(() => tiles()[0].click())
+  const dialog = document.querySelector('dialog.rich-preview-dialog')!
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true }))
+  expect(copy).toHaveBeenLastCalledWith({ kind: 'image', href: 'b.png' })
 })

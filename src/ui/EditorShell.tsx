@@ -2,7 +2,7 @@ import { changeGallery, galleryAction, galleryImageCount } from '../core/imageGa
 import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
 import { sharedVideoLink } from '../core/video'
-import { pastedImageSources } from '../core/pastedImages'
+import { clipboardFiles, pastedImageSources } from '../core/pastedImages'
 import { pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
 import type { Range } from '@tiptap/core'
@@ -116,7 +116,7 @@ export default function EditorShell(props: {
   onWordCount?: (count: () => number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
-  onInsertFiles?: (files: File[], range?: Range) => void
+  onInsertFiles?: (files: File[], range?: Range | 'end') => void
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
   showSelectionToolbar?: boolean
@@ -590,14 +590,7 @@ export default function EditorShell(props: {
       sideBrowser: props.sideBrowser,
       handlePaste(view, event, slice) {
         if (!props.onInsertFiles || !view.editable || !event.clipboardData) return false
-        const files = Array.from(event.clipboardData.files)
-        if (!files.length) {
-          for (const item of event.clipboardData.items ?? []) {
-            if (item.kind !== 'file') continue
-            const file = item.getAsFile()
-            if (file) files.push(file)
-          }
-        }
+        const files = clipboardFiles(event.clipboardData)
         const { from, to, $from } = view.state.selection
         if (!files.length) {
           if (props.onPasteImages) {
@@ -734,6 +727,7 @@ export default function EditorShell(props: {
     }
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
+      if (view.state.doc.attrs.gallery) return
       const target = event.target instanceof Element ? event.target : null
       if (view.composing ||
         (event.type !== 'contextmenu' && event.button !== 2 && !(event.button === 0 && event.ctrlKey)) ||
@@ -966,6 +960,9 @@ export default function EditorShell(props: {
         <Show when={gallery()}>{(layout) => (
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
             context={() => props.imageContext?.()} watchImage={handle!.watchImage}
+            onPasteFiles={props.onInsertFiles ? files => props.onInsertFiles?.(files, 'end') : undefined}
+            onPasteLink={url => !!imageImport?.begin('end', url)}
+            onCopyImage={props.onCopyMedia ? href => props.onCopyMedia?.({ kind: 'image', href }) : undefined}
             onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>

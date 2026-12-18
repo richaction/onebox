@@ -1,6 +1,18 @@
 import { Fragment, Slice, type Node } from '@tiptap/pm/model'
 import { isRelativeResource } from './attachmentLinks'
 
+export function clipboardFiles(data: DataTransfer): File[] {
+  const files = Array.from(data.files)
+  if (!files.length) {
+    for (const item of data.items ?? []) {
+      if (item.kind !== 'file') continue
+      const file = item.getAsFile()
+      if (file) files.push(file)
+    }
+  }
+  return files
+}
+
 export function pastedImageSources(slice: Slice) {
   const sources = new Map<string, string>()
   slice.content.descendants(node => {

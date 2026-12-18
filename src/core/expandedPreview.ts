@@ -9,6 +9,7 @@ export interface PreviewPager {
   caption?: (index: number) => string
   /** Called after the preview moved to `index`. */
   onIndex?: (index: number) => void
+  onCopy?: (index: number) => void
 }
 
 export function showExpandedPreview(
@@ -157,6 +158,11 @@ export function showExpandedPreview(
     pager!.onIndex?.(target)
   }
   dialog.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c' && pager?.onCopy) {
+      event.preventDefault()
+      pager.onCopy(index)
+      return
+    }
     if (event.altKey || event.ctrlKey || event.metaKey || navigation?.zoomed()) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()

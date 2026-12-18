@@ -161,6 +161,11 @@ export function blockInsertionRange(doc: EditorState['doc'], range: { from: numb
   return spaces ? { from: range.from - spaces, to: range.to } : range
 }
 
+export function endOfDocument(doc: EditorState['doc']) {
+  const end = doc.content.size - (doc.lastChild?.type.name === 'viewportGroup' ? 1 : 0)
+  return { from: end, to: end }
+}
+
 export function insertAttachmentBlocks(editor: Editor, range: { from: number; to: number }, content: JSONContent[]) {
   return editor.chain().insertContentAt(blockInsertionRange(editor.state.doc, range), content)
     .command(({ tr }) => {

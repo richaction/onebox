@@ -19,7 +19,7 @@ import { createEffect, createSignal, flush as flushSolid, lazy, Loading, onClean
 import { render } from '@solidjs/web'
 import { documentImageReferences, relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
-import { insertAttachmentBlocks } from './core/blockCommands'
+import { endOfDocument, insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
@@ -1376,7 +1376,7 @@ export default function App() {
     return true
   }, '保存失败')
 
-  const insertAttachments = (editor: EditorHandle, attachments: (Attachment | VideoAttachment)[], range?: Range) => {
+  const insertAttachments = (editor: EditorHandle, attachments: (Attachment | VideoAttachment)[], range?: Range | 'end') => {
     if (!attachments.length) return
     const hasImages = attachments.some((attachment) => !('image' in attachment) || attachment.image)
     const content: JSONContent[] = []
@@ -1392,10 +1392,18 @@ export default function App() {
       }
     }
     const blocks = hasImages || content.some((node) => node.type === 'paragraph')
-    const target = range ?? editor.editor.state.selection
+    const target = range === 'end' ? endOfDocument(editor.editor.state.doc) : range ?? editor.editor.state.selection
     if (blocks) {
-      insertAttachmentBlocks(editor.editor, target, content)
-      editor.editor.commands.focus(null, { scrollIntoView: false })
+      if (!insertAttachmentBlocks(editor.editor, target, content)) return
+      if (range === 'end') {
+        const surface = editor.editor.view.dom.closest('.editor-scroll')
+        const source = path()
+        requestAnimationFrame(() => {
+          if (surface?.isConnected && source === path() && !editor.editor.isDestroyed && editor.editor.state.doc.attrs.gallery) {
+            surface.scrollTop = surface.scrollHeight
+          }
+        })
+      } else editor.editor.commands.focus(null, { scrollIntoView: false })
     } else editor.editor.chain().focus().insertContentAt(target, content).run()
   }
 
@@ -1443,7 +1451,7 @@ export default function App() {
     }, '附件操作失败')
   }
 
-  const insertFiles = (files: (File | string)[], range?: Range) => {
+  const insertFiles = (files: (File | string)[], range?: Range | 'end') => {
     const document = path()
     if (!document) return
     void runFileAction(async (editor) => {
