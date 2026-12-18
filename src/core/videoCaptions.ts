@@ -193,12 +193,13 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       return
     }
     if (!next) {
-      button('生成双语字幕 · GPT', () => void job.start('bilingual')).title = '使用本地 Qwen 识别，只向 GPT 发送字幕文本'
+      button('生成双语字幕 · GPT', () => void job.start('bilingual')).title = '优先使用已安装的 Whisper，否则使用已安装的 Qwen。只向 GPT 发送字幕文本'
     } else {
       button(dual ? '用 GPT 重新翻译' : '用 GPT 翻译为双语', () => void job.start('translate')).title = '只向 GPT 发送字幕文本'
       button('导出字幕…', () => void exportSubtitles(next, href).catch(e => note(String(e))))
     }
     button('导入 SRT / VTT…', () => picker.click())
+    button('本地识别 · Whisper', () => void job.start('whisper')).title = 'Whisper Small · 多语言 · 约 198 MB'
     button('本地识别 · Qwen', () => void job.start('qwen'))
   })
   return () => {

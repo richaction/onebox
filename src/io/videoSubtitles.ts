@@ -5,7 +5,7 @@ import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
-type Action = 'qwen' | 'bilingual' | 'translate' | File
+type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File
 type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
@@ -86,19 +86,19 @@ function session(source: Source, release: () => void) {
         await saveTrack(parseSubtitle(await action.text()))
       } else if (action !== 'translate') {
         const id = 'subtitle:' + crypto.randomUUID()
-        const engine = 'qwen'
         progress('检查字幕插件…')
-        const { ensurePlugin } = await import('../ui/subtitlePlugins')
+        const { ensurePlugin, bilingualEngine } = await import('../ui/subtitlePlugins')
+        const engine = action === 'bilingual' ? await bilingualEngine() : action
         if (!await ensurePlugin(engine, signal)) return
         signal.throwIfAborted()
-        progress('Qwen 识别与对齐中…')
+        progress(engine === 'whisper' ? 'Whisper 识别中…' : 'Qwen 识别与对齐中…')
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         const data = await invoke<string>('transcribe_video', { ...source, id, engine })
         signal.removeEventListener('abort', cancel)
         signal.throwIfAborted()
         // Save the original first so a failed or cancelled translation is resumable.
-        await saveTrack(segmentWords(JSON.parse(data).words))
+        await saveTrack(engine === 'whisper' ? parseSubtitle(data) : segmentWords(JSON.parse(data).words))
       }
       if (track && (action === 'translate' || action === 'bilingual')) {
         signal.throwIfAborted()
