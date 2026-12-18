@@ -1826,29 +1826,32 @@ export default function App() {
         focused: handle?.editor.isFocused ?? false,
       } satisfies DevelopmentSnapshot
     }
+    const saveSession = async (id: string) => {
+      if ((titleDraft() || titleWrite) && !await saveTitle()) throw new Error('文件名保存失败，已保留当前窗口')
+      developmentPreparing = id
+      if (handle && !handle.editor.isDestroyed) setEditable(handle, false)
+      // Give up before the dev bridge's 30 s timeout so the script reports why instead of a bare timeout.
+      const deadline = Date.now() + 20000
+      while (busy && !disposed && developmentPreparing === id && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      if (disposed) throw new Error('Wait for the current hot update to finish')
+      if (busy) throw new Error('A file operation has not finished after 20 s (busy); restart refused to avoid losing it')
+      if (developmentPreparing !== id) throw new Error('Restart cancelled')
+      if (!await flush()) throw new Error('保存失败，已保留当前窗口')
+      if (developmentPreparing !== id) throw new Error('Restart cancelled')
+      await invoke('remember_document', { path: path() })
+      if (developmentPreparing !== id) throw new Error('Restart cancelled')
+      const selection = handle?.editor.state.selection
+      localStorage.setItem('onebox:dev-position', JSON.stringify({
+        path: path(), from: selection?.from ?? 0, to: selection?.to ?? 0,
+        scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
+        sidebarVisible: sidebarVisible(),
+      }))
+    }
     const prepare = async ({ id }: { id: string }) => {
       try {
-        if ((titleDraft() || titleWrite) && !await saveTitle()) throw new Error('文件名保存失败，已保留当前窗口')
-        developmentPreparing = id
-        if (handle && !handle.editor.isDestroyed) setEditable(handle, false)
-        // Give up before the dev bridge's 30 s timeout so the script reports why instead of a bare timeout.
-        const deadline = Date.now() + 20000
-        while (busy && !disposed && developmentPreparing === id && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 25))
-        }
-        if (disposed) throw new Error('Wait for the current hot update to finish')
-        if (busy) throw new Error('A file operation has not finished after 20 s (busy); restart refused to avoid losing it')
-        if (developmentPreparing !== id) throw new Error('Restart cancelled')
-        if (!await flush()) throw new Error('保存失败，已保留当前窗口')
-        if (developmentPreparing !== id) throw new Error('Restart cancelled')
-        await invoke('remember_document', { path: path() })
-        if (developmentPreparing !== id) throw new Error('Restart cancelled')
-        const selection = handle?.editor.state.selection
-        localStorage.setItem('onebox:dev-position', JSON.stringify({
-          path: path(), from: selection?.from ?? 0, to: selection?.to ?? 0,
-          scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
-          sidebarVisible: sidebarVisible(),
-        }))
+        await saveSession(id)
       } catch (error) {
         try {
           resume({ id })
@@ -1868,7 +1871,19 @@ export default function App() {
       }
     }
     const focus = () => { if (desktop) void invoke('focus_window') }
-    onCleanup(connectDevelopment({ prepare, resume, focus, capture }))
+    const saveForReload = async () => {
+      if (developmentPreparing || disposed) return
+      const id = crypto.randomUUID()
+      try {
+        await saveSession(id)
+        // A navigation that never starts must not leave the editor read-only.
+        setTimeout(() => resume({ id }), 2000)
+      } catch (error) {
+        resume({ id })
+        throw error
+      }
+    }
+    onCleanup(connectDevelopment({ prepare, resume, focus, capture, saveForReload: desktop ? saveForReload : undefined }))
     createEffect(restoringWorkspace, (restoring) => {
       if (!restoring) sendDevelopment('onebox:ready', { native: desktop })
     })

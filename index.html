@@ -5,9 +5,48 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Onebox</title>
     <link rel="icon" href="/src-tauri/icons/onebox.ico" />
+    <style>
+      #startup { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+        gap: 12px; color-scheme: light dark; background: Canvas; color: CanvasText; font: 14px system-ui; }
+      #root:has(> .app) + #startup { display: none; }
+      #startup button { font: inherit; padding: 4px 14px; cursor: pointer; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <!-- Keep recovery available even when the application module cannot load. -->
+    <div id="startup" role="status">
+      <strong>Onebox</strong>
+      <span>正在加载编辑器…</span>
+      <button hidden type="button">重新加载</button>
+    </div>
+    <script>
+      (() => {
+        const startup = document.getElementById('startup')
+        const message = startup.querySelector('span')
+        const retry = startup.querySelector('button')
+        const failed = () => {
+          message.textContent = '编辑器未能正常显示，请重新加载。'
+          retry.hidden = false
+        }
+        window.addEventListener('error', failed, { once: true })
+        setTimeout(failed, 12000)
+        retry.onclick = async () => {
+          retry.disabled = true
+          if (location.port === '1420') {
+            try {
+              const response = await fetch('/src/index.tsx', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+              if (!response.ok) throw new Error()
+            } catch {
+              message.textContent = '开发服务暂不可用，请在服务恢复后重试。'
+              retry.disabled = false
+              return
+            }
+          }
+          location.reload()
+        }
+      })()
+    </script>
     <script type="module" src="/src/index.tsx"></script>
   </body>
 </html>
