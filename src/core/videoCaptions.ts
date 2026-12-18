@@ -28,11 +28,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   menu.className = 'video-cc-menu'
   menu.hidden = panel.hidden = top.hidden = true
   card.append(panel, cc, menu)
-  // In fullscreen the height is fixed, so reserve the mirrored bar before sizing the video.
-  const bars = new ResizeObserver(([entry]) => {
-    card.style.setProperty('--caption-height', entry.borderBoxSize[0].blockSize + 'px')
-  })
-  bars.observe(panel, { box: 'border-box' })
   let track: Track | undefined
   let mode: Mode = 'off'
   let shift = 0
@@ -214,8 +209,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     card.removeEventListener('keydown', escape)
     for (const name of events) media.removeEventListener(name, sync)
     if (frame !== undefined) media.cancelVideoFrameCallback(frame)
-    bars.disconnect()
-    card.style.removeProperty('--caption-height')
     top.remove()
     panel.remove()
     cc.remove()

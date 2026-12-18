@@ -2,25 +2,6 @@ import { translateTrack } from '../io/subtitleTranslation'
 import type { Cue, Language } from './subtitleTimeline'
 import { withEditorScrollPreserved } from './editorScroll'
 
-function placeCaretOnPress(field: HTMLTextAreaElement) {
-  let composing = false
-  field.addEventListener('compositionstart', () => { composing = true })
-  field.addEventListener('compositionend', () => { composing = false })
-  field.onpointerdown = event => {
-    if (event.pointerType !== 'mouse' || event.button !== 0 || !event.isPrimary || event.defaultPrevented ||
-        event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || composing || field.readOnly) return
-    if (!field.closest('[data-fullscreen]')) return
-    // WKWebView can delay the compatibility mouse events in fullscreen. The
-    // native hit test accounts for wrapping, scrolling and variable-width text.
-    const doc = field.ownerDocument
-    const hit = doc.caretPositionFromPoint?.(event.clientX, event.clientY)
-    if (hit?.offsetNode !== field) return
-    field.setSelectionRange(hit.offset, hit.offset)
-    if (doc.activeElement !== field) field.focus({ preventScroll: true })
-    // Leave the native press intact for dragging and multi-click selection.
-  }
-}
-
 export function editCaption(
   panel: HTMLElement, cue: Cue, language: Language, focus: Language,
   save: (value: Pick<Cue, 'zh' | 'en'>) => Promise<void>, close: () => void,
@@ -43,7 +24,6 @@ export function editCaption(
     field.lang = key === 'zh' ? 'zh-CN' : 'en'
     field.title = key === language ? '原文' : '译文'
     field.setAttribute('aria-label', (key === 'zh' ? '中文' : '英文') + field.title)
-    placeCaretOnPress(field)
     // Keep the original line wrapping in flow. Draft text scrolls inside that space.
     const row = doc.createElement('div')
     row.lang = field.lang
@@ -80,12 +60,10 @@ export function editCaption(
   form.append(tools, message)
   // WebKit reveals a selection made after focus even with preventScroll.
   fields[focus].setSelectionRange(offset, offset)
-  const mount = () => {
+  withEditorScrollPreserved(panel, () => {
     panel.append(form)
     fields[focus].focus({ preventScroll: true })
-  }
-  if (panel.parentElement?.hasAttribute('data-fullscreen')) mount()
-  else withEditorScrollPreserved(panel, mount, fields[focus])
+  }, fields[focus])
 
   let translation: AbortController | undefined
   const lock = (busy: boolean) => {

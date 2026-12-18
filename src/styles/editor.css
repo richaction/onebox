@@ -3442,27 +3442,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   object-fit: contain;
 }
 /* Covers a skin rendered without a shadow root; the shadow case is styled in trimVideoSkin. */
-.document-video :is(media-pip-button, media-airplay-button, media-cast-button) { display: none !important; }
+.document-video :is(media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button) { display: none !important; }
 .document-video .video-skin {
   --media-border-radius: var(--ob-media-content-radius);
   --media-object-fit: contain;
 }
-.video-card[data-fullscreen] {
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: #080808;
-}
-.video-card[data-fullscreen] > .editor-video-resize { display: none !important; }
-.video-card[data-fullscreen] .video-frame {
-  height: 100%;
-  aspect-ratio: auto;
-  border-radius: 0;
-  background: #080808;
-}
-.video-card[data-fullscreen] .video-skin { --media-border-radius: 0; }
 .video-cover { position: absolute; inset: 0; }
 .video-cover[hidden], .video-retry[hidden], .video-status:empty, .video-job-tray:empty { display: none; }
 .video-status, .video-retry {

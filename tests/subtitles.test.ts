@@ -237,34 +237,6 @@ it.each(['en', 'zh-CN'])('places a collapsed caret at the double-click in %s and
   }
 })
 
-it('moves the fullscreen caret on mouse press without waiting for release or swallowing native gestures', async () => {
-  const { card, edit, destroy } = await editableVideo()
-  const previous = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint')
-  try {
-    card.toggleAttribute('data-fullscreen', true)
-    const field = edit('en')
-    const hit = vi.fn(() => ({ offsetNode: field, offset: 2 }))
-    Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: hit })
-    const press = (options: PointerEventInit = {}) => field.dispatchEvent(new PointerEvent('pointerdown', {
-      bubbles: true, cancelable: true, isPrimary: true, button: 0, pointerType: 'mouse', clientX: 152, clientY: 330, ...options,
-    }))
-    field.setSelectionRange(0, 0)
-    press({ shiftKey: true })
-    press({ button: 2 })
-    field.dispatchEvent(new Event('compositionstart'))
-    press()
-    field.dispatchEvent(new Event('compositionend'))
-    expect(hit).not.toHaveBeenCalled()
-    expect(press()).toBe(true)
-    expect(hit).toHaveBeenCalledWith(152, 330)
-    expect([field.selectionStart, field.selectionEnd]).toEqual([2, 2])
-  } finally {
-    if (previous) Object.defineProperty(document, 'caretPositionFromPoint', previous)
-    else Reflect.deleteProperty(document, 'caretPositionFromPoint')
-    destroy()
-  }
-})
-
 it('keeps the original subtitle layout and document scroll position while editing inline', async () => {
   const { card, edit, destroy } = await editableVideo()
   const scroller = document.body.appendChild(document.createElement('div'))
