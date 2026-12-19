@@ -3,6 +3,7 @@ import { activeCue, parseSubtitle, segmentWords, subtitleVtt } from '../src/core
 import { translateTrack } from '../src/io/subtitleTranslation'
 import { ai, type AiEvent } from '../src/io/ai'
 import { attachCaptions } from '../src/core/videoCaptions'
+import { save } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
 import { exportCues } from '../src/io/videoSubtitles'
 
@@ -10,7 +11,7 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
   Channel: class { constructor(public onmessage: (value: number) => void) {} },
 }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: async () => '/exports/copy.mp4' }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn(async () => '/exports/copy.mp4') }))
 vi.mock('@tauri-apps/api/path', () => ({ downloadDir: async () => '/exports', join: async (...parts: string[]) => parts.join('/') }))
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -137,7 +138,7 @@ it('offers export in the editor video context menu and surfaces failures on the 
   const { default: EditorShell } = await import('../src/ui/EditorShell')
   const calls = vi.mocked(invoke).mockClear().mockImplementation(async command => {
     if (command === 'video_subtitles') return JSON.stringify(parseSubtitle(source))
-    if (command === 'export_captioned_video') throw new Error('无法写入')
+    if (command === 'export_video') throw new Error('无法写入')
   })
   const host = document.body.appendChild(document.createElement('div'))
   const onUpdate = vi.fn()
@@ -153,11 +154,11 @@ it('offers export in the editor video context menu and surfaces failures on the 
       bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 90,
     })))
     const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
-      .find(button => button.textContent?.includes('导出带字幕的视频'))
+      .find(button => button.textContent?.trim() === '导出')
     expect(item).toBeTruthy()
     afterUiEvent(() => item!.click())
     await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('无法写入'))
-    expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.objectContaining({ href: 'assets/video.mp4' }))
+    expect(calls).toHaveBeenCalledWith('export_video', expect.objectContaining({ href: 'assets/video.mp4' }))
     card.querySelector<HTMLButtonElement>('.video-export-status button')!.click()
     expect(card.querySelector('.video-export-status')).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
@@ -170,7 +171,7 @@ it('exports from the preview context menu with the current CC selection, timing 
   let updates!: { onmessage: (fraction: number) => void }
   const calls = vi.mocked(invoke).mockClear().mockImplementation(async (command, args) => {
     if (command === 'video_subtitles') return JSON.stringify(track)
-    if (command === 'export_captioned_video') {
+    if (command === 'export_video') {
       updates = (args as { updates: typeof updates }).updates
       return pending.promise
     }
@@ -184,13 +185,14 @@ it('exports from the preview context menu with the current CC selection, timing 
     button('English').click()
     button('CC').click()
     button('+').click()
-    expect(button('导出带字幕的视频…')).toBeUndefined()
+    expect(button('导出')).toBeUndefined()
     card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
-    button('导出带字幕的视频…').click()
+    button('导出').dispatchEvent(new FocusEvent('blur'))
+    button('导出').click()
     expect(card.querySelector<HTMLElement>('.video-cc-menu')!.hidden).toBe(true)
     const meter = card.querySelector<HTMLProgressElement>('.video-export-status progress')!
     expect(meter.hasAttribute('value')).toBe(false)
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.objectContaining({
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_video', expect.objectContaining({
       document: 'test.md', href: 'assets/clip.mp4', path: '/exports/copy.mp4',
       cues: [{ start: 1.1, end: 2.1, en: 'Hello', zh: '' }],
     })))
@@ -201,7 +203,40 @@ it('exports from the preview context menu with the current CC selection, timing 
     expect(card.querySelector('.video-export-status')?.textContent).toContain('正在保存视频')
     pending.resolve()
     await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('视频已导出'))
-    expect(calls.mock.calls.map(([command]) => command)).toEqual(['video_subtitles', 'export_captioned_video'])
+    expect(calls.mock.calls.map(([command]) => command)).toEqual(['video_subtitles', 'export_video'])
+  } finally { destroy() }
+})
+
+it('exports an uncaptioned video in its original format with the decoded filename', async () => {
+  const calls = vi.mocked(invoke).mockClear().mockResolvedValue(null)
+  vi.mocked(save).mockResolvedValueOnce('/exports/片段 1.MOV')
+  const card = document.createElement('div')
+  const actions: { exportVideo?: () => void } = {}
+  const href = 'assets/%E7%89%87%E6%AE%B5%201.MOV#t=3'
+  const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'raw.md', href, actions)
+  try {
+    await vi.waitFor(() => expect(actions.exportVideo).toBeTruthy())
+    actions.exportVideo!()
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_video', expect.objectContaining({
+      href, path: '/exports/片段 1.MOV', cues: null,
+    })))
+    expect(save).toHaveBeenLastCalledWith({
+      defaultPath: '/exports/片段 1.MOV', filters: [{ name: 'MOV', extensions: ['mov'] }],
+    })
+    expect(card.querySelector('.video-export-status')?.textContent).toContain('视频已导出')
+  } finally { destroy() }
+})
+
+it('reports unreadable captions instead of silently exporting without them', async () => {
+  const calls = vi.mocked(invoke).mockClear().mockRejectedValue(new Error('无法读取字幕'))
+  const card = document.createElement('div')
+  const actions: { exportVideo?: () => void } = {}
+  const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'invalid.md', 'clip.mp4', actions)
+  try {
+    await vi.waitFor(() => expect(actions.exportVideo).toBeTruthy())
+    actions.exportVideo!()
+    expect(card.querySelector('.video-export-status')?.textContent).toContain('无法读取字幕')
+    expect(calls.mock.calls.map(([command]) => command)).toEqual(['video_subtitles'])
   } finally { destroy() }
 })
 
@@ -209,7 +244,7 @@ it('cancels a video export outside CC and restores the context action', async ()
   const pending = Promise.withResolvers<void>()
   const calls = vi.mocked(invoke).mockClear().mockImplementation(async command => {
     if (command === 'video_subtitles') return JSON.stringify(parseSubtitle(source))
-    if (command === 'export_captioned_video') return pending.promise
+    if (command === 'export_video') return pending.promise
     if (command === 'cancel_media_import') pending.reject('已取消')
   })
   const card = document.createElement('div')
@@ -219,7 +254,7 @@ it('cancels a video export outside CC and restores the context action', async ()
     await vi.waitFor(() => expect(actions.exportVideo).toBeTruthy())
     actions.exportVideo!()
     expect(actions.exportVideo).toBeUndefined()
-    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.anything()))
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_video', expect.anything()))
     card.querySelector<HTMLButtonElement>('.video-export-status button')!.click()
     await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('已取消视频导出'))
     expect(calls).toHaveBeenCalledWith('cancel_media_import', { id: (calls.mock.calls[1][1] as { id: string }).id })
@@ -249,7 +284,11 @@ it('renders both languages below the frame and clears the panel on seek and dest
     expect(panel.textContent).toBe('中文Okay.')
     expect(typeof actions.exportVideo).toBe('function')
     card.querySelector<HTMLButtonElement>('button[aria-pressed=false]')!.click()
-    expect(actions.exportVideo).toBeUndefined()
+    expect(typeof actions.exportVideo).toBe('function')
+    actions.exportVideo!()
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('export_video', expect.objectContaining({
+      href: 'a.mp4', cues: track.cues,
+    })))
     expect(panel.hidden).toBe(true)
     expect(top.hidden).toBe(true)
     video.currentTime = 6

@@ -46,6 +46,7 @@ interface Popup {
   inTable: boolean
   contextMenu?: { range?: Range; kind?: 'selection' | 'block'; link?: BrowserSource; bareUrl?: BrowserSource }
   media?: MediaTarget
+  videoScroll?: { top: number; left: number }
   selection: Selection
 }
 
@@ -68,7 +69,7 @@ const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...oth
 const searchBlocks = [...blockCommands, dividerCommand]
 const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
-const exportVideoAction: Action = { label: t('Export video with captions…'), search: '', icon: 'export', mediaAction: 'export' }
+const exportVideoAction: Action = { label: t('Export'), search: '', icon: 'export', mediaAction: 'export' }
 const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
@@ -763,7 +764,8 @@ export default function EditorShell(props: {
       if (followsMediaPress) return
       if (hasMediaActions) {
         // Refocusing the editor can scroll its existing selection into view and dismiss the menu.
-        showMenu({ x, y, above: y, media, inTable: false })
+        const videoScroll = media.kind === 'video' ? { top: scrollRoot.scrollTop, left: scrollRoot.scrollLeft } : undefined
+        showMenu({ x, y, above: y, media, videoScroll, inTable: false })
         return
       }
       if (currentPopup?.contextMenu && currentPopup.x === x && currentPopup.y === y) return
@@ -883,7 +885,10 @@ export default function EditorShell(props: {
       selectionRects = undefined
       if (!menuPress.active(selectionElement) && !selectionElement?.contains(document.activeElement)) closeSelectionMenu()
     }
-    const closeOnScroll = () => {
+    const closeOnScroll = (event: Event) => {
+      // Captured player scrolls and queued scroll events need not move the document.
+      const origin = currentPopup?.videoScroll
+      if (origin && event.type === 'scroll' && origin.top === scrollRoot.scrollTop && origin.left === scrollRoot.scrollLeft) return
       cancelAnimationFrame(selectionFrame)
       if (currentPopup && !menuPress.active(popupElement)) closeMenu()
       updateLayout()

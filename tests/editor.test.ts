@@ -366,6 +366,15 @@ it('opens a video menu without moving focus or scrolling to the editor selection
     expect(context.defaultPrevented).toBe(true)
     expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')
 
+    // Late scroll notifications from the player or a previous scroll must not dismiss the menu.
+    afterUiEvent(() => frame.dispatchEvent(new Event('scroll')))
+    afterUiEvent(() => scroller.dispatchEvent(new Event('scroll')))
+    expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')
+    scroller.scrollTop += 30
+    afterUiEvent(() => scroller.dispatchEvent(new Event('scroll')))
+    expect(document.querySelector('.block-menu-popup')).toBeNull()
+    afterUiEvent(() => frame.dispatchEvent(new MouseEvent('contextmenu', point)))
+
     const end = view.state.doc.content.size - 1
     afterUiEvent(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end))))
     expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')

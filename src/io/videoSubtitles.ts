@@ -7,8 +7,8 @@ import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
-type Burn = { kind: 'burn'; mode: 'en' | 'zh' | 'both'; shift: number }
-type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | Burn
+type VideoExport = { kind: 'export'; mode: 'en' | 'zh' | 'both'; shift: number }
+type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | VideoExport
 type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean; videoExport?: 'active' | 'done' | 'failed' | 'cancelled' }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
@@ -30,6 +30,7 @@ function session(source: Source, release: () => void) {
   let state: State = { progress: t('Reading captions…') }
   let job: AbortController | undefined
   let lastSaved: string | undefined
+  let readError: string | undefined
   let saving = false
   function update(next: State) {
     state = next
@@ -48,7 +49,10 @@ function session(source: Source, release: () => void) {
             typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error(t('Invalid caption format'))
       lastSaved = content
       update({ track })
-    } catch (e) { update({ error: message(e) }) }
+    } catch (e) {
+      readError = message(e)
+      update({ error: readError })
+    }
   }
   void load()
 
@@ -90,15 +94,20 @@ function session(source: Source, release: () => void) {
     }
     try {
       if (exporting) {
-        if (!track) return
         videoExport = 'active'
-        progress(t('Preparing captions…'))
-        const cues = exportCues(track, action.mode, action.shift)
-        if (!cues.length) throw new Error(t('No usable captions found'))
-        const filename = decodeURIComponent(source.href.split('/').at(-1)!).split(/[/\\]/).at(-1)!.replace(/\.[^.]*$/, '') + '-subtitled.mp4'
-        const path = await save({ defaultPath: await join(await downloadDir(), filename), filters: [{ name: 'MP4', extensions: ['mp4'] }] })
+        if (!track && readError) throw new Error(readError)
+        progress(track ? t('Preparing captions…') : t('Exporting…'))
+        const cues = track ? exportCues(track, action.mode, action.shift) : null
+        if (cues && !cues.length) throw new Error(t('No usable captions found'))
+        const original = decodeURIComponent(source.href.split(/[?#]/, 1)[0]).split(/[/\\]/).at(-1)!
+        const filename = cues ? original.replace(/\.[^.]*$/, '') + '-subtitled.mp4' : original
+        const extension = filename.split('.').at(-1)!.toLowerCase()
+        const path = await save({
+          defaultPath: await join(await downloadDir(), filename),
+          filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+        })
         if (!path || signal.aborted) { videoExport = undefined; return }
-        const id = 'burn:' + crypto.randomUUID()
+        const id = 'export:' + crypto.randomUUID()
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         try {
@@ -107,7 +116,7 @@ function session(source: Source, release: () => void) {
             if (fraction >= 1) progress(t('Saving video…'), 1)
             else progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
           })
-          await invoke('export_captioned_video', { ...source, id, path, cues, updates })
+          await invoke('export_video', { ...source, id, path, cues, updates })
           videoExport = 'done'
         } finally {
           signal.removeEventListener('abort', cancel)
@@ -162,7 +171,7 @@ function session(source: Source, release: () => void) {
   }
 }
 
-export function exportCues(track: Track, mode: Burn['mode'], shift: number): Cue[] {
+export function exportCues(track: Track, mode: VideoExport['mode'], shift: number): Cue[] {
   const delta = shift / 1000
   return track.cues.map(cue => ({
     start: Math.max(0, cue.start + delta), end: cue.end + delta,

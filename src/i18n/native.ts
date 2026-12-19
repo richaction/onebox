@@ -43,6 +43,7 @@ const messages: Record<string, string> = {
   '已取消': 'Canceled',
   '未知错误': 'Unknown error',
   '当前平台不支持富文本剪贴板': 'Rich text clipboard unavailable on this platform',
+  '视频文件已更改，请重试': 'The video changed. Please try again.',
   '导出文件扩展名无效': 'Invalid export extension',
   '无法绘制字幕': 'Could not render captions',
   '当前平台不支持字幕视频导出': 'Captioned video export is unavailable on this platform',

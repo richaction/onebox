@@ -256,7 +256,6 @@ export const zhCN = {
   'Translate with GPT': '用 GPT 翻译为双语',
   'Only caption text goes to GPT': '只向 GPT 发送字幕文本',
   'Export captions…': '导出字幕…',
-  'Export video with captions…': '导出带字幕的视频…',
   'Preparing captions…': '正在准备字幕…',
   'Saving video…': '正在保存视频…',
   'Video exported': '视频已导出',

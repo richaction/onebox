@@ -63,7 +63,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   for (const name of events) media.addEventListener(name, sync)
   function select(value: Mode) {
     mode = value
-    updateExportAction()
     top.hidden = panel.hidden = mode === 'off'
     panel.dataset.mode = value
     cc.dataset.active = String(!panel.hidden)
@@ -77,24 +76,24 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   const exportItem = doc.createElement('button')
   exportItem.type = 'button'
   exportItem.className = 'video-export-item'
-  exportItem.textContent = t('Export video with captions…')
-  const exportMode = () => track && mode !== 'off' && !busy && !editing ? mode : undefined
+  exportItem.textContent = t('Export')
+  let disposed = false
+  const canExport = () => !disposed && !busy && !editing
   function exportVideo() {
     exportItem.remove()
-    const selected = exportMode()
-    if (!selected) return
+    if (!canExport()) return
     toggle(false)
     media.pause()
-    void job.start({ kind: 'burn', mode: selected, shift })
+    void job.start({ kind: 'export', mode: mode === 'off' ? 'both' : mode, shift })
   }
   function updateExportAction() {
-    const available = exportMode()
+    const available = canExport()
     if (mediaActions) mediaActions.exportVideo = available ? exportVideo : undefined
     if (!available) exportItem.remove()
   }
   // Expanded gallery previews live in a dialog outside the editor's block menu.
   function openExportMenu(event: MouseEvent) {
-    if (!exportMode() || !(event.target instanceof Element) || event.target.closest('button, textarea, .video-cc-menu')) return
+    if (!canExport() || !(event.target instanceof Element) || event.target.closest('button, textarea, .video-cc-menu')) return
     event.preventDefault()
     event.stopPropagation()
     toggle(false)
@@ -106,7 +105,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   }
   exportItem.onmousedown = event => event.preventDefault()
   exportItem.onclick = exportVideo
-  exportItem.onblur = () => exportItem.remove()
+  // The player can regain focus as WebKit finishes the secondary click.
+  exportItem.onkeydown = event => { if (event.key === 'Tab') exportItem.remove() }
   if (!mediaActions) card.addEventListener('contextmenu', openExportMenu, true)
   const outside = (e: Event) => {
     if (exportItem.parentNode && !e.composedPath().includes(exportItem)) exportItem.remove()
@@ -280,6 +280,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     button(t('Local transcription · Qwen'), () => void job.start('qwen'))
   })
   return () => {
+    disposed = true
     editing?.()
     editing = undefined
     job.destroy()

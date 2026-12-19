@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
+    io::{Read, Write},
     path::Path,
     sync::{atomic::AtomicBool, Arc},
 };
@@ -38,9 +39,8 @@ fn draw(file: &Path, height: u32, zh: &str, en: &str) -> Result<(), String> {
     let path = cstr(file.to_str().ok_or("无效文件名")?)?;
     let (zh, en) = (cstr(zh)?, cstr(en)?);
     // All UTF-8 buffers outlive the synchronous AppKit drawing call.
-    let rendered = unsafe {
-        onebox_caption_png(path.as_ptr(), STRIP_WIDTH, height, zh.as_ptr(), en.as_ptr())
-    };
+    let rendered =
+        unsafe { onebox_caption_png(path.as_ptr(), STRIP_WIDTH, height, zh.as_ptr(), en.as_ptr()) };
     if rendered == 0 {
         return Err("无法绘制字幕".into());
     }
@@ -52,16 +52,69 @@ fn draw(_: &Path, _: u32, _: &str, _: &str) -> Result<(), String> {
     Err("当前平台不支持字幕视频导出".into())
 }
 
-fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<(), String> {
+fn copy_original(input: &Path, output: &mut std::fs::File, job: &dyn Job) -> Result<(), String> {
+    let mut source = std::fs::File::open(input).map_err(|e| e.to_string())?;
+    let length = source.metadata().map_err(|e| e.to_string())?.len();
+    let mut buffer = vec![0; 1024 * 1024];
+    let mut copied = 0u64;
+    let mut percent = 0;
+    loop {
+        if job.cancelled() {
+            return Err("已取消".into());
+        }
+        let size = source.read(&mut buffer).map_err(|e| e.to_string())?;
+        if size == 0 {
+            break;
+        }
+        output
+            .write_all(&buffer[..size])
+            .map_err(|e| e.to_string())?;
+        copied += size as u64;
+        let fraction = (copied as f64 / length.max(1) as f64).min(1.0);
+        let next = (fraction * 100.0) as u32;
+        if next > percent {
+            percent = next;
+            job.progress(fraction);
+        }
+    }
+    if copied != length {
+        return Err("视频文件已更改，请重试".into());
+    }
+    Ok(())
+}
+
+fn export(input: &Path, output: &Path, cues: Option<&[Cue]>, job: &dyn Job) -> Result<(), String> {
+    // A missing track means a byte-for-byte copy. An invalid track must never silently
+    // produce an uncaptioned file with an MP4 extension.
+    let extension = if cues.is_some() {
+        std::ffi::OsStr::new("mp4")
+    } else {
+        input.extension().ok_or("导出文件扩展名无效")?
+    };
     if !output
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension))
     {
         return Err("导出文件扩展名无效".into());
     }
     if output.exists() {
         return Err("请选择新的文件名，已有视频不会被覆盖".into());
     }
+    let mut tmp = tempfile::NamedTempFile::new_in(output.parent().ok_or("无效文件名")?)
+        .map_err(|e| e.to_string())?;
+    if let Some(cues) = cues {
+        burn(input, tmp.path(), cues, job)?;
+    } else {
+        copy_original(input, tmp.as_file_mut(), job)?;
+    }
+    if job.cancelled() {
+        return Err("已取消".into());
+    }
+    tmp.persist_noclobber(output).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn burn(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<(), String> {
     if cues.is_empty() || cues.len() > 50000 {
         return Err("字幕格式或大小不符合要求".into());
     }
@@ -92,7 +145,12 @@ fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<()
                 cue.start - previous
             ));
         }
-        draw(&dir.path().join(format!("{i}.png")), height, &cue.zh, &cue.en)?;
+        draw(
+            &dir.path().join(format!("{i}.png")),
+            height,
+            &cue.zh,
+            &cue.en,
+        )?;
         list.push_str(&format!(
             "file {i}.png\nduration {:.6}\n",
             cue.end - cue.start
@@ -102,28 +160,21 @@ fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<()
     list.push_str("file blank.png\n");
     let playlist = dir.path().join("captions.ffconcat");
     std::fs::write(&playlist, list).map_err(|e| e.to_string())?;
-    let tmp = tempfile::NamedTempFile::new_in(output.parent().ok_or("无效文件名")?)
-        .map_err(|e| e.to_string())?;
     let strip = CaptionStrip {
         playlist: &playlist,
         width: STRIP_WIDTH,
         height,
     };
-    encode_mp4(input, tmp.path(), job, Some(strip))?;
-    if job.cancelled() {
-        return Err("已取消".into());
-    }
-    tmp.persist_noclobber(output).map_err(|e| e.to_string())?;
-    Ok(())
+    encode_mp4(input, output, job, Some(strip))
 }
 
 #[tauri::command]
-pub(crate) async fn export_captioned_video(
+pub(crate) async fn export_video(
     app: AppHandle,
     document: String,
     href: String,
     path: String,
-    cues: Vec<Cue>,
+    cues: Option<Vec<Cue>>,
     id: String,
     updates: tauri::ipc::Channel<f64>,
 ) -> Result<(), String> {
@@ -133,13 +184,18 @@ pub(crate) async fn export_captioned_video(
     let cancelled = Arc::new(AtomicBool::new(false));
     {
         let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
-        if !id.starts_with("burn:") || active.contains_key(&id) {
+        if !id.starts_with("export:") || active.contains_key(&id) {
             return Err("任务已存在".into());
         }
         active.insert(id.clone(), cancelled.clone());
     }
     let result = tokio::task::spawn_blocking(move || {
-        export(&input, &output, &cues, &ConvertTask { cancelled, updates })
+        export(
+            &input,
+            &output,
+            cues.as_deref(),
+            &ConvertTask { cancelled, updates },
+        )
     })
     .await;
     jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);
@@ -160,6 +216,30 @@ mod tests {
         fn progress(&self, fraction: f64) {
             assert!((0.0..=1.0).contains(&fraction));
         }
+    }
+
+    #[test]
+    fn copies_the_original_without_transcoding_or_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.MOV");
+        let output = dir.path().join("copy.mov");
+        let original = vec![17u8; 1024 * 1024 + 37];
+        fs::write(&source, &original).unwrap();
+        assert!(export(
+            &source,
+            &output.with_extension("mp4"),
+            None,
+            &TestJob(false)
+        )
+        .is_err());
+        assert!(export(&source, &output, None, &TestJob(true)).is_err());
+        assert!(!output.exists());
+        export(&source, &output, None, &TestJob(false)).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), original);
+        fs::write(&output, b"existing").unwrap();
+        assert!(export(&source, &output, None, &TestJob(false)).is_err());
+        assert_eq!(fs::read(&output).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]
@@ -214,10 +294,10 @@ mod tests {
             .unwrap()
             .success());
         let original = fs::read(&source).unwrap();
-        assert!(export(&source, &source, &cues, &TestJob(false)).is_err());
-        assert!(export(&source, &output, &cues, &TestJob(true)).is_err());
+        assert!(export(&source, &source, Some(&cues), &TestJob(false)).is_err());
+        assert!(export(&source, &output, Some(&cues), &TestJob(true)).is_err());
         assert!(!output.exists());
-        export(&source, &output, &cues, &TestJob(false)).unwrap();
+        export(&source, &output, Some(&cues), &TestJob(false)).unwrap();
         assert_eq!(original, fs::read(&source).unwrap());
         let streams = Command::new(sidecar("ffprobe").unwrap())
             .args([
@@ -261,7 +341,7 @@ mod tests {
         let single = path.join("English.mp4");
         let mut single_cues = cues;
         single_cues[0].zh.clear();
-        export(&source, &single, &single_cues, &TestJob(false)).unwrap();
+        export(&source, &single, Some(&single_cues), &TestJob(false)).unwrap();
         check_frames(&single, 34);
     }
 }
