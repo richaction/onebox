@@ -43,6 +43,8 @@ let active: Task | undefined
 let lastError = ''
 let errorEngine: Engine | undefined
 
+export function pluginOperationInProgress() { return !!active }
+
 let checking: Promise<void> | undefined
 let refreshPlugins: (() => void) | undefined
 let manualResult: string | undefined

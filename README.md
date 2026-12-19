@@ -20,7 +20,7 @@ Onebox is a desktop Markdown editor and local file workspace. Write notes, organ
 
 ### Interface language
 
-Onebox follows your system language by default. Chinese locales use Simplified Chinese. All other locales use English. To override the default, open **Settings → General → Language**, choose **English** or **Simplified Chinese**, then reopen Onebox. Choose **Follow system** to restore automatic selection.
+Onebox follows your system language by default. Chinese locales use Simplified Chinese. All other locales use English. To override the default, open **Settings → General → Language**, choose **English** or **Simplified Chinese**, then click **Apply now**. Onebox saves the current document and reloads the interface. If you skip this step, the language changes on the next launch. Choose **Follow system** to restore automatic selection.
 
 ### Markdown editing
 

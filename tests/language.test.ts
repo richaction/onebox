@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { preference, resolveLocale, translator } from '../src/i18n'
+import { reloadForLanguage, takeLanguageSession } from '../src/core/languageReload'
 import { zhCN } from '../src/i18n/zh-CN'
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -8,6 +9,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.removeItem('onebox:language-reload')
   localStorage.removeItem('onebox.language')
   document.querySelector<HTMLButtonElement>('.ob-dialog-close')?.click()
   vi.resetModules()
@@ -37,17 +40,21 @@ it('keeps the same placeholders and treats user text as literal data', () => {
   expect(translator('zh-CN')('Preview {0}', name)).toBe('预览 ' + name)
 })
 
-async function settings() {
+async function settings(apply?: () => Promise<void>) {
   const { openSettings } = await import('../src/ui/settings')
-  const done = openSettings()
+  const done = openSettings(undefined, apply)
   const general = document.querySelector<HTMLButtonElement>('#settings-general')!
   general.click()
   const select = document.querySelector<HTMLSelectElement>('#settings-general-panel select')!
+  const choose = (value: string) => {
+    select.value = value
+    select.dispatchEvent(new Event('change'))
+  }
   return {
-    general, select,
+    general, select, choose,
+    button: document.querySelector<HTMLButtonElement>('.language-controls button')!,
     async change(value: string) {
-      select.value = value
-      select.dispatchEvent(new Event('change'))
+      choose(value)
       document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
       await done
       vi.resetModules()
@@ -83,4 +90,52 @@ it('translates known native diagnostics while preserving paths and unknown error
   expect(nativeMessage('无法读取 你好.md：EIO')).toBe('Cannot read 你好.md: EIO')
   expect(nativeMessage('changed on disk')).toBe('changed on disk')
   expect(nativeMessage('未识别的错误')).toBe('未识别的错误')
+})
+
+it('offers one-click apply only for an effective language change, including a pending choice', async () => {
+  const apply = vi.fn().mockResolvedValue(undefined)
+  const panel = await settings(apply)
+  expect(panel.button.hidden).toBe(true)
+  panel.choose('en')
+  expect(panel.button.hidden).toBe(false)
+  expect(panel.button.textContent).toBe('立即应用')
+  panel.choose('zh-CN')
+  expect(panel.button.hidden).toBe(true)
+  panel.choose('en')
+  document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
+  expect(apply).not.toHaveBeenCalled()
+  const reopened = await settings(apply)
+  expect(reopened.button.hidden).toBe(false)
+  reopened.button.click()
+  expect(apply).toHaveBeenCalledOnce()
+  await Promise.resolve()
+})
+
+it('keeps Settings open on save failure and allows a retry without duplicate reloads', async () => {
+  const reload = vi.fn()
+  vi.stubGlobal('location', { reload })
+  const position = { path: '/workspace/笔记.md', from: 7, to: 15, scrollTop: 400, sidebarVisible: false }
+  const save = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const panel = await settings(() => reloadForLanguage(save, () => position))
+  panel.choose('en')
+  panel.button.click()
+  panel.button.click()
+  expect(save).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(panel.button.disabled).toBe(false))
+  expect(document.querySelector('#settings-general-panel')?.textContent).toContain('保存失败')
+  expect(reload).not.toHaveBeenCalled()
+  expect(takeLanguageSession()).toBeUndefined()
+  panel.button.click()
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(takeLanguageSession()).toEqual(position)
+  expect(takeLanguageSession()).toBeUndefined()
+})
+
+it('can apply the system language from an English override', async () => {
+  localStorage.setItem('onebox.language', 'en')
+  const panel = await settings(vi.fn())
+  expect(panel.button.hidden).toBe(true)
+  panel.choose('system')
+  expect(panel.button.textContent).toBe('Apply now')
+  expect(panel.button.hidden).toBe(false)
 })

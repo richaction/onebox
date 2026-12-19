@@ -49,6 +49,9 @@
 }
 .settings-row + .settings-row { border-top: 0; }
 .settings-row > div { overflow-wrap: anywhere; }
+.settings-row:has(.language-controls) > div:first-child { flex: 1 1 200px; }
+.language-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.language-controls .ob-button[hidden] { display: none; }
 .settings-window p { color: var(--ob-text-secondary); font-size: 13px; font-weight: 400; }
 .settings-row p { margin: 4px 0 0; }
 .settings-row select {

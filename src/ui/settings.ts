@@ -1,7 +1,7 @@
-import { languages, preference, readPreference, savePreference, t } from '../i18n'
+import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
 import { createDialog, dialogButton, icon } from './dialogKit'
-import { mountPlugins } from './subtitlePlugins'
+import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
 
 const sections = [
@@ -35,20 +35,52 @@ function selectSetting(label: string, description: string, options: Record<strin
   return { row, detail, select }
 }
 
-function general(panel: HTMLElement) {
-  const hint = t('Changes apply the next time you open Onebox.')
+type ApplyLanguage = () => Promise<void>
+
+function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
+  const hint = t('Choose the language for the Onebox interface.')
   const language = selectSetting(t('Language'), hint, { system: t('Follow system'), ...languages })
   const picker = language.select
   for (const option of picker.options) {
     if (option.value !== 'system') option.lang = option.value
   }
+  language.detail.setAttribute('role', 'status')
+  const apply = dialogButton(t('Apply now'), async () => {
+    if (!applyLanguage || apply.disabled) return
+    const dialog = panel.closest('dialog')!
+    apply.disabled = true
+    dialog.inert = true
+    language.detail.textContent = t('Saving and reloading…')
+    try {
+      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+      await applyLanguage()
+    } catch (error) {
+      language.detail.textContent = error instanceof Error ? error.message : t('Could not reload the interface. Try again.')
+    } finally {
+      dialog.inert = false
+      apply.disabled = false
+    }
+  }, 'primary')
+  const controls = document.createElement('div')
+  controls.className = 'language-controls'
+  controls.append(picker, apply)
+  language.row.append(controls)
+  function updateLanguage() {
+    const pending = resolveLocale(preference(picker.value)) !== locale
+    apply.hidden = !pending || !applyLanguage
+    language.detail.textContent = !pending ? hint : applyLanguage
+      ? t('Apply now to save and reload, or wait until next launch. Reloading clears undo history and AI chats.')
+      : t('Changes apply the next time you open Onebox.')
+  }
   picker.value = readPreference()
+  updateLanguage()
   picker.onchange = () => {
     try {
       savePreference(preference(picker.value))
-      language.detail.textContent = hint
+      updateLanguage()
     } catch {
       picker.value = readPreference()
+      updateLanguage()
       language.detail.textContent = t('Could not save language preference.')
     }
   }
@@ -77,7 +109,7 @@ function account(panel: HTMLElement, openAi?: () => void) {
   }).catch(() => { detail.textContent = t('Cannot load account. Check the AI sidebar connection.') })
 }
 
-export function openSettings(openAi?: () => void) {
+export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage) {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
     const { dialog, header, body, footer } = createDialog({
@@ -121,7 +153,7 @@ export function openSettings(openAi?: () => void) {
         panel.hidden = !selected
         if (!selected || panel.childElementCount > 1) return
         switch (key) {
-          case 'general': general(panel); break
+          case 'general': general(panel, applyLanguage); break
           case 'account': account(panel, openAi && (() => { close(); openAi() })); break
           case 'plugins': unmount = mountPlugins(panel); break
         }
@@ -137,6 +169,7 @@ export function openSettings(openAi?: () => void) {
       tab.focus()
     }
     function close() {
+      if (dialog.inert) return
       unmount?.()
       dialog.close()
       dialog.remove()

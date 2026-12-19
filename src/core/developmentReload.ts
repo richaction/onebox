@@ -1,4 +1,12 @@
 import { t } from '../i18n'
+
+export async function developmentServerReady() {
+  try {
+    const response = await fetch('/src/index.tsx', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+    return response.ok && !!response.headers.get('content-type')?.includes('javascript')
+  } catch { return false }
+}
+
 // Vite awaits the reload listeners but ignores their return value. Keep the editor
 // usable while offline, and only let navigation proceed after a successful save.
 export async function guardDevelopmentReload(save: () => Promise<void>, disconnected: boolean) {
@@ -11,10 +19,7 @@ export async function guardDevelopmentReload(save: () => Promise<void>, disconne
     let delay = 1000
     while (true) {
       await new Promise(resolve => setTimeout(resolve, delay))
-      try {
-        const response = await fetch('/src/index.tsx', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
-        if (response.ok && response.headers.get('content-type')?.includes('javascript')) break
-      } catch { /* The local dev server is still starting. */ }
+      if (await developmentServerReady()) break
       delay = Math.min(5000, delay * 2)
     }
   }

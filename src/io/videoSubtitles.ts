@@ -12,6 +12,10 @@ type State = { track?: Track; progress?: string; fraction?: number; error?: stri
 // Jobs outlive their video node when the editor unmounts it during scrolling.
 const sessions = new Map<string, ReturnType<typeof session>>()
 
+export function subtitleOperationInProgress() {
+  return Array.from(sessions.values()).some(session => session.busy())
+}
+
 export function watchSubtitles(source: Source, listener: (state: State) => void) {
   const key = JSON.stringify(source)
   const current = sessions.get(key) ?? session(source, () => sessions.delete(key))
@@ -115,6 +119,7 @@ function session(source: Source, release: () => void) {
     }
   }
   return {
+    busy: () => !!job || saving,
     watch(fn: (state: State) => void) {
       listeners.add(fn)
       fn(state)

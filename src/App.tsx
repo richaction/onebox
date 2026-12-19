@@ -23,6 +23,8 @@ import { documentImageReferences, relativeReferences, rewriteAttachmentLinks, ty
 import type { EditorHandle } from './core/editor'
 import { endOfDocument, insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
+import { developmentServerReady } from './core/developmentReload'
+import { reloadForLanguage, takeLanguageSession, type EditorPosition } from './core/languageReload'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
 import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
@@ -1630,8 +1632,38 @@ export default function App() {
     autoSaveHintTimer = setTimeout(() => setAutoSaveHint(false), AUTO_SAVE_HINT_MS)
   }
 
+  const editorPosition = (): EditorPosition => {
+    const selection = handle?.editor.state.selection
+    return {
+      path: path(), from: selection?.from ?? 0, to: selection?.to ?? 0,
+      scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
+      sidebarVisible: sidebarVisible(),
+    }
+  }
+
+  const applyLanguage = async () => {
+    if (import.meta.env.DEV && !await developmentServerReady()) {
+      throw new Error(t('The development server is offline. Reconnect and try again.'))
+    }
+    const { subtitleOperationInProgress } = await import('./io/videoSubtitles')
+    if (subtitleOperationInProgress()) throw new Error(t('Wait for the caption task to finish'))
+    if (document.querySelector('.ai-send-stop, .editor-inline-ai, .video-job[data-state="busy"], .video-caption-edit')) {
+      throw new Error(t('Finish the current AI task, media import or caption edit before reloading.'))
+    }
+    if (restoringWorkspace() || workspaceImporting() || workspaceMoving() || busy || developmentPreparing || !handle) {
+      throw new Error(t('Wait for the current file operation to finish'))
+    }
+    if (!await saveTitle()) throw new Error(t('Could not save the file name. The window is still open.'))
+    await reloadForLanguage(
+      () => runFileAction(flush, 'Could not save'),
+      () => ({ ...editorPosition(), preview: preview() }),
+    )
+  }
+
   const openSettings = () => {
-    if (!document.querySelector('dialog[open]')) void import('./ui/settings').then(m => m.openSettings(path() && !preview() ? openAi : undefined))
+    if (!document.querySelector('dialog[open]')) {
+      void import('./ui/settings').then(m => m.openSettings(path() && !preview() ? openAi : undefined, applyLanguage))
+    }
   }
 
   const onKeydown = (event: KeyboardEvent) => {
@@ -1700,11 +1732,25 @@ export default function App() {
       void desktopWorkspace.restoreRoot().then(async (current) => {
         if (disposed) return
         if (current) setWorkspace(current)
-        if (import.meta.env.DEV) {
+        const session = takeLanguageSession()
+        if (session) {
+          const target = session.path
+          if (target) await runFileAction(editor => readDocument(editor, target), 'Could not open')
+          if (disposed) return
+          setSidebarVisible(session.sidebarVisible)
+          setPreview(session.preview)
+          restorePosition(session)
+        } else if (import.meta.env.DEV) {
           const document = await invoke<string | null>('restore_document')
           if (!document || disposed) return
           await runFileAction((editor) => readDocument(editor, document), 'Could not open')
-          restoreDevelopmentPosition(document)
+          try {
+            const position = JSON.parse(localStorage.getItem('onebox:dev-position') ?? 'null')
+            if (position?.path === document) {
+              setSidebarVisible(position.sidebarVisible !== false)
+              restorePosition(position)
+            }
+          } catch { /* Older development sessions may have no saved position. */ }
         }
       }).catch(() => { if (!disposed) setFailure(t('Could not load workspace')) }).finally(() => {
         if (!disposed) setRestoringWorkspace(false)
@@ -1827,21 +1873,16 @@ export default function App() {
   onCleanup(pauseTitle)
   onCleanup(() => { disposed = true; cancelLoad = true })
 
-  const restoreDevelopmentPosition = (document: string) => {
-    if (!import.meta.env.DEV) return
-    try {
-      const position = JSON.parse(localStorage.getItem('onebox:dev-position') ?? 'null')
-      if (!position || position.path !== document || path() !== document || !handle) return
-      const editor = handle.editor
-      const end = editor.state.doc.content.size
-      editor.commands.setTextSelection({
-        from: Math.min(end, Math.max(0, position.from)),
-        to: Math.min(end, Math.max(0, position.to)),
-      })
-      const scroller = editor.view.dom.closest('.editor-scroll')
-      setSidebarVisible(position.sidebarVisible !== false)
-      requestAnimationFrame(() => { if (scroller) scroller.scrollTop = position.scrollTop })
-    } catch { /* An older or removed development session can start at the document's beginning. */ }
+  function restorePosition(position: EditorPosition) {
+    if (!position.path || position.path !== path() || !handle) return
+    const editor = handle.editor
+    const end = editor.state.doc.content.size
+    editor.commands.setTextSelection({
+      from: Math.min(end, Math.max(0, position.from)),
+      to: Math.min(end, Math.max(0, position.to)),
+    })
+    const scroller = editor.view.dom.closest('.editor-scroll')
+    requestAnimationFrame(() => { if (scroller) scroller.scrollTop = position.scrollTop })
   }
 
   if (import.meta.hot) {
@@ -1873,12 +1914,7 @@ export default function App() {
       if (developmentPreparing !== id) throw new Error('Restart cancelled')
       await invoke('remember_document', { path: path() })
       if (developmentPreparing !== id) throw new Error('Restart cancelled')
-      const selection = handle?.editor.state.selection
-      localStorage.setItem('onebox:dev-position', JSON.stringify({
-        path: path(), from: selection?.from ?? 0, to: selection?.to ?? 0,
-        scrollTop: handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
-        sidebarVisible: sidebarVisible(),
-      }))
+      localStorage.setItem('onebox:dev-position', JSON.stringify(editorPosition()))
     }
     const prepare = async ({ id }: { id: string }) => {
       try {
