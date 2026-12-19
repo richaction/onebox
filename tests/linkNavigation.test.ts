@@ -66,7 +66,12 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
   const renameTitle = async (header: string, stem: string, destination: string) => {
     const input = host.querySelector<HTMLInputElement>(header + ' .filename-title input')!
     input.focus()
+    afterUiEvent(() => input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })))
+    input.value = '学习'
+    afterUiEvent(() => input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true })))
+    expect(input.parentElement?.querySelector('[aria-hidden]')?.textContent).toBe('学习')
     input.value = stem
+    afterUiEvent(() => input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })))
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
     afterUiEvent(() => input.blur())
     await vi.waitFor(() => expect(row(destination)?.getAttribute('aria-current')).toBe('page'))

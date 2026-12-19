@@ -144,6 +144,8 @@ export interface FileBackAction {
 
 export default function FileName(props: { name: string; edit?: TitleEdit; back?: FileBackAction }) {
   const stem = () => props.edit?.stem ?? splitName(props.name).stem
+  // Measure the marked text immediately, but only rename after the IME commits.
+  const [composition, setComposition] = createSignal<string>()
   const InlineTitleInput = () => {
     let input!: HTMLInputElement
     onSettled(() => onInlineNameBlur(input, () => props.edit?.onSave()))
@@ -152,8 +154,14 @@ export default function FileName(props: { name: string; edit?: TitleEdit; back?:
         value={stem()} type="text" autocomplete="off" spellcheck={false}
         aria-label={t('Filename')} aria-invalid={props.edit?.error ? 'true' : 'false'}
         onCompositionStart={() => props.edit?.onPause()}
-        onCompositionEnd={(event) => props.edit?.onInput(event.currentTarget.value)}
-        onInput={(event) => { if (!event.isComposing) props.edit?.onInput(event.currentTarget.value) }}
+        onCompositionEnd={(event) => {
+          setComposition(undefined)
+          props.edit?.onInput(event.currentTarget.value)
+        }}
+        onInput={(event) => {
+          if (event.isComposing) setComposition(event.currentTarget.value)
+          else props.edit?.onInput(event.currentTarget.value)
+        }}
         onKeyDown={(event) => {
           if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
           event.preventDefault()
@@ -174,7 +182,7 @@ export default function FileName(props: { name: string; edit?: TitleEdit; back?:
       <Show when={props.edit} fallback={<strong title={props.name}>{props.name}</strong>}>
         <label class="filename-inline" title={props.name}>
           <span class="filename-inline-stem">
-            <span aria-hidden="true">{stem() || ' '}</span>
+            <span aria-hidden="true">{(composition() ?? stem()) || ' '}</span>
             <InlineTitleInput />
           </span>
           <span class="filename-inline-suffix">{splitName(props.name).suffix}</span>
