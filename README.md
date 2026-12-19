@@ -179,7 +179,7 @@ You can move the resulting `Onebox.app` into Applications in Finder. To build ju
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run Rust tests |
 | `bun run build` | Build frontend assets into `dist/` |
 
-Frontend tests use the Vitest API built into Bun 1.5. Use `bun run test` for the full suite so each file gets its own DOM and module mocks.
+Frontend tests use the Vitest API built into Bun 1.5. Both `bun test` and `bun run test` run the full suite. The latter runs four workers in parallel and isolates each file's DOM and module mocks.
 
 `bun run dev:app` manages a single desktop development instance. Frontend hot updates preserve the document, caret, scroll position, and undo history. When Rust code or native configuration changes, the supervisor saves the document before restarting and restores the workspace afterward. Test file dialogs, the clipboard, and disk operations in the desktop window.
 

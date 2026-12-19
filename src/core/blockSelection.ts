@@ -3,6 +3,7 @@ import { NodeSelection, Plugin, Selection, TextSelection, type SelectionBookmark
 import type { Mappable } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { ListRowsSelection } from './listSelection'
+import { selectionType } from './selectionType'
 
 const isGroup = (node: Node) => node.type.name === 'viewportGroup'
 
@@ -16,7 +17,8 @@ function isDocumentBlockStart($pos: ResolvedPos) {
     $pos.nodeAfter && !isGroup($pos.nodeAfter) && NodeSelection.isSelectable($pos.nodeAfter)
 }
 
-export class BlockRangeSelection extends Selection {
+export type BlockRangeSelection = typeof BlockRangeSelection.prototype
+export const BlockRangeSelection = selectionType('oneboxBlockRange', class BlockRangeSelection extends Selection {
   visible = false
 
   private constructor(readonly first: ResolvedPos, readonly last: ResolvedPos) {
@@ -44,7 +46,7 @@ export class BlockRangeSelection extends Selection {
   static fromJSON(doc: Node, json: { first: number; last: number }) {
     return new BlockRangeBookmark(json.first, json.last).resolve(doc)
   }
-}
+})
 
 class BlockRangeBookmark implements SelectionBookmark {
   constructor(readonly first: number, readonly last: number) {}
@@ -53,13 +55,11 @@ class BlockRangeBookmark implements SelectionBookmark {
     return new BlockRangeBookmark(mapping.map(this.first, 1), mapping.map(this.last, 1))
   }
 
-  resolve(doc: Node) {
+  resolve(doc: Node): Selection {
     const first = doc.resolve(this.first)
     return BlockRangeSelection.between(first, doc.resolve(this.last)) ?? Selection.near(first)
   }
 }
-
-Selection.jsonID('oneboxBlockRange', BlockRangeSelection)
 
 export function extendBlockSelection(anchor: NodeSelection, target: NodeSelection) {
   if (anchor.from === target.from) return anchor

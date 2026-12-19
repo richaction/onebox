@@ -179,7 +179,7 @@ open src-tauri/target/release/bundle/macos/Onebox.app
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行 Rust 测试 |
 | `bun run build` | 将前端静态产物构建到 `dist/` |
 
-前端测试使用 Bun 1.5 内置的 Vitest 兼容接口。请用 `bun run test` 运行完整测试，确保每个文件的 DOM 和模块模拟相互隔离。
+前端测试使用 Bun 1.5 内置的 Vitest 兼容接口。`bun test` 和 `bun run test` 都能运行完整测试。后者使用四个进程并行运行，并为每个测试文件隔离 DOM 和模拟模块。
 
 `bun run dev:app` 维护一个桌面调试实例。前端热更新会保留文档、光标、滚动位置和撤销记录。Rust 或原生配置变更后，调试进程先保存文档，再重启并恢复工作区。文件对话框、剪贴板和磁盘操作请在桌面窗口中验证。
 
