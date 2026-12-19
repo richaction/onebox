@@ -183,7 +183,8 @@
   color: inherit;
   cursor: pointer;
 }
-.video-cc-menu button:hover { background: #ffffff20; }
+.video-cc-menu button:disabled { opacity: .5; cursor: default; }
+.video-cc-menu button:hover:not(:disabled) { background: #ffffff20; }
 .video-cc-menu button[aria-pressed=true]::after { content: '✓'; float: right; }
 .video-cc-offset {
   display: flex;

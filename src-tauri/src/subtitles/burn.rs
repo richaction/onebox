@@ -1,0 +1,235 @@
+//! Render once per cue. The concat timeline uses generated names only. No user
+//! text or external file paths enter the FFmpeg filter or playlist.
+use super::{video, MediaJobs};
+use crate::{
+    attachments::ConvertTask,
+    convert::{encode_mp4, Job},
+};
+use serde::Deserialize;
+use std::{
+    path::Path,
+    sync::{atomic::AtomicBool, Arc},
+};
+use tauri::{AppHandle, Manager};
+
+#[derive(Deserialize)]
+pub(crate) struct Cue {
+    start: f64,
+    end: f64,
+    zh: String,
+    en: String,
+}
+
+#[cfg(target_os = "macos")]
+fn draw(file: &Path, zh: &str, en: &str) -> Result<(), String> {
+    use std::ffi::{c_char, c_int, CString};
+    extern "C" {
+        fn onebox_caption_png(path: *const c_char, zh: *const c_char, en: *const c_char) -> c_int;
+    }
+    let cstr = |s: &str| CString::new(s).map_err(|_| "字幕格式或大小不符合要求");
+    let path = cstr(file.to_str().ok_or("无效文件名")?)?;
+    let (zh, en) = (cstr(zh)?, cstr(en)?);
+    // All UTF-8 buffers outlive the synchronous AppKit drawing call.
+    if unsafe { onebox_caption_png(path.as_ptr(), zh.as_ptr(), en.as_ptr()) } == 0 {
+        return Err("无法绘制字幕".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn draw(_: &Path, _: &str, _: &str) -> Result<(), String> {
+    Err("当前平台不支持字幕视频导出".into())
+}
+
+fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<(), String> {
+    if !output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    {
+        return Err("导出文件扩展名无效".into());
+    }
+    if output.exists() {
+        return Err("请选择新的文件名，已有视频不会被覆盖".into());
+    }
+    if cues.is_empty() || cues.len() > 50000 {
+        return Err("字幕格式或大小不符合要求".into());
+    }
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    draw(&dir.path().join("blank.png"), "", "")?;
+    let mut list = String::from("ffconcat version 1.0\n");
+    let mut previous = 0.0;
+    for (i, cue) in cues.iter().enumerate() {
+        if job.cancelled() {
+            return Err("已取消".into());
+        }
+        if !cue.start.is_finite()
+            || !cue.end.is_finite()
+            || cue.start < previous
+            || cue.end <= cue.start
+            || cue.end > 864000.0
+            || cue.zh.len() + cue.en.len() > 16384
+        {
+            return Err("字幕格式或大小不符合要求".into());
+        }
+        if cue.start > previous {
+            list.push_str(&format!(
+                "file blank.png\nduration {:.6}\n",
+                cue.start - previous
+            ));
+        }
+        draw(&dir.path().join(format!("{i}.png")), &cue.zh, &cue.en)?;
+        list.push_str(&format!(
+            "file {i}.png\nduration {:.6}\n",
+            cue.end - cue.start
+        ));
+        previous = cue.end;
+    }
+    list.push_str("file blank.png\n");
+    let playlist = dir.path().join("captions.ffconcat");
+    std::fs::write(&playlist, list).map_err(|e| e.to_string())?;
+    let tmp = tempfile::NamedTempFile::new_in(output.parent().ok_or("无效文件名")?)
+        .map_err(|e| e.to_string())?;
+    encode_mp4(input, tmp.path(), job, Some(&playlist))?;
+    if job.cancelled() {
+        return Err("已取消".into());
+    }
+    tmp.persist_noclobber(output).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn export_captioned_video(
+    app: AppHandle,
+    document: String,
+    href: String,
+    path: String,
+    cues: Vec<Cue>,
+    id: String,
+    updates: tauri::ipc::Channel<f64>,
+) -> Result<(), String> {
+    let input = video(app.clone(), document, href)?;
+    let output = crate::fs::selected_path(&app, path)?;
+    let jobs = app.state::<MediaJobs>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = jobs.0.lock().map_err(|e| e.to_string())?;
+        if !id.starts_with("burn:") || active.contains_key(&id) {
+            return Err("任务已存在".into());
+        }
+        active.insert(id.clone(), cancelled.clone());
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        export(&input, &output, &cues, &ConvertTask { cancelled, updates })
+    })
+    .await;
+    jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);
+    result.map_err(|e| e.to_string())?
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::convert::sidecar;
+    use std::{fs, process::Command};
+
+    struct TestJob(bool);
+    impl Job for TestJob {
+        fn cancelled(&self) -> bool {
+            self.0
+        }
+        fn progress(&self, fraction: f64) {
+            assert!((0.0..=1.0).contains(&fraction));
+        }
+    }
+
+    #[test]
+    fn burns_bilingual_text_only_during_cues_and_preserves_the_source_and_audio() {
+        let Some(ffmpeg) = sidecar("ffmpeg") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let source = path.join("source.mp4");
+        let output = path.join("带字幕 1.mp4");
+        let cues = [Cue {
+            start: 0.24,
+            end: 0.68,
+            zh: "你好，世界".into(),
+            en: "Hello world!".into(),
+        }];
+        fs::write(path.join("frames.yuv"), vec![128u8; 640 * 360 * 3 / 2 * 25]).unwrap();
+        fs::write(path.join("sound.pcm"), vec![0u8; 44100 * 2]).unwrap();
+        assert!(Command::new(&ffmpeg)
+            .current_dir(path)
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "yuv420p",
+                "-s",
+                "640x360",
+                "-r",
+                "25",
+                "-i",
+                "frames.yuv"
+            ])
+            .args([
+                "-f",
+                "s16le",
+                "-ar",
+                "44100",
+                "-ac",
+                "1",
+                "-i",
+                "sound.pcm",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac"
+            ])
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success());
+        let original = fs::read(&source).unwrap();
+        assert!(export(&source, &source, &cues, &TestJob(false)).is_err());
+        assert!(export(&source, &output, &cues, &TestJob(true)).is_err());
+        assert!(!output.exists());
+        export(&source, &output, &cues, &TestJob(false)).unwrap();
+        assert_eq!(original, fs::read(&source).unwrap());
+        let streams = Command::new(sidecar("ffprobe").unwrap())
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&streams.stdout).trim(), "h264\naac");
+        let frames = Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&output)
+            .args(["-an", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(frames.status.success());
+        let frames: Vec<_> = frames.stdout.chunks_exact(640 * 360).collect();
+        assert_eq!(frames.len(), 25);
+        let bright = |frame: usize, rows: std::ops::Range<usize>| {
+            frames[frame][640 * rows.start..640 * rows.end]
+                .iter()
+                .filter(|&&v| v > 185)
+                .count()
+        };
+        assert_eq!(bright(2, 288..360), 0);
+        assert!(bright(10, 288..324) > 30);
+        assert!(bright(10, 324..360) > 30);
+        assert_eq!(bright(21, 288..360), 0);
+    }
+}

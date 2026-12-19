@@ -62,6 +62,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   for (const name of events) media.addEventListener(name, sync)
   function select(value: Mode) {
     mode = value
+    if (exportVideo) exportVideo.disabled = value === 'off'
     top.hidden = panel.hidden = mode === 'off'
     panel.dataset.mode = value
     cc.dataset.active = String(!panel.hidden)
@@ -142,6 +143,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   const status = doc.createElement('span')
   status.setAttribute('role', 'status')
   const meter = doc.createElement('progress')
+  let exportVideo: HTMLButtonElement | undefined
   const job = watchSubtitles({ document: path, href }, state => {
     const next = state.track
     const changed = next !== track
@@ -165,6 +167,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
     }
     menu.replaceChildren()
+    exportVideo = undefined
     if (state.error) note(state.error)
     if (next) {
       const options = { off: t('Captions off'), zh: t('Chinese'), en: 'English', both: t('Chinese and English') }
@@ -198,6 +201,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     } else {
       button(dual ? t('Retranslate with GPT') : t('Translate with GPT'), () => void job.start('translate')).title = t('Only caption text goes to GPT')
       button(t('Export captions…'), () => void exportSubtitles(next, href).catch(e => note(String(e))))
+      exportVideo = button(t('Export video with captions…'), () => {
+        if (mode !== 'off') void job.start({ kind: 'burn', mode, shift })
+      })
+      exportVideo.disabled = mode === 'off'
+      exportVideo.title = t('Burn the selected captions and timing adjustment into a new MP4')
     }
     button(t('Import SRT / VTT…'), () => picker.click())
     button(t('Local transcription · Whisper'), () => void job.start('whisper')).title = t('Whisper Small · Multilingual · About 198 MB')

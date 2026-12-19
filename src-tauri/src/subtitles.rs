@@ -18,6 +18,8 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
+pub(crate) mod burn;
+
 const LIMIT: u64 = 16 * 1024 * 1024;
 pub(crate) const CACHE_SUFFIX: &str = ".onebox-subtitles.json";
 

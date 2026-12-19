@@ -1217,9 +1217,9 @@ fn video_thumbnail(base: &Path, video: &Path) -> Option<Attachment> {
     }
 }
 
-struct ConvertTask {
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    updates: tauri::ipc::Channel<f64>,
+pub(crate) struct ConvertTask {
+    pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) updates: tauri::ipc::Channel<f64>,
 }
 
 impl crate::convert::Job for ConvertTask {

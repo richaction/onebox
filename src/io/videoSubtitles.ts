@@ -1,12 +1,14 @@
 import { t } from '../i18n'
 import { invoke } from './invoke'
+import { Channel } from '@tauri-apps/api/core'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
 import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
-type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File
+type Burn = { kind: 'burn'; mode: 'en' | 'zh' | 'both'; shift: number }
+type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | Burn
 type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
@@ -85,7 +87,26 @@ function session(source: Source, release: () => void) {
       track = next
     }
     try {
-      if (typeof action !== 'string') {
+      if (typeof action !== 'string' && 'kind' in action) {
+        if (!track) return
+        progress(t('Exporting captioned video…'))
+        const cues = exportCues(track, action.mode, action.shift)
+        if (!cues.length) throw new Error(t('No usable captions found'))
+        const filename = decodeURIComponent(source.href.split('/').at(-1)!).split(/[/\\]/).at(-1)!.replace(/\.[^.]*$/, '') + '-subtitled.mp4'
+        const path = await save({ defaultPath: await join(await downloadDir(), filename), filters: [{ name: 'MP4', extensions: ['mp4'] }] })
+        if (!path || signal.aborted) return
+        const id = 'burn:' + crypto.randomUUID()
+        const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          const updates = new Channel<number>(fraction => {
+            if (job?.signal === signal && !signal.aborted) progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
+          })
+          await invoke('export_captioned_video', { ...source, id, path, cues, updates })
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      } else if (typeof action !== 'string') {
         progress(t('Importing captions…'))
         if (action.size > 4 * 1024 * 1024) throw new Error(t('Caption file exceeds 4 MB'))
         await saveTrack(parseSubtitle(await action.text()))
@@ -132,6 +153,14 @@ function session(source: Source, release: () => void) {
       }
     },
   }
+}
+
+export function exportCues(track: Track, mode: Burn['mode'], shift: number): Cue[] {
+  const delta = shift / 1000
+  return track.cues.map(cue => ({
+    start: Math.max(0, cue.start + delta), end: cue.end + delta,
+    zh: mode === 'en' ? '' : cue.zh, en: mode === 'zh' ? '' : cue.en,
+  })).filter(cue => cue.end > cue.start && (cue.zh || cue.en))
 }
 
 export async function exportSubtitles(track: Track, href: string) {

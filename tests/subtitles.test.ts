@@ -4,10 +4,14 @@ import { translateTrack } from '../src/io/subtitleTranslation'
 import { ai, type AiEvent } from '../src/io/ai'
 import { attachCaptions } from '../src/core/videoCaptions'
 import { invoke } from '@tauri-apps/api/core'
+import { exportCues } from '../src/io/videoSubtitles'
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(), invoke: vi.fn(),
+  Channel: class { constructor(public onmessage: (value: number) => void) {} },
 }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: async () => '/exports/copy.mp4' }))
+vi.mock('@tauri-apps/api/path', () => ({ downloadDir: async () => '/exports', join: async (...parts: string[]) => parts.join('/') }))
 afterEach(() => { vi.restoreAllMocks() })
 
 const source = '1\r\n00:00:04,880 --> 00:00:05,800\r\nOkay.\r\n\r\n2\r\n00:00:06,800 --> 00:00:07,720\r\nCalendar.'
@@ -115,6 +119,39 @@ it('shows an indeterminate recognition bar, then advances with complete translat
   } finally { destroy() }
 })
 
+it('exports the selected lines and shifts the timeline without changing the editable track', () => {
+  const track = { language: 'en' as const, cues: [
+    { start: 0, end: .25, en: 'One', zh: '一' },
+    { start: .25, end: 1, en: 'Two', zh: '二' },
+  ] }
+  expect(exportCues(track, 'zh', -500)).toEqual([{ start: 0, end: .5, en: '', zh: '二' }])
+  expect(exportCues(track, 'en', 250)[0]).toEqual({ start: .25, end: .5, en: 'One', zh: '' })
+  expect(exportCues(track, 'both', 0)).toEqual(track.cues)
+  expect(track.cues[0].zh).toBe('一')
+})
+
+it('exports from CC using the current language and offset without writing the track or document', async () => {
+  const track = { language: 'en', cues: [{ start: 1, end: 2, zh: '你好', en: 'Hello' }] }
+  const calls = vi.mocked(invoke).mockClear().mockImplementation(async command =>
+    command === 'video_subtitles' ? JSON.stringify(track) : undefined)
+  const card = document.createElement('div')
+  const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'test.md', 'assets/clip.mp4')
+  const button = (text: string) => Array.from(card.querySelectorAll('button')).find(b => b.textContent === text)!
+  try {
+    await vi.waitFor(() => expect(button('English')).toBeTruthy())
+    button('CC').click()
+    button('English').click()
+    button('CC').click()
+    button('+').click()
+    button('导出带字幕的视频…').click()
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.objectContaining({
+      document: 'test.md', href: 'assets/clip.mp4', path: '/exports/copy.mp4',
+      cues: [{ start: 1.1, end: 2.1, en: 'Hello', zh: '' }],
+    })))
+    expect(calls.mock.calls.map(([command]) => command)).toEqual(['video_subtitles', 'export_captioned_video'])
+  } finally { destroy() }
+})
+
 it('renders both languages below the frame and clears the panel on seek and destroy', async () => {
   const track = parseSubtitle(source)
   track.cues.forEach(c => { c.zh = '中文' })
@@ -132,7 +169,10 @@ it('renders both languages below the frame and clears the panel on seek and dest
     video.currentTime = 5
     video.dispatchEvent(new Event('seeked'))
     expect(panel.textContent).toBe('中文Okay.')
+    const burn = Array.from(card.querySelectorAll('button')).find(b => b.textContent === '导出带字幕的视频…')!
+    expect(burn.disabled).toBe(false)
     card.querySelector<HTMLButtonElement>('button[aria-pressed=false]')!.click()
+    expect(burn.disabled).toBe(true)
     expect(panel.hidden).toBe(true)
     expect(top.hidden).toBe(true)
     video.currentTime = 6

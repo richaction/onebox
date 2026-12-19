@@ -192,6 +192,7 @@ pub fn run() {
             subtitle_plugins::manage_subtitle_plugin,
             subtitles::video_subtitles,
             subtitles::transcribe_video,
+            subtitles::burn::export_captioned_video,
             attachments::import_inline_attachment,
             attachments::check_image_budget,
             attachments::read_image,
