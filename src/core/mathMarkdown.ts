@@ -1,4 +1,4 @@
-import type MarkdownIt from 'markdown-it'
+import type { MarkdownIt } from 'markdown-it'
 
 export function mathMarkdown(md: MarkdownIt) {
   md.inline.ruler.before('escape', 'onebox_math', (state, silent) => {

@@ -67,7 +67,7 @@ it('does not select a divider when the click hits its surrounding whitespace', (
   view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([0, pos, pos + 1]) }))
   const divider = element.querySelector('hr')!
   const gutter = divider.parentElement!
-  const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos, inside: pos })
+  const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos, inside: pos, affinity: 0 })
   try {
     for (const type of ['mousedown', 'mouseup', 'click']) {
       afterUiEvent(() => gutter.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })))
@@ -635,7 +635,7 @@ it('opens the in-document AI editor on first click and applies only after approv
       bubbles: true, pointerType: 'mouse', clientX: x, clientY: 70, buttons,
     })))
     const menu = () => document.querySelector<HTMLElement>('.editor-selection-menu')
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 3, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 3, inside: 0, affinity: 0 })
     const rightClick = () => afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', {
       bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 70,
     })))
@@ -827,7 +827,7 @@ it('keeps a block-menu item mounted and applies it to the block where the menu o
   }), host)
   try {
     const { view } = mounted.editor
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 1, inside: 0, affinity: 0 })
     afterUiEvent(() => view.dom.querySelector('p')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
     const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-item')]
       .find((button) => button.textContent?.includes('一级标题'))!
@@ -856,7 +856,7 @@ it('identifies the current heading independently of right-click menu navigation'
   }), host)
   try {
     const { view } = mounted.editor
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
     const headings = Array.from(document.querySelectorAll('[role="option"]'))
       .filter((option) => /^H[1-6]/u.test(option.textContent ?? ''))
@@ -890,7 +890,7 @@ it('opens the existing AI box from the compact context menu using the original s
   }), host)
   try {
     const { view } = mounted.editor
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 80, top: 60, bottom: 80 })
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(32, 16, 600, 160))
     vi.spyOn(host.querySelector('.editor-scroll')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 240))
@@ -925,7 +925,7 @@ it('applies inline formats to selected text from the context menu', () => {
     const { view } = mounted.editor
     vi.spyOn(host.querySelector('.editor-scroll')!, 'getBoundingClientRect')
       .mockReturnValue(new DOMRect(0, 0, 700, 240))
-    const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     const rightClick = () => afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', {
       bubbles: true, cancelable: true, button: 2, clientX: 90, clientY: 60,
     })))
@@ -934,7 +934,7 @@ it('applies inline formats to selected text from the context menu', () => {
     rightClick()
     expect(group()).toBeNull()
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 8, 15)))
-    point.mockReturnValue({ pos: 9, inside: 0 })
+    point.mockReturnValue({ pos: 9, inside: 0, affinity: 0 })
     expect(document.querySelector('.editor-selection-menu')).toBeNull()
     rightClick()
     // 「插入 ›」 leads the context menu, above the AI actions; neither shows a section heading.
@@ -968,7 +968,7 @@ it('keeps AI commands out of slash search and sends only the active selection fr
   try {
     const { view } = mounted.editor
     const end = view.state.doc.firstChild!.content.size + 1
-    const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: end, inside: 0 })
+    const point = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: end, inside: 0, affinity: 0 })
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
     const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.block-menu-results [role="option"]'))
     const quote = () => buttons().find(button => button.textContent?.includes('发送到 AI 侧栏'))!
@@ -997,7 +997,7 @@ it('keeps AI commands out of slash search and sends only the active selection fr
 
     view.dispatch(view.state.tr.delete(end, view.state.selection.from))
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 3)))
-    point.mockReturnValue({ pos: 2, inside: 0 })
+    point.mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     rightClick()
     expect(edit()).toBeTruthy()
     afterUiEvent(() => quote().click())
@@ -1342,7 +1342,7 @@ it('opens the explicit context menu without selecting the block or showing a dra
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 200, 100))
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 280, 220))
     vi.spyOn(view, 'hasFocus').mockReturnValue(true)
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     afterUiEvent(() => scroll.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 15, clientY: 35 })))
     expect(view.state.selection.empty).toBe(true)
     afterUiEvent(() => view.dom.querySelector('p')!.dispatchEvent(new PointerEvent('pointermove', {
@@ -1738,7 +1738,7 @@ describe('createEditor', () => {
     const { handle, onUpdate } = mount()
     const view = handle.editor.view
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 200, 200))
-    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     clickEditorGutter(255, 35)
     expect(posAtCoords).toHaveBeenCalledWith({ left: 239, top: 35 })
     expect(view.state.selection.head).toBe(2)
@@ -1752,7 +1752,7 @@ describe('createEditor', () => {
     const end = view.state.doc.firstChild!.nodeSize - 1
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 600, 200))
     // Text spans x 40–180: left of 110 is the start of the line, right of it the end.
-    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 110 ? 1 : end, inside: -1 }))
+    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 110 ? 1 : end, inside: -1, affinity: 0 }))
     const send = (type: string, clientX: number, buttons: number) => {
       const options = { bubbles: true, cancelable: true, button: 0, buttons, clientX, clientY: 35, detail: 1 }
       afterUiEvent(() => scrollRoot!.dispatchEvent(type.startsWith('pointer')
@@ -1848,7 +1848,7 @@ describe('createEditor', () => {
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, head)))
     const hit = vi.spyOn(document, 'elementFromPoint').mockImplementation((_x, y) => y >= 70 ? last : null)
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 120, right: 120, top: 72, bottom: 90 })
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: head, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: head, inside: 0, affinity: 0 })
     const send = (type: string, x: number, y: number, target: Element, held: number) =>
       afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true,
         pointerType: 'mouse', pointerId: 1, button: 0, buttons: held, clientX: x, clientY: y })))
@@ -1883,7 +1883,7 @@ describe('createEditor', () => {
     const x = margin ? 260 : 180
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 200, 100))
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 120, right: 120, top: 72, bottom: 90 })
-    vi.spyOn(view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: top < 70 ? head : anchor, inside: 0 }))
+    vi.spyOn(view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: top < 70 ? head : anchor, inside: 0, affinity: 0 }))
     const hit = vi.spyOn(document, 'elementFromPoint').mockImplementation((_x, y) => y >= 70 ? start : null)
     const send = (type: string, target: Element, clientX: number, clientY: number) => {
       const init = { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX, clientY, detail: 1 }
@@ -1968,7 +1968,7 @@ describe('createEditor', () => {
     handle.loadMarkdown('一段正文用于测试反复选择和点击')
     const view = handle.editor.view
     const row = view.dom.querySelector('p')!
-    const hit = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 490 ? 3 : left < 700 ? 7 : 12, inside: 0 }))
+    const hit = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 490 ? 3 : left < 700 ? 7 : 12, inside: 0, affinity: 0 }))
     const send = (type: string, x: number, time: number, buttons: number) => {
       const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse',
         pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: x, clientY: 40 })
@@ -2032,7 +2032,7 @@ describe('createEditor', () => {
     const end = view.posAtDOM(second, 0) + 'second'.length
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, end - 1)))
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 200, 160))
-    const hit = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: end, inside: -1 })
+    const hit = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: end, inside: -1, affinity: 0 })
     const gutter = target === 'page gutter'
     const surface = gutter ? scrollRoot! : second
     const x = gutter ? 260 : 210
@@ -2058,7 +2058,7 @@ describe('createEditor', () => {
     handle.loadMarkdown('first\n\nsecond')
     const view = handle.editor.view
     vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 20, 200, 100))
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     const gutter = scrollRoot!
     afterUiEvent(() => gutter.dispatchEvent(new MouseEvent('mousedown', { clientX: 15, clientY: 35, bubbles: true, cancelable: true })))
     afterUiEvent(() => gutter.dispatchEvent(new MouseEvent('dblclick', { clientX: 15, clientY: 35, bubbles: true })))
@@ -2077,7 +2077,7 @@ describe('createEditor', () => {
     const view = handle.editor.view
     const [first, second] = Array.from(view.dom.querySelectorAll('td'))
     const positions = [first, second].map((cell) => view.posAtDOM(cell.querySelector('p')!, 0) + 1)
-    vi.spyOn(view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: positions[top < 40 ? 0 : 1], inside: -1 }))
+    vi.spyOn(view, 'posAtCoords').mockImplementation(({ top }) => ({ pos: positions[top < 40 ? 0 : 1], inside: -1, affinity: 0 }))
     const pointer = (type: string, target: Element, y: number, buttons: number) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, {
       bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, pointerId: 1,
       clientX: 50, clientY: y, button: 0, buttons,
@@ -2194,7 +2194,7 @@ describe('createEditor', () => {
     handle.loadMarkdown('onebox sample text')
     const view = handle.editor.view
     const paragraph = view.dom.querySelector('p')!
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 7, inside: 0 })
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 7, inside: 0, affinity: 0 })
     afterUiEvent(() => paragraph.dispatchEvent(new MouseEvent('mousedown', { clientX: 50, clientY: 30, bubbles: true })))
     afterUiEvent(() => paragraph.dispatchEvent(new MouseEvent('mousemove', { clientX: 80, clientY: 30, bubbles: true, buttons: 1 })))
     // Window selection geometry is supplied by the native browser during this gesture.
@@ -2211,7 +2211,7 @@ describe('createEditor', () => {
     const view = handle.editor.view
     const paragraph = view.dom.querySelector('p')!
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 14)))
-    const coords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 7, inside: 0 })
+    const coords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 7, inside: 0, affinity: 0 })
     const send = (type: string, x: number, timestamp: number) => {
       const event = new PointerEvent(type, {
         bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, pointerId: 1,
@@ -2932,7 +2932,7 @@ it('unlinks a link from its context menu, keeping the text', () => {
     markdown: '看 [Native Shell](https://nsh.dev/) 的介绍', onReady: value => { handle = value }, onUpdate() {},
   }), host)
   try {
-    const posAtCoords = vi.spyOn(handle.editor.view, 'posAtCoords').mockReturnValue({ pos: 5, inside: -1 })
+    const posAtCoords = vi.spyOn(handle.editor.view, 'posAtCoords').mockReturnValue({ pos: 5, inside: -1, affinity: 0 })
     const menuEntries = () => [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].map(el => el.textContent)
     const link = host.querySelector('.ProseMirror a')!
     afterUiEvent(() => link.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
@@ -2956,7 +2956,7 @@ it('unlinks a link from its context menu, keeping the text', () => {
     expect(handle.editor.state.selection.empty).toBe(true)
     expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(true)
     // Plain text offers no such item.
-    posAtCoords.mockReturnValue({ pos: 1, inside: -1 })
+    posAtCoords.mockReturnValue({ pos: 1, inside: -1, affinity: 0 })
     rightClick(1)
     expect(menuEntries().some((text) => text.includes('取消链接'))).toBe(false)
   } finally { dispose(); host.remove() }
@@ -2970,7 +2970,7 @@ it('turns a typed web address into a link, and links selected text, from the con
   }), host)
   try {
     const view = handle.editor.view
-    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 8, inside: -1 })
+    const posAtCoords = vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 8, inside: -1, affinity: 0 })
     const entry = (label: string) => [...document.querySelectorAll<HTMLElement>('.block-menu-popup [role="option"]')].find(el => el.textContent.includes(label))
     const rightClick = (target: Element) => {
       afterUiEvent(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -2992,7 +2992,7 @@ it('turns a typed web address into a link, and links selected text, from the con
     const paragraph = view.state.doc.child(1)
     const start = view.state.doc.child(0).nodeSize + 1
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, start, start + paragraph.content.size)))
-    posAtCoords.mockReturnValue({ pos: start + 1, inside: -1 })
+    posAtCoords.mockReturnValue({ pos: start + 1, inside: -1, affinity: 0 })
     rightClick(host.querySelector('.ProseMirror p')!)
     afterUiEvent(() => entry('添加链接')!.click())
     const dialog = document.querySelector<HTMLDialogElement>('dialog.link-dialog')!

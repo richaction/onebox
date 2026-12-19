@@ -23,7 +23,6 @@ use crate::{
     subtitles::{begin, Engine},
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
@@ -480,7 +479,7 @@ fn install(
         "下载安装工具",
         false,
     )?;
-    if format!("{:x}", Sha256::digest(fs::read(&wheel).map_err(io)?)) != UV_HASH {
+    if crate::fs::content_version(&fs::read(&wheel).map_err(io)?) != UV_HASH {
         return Err("安装工具校验失败，已停止安装".into());
     }
     run(

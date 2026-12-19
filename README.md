@@ -115,14 +115,14 @@ The screenshot shows a sample document and conversation. The model picker is at 
 
 ## Quick start
 
-Run the development version from source. You need Git, Node.js (24 or 26 recommended), pnpm, and a stable Rust toolchain installed through `rustup`. The commands below are for macOS. Install the Xcode command-line tools with `xcode-select --install`. Building FFmpeg on an Intel Mac also requires NASM. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+Run the development version from source. You need Git, [Bun](https://bun.com) 1.5 or newer, and a stable Rust toolchain installed through `rustup`. The commands below are for macOS. Install the Xcode command-line tools with `xcode-select --install`. Building FFmpeg on an Intel Mac also requires NASM. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 git clone https://github.com/richaction/onebox.git
 cd onebox
-pnpm install --frozen-lockfile
+bun install --frozen-lockfile
 sh scripts/build-ffmpeg.sh
-pnpm dev:app
+bun run dev:app
 ```
 
 The FFmpeg script builds `ffmpeg` and `ffprobe` into `src-tauri/binaries/` and downloads their source on the first run. On other platforms, install the Tauri system dependencies and provide those two executables for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
@@ -160,25 +160,28 @@ On Windows and Linux, use Ctrl in place of ⌘ for these shortcuts.
 After completing the dependency installation and FFmpeg build above, run the following commands from the repository root.
 
 ```sh
-pnpm tauri build --bundles app --config '{"bundle":{"active":true}}'
+bun run tauri build --bundles app --config '{"bundle":{"active":true}}'
 open src-tauri/target/release/bundle/macos/Onebox.app
 ```
 
-You can move the resulting `Onebox.app` into Applications in Finder. To build just the executable for your current platform, run `pnpm tauri build --no-bundle`. [Tauri macOS bundling guide](https://v2.tauri.app/distribute/macos-application-bundle/)
+You can move the resulting `Onebox.app` into Applications in Finder. To build just the executable for your current platform, run `bun run tauri build --no-bundle`. [Tauri macOS bundling guide](https://v2.tauri.app/distribute/macos-application-bundle/)
 
 ## Development
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm dev:app` | Launch or focus the desktop development window |
-| `pnpm dev:status` | Show development status and the log path |
-| `pnpm dev:restart` / `pnpm dev:stop` | Save the session before restarting or stopping |
-| `pnpm dev` | Run the frontend at `http://localhost:1420` |
-| `pnpm typecheck` / `pnpm test` | Check TypeScript types and run frontend tests |
+| `bun run dev:app` | Launch or focus the desktop development window |
+| `bun run dev:status` | Show development status and the log path |
+| `bun run dev:restart` / `bun run dev:stop` | Save the session before restarting or stopping |
+| `bun run dev` | Run the frontend at `http://localhost:1420` |
+| `bun run typecheck` / `bun run test` | Check TypeScript types and run frontend tests |
+| `bun run lint` / `bun run fmt` | Check the code or format source files in place |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Run Rust tests |
-| `pnpm build` | Build frontend assets into `dist/` |
+| `bun run build` | Build frontend assets into `dist/` |
 
-`pnpm dev:app` manages a single desktop development instance. Frontend hot updates preserve the document, caret, scroll position, and undo history. When Rust code or native configuration changes, the supervisor saves the document before restarting and restores the workspace afterward. Test file dialogs, the clipboard, and disk operations in the desktop window.
+Frontend tests use the Vitest API built into Bun 1.5. Use `bun run test` for the full suite so each file gets its own DOM and module mocks.
+
+`bun run dev:app` manages a single desktop development instance. Frontend hot updates preserve the document, caret, scroll position, and undo history. When Rust code or native configuration changes, the supervisor saves the document before restarting and restores the workspace afterward. Test file dialogs, the clipboard, and disk operations in the desktop window.
 
 The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap 3 and ProseMirror for editing. Markdown and editor logic are in [`src/core/`](src/core), the interface is in [`src/ui/`](src/ui), and native file operations are in [`src-tauri/src/`](src-tauri/src). File previews use Flyfish Full.
 

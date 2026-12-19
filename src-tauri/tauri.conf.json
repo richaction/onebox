@@ -5,9 +5,9 @@
   "identifier": "com.onebox.editor",
   "plugins": { "fs": { "requireLiteralLeadingDot": false } },
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist"
   },
   "app": {

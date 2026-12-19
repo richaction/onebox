@@ -36,6 +36,8 @@ async function control(action) {
 
 async function frontend(token, action, method = 'GET') {
   const response = await fetch('http://localhost:' + frontendPort + '/__onebox_dev/' + action, {
+    // Keep the launcher token on loopback even with HTTP_PROXY set.
+    proxy: false, redirect: 'error',
     method, headers: { authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(35000),
   })
   const result = await response.json()
@@ -250,6 +252,7 @@ async function serve() {
           try { await prepare() } catch (error) { stopping = false; throw error }
           state = 'stopping'
           await stopChild()
+          failure = undefined
           clearTimeout(timer)
           for (const watcher of watchers) watcher.close()
           server.close()

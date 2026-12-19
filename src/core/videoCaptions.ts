@@ -77,7 +77,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     if (!menu.hidden && !e.composedPath().includes(menu) && !e.composedPath().includes(cc)) toggle(false)
   }
   doc.addEventListener('pointerdown', outside, true)
-  cc.onclick = () => toggle(menu.hidden)
+  cc.onclick = () => toggle(!!menu.hidden)
   function edit(language: Language, offset?: number) {
     const cue = previous
     if (!track || !cue?.[language] || editing || busy) return

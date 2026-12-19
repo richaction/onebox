@@ -27,8 +27,8 @@ export function finishLayout(raw: string, body: HTMLElement, images: HTMLImageEl
   const clean = DOMPurify.sanitize(template.content, { ALLOWED_TAGS: allowedTags,
     ALLOWED_ATTR: ['style', 'leaf', 'src', 'alt', 'href', 'rowspan', 'colspan', 'data-checked'], ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true })
-  const root = clean.firstElementChild as HTMLElement | null
-  if (clean.children.length !== 1 || root?.tagName !== 'SECTION' || !root.textContent.trim()) throw new Error(t('Incomplete AI layout'))
+  const root = clean?.firstElementChild as HTMLElement | null
+  if (clean?.children.length !== 1 || root?.tagName !== 'SECTION' || !root.textContent.trim()) throw new Error(t('Incomplete AI layout'))
   const links = new Set([...body.querySelectorAll('a[href]')].map(a => a.getAttribute('href')))
   for (const link of root.querySelectorAll('a')) if (!links.has(link.getAttribute('href'))) link.replaceWith(...link.childNodes)
   const seen = new Set<number>()

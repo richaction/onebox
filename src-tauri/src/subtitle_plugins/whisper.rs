@@ -2,7 +2,6 @@
 //! No npm install scripts, Python environment or shared Qwen files.
 use super::{active, io, real_dir, release, OWNER};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
 pub(super) const VERSION: &str = "1.9.6";
@@ -53,10 +52,8 @@ pub(super) fn info(root: &Path) -> Info {
 }
 
 fn verify(path: &Path, hash: &str) -> Result<(), String> {
-    let mut file = fs::File::open(path).map_err(io)?;
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut file, &mut hasher).map_err(io)?;
-    if format!("{:x}", hasher.finalize()) != hash {
+    let file = fs::File::open(path).map_err(io)?;
+    if crate::attachments::copy_with_hash(file, std::io::sink())? != hash {
         return Err("Whisper 文件校验失败，请修复插件".into());
     }
     Ok(())

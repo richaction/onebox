@@ -304,6 +304,12 @@ export function createEditor(opts: {
           return true
         },
         mousedown(_view, event) {
+          // ProseMirror 1.44 selects leaf nodes on mousedown, before handleClickOn.
+          const target = event.target as Element | null
+          if (target?.matches?.('.onebox-block') && target.firstElementChild?.matches('hr')) {
+            event.preventDefault()
+            return true
+          }
           if (!commandLink(event)) return false
           // Keep ProseMirror's modifier-click node selection from retargeting this link.
           event.preventDefault()

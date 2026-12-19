@@ -115,14 +115,14 @@ Onebox 默认跟随系统语言。中文系统显示简体中文，其他系统�
 
 ## 快速开始
 
-可以从源码运行当前开发版。准备 Git、Node.js（建议 24 或 26）、pnpm 和通过 `rustup` 安装的 Rust 稳定工具链。以下步骤适用于 macOS，可用 `xcode-select --install` 安装命令行工具。Intel Mac 构建 FFmpeg 还需要 NASM。[Tauri v2 环境准备](https://v2.tauri.app/start/prerequisites/)
+可以从源码运行当前开发版。准备 Git、[Bun](https://bun.com) 1.5 或更高版本和通过 `rustup` 安装的 Rust 稳定工具链。以下步骤适用于 macOS，可用 `xcode-select --install` 安装命令行工具。Intel Mac 构建 FFmpeg 还需要 NASM。[Tauri v2 环境准备](https://v2.tauri.app/start/prerequisites/)
 
 ```sh
 git clone https://github.com/richaction/onebox.git
 cd onebox
-pnpm install --frozen-lockfile
+bun install --frozen-lockfile
 sh scripts/build-ffmpeg.sh
-pnpm dev:app
+bun run dev:app
 ```
 
 FFmpeg 脚本会将 `ffmpeg` 和 `ffprobe` 构建到 `src-tauri/binaries/`，首次运行需要下载源码。其他平台需准备相应的 Tauri 系统依赖，并为目标架构提供这两个可执行文件。[Tauri 外部二进制文件命名说明](https://v2.tauri.app/develop/sidecar/)
@@ -160,25 +160,28 @@ Windows 和 Linux 上，可在 Onebox 内用 Ctrl 代替上述 ⌘ 组合键。
 完成快速开始的依赖安装和 FFmpeg 构建后，从仓库根目录运行以下命令。
 
 ```sh
-pnpm tauri build --bundles app --config '{"bundle":{"active":true}}'
+bun run tauri build --bundles app --config '{"bundle":{"active":true}}'
 open src-tauri/target/release/bundle/macos/Onebox.app
 ```
 
-构建得到的 `Onebox.app` 可拖到 Finder 的「应用程序」目录。只需要当前平台的可执行文件时，可运行 `pnpm tauri build --no-bundle`。[Tauri 打包说明](https://v2.tauri.app/distribute/macos-application-bundle/)
+构建得到的 `Onebox.app` 可拖到 Finder 的「应用程序」目录。只需要当前平台的可执行文件时，可运行 `bun run tauri build --no-bundle`。[Tauri 打包说明](https://v2.tauri.app/distribute/macos-application-bundle/)
 
 ## 本地开发
 
 | 命令 | 用途 |
 | --- | --- |
-| `pnpm dev:app` | 启动或唤回桌面调试窗口 |
-| `pnpm dev:status` | 查看调试状态和日志位置 |
-| `pnpm dev:restart` / `pnpm dev:stop` | 保存会话后重启或停止调试 |
-| `pnpm dev` | 在 `http://localhost:1420` 调试前端界面 |
-| `pnpm typecheck` / `pnpm test` | 检查 TypeScript 类型和运行前端测试 |
+| `bun run dev:app` | 启动或唤回桌面调试窗口 |
+| `bun run dev:status` | 查看调试状态和日志位置 |
+| `bun run dev:restart` / `bun run dev:stop` | 保存会话后重启或停止调试 |
+| `bun run dev` | 在 `http://localhost:1420` 调试前端界面 |
+| `bun run typecheck` / `bun run test` | 检查 TypeScript 类型和运行前端测试 |
+| `bun run lint` / `bun run fmt` | 检查代码或格式化源码（会改写文件） |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 运行 Rust 测试 |
-| `pnpm build` | 将前端静态产物构建到 `dist/` |
+| `bun run build` | 将前端静态产物构建到 `dist/` |
 
-`pnpm dev:app` 维护一个桌面调试实例。前端热更新会保留文档、光标、滚动位置和撤销记录。Rust 或原生配置变更后，调试进程先保存文档，再重启并恢复工作区。文件对话框、剪贴板和磁盘操作请在桌面窗口中验证。
+前端测试使用 Bun 1.5 内置的 Vitest 兼容接口。请用 `bun run test` 运行完整测试，确保每个文件的 DOM 和模块模拟相互隔离。
+
+`bun run dev:app` 维护一个桌面调试实例。前端热更新会保留文档、光标、滚动位置和撤销记录。Rust 或原生配置变更后，调试进程先保存文档，再重启并恢复工作区。文件对话框、剪贴板和磁盘操作请在桌面窗口中验证。
 
 桌面端使用 Tauri 2 和 Rust，界面使用 SolidJS 2，Markdown 编辑基于 Tiptap 3 和 ProseMirror。编辑与 Markdown 转换在 [`src/core/`](src/core)，界面在 [`src/ui/`](src/ui)，桌面文件操作在 [`src-tauri/src/`](src-tauri/src)。多格式预览使用 Flyfish Full。
 

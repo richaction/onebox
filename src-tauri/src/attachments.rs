@@ -124,7 +124,7 @@ pub(crate) fn copy_with_hash(
             .map_err(|err| err.to_string())?;
         hash.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 /// Asset file name: a short prefix of the content hash. The full hash is still

@@ -36,20 +36,10 @@ export function mermaidAppearance(dark: boolean): MermaidConfig {
     }
   }
 
-  const flowchartNode = '.node[id*="-flowchart-"][data-look="neo"]'
-  const stateNode = '.node.statediagram-state[data-look="neo"]'
-  const nodeStyles = swatches.map(({ edge }, index) => {
-    const slot = `:nth-of-type(${swatches.length}n+${index + 1})`
-    return `.nodes > ${flowchartNode}${slot} > .label-container,
-      .nodes > ${stateNode}${slot} rect:is(.basic, .title-state),
-      .block > .node.default${slot} > .label-container,
-      rect.task-type-${index}, rect.section-type-${index} { fill: ${fills[index]}; stroke: ${edge}; }`
-  }).join('\n')
-
   return {
     theme: dark ? 'redux-dark-color' : 'redux-color', look: 'neo',
     c4,
-    journey: { actorColours: edges, sectionFills: fills, sectionColours: [text] },
+    journey: { actorColours: edges, sectionColours: [text] },
     railroad: {
       terminalFill: teal, terminalStroke: edges[1], terminalTextColor: text,
       nonTerminalFill: violet, nonTerminalStroke: edges[5], nonTerminalTextColor: text,
@@ -57,6 +47,7 @@ export function mermaidAppearance(dark: boolean): MermaidConfig {
       commentTextColor: text, ruleNameColor: text, markerFill: text, lineColor: text,
     },
     themeVariables: {
+      ...Object.fromEntries(fills.slice(0, 8).map((fill, i) => [`fillType${i}`, fill])),
       ...Object.fromEntries(edges.map((edge, i) => [`cScale${i}`, edge])),
       faceColor: yellow, pieStrokeColor: surface, pieOuterStrokeColor: grid,
       treeView: {
@@ -78,29 +69,6 @@ export function mermaidAppearance(dark: boolean): MermaidConfig {
       emEventFill: orange, emEventStroke: edges[2], emSwimlaneBackgroundOdd: surface,
       emSwimlaneBackgroundStroke: grid, emArrowhead: text, emRelationStroke: text,
     },
-    themeCSS: nodeStyles + `
-      :is([aria-roledescription="journey"] text) { fill: ${text}; }
-      :is([aria-roledescription="journey"] circle[fill="#666"]) { stroke: ${text}; fill: ${text}; }
-      :is([aria-roledescription="journey"] .mouth) { stroke: ${text}; }
-      .ishikawa .ishikawa-label-box, .ishikawa .ishikawa-head { fill: ${teal}; stroke: ${edges[1]}; }
-      line.actor-line { stroke: ${dark ? '#748091' : '#9aa4b1'}; stroke-width: 1px; stroke-dasharray: 5 4; }
-      line.loopLine { stroke: ${dark ? '#8993a1' : '#8993a0'}; stroke-width: 1px; stroke-dasharray: 2 3; }
-      text.messageText, text.loopText, text.loopText > tspan {
-        paint-order: stroke fill;
-        stroke: ${dark ? '#191919' : '#fff'};
-        stroke-width: 4px;
-        stroke-linejoin: round;
-      }
-      :is(svg[aria-roledescription^="flowchart"] .cluster-label) > g { translate: 0 10px; }
-      .nodes > ${flowchartNode} > rect.label-container:is(:not([rx]), [rx="0"]) { rx: 5px; ry: 5px; }
-      .root:has(> .edgePaths .flowchart-link) > .edgeLabels .edgeLabel rect.background {
-        fill: ${dark ? '#27252e' : '#fffdfa'};
-        opacity: 1;
-        rx: 4px;
-      }
-      .grid .tick line { opacity: 0.25; }
-      line.today { stroke: ${dark ? '#a5b4fc' : '#5163a3'}; stroke-width: 1px; stroke-dasharray: 4 3; }
-    `,
   }
 }
 
@@ -126,15 +94,22 @@ export function styleMermaidDefaults(svg: SVGSVGElement, dark: boolean) {
       for (const line of svg.querySelectorAll('[stroke="#444444"], marker path[stroke="#000000"]')) line.setAttribute('stroke', text)
       for (const label of svg.querySelectorAll('[fill="#444444"], marker path:not([fill]), marker path[fill="black"]')) label.setAttribute('fill', text)
     }
-  } else if (type === 'journey') {
-    // Journey captures actorColours when its module loads. The class keeps the
-    // legend and every occurrence of an actor consistent across theme changes.
-    for (const actor of svg.querySelectorAll('circle[class^="actor-"]')) {
-      const index = Number(actor.getAttribute('class')?.slice(6))
-      if (!Number.isInteger(index) || index < 0) continue
-      const edge = swatches[index % swatches.length].edge
-      actor.setAttribute('fill', edge)
-      actor.setAttribute('stroke', edge)
+  } else if (type === 'flowchart' || type === 'stateDiagram' || type === 'block') {
+    // Mermaid 13 emits presentation attributes instead of the v12 themeCSS rules.
+    // Only recolor the default shapes. Explicit diagram styles take precedence.
+    const nodes = svg.querySelectorAll('.node')
+    nodes.forEach((node, index) => {
+      const color = swatches[index % swatches.length]
+      for (const shape of node.querySelectorAll(':scope > [fill="var(--_mb)"]')) {
+        shape.setAttribute('fill', dark ? color.dark : color.light)
+        if (shape.getAttribute('stroke') === 'var(--_nb)') shape.setAttribute('stroke', color.edge)
+        if (shape.tagName === 'rect' && !shape.hasAttribute('rx')) shape.setAttribute('rx', '5')
+      }
+    })
+  } else if (type === 'sequence') {
+    for (const line of svg.querySelectorAll('line.actor-line')) {
+      line.setAttribute('stroke', dark ? '#748091' : '#9aa4b1')
+      line.setAttribute('stroke-dasharray', '5 4')
     }
   } else if (type === 'sankey') {
     // Mermaid uses D3 Tableau10 for both nodes and the endpoints of flow gradients.

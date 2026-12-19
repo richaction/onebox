@@ -12,7 +12,7 @@ pub(crate) const CHANGED_ON_DISK: &str = "changed on disk";
 
 /// Identifies a document's bytes so the editor can tell its own writes from external edits.
 pub(crate) fn content_version(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 /// Whether `path` is absolute and free of `.` / `..` components. The fs scope only

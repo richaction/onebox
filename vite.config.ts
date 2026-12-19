@@ -1,11 +1,12 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileViewerRenderers } from '@file-viewer/vite-plugin'
-import { defineConfig } from 'vitest/config'
+import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import solid from '@solidjs/vite-plugin'
 import { codeLanguageIds } from './src/core/codeLanguages.ts'
 import { developmentBridge } from './scripts/dev-bridge.mjs'
+import pkg from './package.json' with { type: 'json' }
 
 function trimPreviewAssets(): Plugin {
   let previewAssets: string
@@ -14,6 +15,15 @@ function trimPreviewAssets(): Plugin {
     apply: 'build',
     configResolved({ root, build }) {
       previewAssets = resolve(root, build.outDir, 'file-viewer')
+    },
+    async writeBundle() {
+      // Older dev builds left generated assets in public/. Vite copies those
+      // before the viewer's closeBundle hook, which rejects mismatched versions.
+      const manifest = resolve(previewAssets, 'flyfish-viewer-manifest.json')
+      const previous = await readFile(manifest, 'utf8').catch(() => undefined)
+      if (previous && JSON.parse(previous).name === '@file-viewer/web-full') {
+        await rm(previewAssets, { recursive: true, force: true })
+      }
     },
     closeBundle: {
       order: 'post',
@@ -39,7 +49,14 @@ function trimPreviewAssets(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [solid(), developmentBridge(), fileViewerRenderers({ inject: false, copyAssets: true }), trimPreviewAssets()],
+  plugins: [
+    solid(), developmentBridge(),
+    fileViewerRenderers({
+      inject: false,
+      copyAssets: { publicDir: `node_modules/.onebox-preview/${pkg.dependencies['@file-viewer/web-full']}` },
+    }),
+    trimPreviewAssets(),
+  ],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/public/file-viewer/**'] } },
   build: {
@@ -63,5 +80,4 @@ export default defineConfig({
     entries: ['index.html'],
     include: ['lowlight', 'mathlive/ssr', 'yaml', ...codeLanguageIds.map((id) => `highlight.js/lib/languages/${id}`)],
   },
-  test: { environment: 'happy-dom', setupFiles: ['./tests/setup.ts'], globals: false, include: ['tests/**/*.test.ts'] },
 })

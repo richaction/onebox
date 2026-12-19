@@ -98,35 +98,27 @@ export async function diagram(source: string, isCurrent: () => boolean, target: 
       if (!isCurrent()) return
       if (mermaidDark !== dark) {
         mermaid.initialize({
-          startOnLoad: false, securityLevel: 'strict', htmlLabels: false, suppressErrorRendering: true,
+          startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
           maxTextSize: 32_000, maxEdges: 400,
           ...mermaidAppearance(dark),
-          // Gantt derives its width from the hidden render container by default.
+          // Use the same Gantt width in inline and expanded previews.
           gantt: { useWidth: 900 },
         })
         mermaidDark = dark
       }
-      // Remove any Mermaid error output with the scratch container.
-      const scratch = document.createElement('div')
-      scratch.style.cssText = 'position:fixed;inset-inline-start:-10000px;visibility:hidden'
-      document.body.append(scratch)
-      try {
-        const { svg } = await mermaid.render(id, prepared, scratch)
-        const fragment = DOMPurify.sanitize(svg, {
-          RETURN_DOM_FRAGMENT: true,
-          USE_PROFILES: { svg: true, svgFilters: true },
-          FORBID_TAGS: ['foreignObject', 'image', 'a'],
-          FORBID_ATTR: ['href', 'xlink:href'],
-        })
-        const diagramElement = fragment.querySelector('svg')
-        if (!diagramElement) throw new Error(t('Missing SVG in Mermaid diagram'))
-        styleMermaidDefaults(diagramElement, dark)
-        const safe = diagramElement.outerHTML
-        diagramCache.set(key, { svg: safe, id })
-        return safe
-      } finally {
-        scratch.remove()
-      }
+      const { svg } = await mermaid.render(id, prepared)
+      const fragment = DOMPurify.sanitize(svg, {
+        RETURN_DOM_FRAGMENT: true,
+        USE_PROFILES: { svg: true, svgFilters: true },
+        FORBID_TAGS: ['foreignObject', 'image', 'a'],
+        FORBID_ATTR: ['href', 'xlink:href'],
+      })
+      const diagramElement = fragment?.querySelector('svg')
+      if (!diagramElement) throw new Error(t('Missing SVG in Mermaid diagram'))
+      styleMermaidDefaults(diagramElement, dark)
+      const safe = diagramElement.outerHTML
+      diagramCache.set(key, { svg: safe, id })
+      return safe
     }, target)
   })
   mermaidQueue = task.then(() => {}, () => {})
