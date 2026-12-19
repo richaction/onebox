@@ -3536,6 +3536,13 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 /* Field */
 .ob-field { display: flex; flex-direction: column; gap: 6px; }
 .ob-field-label { font-size: 12.5px; font-weight: 500; color: var(--ob-text-secondary); }
+.media-link-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.media-link-field > :is(.ob-input, .ob-field-hint) { grid-column: 1 / -1; }
+.media-link-original {
+  grid-area: 1 / 2; padding: 0; border: 0; background: none; color: var(--ob-accent);
+  font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+}
+.media-link-original:hover { text-decoration: underline; }
 .ob-input {
   display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px;
   border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg);

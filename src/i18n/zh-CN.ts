@@ -609,6 +609,7 @@ export const zhCN = {
   'Inserted. ': '已插入，有 ',
   ' sections could not be recognized and were kept as plain text or skipped.': ' 处内容未能识别，已按纯文本保留或略过',
   'Converting to MP4 ': '正在转换为 MP4 ',
+  '{0} URL': '{0}链接',
   'Insert original link': '插入原始链接',
   'Paste a public X article link to download the text and images': '粘贴公开 X 文章的帖子链接，正文和配图会下载到本地',
   'Paste a direct image URL, a public X post link or choose a local image': '粘贴图片直链或公开 X 图帖链接，或从本机选择图片',

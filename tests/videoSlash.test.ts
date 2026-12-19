@@ -261,6 +261,36 @@ it.each(['image', 'video'] as const)('prefills a pasted %s link and cancels duri
   } finally { vi.useRealTimers() }
 })
 
+it.each([
+  ['video', 'https://x.com/example/status/42/video/1?s=20'],
+  ['image', 'https://x.com/example/status/42/photo/2'],
+  ['article', 'https://x.com/example/status/42'],
+] as const)('can keep a pasted %s URL before importing any attachment', (kind, url) => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const tray = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '', onUpdate() {} })
+  const controller = mediaInsertion(kind, handle.editor, () => '/vault/doc.md', tray)
+  cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); tray.remove() }
+  vi.spyOn(handle.editor.view.dom, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const downloads = [vi.spyOn(desktopAttachments, 'downloadVideo'), vi.spyOn(desktopAttachments, 'downloadImages'),
+    vi.spyOn(desktopAttachments, 'downloadXArticle')]
+  controller.begin({ from: 1, to: 1 }, url)
+  const picker = document.querySelector<HTMLDialogElement>(`dialog.${kind}-picker[open]`)!
+  const original = picker.querySelector<HTMLButtonElement>('.media-link-original')!
+  expect(original.hidden).toBe(false)
+  const input = picker.querySelector('input')!
+  input.value = 'invalid'
+  input.dispatchEvent(new Event('input'))
+  expect(original.hidden).toBe(true)
+  input.value = url + '#reference'
+  input.dispatchEvent(new Event('input'))
+  expect(original.hidden).toBe(false)
+  original.click()
+  expect(picker.open).toBe(false)
+  expect(handle.toMarkdown().trim()).toBe(`<${input.value}>`)
+  for (const download of downloads) expect(download).not.toHaveBeenCalled()
+})
+
 it('waits for confirmation and appends a local image after existing images', async () => {
   const mount = document.body.appendChild(document.createElement('div'))
   const tray = document.body.appendChild(document.createElement('div'))

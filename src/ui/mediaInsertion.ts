@@ -275,11 +275,20 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     header.setAttribute('autofocus', '')
     dialog = picker
     const { field, input, setError } = dialogField({
-      label: label + t('Link'), icon: 'link',
+      label: t('{0} URL', label), icon: 'link',
       placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
       hint: isArticle ? t('Articles load via FxTwitter with a fallback to the X API') : isImage ? '' : t('Click Insert to download'),
     })
     const preview = isImage ? imagePickerPreview() : undefined
+    const original = dialogButton(t('Insert original link'), () => {
+      const link = sharedHttpsLink(input.value)
+      if (!link || current !== job || input.disabled || job.local) return
+      job.text = link
+      if (!insert(true)) pending(true)
+    })
+    original.className = 'media-link-original'
+    field.classList.add('media-link-field')
+    field.append(original)
     const confirm = dialogButton(t('Insert'), () => submit(input.value), 'primary')
     input.value = text ?? ''
     confirm.disabled = !input.value
@@ -291,6 +300,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const link = job.local ? undefined : sharedHttpsLink(value)
       if (!job.local && !link) { setError(t('No HTTPS URL found. Check the link and try again.')); input.focus(); return }
       if (isArticle && !xPostLink(link!)) { setError(t('Paste a post link from x.com or twitter.com')); input.focus(); return }
+      original.remove()
       input.disabled = true
       local.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
@@ -322,6 +332,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       confirm.textContent = t('Insert')
       hint.textContent = defaultHint
       const link = sharedHttpsLink(input.value)
+      original.hidden = !link
       if (!preview || !link) return
       const post = xPhotoPost(link)
       if (post) {
@@ -406,7 +417,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     else if (preview) body.append(field, preview.element, separator, local)
     else body.append(field, separator, local)
     footer.append(dialogButton(t('Cancel'), finish), all, confirm)
-    if (input.value) recognize(0)
+    recognize(0)
     picker.oncancel = event => { event.preventDefault(); finish() }
     picker.onclose = () => {
       clearTimeout(timer)
