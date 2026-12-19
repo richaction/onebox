@@ -12,9 +12,11 @@ import type { GalleryLayout } from '../core/markdown'
 import type { ImageAsset, WatchImage } from '../core/imageAssetCache'
 import { removeMediaReference } from '../core/editorCaret'
 import { showExpandedPreview } from '../core/expandedPreview'
+import { videoPreview } from '../core/video'
 import { createDialog, dialogButton, dialogField } from './dialogKit'
 
 type ImageItem = Extract<GalleryItem, { kind: 'image' }>
+type VideoItem = Extract<GalleryItem, { kind: 'video' }>
 type HeadingItem = Extract<GalleryItem, { kind: 'heading' }>
 type TextItem = Extract<GalleryItem, { kind: 'text' }>
 type OtherItem = Extract<GalleryItem, { kind: 'other' }>
@@ -49,6 +51,8 @@ export default function GalleryView(props: {
   watchImage?: WatchImage
   /** Opens the insert-image dialog at the end of the document. */
   onAddImage?: () => void
+  onAddVideo?: () => void
+  resolveVideo?: (href: string) => Promise<string>
   onPasteFiles?: (files: File[]) => void
   onPasteLink: (url: string) => boolean
   onCopyImage?: (src: string) => void
@@ -59,6 +63,8 @@ export default function GalleryView(props: {
 }) {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
+  const videos = createMemo(() => items().filter((item): item is VideoItem => item.kind === 'video'))
+  const nonVideos = createMemo(() => items().filter(item => item.kind !== 'video'))
   const [size, setSize] = createSignal<Size>(savedSize())
   let grid!: HTMLDivElement
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
@@ -208,17 +214,49 @@ export default function GalleryView(props: {
     )
   }
 
+  function VideoTile(tile: { item: () => VideoItem }) {
+    const asset = () => tile.item().asset
+    const open = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+      const resolve = props.resolveVideo
+      if (!resolve) return props.onExit(tile.item().pos)
+      if (closePreview) return
+      const trigger = event.currentTarget
+      closePreview = showExpandedPreview(trigger, 'video', content => {
+        const player = videoPreview(content.ownerDocument, asset(), resolve, {
+          document: props.context(), watchImage: props.watchImage,
+        })
+        content.append(player.dom)
+        return player.destroy
+      }, () => { closePreview = undefined })
+    }
+    function Poster() {
+      const url = useImage(() => asset().poster!, props.context, props.watchImage)
+      return <Show when={url()}><img src={url()} alt="" decoding="async" loading="lazy" draggable={false} /></Show>
+    }
+    return (
+      <button type="button" class="gallery-video" onClick={open} title={asset().name}>
+        <span class="gallery-video-cover">
+          <Show when={asset().poster}><Poster /></Show>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 5a1 1 0 0 1 1.5-.86l12 7a1 1 0 0 1 0 1.72l-12 7A1 1 0 0 1 7 19Z" /></svg>
+        </span>
+        <span class="gallery-video-title">{asset().name || t('Video')}</span>
+      </button>
+    )
+  }
+
   /** The gallery controls; in the document title bar when a slot is given, else above the grid. */
   function Toolbar(bar: { inline?: boolean }) {
     return (
       <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label={t('Gallery')}>
-        <span class="gallery-count">{t('Gallery · {0}', images().length)}</span>
+        <span class="gallery-count">{videos().length ? t('Gallery') : t('Gallery · {0}', images().length)}</span>
+        <Show when={images().length || !videos().length}>
         <div class="gallery-segment" role="radiogroup" aria-label={t('Layout')}>
           <button type="button" role="radio" aria-checked={props.layout === 'portrait' ? 'true' : 'false'} disabled={!props.editable}
             onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>{t('Portrait')}</button>
           <button type="button" role="radio" aria-checked={props.layout === 'rows' ? 'true' : 'false'} disabled={!props.editable}
             onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>{t('Original ratio')}</button>
         </div>
+        </Show>
         <div class="gallery-segment" role="radiogroup" aria-label={t('Size')}>
           <For each={['small', 'medium', 'large'] as const}>{value => (
             <button type="button" role="radio" aria-checked={size() === value ? 'true' : 'false'} onClick={() => chooseSize(value)}>
@@ -228,6 +266,9 @@ export default function GalleryView(props: {
         </div>
         <Show when={props.editable && props.onAddImage}>
           <button type="button" class="gallery-action" title={t('You can also paste images (⌘V / Ctrl+V)')} onClick={() => props.onAddImage?.()}>{t('＋ Add images')}</button>
+        </Show>
+        <Show when={props.editable && props.onAddVideo}>
+          <button type="button" class="gallery-action" onClick={() => props.onAddVideo?.()}>{t('＋ Add video')}</button>
         </Show>
         <button type="button" class="gallery-action" title={t('Exit gallery mode (⌘⇧G)')} onClick={() => props.onExit()}>{t('Exit')}</button>
       </div>
@@ -240,8 +281,11 @@ export default function GalleryView(props: {
       <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
         <Portal mount={host()}><Toolbar /></Portal>
       )}</Show>
+      <Show when={images().length && videos().length}>
+        <h2 class="gallery-section-title">{t('Images')} <span>{images().length}</span></h2>
+      </Show>
       <div class="gallery-grid" ref={grid} data-sortable={props.editable ? '' : undefined}>
-        <For each={items()} keyed={item => item.key}>{(item) => (
+        <For each={nonVideos()} keyed={item => item.key}>{(item) => (
           <Switch fallback={<ImageTile item={item as () => ImageItem} />}>
             <Match when={item().kind === 'heading'}>
               <h2 class="gallery-heading" data-level={(item() as HeadingItem).level}>{(item() as HeadingItem).text}</h2>
@@ -258,6 +302,12 @@ export default function GalleryView(props: {
         )}</For>
         <span class="gallery-row-end" aria-hidden="true" />
       </div>
+      <Show when={videos().length}>
+        <h2 class="gallery-section-title">{t('Videos')} <span>{videos().length}</span></h2>
+        <div class="gallery-videos">
+          <For each={videos()} keyed={item => item.key}>{item => <VideoTile item={item} />}</For>
+        </div>
+      </Show>
       <Show when={menu()}>{(open) => {
         const item = () => byKey(open().key)
         const act = (run: (target: ImageItem) => void) => () => { const target = item(); setMenu(undefined); if (target) run(target) }

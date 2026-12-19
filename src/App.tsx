@@ -1419,7 +1419,9 @@ export default function App() {
         const source = path()
         requestAnimationFrame(() => {
           if (surface?.isConnected && source === path() && !editor.editor.isDestroyed && editor.editor.state.doc.attrs.gallery) {
-            surface.scrollTop = surface.scrollHeight
+            const grid = attachments.every(a => 'image' in a) && surface.querySelector('.gallery-grid')
+            if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
+            else surface.scrollTop = surface.scrollHeight
           }
         })
       } else editor.editor.commands.focus(null, { scrollIntoView: false })

@@ -75,11 +75,26 @@ it('lists images in document order with headings, text and other blocks', () => 
   const items = galleryItems(doc([
     '# 旅行', '', '![海](a.png)', '', '![山](b.png)\n![河](c.png)', '', '一段说明', '', '| a |\n| --- |\n| 1 |', '', '---', '', '![](a.png)',
   ].join('\n')))
-  expect(items.map(item => item.kind === 'image' ? `${item.src}:${item.alt}` : `${item.kind}:${'text' in item ? item.text : item.label}`))
+  expect(items.map(item => item.kind === 'image' ? `${item.src}:${item.alt}` : `${item.kind}:${'text' in item ? item.text : item.kind === 'video' ? item.asset.name : item.label}`))
     .toEqual(['heading:旅行', 'a.png:海', 'b.png:山', 'c.png:河', 'text:一段说明', 'other:表格', 'a.png:'])
   // The same image twice gets distinct keys.
   const keys = items.map(item => item.key)
   expect(new Set(keys).size).toBe(keys.length)
+})
+
+it('keeps poster links out of the photo grid and preserves Markdown order and playable links', () => {
+  const file = ['<!--onebox:gallery-->', '![A](a.png)', '[![Movie](cover.png)](clip.mp4 "onebox-video")',
+    '![B](b.png)', '[Without cover](other.mov "onebox-video")', '<https://example.org/raw.mp4>'].join('\n\n')
+  const parsed = doc(file)
+  const items = galleryItems(parsed)
+  expect(items.map(i => i.kind)).toEqual(['image', 'video', 'image', 'video', 'text'])
+  expect(items.filter(i => i.kind === 'video').map(i => i.asset.href)).toEqual(['clip.mp4', 'other.mov'])
+  const saved = serializeMarkdownForFile(parsed)
+  expect(saved).toBe(file)
+  const page = document.createElement('div')
+  page.innerHTML = new MarkdownIt({ html: true }).render(saved)
+  expect(page.querySelector('a[href="clip.mp4"] img')?.getAttribute('src')).toBe('cover.png')
+  expect(page.querySelector('a[href="other.mov"]')?.textContent).toBe('Without cover')
 })
 
 it('suggests gallery mode only for image-heavy documents', () => {

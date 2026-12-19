@@ -180,6 +180,7 @@ pub fn run() {
             attachments::download_images,
             attachments::download_x_article,
             attachments::x_post_photos,
+            attachments::video_cover,
             attachments::cancel_media_import,
             staging::stage_images,
             staging::retry_staged,

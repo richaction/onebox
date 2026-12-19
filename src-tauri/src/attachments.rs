@@ -1362,22 +1362,32 @@ pub(crate) async fn download_images(
     .await
 }
 
+#[derive(Default)]
+struct MediaProbe(std::sync::OnceLock<crate::ai_network::Network>);
+
+impl onebox_video::Task for MediaProbe {
+    fn x_proxy(&self) -> Option<(&str, &str)> {
+        self.0.get_or_init(crate::ai_network::Network::resolve).https_proxy()
+    }
+    fn cancelled(&self) -> bool {
+        false
+    }
+    fn progress(&self, _: u64, _: Option<u64>) {}
+}
+
+#[tauri::command]
+pub(crate) async fn video_cover(text: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || onebox_video::video_cover(&text, &MediaProbe::default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Counts the photos of an X post so the picker can offer "this one" or "all of them".
 #[tauri::command]
 pub(crate) async fn x_post_photos(text: String) -> Result<Option<serde_json::Value>, String> {
-    struct Probe(std::sync::OnceLock<crate::ai_network::Network>);
-    impl onebox_video::Task for Probe {
-        fn x_proxy(&self) -> Option<(&str, &str)> {
-            self.0.get_or_init(crate::ai_network::Network::resolve).https_proxy()
-        }
-        fn cancelled(&self) -> bool {
-            false
-        }
-        fn progress(&self, _: u64, _: Option<u64>) {}
-    }
     tokio::task::spawn_blocking(move || {
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &Probe(Default::default()))?;
+        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &MediaProbe::default())?;
         Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected, "thumbnail": p.thumbnail, "initialIndex": p.initial_index})))
     })
     .await

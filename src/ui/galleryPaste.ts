@@ -1,9 +1,9 @@
-import { IMAGE_EXTENSIONS, pastedImageLink } from '../core/mediaLinks'
+import { IMAGE_EXTENSIONS } from '../core/mediaLinks'
 import { clipboardFiles } from '../core/pastedImages'
 
 /** The gallery can have focus on a tile, its portaled toolbar, or the page itself. */
 export function bindGalleryPaste(grid: HTMLElement, toolbar: () => HTMLElement | undefined,
-  insert: (files: File[]) => void, link: (url: string) => boolean) {
+  insert: (files: File[]) => void, link: (text: string) => boolean) {
   const doc = grid.ownerDocument
   const gallery = grid.closest('.gallery-view')!
   const accepts = (event: Event) => {
@@ -50,8 +50,8 @@ export function bindGalleryPaste(grid: HTMLElement, toolbar: () => HTMLElement |
       insert(images)
       return
     }
-    const url = pastedImageLink(data.getData('text/plain'))
-    if (url && link(url)) event.preventDefault()
+    const text = data.getData('text/plain')
+    if (text && link(text)) event.preventDefault()
   }
   doc.addEventListener('keydown', shortcut)
   doc.addEventListener('paste', paste, true)

@@ -196,6 +196,7 @@ export const desktopAttachments = {
     invoke<Attachment[]>('download_images', { document, text, id, references, updates: new Channel(onProgress) }),
   downloadXArticle: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
     invoke<XArticle>('download_x_article', { document, text, id, references, updates: new Channel(onProgress) }),
+  videoCover: (text: string) => invoke<string | null>('video_cover', { text }),
   /** Photo count of an X post link, or null for other links. `selected` is the `/photo/n` number. */
   xPostPhotos: (text: string) => invoke<{ total: number; selected: number | null; initialIndex: number | null; thumbnail?: string | null } | null>('x_post_photos', { text }),
   /** Downloads a link's images into a private staging folder for the picking tray; resolves to the count. */

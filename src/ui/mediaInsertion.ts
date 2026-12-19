@@ -122,14 +122,16 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const ok = Array.isArray(content) ? isArticle
         ? editor.chain().insertContentAt(blockInsertionRange(editor.state.doc, range), content).run()
         : insertAttachmentBlocks(editor, range, content)
-        : editor.commands.insertContentAt(range, content, { updateSelection: false })
+        : editor.commands.insertContentAt(range, append ? { type: 'paragraph', content: [content] } : content, { updateSelection: false })
       if (ok) {
         const message = !asLink && notice
         finish()
         if (!editor.state.doc.attrs.gallery) editor.view.focus()
         else if (append) requestAnimationFrame(() => {
           if (surface.isConnected && !editor.isDestroyed && path === documentPath() && editor.state.doc.attrs.gallery) {
-            surface.scrollTop = surface.scrollHeight
+            const grid = (isImage || asLink) && surface.querySelector('.gallery-grid')
+            if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
+            else surface.scrollTop = surface.scrollHeight
           }
         })
         if (message) note(message)
@@ -279,7 +281,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
       hint: isArticle ? t('Articles load via FxTwitter with a fallback to the X API') : isImage ? '' : t('Click Insert to download'),
     })
-    const preview = isImage ? imagePickerPreview() : undefined
+    const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
     const original = dialogButton(t('Insert original link'), () => {
       const link = sharedHttpsLink(input.value)
       if (!link || current !== job || input.disabled || job.local) return
@@ -305,7 +307,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       local.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
       // A direct-link preview contains the original; X previews use a smaller CDN rendition.
-      if (link && !xPhotoPost(link)) job.cachedStage = preview?.takeReady()
+      if (isImage && link && !xPhotoPost(link)) job.cachedStage = preview?.takeReady()
       job.text = link
       void start()
     }
@@ -334,6 +336,18 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const link = sharedHttpsLink(input.value)
       original.hidden = !link
       if (!preview || !link) return
+      if (!isImage) {
+        if (!xPostLink(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
+        preview.element.textContent = t('Loading preview…')
+        timer = setTimeout(async () => {
+          if (id !== probe || current !== job || input.disabled) return
+          const cover = await desktopAttachments.videoCover(link).catch(() => null)
+          if (id !== probe || current !== job || input.disabled) return
+          if (cover) preview.load(cover)
+          else preview.unavailable()
+        }, delay)
+        return
+      }
       const post = xPhotoPost(link)
       if (post) {
         confirm.disabled = true
@@ -404,7 +418,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         input.value = ''
         recognize(0)
         setError()
-        if (preview) preview.show(desktopAttachments.stagedUrl(file))
+        if (isImage) preview?.show(desktopAttachments.stagedUrl(file))
         tileTitle.textContent = file.split(/[/\\]/).at(-1) ?? file
         confirm.disabled = false
         confirm.focus()

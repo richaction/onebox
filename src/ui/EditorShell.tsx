@@ -16,12 +16,12 @@ import { captureAiReference, highlightAiSource, type AiReference } from '../core
 import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
-  type CommandItem, type MenuItem,
+  endOfDocument, type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
 import { linkPosition, type LinkPreviewOptions } from '../core/footnoteNavigation'
 import { linkRangeAt, type BrowserSource } from '../core/browserSource'
-import { bareUrlAt } from '../core/linkText'
+import { asWebAddress, bareUrlAt } from '../core/linkText'
 import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
@@ -186,6 +186,19 @@ export default function EditorShell(props: {
   }
   const addGalleryImage = () => {
     imageImport?.begin('end')
+  }
+  const pasteLink = (text: string, target: Range | 'end') => {
+    const image = pastedImageLink(text)
+    if (image && imageImport?.begin(target, image)) return true
+    const video = sharedVideoLink(text, true)
+    if (video && videoImport?.begin(target, video)) return true
+    const href = asWebAddress(text)
+    const editor = handle?.editor
+    if (!href || href !== text.trim() || !editor) return false
+    const link = { type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }
+    return target === 'end'
+      ? editor.commands.insertContentAt(endOfDocument(editor.state.doc), { type: 'paragraph', content: [link] }, { updateSelection: false })
+      : editor.commands.insertContentAt(target, link)
   }
   props.onWordCount?.(() => summary()?.words ?? 0)
 
@@ -600,11 +613,9 @@ export default function EditorShell(props: {
             if (sources.size) { props.onPasteImages(slice, sources); return true }
           }
           const text = event.clipboardData.getData('text/plain')
-          if (from !== to || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return false
-          const image = pastedImageLink(text)
-          if (image) return !!imageImport?.begin({ from, to }, image)
-          const video = sharedVideoLink(text, true)
-          return !!video && !!videoImport?.begin({ from, to }, video)
+          if (!$from.parent.isTextblock || $from.parent.type.spec.code ||
+              (view.state.storedMarks ?? $from.marks()).some(mark => mark.type.spec.code)) return false
+          return pasteLink(text, { from, to })
         }
         props.onInsertFiles(files, { from, to })
         return true
@@ -969,7 +980,9 @@ export default function EditorShell(props: {
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
             context={() => props.imageContext?.()} watchImage={handle!.watchImage}
             onPasteFiles={props.onInsertFiles ? files => props.onInsertFiles?.(files, 'end') : undefined}
-            onPasteLink={url => !!imageImport?.begin('end', url)}
+            onPasteLink={text => pasteLink(text, 'end')}
+            resolveVideo={props.resolveVideo}
+            onAddVideo={props.resolveVideo && props.imageContext ? () => videoImport?.begin('end') : undefined}
             onCopyImage={props.onCopyMedia ? href => props.onCopyMedia?.({ kind: 'image', href }) : undefined}
             onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>

@@ -29,6 +29,65 @@ function mount(markdown: string, slot?: HTMLElement,
   return { host, handle, control: () => control!, tiles, order, markdown: () => handle.toMarkdown() }
 }
 
+it('separates video covers and photos, and previews a pasted video link without importing it', async () => {
+  const file = album + '\n\n[![Clip](poster.png)](clip.mp4 "onebox-video")'
+  const { host, order, markdown } = mount(file, undefined, { onInsertFiles: vi.fn() })
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video-title')?.textContent).toBe('Clip'))
+  expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
+  expect(host.querySelectorAll('.gallery-section-title')).toHaveLength(2)
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/cover.jpg')
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo')
+  vi.spyOn(desktopAttachments, 'stagedUrl').mockReturnValue('asset://cover.jpg')
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  vi.spyOn(desktopAttachments, 'stageImages').mockImplementation(async (_url, _id, _all, emit) => {
+    emit({ type: 'item', index: 0, path: '/tmp/cover.jpg', bytes: 100 })
+    return 1
+  })
+  const url = 'https://x.com/example/status/42/video/1'
+  const data = new DataTransfer()
+  data.setData('text/plain', url)
+  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  host.querySelector('.gallery-video')!.dispatchEvent(event)
+  expect(event.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(document.querySelector('.video-picker .image-picker-preview img')?.getAttribute('src')).toBe('asset://cover.jpg'))
+  expect(cover).toHaveBeenCalledWith(url)
+  expect(download).not.toHaveBeenCalled()
+  expect(markdown().trim()).toBe(file)
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  document.querySelector<HTMLButtonElement>('.video-picker .media-link-original')!.click()
+  expect(markdown().trim()).toBe(file + '\n\n<' + url + '>')
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('pastes ordinary URLs as links and offers media links in the middle of a paragraph', async () => {
+  const { host, handle, markdown } = mount('AB', undefined, { onInsertFiles: vi.fn() })
+  await vi.waitFor(() => expect(host.querySelector('.ProseMirror')).toBeTruthy())
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const paste = (url: string) => {
+    handle.editor.commands.setTextSelection(2)
+    const data = new DataTransfer()
+    data.setData('text/plain', url)
+    handle.editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }
+  paste('https://example.org/page')
+  expect(markdown().trim()).toBe('A<https://example.org/page>B')
+  expect(document.querySelector('dialog[open]')).toBeNull()
+  paste('https://example.org/clip.mp4')
+  document.querySelector<HTMLButtonElement>('.video-picker .media-link-original')!.click()
+  expect(markdown().trim()).toBe('A<https://example.org/clip.mp4><https://example.org/page>B')
+})
+
+it('shows only the video collection in video-only files', async () => {
+  const { host } = mount('<!--onebox:gallery-->\n\n[Clip](clip.mp4 "onebox-video")')
+  await vi.waitFor(() => expect(host.querySelectorAll('.gallery-video')).toHaveLength(1))
+  expect(host.querySelectorAll('.gallery-section-title')).toHaveLength(1)
+  host.querySelector<HTMLButtonElement>('.gallery-video')!.click()
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog[open]')!
+  expect(dialog.querySelector('.video-card')?.getAttribute('data-video-href')).toBe('clip.mp4')
+  dialog.close()
+  await vi.waitFor(() => expect(dialog.isConnected).toBe(false))
+})
+
 it('opens a gallery file as a photo grid and keeps the editor mounted but hidden', async () => {
   const { host, tiles, order } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))

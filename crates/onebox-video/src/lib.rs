@@ -392,7 +392,12 @@ fn prefix(file: &mut File) -> Result<Vec<u8>, String> {
     file.rewind().map_err(|e| e.to_string())?;
     Ok(bytes)
 }
-fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, String), String> {
+fn douyin_source(
+    url: Url,
+    file: &mut File,
+    task: &dyn Task,
+    _allow_player: bool,
+) -> Result<(Source, String), String> {
     let mut page = String::new();
     let (id, visited) = if let Some(id) = work_id(&url) {
         (id, None)
@@ -434,7 +439,7 @@ fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, 
     }
     let mut referer = origin;
     #[cfg(target_os = "macos")]
-    if data.is_none() {
+    if _allow_player && data.is_none() {
         let player = format!("https://open.douyin.com/player/video?vid={id}");
         data = public_player::resolve(&player, task);
         referer = player;
@@ -446,6 +451,20 @@ fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, 
     Ok((source, referer))
 }
 
+/// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.
+pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String> {
+    let url = share_url(text)?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let cover = if let Some((id, index)) = x::post(&url, "video")? {
+        x::video_cover(&x::metadata(id, &mut file, task)?, index)
+    } else if douyin(&url) {
+        douyin_source(url, &mut file, task, false)?.0.cover
+    } else {
+        None
+    };
+    Ok(cover.map(String::from))
+}
+
 pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
     let url = share_url(text)?;
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
@@ -455,7 +474,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
         let post = x::metadata(id, file.as_file_mut(), task)?;
         x::video(&post, index)?
     } else if douyin(&url) {
-        let (source, origin) = douyin_source(url, file.as_file_mut(), task)?;
+        let (source, origin) = douyin_source(url, file.as_file_mut(), task, true)?;
         referer = Some(origin);
         source
     } else {

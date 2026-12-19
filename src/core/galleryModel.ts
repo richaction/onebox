@@ -6,10 +6,11 @@ import type { Node } from '@tiptap/pm/model'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 import type { GalleryLayout } from './markdown'
 import { galleryImageCount } from './imageGallery'
-import { markedVideo } from './video'
+import { markedVideo, type VideoAttachment } from './video'
 
 export type GalleryItem =
   | { kind: 'image'; key: string; pos: number; src: string; alt: string }
+  | { kind: 'video'; key: string; pos: number; asset: VideoAttachment }
   | { kind: 'heading'; key: string; pos: number; text: string; level: number }
   | { kind: 'text'; key: string; pos: number; text: string }
   | { kind: 'other'; key: string; pos: number; label: string }
@@ -22,7 +23,6 @@ const otherLabels: Readonly<Record<string, string>> = {
 function otherLabel(node: Node) {
   if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return t('Chart')
   if (node.type.name === 'paragraph') {
-    if (markedVideo(node)) return t('Video')
     if (node.childCount === 1 && node.firstChild?.type.name === 'math') return t('Equation')
   }
   return otherLabels[node.type.name] ?? t('Content')
@@ -49,6 +49,11 @@ export function galleryItems(doc: Node): GalleryItem[] {
       node.forEach((child, offset) => visit(child, pos + 1 + offset))
       return
     }
+    const asset = markedVideo(node)
+    if (asset) {
+      items.push({ kind: 'video', key: key('v:' + asset.href), pos, asset })
+      return
+    }
     if (imageParagraph(node)) {
       node.forEach((child, offset) => {
         if (child.type.name !== 'image') return
@@ -63,7 +68,7 @@ export function galleryItems(doc: Node): GalleryItem[] {
       return
     }
     if (node.type.name === 'horizontalRule') return
-    if (node.type.name === 'paragraph' && !markedVideo(node) && !(node.childCount === 1 && node.firstChild?.type.name === 'math')) {
+    if (node.type.name === 'paragraph' && !(node.childCount === 1 && node.firstChild?.type.name === 'math')) {
       const text = node.textContent.trim()
       if (text) items.push({ kind: 'text', key: key('t:' + text), pos, text })
       return

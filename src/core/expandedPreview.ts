@@ -14,11 +14,11 @@ export interface PreviewPager {
 }
 
 export function showExpandedPreview(
-  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image',
+  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image' | 'video',
   draw: (target: HTMLElement) => (() => void) | void, onClose: () => void, pager?: PreviewPager,
 ) {
   const document = trigger.ownerDocument
-  const label = { image: t('Image preview'), mermaid: t('Mermaid diagram'), echarts: t('ECharts chart') }[kind]
+  const label = { image: t('Image preview'), video: t('Video'), mermaid: t('Mermaid diagram'), echarts: t('ECharts chart') }[kind]
   const dialog = document.createElement('dialog')
   dialog.className = 'rich-preview-dialog'
   dialog.setAttribute('aria-label', label)
@@ -45,8 +45,10 @@ export function showExpandedPreview(
   content.className = 'rich-preview-dialog-content'
   content.dataset.kind = kind
   // Size the preview surface before chart initialization measures its canvas.
-  content.dataset.zoomable = ''
-  viewport.dataset.navigable = ''
+  if (kind !== 'video') {
+    content.dataset.zoomable = ''
+    viewport.dataset.navigable = ''
+  }
   viewport.append(content)
   dialog.append(bar, viewport)
 
@@ -101,7 +103,7 @@ export function showExpandedPreview(
   if (!pager) {
     try {
       dispose = draw(content)
-      zoomable()
+      if (kind !== 'video') zoomable()
     } catch (error) { failed(error) }
     return destroy
   }

@@ -233,7 +233,8 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
 }
 
 export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>,
-  editor?: VideoEditor) {
+  context?: VideoEditor | Pick<VideoEditor, 'document' | 'watchImage'>) {
+  const editor = context && 'view' in context ? context : undefined
   // Keep the centered card separate from the surrounding document whitespace.
   const dom = doc.createElement('figure')
   dom.className = 'document-video'
@@ -325,7 +326,8 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       trimVideoSkin(skin, () => alive && player === element, !!editor)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url
-      const path = editor?.document
+      if (context && !editor) void media.play().catch(() => {})
+      const path = context?.document
       if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
         if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href)
       }).catch(() => { if (video === media) setStatus(t('Could not load captions')) })
@@ -363,16 +365,25 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   let releasePoster: (() => void) | undefined
   if (asset.poster) {
-    if (editor?.watchImage) releasePoster = editor.watchImage(asset.poster, editor.document, image => showPoster(image?.url, image))
+    if (context?.watchImage) releasePoster = context.watchImage(asset.poster, context.document, image => showPoster(image?.url, image))
     else void resolve(asset.poster).then(url => showPoster(url)).catch(() => {})
   }
-  void mount()
+  // Gallery cards use posters. Defer the hidden editor's player until the editor is visible.
+  let observer: ResizeObserver | undefined
+  if (editor?.view.state.doc.attrs.gallery && typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(() => {
+      if (!alive || !dom.clientWidth) return
+      observer?.disconnect()
+      void mount()
+    })
+    observer.observe(dom)
+  } else void mount()
 
   return {
     dom,
     updateContent: editing?.updateContent,
     // The player owns all input inside it, including Space and arrow keys for playback and seeking.
     stopEvent: (_event: Event) => true,
-    destroy() { alive = false; attempt++; setStatus(); editing?.destroy(); stop(); releasePoster?.() },
+    destroy() { alive = false; attempt++; observer?.disconnect(); setStatus(); editing?.destroy(); stop(); releasePoster?.() },
   }
 }

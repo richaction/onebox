@@ -144,8 +144,8 @@ fn cdn_url(value: &Value, host: &str) -> Option<Url> {
     .then_some(url)
 }
 
-pub(super) fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
-    let media = value["mediaDetails"]
+fn video_item(value: &Value, selected: Option<usize>) -> Option<&Value> {
+    value["mediaDetails"]
         .as_array()
         .into_iter()
         .flatten()
@@ -155,6 +155,15 @@ pub(super) fn video(value: &Value, selected: Option<usize>) -> Result<Source, St
                 && matches!(media["type"].as_str(), Some("video" | "animated_gif"))
         })
         .map(|(_, media)| media)
+}
+
+pub(super) fn video_cover(value: &Value, selected: Option<usize>) -> Option<Url> {
+    let media = video_item(value, selected)?;
+    cdn_url(&media["media_url_https"], "pbs.twimg.com")
+}
+
+pub(super) fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
+    let media = video_item(value, selected)
         .ok_or("这条 X 链接没有可下载的公开视频")?;
     let variants = media["video_info"]["variants"]
         .as_array()
@@ -192,6 +201,19 @@ pub(super) fn video(value: &Value, selected: Option<usize>) -> Result<Source, St
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn previews_only_the_requested_video_even_without_an_mp4_variant() {
+        let post = json!({"mediaDetails": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/photo.jpg"},
+            {"type": "video", "media_url_https": "https://pbs.twimg.com/cover.jpg"},
+            {"type": "video", "media_url_https": "https://other.invalid/fake.jpg"}
+        ]});
+        assert_eq!(video_cover(&post, None).unwrap().path(), "/cover.jpg");
+        assert_eq!(video_cover(&post, Some(2)), video_cover(&post, None));
+        assert!(video_cover(&post, Some(1)).is_none());
+        assert!(video_cover(&post, Some(3)).is_none());
+    }
 
     #[test]
     fn resolves_the_selected_video_and_its_highest_bitrate_mp4() {

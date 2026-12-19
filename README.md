@@ -44,7 +44,9 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 
 ### Gallery mode
 
-Turn an image-heavy document into a photo album: right-click in the body and choose **Gallery mode**, or press ⌘⇧G. In gallery mode the layout, size and **Exit** controls sit in the document title bar, so the canvas is all pictures.
+Right-click in the document and choose **Gallery mode**, or press ⌘⇧G. Images and videos appear in separate sections of one gallery, each in document order. This leaves the Markdown order unchanged. Other editors can open videos through a linked poster or a text link.
+
+Use **＋ Add video** or paste a supported video link. For X and Douyin posts, Onebox tries to show a cover before downloading the video. Direct video files have no automatic preview. Click a video card to play it and press Esc to return.
 
 ![Gallery mode: the gallery sample in portrait tiles, grouped under Nebulae and Earth and Auroras, with the gallery controls in the title bar](docs/screenshots/gallery-mode-en.jpg)
 

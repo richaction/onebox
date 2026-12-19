@@ -41,7 +41,7 @@ function stageImage(url: string, show: (asset: string) => void, failed: () => vo
   }
 }
 
-export function imagePickerPreview() {
+export function imagePickerPreview(alt = t('Preview of image to insert')) {
   const element = document.createElement('div')
   element.className = 'image-picker-preview'
   element.setAttribute('role', 'status')
@@ -63,7 +63,7 @@ export function imagePickerPreview() {
     trigger.setAttribute('aria-label', t('Enlarge image preview'))
     trigger.setAttribute('aria-haspopup', 'dialog')
     const image = document.createElement('img')
-    image.alt = t('Preview of image to insert')
+    image.alt = alt
     image.onerror = () => { if (element.contains(image)) unavailable() }
     image.src = url
     trigger.append(image)
