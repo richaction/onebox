@@ -1,3 +1,4 @@
+import { locale, t } from '../i18n'
 import type { EChartsCoreOption } from 'echarts/core'
 import type { Fragment } from '@tiptap/pm/model'
 import { darkChartTheme, type CanvasPreview, type RichPreviewCache } from './richPreviewCache'
@@ -30,7 +31,7 @@ async function parseChart(source: string) {
       else request?.resolve(data.option)
     }
     worker.onerror = () => {
-      for (const request of pending.values()) request.reject(new Error('图表数据解析失败'))
+      for (const request of pending.values()) request.reject(new Error(t('Could not parse chart data')))
       pending.clear()
       worker?.terminate()
       worker = undefined
@@ -41,7 +42,7 @@ async function parseChart(source: string) {
   return new Promise<EChartsCoreOption>((resolve, reject) => {
     pending.set(id, { resolve, reject })
     try {
-      activeWorker.postMessage({ id, source })
+      activeWorker.postMessage({ id, source, locale })
     } catch (error) {
       pending.delete(id)
       reject(error)
@@ -82,9 +83,9 @@ export async function diagram(source: string, isCurrent: () => boolean, target: 
   const cached = cachedDiagram(source, dark)
   if (cached) return cached
   const id = diagramId()
-  if (source.length > 32_000) throw new Error('Mermaid 源码超过 32 KB')
-  if (/%%\s*\{/u.test(source)) throw new Error('请用代码块开头的 YAML 指定 Mermaid 标题或布局')
-  if (/@import|url\s*\(/iu.test(source)) throw new Error('Mermaid 预览只支持本地绘制')
+  if (source.length > 32_000) throw new Error(t('Mermaid source exceeds 32 KB'))
+  if (/%%\s*\{/u.test(source)) throw new Error(t('Set the Mermaid title or layout in YAML at the start of the code block'))
+  if (/@import|url\s*\(/iu.test(source)) throw new Error(t('Mermaid previews only support local rendering'))
   const task = mermaidQueue.then(async () => {
     if (!isCurrent()) return
     const existing = diagramCache.get(key)
@@ -118,7 +119,7 @@ export async function diagram(source: string, isCurrent: () => boolean, target: 
           FORBID_ATTR: ['href', 'xlink:href'],
         })
         const diagramElement = fragment.querySelector('svg')
-        if (!diagramElement) throw new Error('Mermaid 图表缺少 SVG')
+        if (!diagramElement) throw new Error(t('Missing SVG in Mermaid diagram'))
         styleMermaidDefaults(diagramElement, dark)
         const safe = diagramElement.outerHTML
         diagramCache.set(key, { svg: safe, id })
@@ -133,18 +134,18 @@ export async function diagram(source: string, isCurrent: () => boolean, target: 
 }
 
 function chartPng(document: Document, image: CanvasImageSource, width: number, height: number, background: string) {
-  if (!width || !height) throw new Error('图表预览尚未就绪')
+  if (!width || !height) throw new Error(t('Chart preview is not ready'))
   const scale = Math.min(1, 4096 / Math.max(width, height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(width * scale))
   canvas.height = Math.max(1, Math.round(height * scale))
   const context = canvas.getContext('2d')
-  if (!context) throw new Error('无法生成图表图片')
+  if (!context) throw new Error(t('Could not render diagram image'))
   context.fillStyle = background
   context.fillRect(0, 0, canvas.width, canvas.height)
   context.drawImage(image, 0, 0, canvas.width, canvas.height)
   return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('无法生成图表图片')), 'image/png')
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error(t('Could not render diagram image'))), 'image/png')
   })
 }
 
@@ -172,7 +173,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   const spinner = target.ownerDocument.createElement('span')
   spinner.className = 'preview-spinner'
   spinner.setAttribute('aria-hidden', 'true')
-  loading.append(spinner, '正在渲染图表…')
+  loading.append(spinner, t('Rendering diagram…'))
   const showLoading = () => { if (!drawExpanded && loading.parentElement !== target) target.replaceChildren(loading) }
   const discardDiagramImage = () => {
     clearTimeout(prepareTimer)
@@ -196,13 +197,13 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
     if (language === 'mermaid' && loading.parentElement === target) {
       const expected = revision
       await startRender()
-      if (expected !== revision) throw new Error('Mermaid 预览已更新')
+      if (expected !== revision) throw new Error(t('Mermaid preview updated'))
     }
     const svg = target.firstElementChild
     const prepared = svg instanceof SVGSVGElement && prepareDiagramImage(svg)
-    if (!prepared) throw new Error('图表预览尚未就绪')
+    if (!prepared) throw new Error(t('Chart preview is not ready'))
     try {
-      if (!await prepared.decoded) throw new Error('无法读取 Mermaid 预览')
+      if (!await prepared.decoded) throw new Error(t('Could not read Mermaid preview'))
       const { image } = prepared
       return await chartPng(document, image, image.naturalWidth * 2, image.naturalHeight * 2, background)
     } finally {
@@ -231,7 +232,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
   }
   const showDiagram = (svg?: string, cached?: SVGSVGElement) => {
     if (!svg) {
-      target.textContent = '暂无预览'
+      target.textContent = t('No preview')
     } else if (svg !== lastDiagram || !target.firstElementChild) {
       discardDiagramImage()
       const { scrollTop, scrollLeft } = target
@@ -274,7 +275,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
     if (!value) {
       if (language === 'mermaid' && lastDiagram) {
         showDiagram(lastDiagram)
-        actions.report('请输入 Mermaid 源码 · 保留上次预览')
+        actions.report(t('Enter Mermaid source · Showing last preview'))
         return
       }
       clear()
@@ -294,7 +295,7 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
           actions.report('')
         }, target)
       } else {
-        if (value.length > 4_000_000) throw new Error('ECharts 数据超过 4 MB')
+        if (value.length > 4_000_000) throw new Error(t('ECharts data exceeds 4 MB'))
         const [option, { drawChart }] = await Promise.all([getChartOption(value), import('./echartsEngine')])
         await paintPreview(() => {
           if (!isCurrent()) return
@@ -314,11 +315,11 @@ export function watchRichBlock(target: HTMLElement, language: RichLanguage, init
         if (!isCurrent()) return
         showDiagram(lastDiagram)
         const message = mermaidErrorMessage(error, input)
-        actions.report(lastDiagram ? `${message} · 保留上次预览` : message)
+        actions.report(lastDiagram ? t('{0} · Showing last preview', message) : message)
         return
       }
       clear()
-      target.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
+      target.textContent = t('Preview failed · ') + (error instanceof Error ? error.message : String(error))
     }
   }
   function startRender() {

@@ -74,13 +74,37 @@ async fn title_bar_button_center(window: tauri::WebviewWindow) -> Option<f64> {
     }
 }
 
+#[tauri::command]
+fn set_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(menu) = app.menu() {
+        let items = menu.items().map_err(|e| e.to_string())?;
+        if let Some(MenuItemKind::Submenu(group)) = items.first() {
+            let (settings, quit) = match locale.as_str() {
+                "zh-CN" => ("设置…", "退出"),
+                _ => ("Settings…", "Quit"),
+            };
+            if let Some(MenuItemKind::MenuItem(item)) = group.get("onebox-settings") {
+                item.set_text(settings).map_err(|e| e.to_string())?;
+            }
+            if let Some(MenuItemKind::MenuItem(item)) = group.get(QUIT) {
+                item.set_text(format!("{quit} {}", app.package_info().name))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, locale);
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn editor_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
     // Tauri's first submenu ends with the native Quit action. Route Quit through
     // CloseRequested so the webview can finish saving before the process exits.
     if let Some(MenuItemKind::Submenu(group)) = menu.items()?.first() {
-        group.insert(&MenuItem::with_id(app, "onebox-settings", "设置…", true, Some("CmdOrCtrl+,"))?, 2)?;
+        group.insert(&MenuItem::with_id(app, "onebox-settings", "Settings…", true, Some("CmdOrCtrl+,"))?, 2)?;
         group.insert(&tauri::menu::PredefinedMenuItem::separator(app)?, 3)?;
         if let Some(native_quit) = group.items()?.last() {
             group.remove(native_quit)?;
@@ -127,6 +151,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             title_bar_button_center,
+            set_menu_locale,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,

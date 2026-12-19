@@ -47,6 +47,7 @@
   padding: 20px 0;
   font-weight: 500;
 }
+.settings-row + .settings-row { border-top: 0; }
 .settings-row > div { overflow-wrap: anywhere; }
 .settings-window p { color: var(--ob-text-secondary); font-size: 13px; font-weight: 400; }
 .settings-row p { margin: 4px 0 0; }

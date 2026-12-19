@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export type Word = { text: string; start: number; end: number }
 export type Cue = { start: number; end: number; en: string; zh: string }
 export type Language = 'en' | 'zh'
@@ -29,7 +30,7 @@ function track(words: Word[]): Track {
     if (last && start < last.end) last.end = start
     cues.push({ start, end, en: '', zh: '', [language]: text.trim() })
   }
-  if (!cues.length) throw new Error('没有找到可用的字幕')
+  if (!cues.length) throw new Error(t('No usable captions found'))
   return { language, cues }
 }
 

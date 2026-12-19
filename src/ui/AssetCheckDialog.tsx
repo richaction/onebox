@@ -1,3 +1,5 @@
+import { nativeMessage } from '../i18n/native'
+import { t } from '../i18n'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { AssetReport, AssetSource, desktopWorkspace, WorkspaceEntry } from '../io/tauri'
 import { FileThumbnail } from './WorkspaceSelectionPreview'
@@ -9,9 +11,9 @@ export interface AssetCheckActions {
   source: (source: AssetSource, replace: boolean) => Promise<boolean>
 }
 
-const labels = { all: '全部', unused: '未引用', missing: '失效引用', used: '正常引用' }
+const labels = { all: t('All'), unused: t('Unused'), missing: t('Broken links'), used: t('Referenced') }
 type Filter = keyof typeof labels
-const empty = { all: '当前范围内没有附件', unused: '没有未引用的附件', missing: '没有失效引用', used: '没有被引用的附件' }
+const empty = { all: t('No assets in this scope'), unused: t('No unused assets'), missing: t('No broken links'), used: t('No referenced assets') }
 const filters = Object.keys(labels) as Filter[]
 const nameOf = (path: string) => path.split(/[/\\]/u).at(-1) ?? path
 const bytes = (size: number) => {
@@ -61,7 +63,7 @@ export default function AssetCheckDialog(props: {
     list.scrollTop = 0
   }
   const scan = async () => {
-    setBusy('正在检查工作区中的 Markdown 文档…')
+    setBusy(t('Checking Markdown documents in the workspace…'))
     reset()
     setReport(undefined)
     setReport(await props.actions.scan())
@@ -83,23 +85,23 @@ export default function AssetCheckDialog(props: {
   const clean = () => run(async () => {
     const current = report()
     if (!current || !canClean() || !confirming() || !chosen().length) return
-    setBusy('正在复查引用并移到废纸篓…')
+    setBusy(t('Rechecking references and moving to Trash…'))
     const items = chosen().map(row => ({ path: row.entry.path, version: row.version! }))
     reset()
     setReport(undefined)
     const result = await props.actions.trash(current.roots, items)
     if (result.removed.length) {
       props.onRemoved(result.removed)
-      setNotice(`已将 ${result.removed.length} 个附件移到废纸篓`)
+      setNotice(t('Moved {0} items to Trash', result.removed.length))
     }
-    if (result.error) setError(result.error)
+    if (result.error) setError(nativeMessage(result.error))
     await scan()
   })
   const source = (ref: AssetSource, replace: boolean) => run(async () => {
-    setBusy(replace ? '正在重新关联…' : '正在定位原文…')
+    setBusy(replace ? t('Relinking…') : t('Locating source…'))
     if (!await props.actions.source(ref, replace)) return
     if (!replace) return props.onClose()
-    setNotice('已更新该文档中的引用')
+    setNotice(t('Updated references in this document'))
     await scan()
   })
   const toggle = (path: string) => setSelected(previous => {
@@ -114,14 +116,14 @@ export default function AssetCheckDialog(props: {
   }
 
   return (
-    <dialog class="workspace-trash-dialog asset-check" ref={dialog} aria-label="附件检查"
+    <dialog class="workspace-trash-dialog asset-check" ref={dialog} aria-label={t('Asset check')}
       onCancel={event => { event.preventDefault(); close() }}>
       <header>
-        <strong>附件检查</strong>
-        <span title={props.folder}>{props.folder ? shortPath(props.folder) : '整个工作区'}</span>
-        <button type="button" autofocus disabled={!!busy()} onClick={close} aria-label="关闭">×</button>
+        <strong>{t('Asset check')}</strong>
+        <span title={props.folder}>{props.folder ? shortPath(props.folder) : t('Entire workspace')}</span>
+        <button type="button" autofocus disabled={!!busy()} onClick={close} aria-label={t('Close')}>×</button>
       </header>
-      <div class="asset-check-filters" role="group" aria-label="筛选附件">
+      <div class="asset-check-filters" role="group" aria-label={t('Filter assets')}>
         <For each={filters}>{kind => (
           <button type="button" disabled={!!busy() || confirming()} aria-pressed={filter() === kind ? 'true' : 'false'}
             onClick={() => { reset(); setFilter(kind) }}>
@@ -131,10 +133,10 @@ export default function AssetCheckDialog(props: {
       </div>
       <Show when={report()}>{data => (
         <div class="asset-check-summary">
-          已检查工作区内的 {data().documents} 篇文档，仅统计标准 Markdown 图片和链接。
+          {t('Documents checked: {0}. Only standard Markdown images and links are counted.', data().documents)}
           <Show when={data().issues.length}>
-            <details class="workspace-move-error"><summary>扫描不完整，已禁用清理（{data().issues.length} 项）</summary>
-              <For each={data().issues}>{issue => <div>{issue}</div>}</For>
+            <details class="workspace-move-error"><summary>{t('Incomplete scan. Cleanup disabled ({0} issues)', data().issues.length)}</summary>
+              <For each={data().issues}>{issue => <div>{nativeMessage(issue)}</div>}</For>
             </details>
           </Show>
         </div>
@@ -147,7 +149,7 @@ export default function AssetCheckDialog(props: {
           <For each={displayed().slice(0, limit())}>{row => (
             <div class="asset-check-row">
               <Show when={row.kind === 'unused' && !confirming()} fallback={<span />}>
-                <input type="checkbox" aria-label={`选择 ${row.entry.name}`} checked={selected().has(row.entry.path)}
+                <input type="checkbox" aria-label={t('Select {0}', row.entry.name)} checked={selected().has(row.entry.path)}
                   disabled={!canClean()} onChange={() => toggle(row.entry.path)} />
               </Show>
               <button class="asset-check-file" type="button" title={row.entry.path}
@@ -159,18 +161,18 @@ export default function AssetCheckDialog(props: {
                 <span><strong>{row.entry.name}</strong><small>{shortPath(row.entry.path)}</small></span>
               </button>
               <span class="asset-check-size" data-kind={row.kind}>
-                {row.version ? bytes(row.size) : '文件缺失'}
-                <Show when={row.kind === 'unused'}><small>未引用</small></Show>
+                {row.version ? bytes(row.size) : t('Missing file')}
+                <Show when={row.kind === 'unused'}><small>{t('Unused')}</small></Show>
               </span>
               <Show when={row.sources.length}>
                 <details open={row.kind === 'missing'}>
-                  <summary>{row.sources.length} 个引用来源</summary>
+                  <summary>{t('Sources: {0}', row.sources.length)}</summary>
                   <For each={row.sources}>{ref => (
                     <div>
                       <button type="button" title={ref.document + '\n' + ref.href}
                         onClick={() => void source(ref, false)}>{shortPath(ref.document)}</button>
                       <Show when={!row.version}>
-                        <button type="button" title="选择本地文件，更新该文档中相同的链接" onClick={() => void source(ref, true)}>重新关联…</button>
+                        <button type="button" title={t('Choose a local file to update matching links in this document')} onClick={() => void source(ref, true)}>{t('Relink…')}</button>
                       </Show>
                     </div>
                   )}</For>
@@ -179,7 +181,7 @@ export default function AssetCheckDialog(props: {
             </div>
           )}</For>
           <Show when={displayed().length > limit()}>
-            <button type="button" onClick={() => setLimit(n => n + 80)}>显示更多</button>
+            <button type="button" onClick={() => setLimit(n => n + 80)}>{t('Show more')}</button>
           </Show>
         </Show>
       </div>
@@ -187,20 +189,20 @@ export default function AssetCheckDialog(props: {
         <Show when={confirming()} fallback={
           <>
             <Show when={unused().length && (filter() === 'all' || filter() === 'unused')}>
-              <label><input type="checkbox" aria-label="全选未引用附件" disabled={!canClean()}
+              <label><input type="checkbox" aria-label={t('Select all unused assets')} disabled={!canClean()}
                 checked={chosen().length === unused().length}
                 onChange={event => setSelected(new Set(event.currentTarget.checked ? unused().map(row => row.entry.path) : []))} />
-                全选未引用</label>
-              <span>{chosen().length ? `已选 ${chosen().length} · ${total(chosen())}` : `共 ${total(unused())}`}</span>
+                {t('Select all unused')}</label>
+              <span>{chosen().length ? t('Selected {0} · {1}', chosen().length, total(chosen())) : t('Total {0}', total(unused()))}</span>
             </Show>
-            <button type="button" disabled={!!busy()} onClick={() => void run(scan)}>重新扫描</button>
+            <button type="button" disabled={!!busy()} onClick={() => void run(scan)}>{t('Rescan')}</button>
             <button type="button" class="workspace-confirm workspace-trash-confirm" disabled={!canClean() || !chosen().length}
-              onClick={() => { list.scrollTop = 0; setConfirming(true) }}>移到废纸篓…</button>
+              onClick={() => { list.scrollTop = 0; setConfirming(true) }}>{t('Move to Trash…')}</button>
           </>
         }>
-          <span>将这 {chosen().length} 个附件（{total(chosen())}）移到废纸篓？请确认其他应用、HTML、双链和工作区外的文档也未使用它们。</span>
-          <button type="button" onClick={() => setConfirming(false)}>取消</button>
-          <button type="button" class="workspace-confirm workspace-trash-confirm" onClick={() => void clean()}>确认移到废纸篓</button>
+          <span>{t('Move {0} items ({1}) to Trash? Check that other apps, HTML, wiki links and documents outside the workspace do not use them.', chosen().length, total(chosen()))}</span>
+          <button type="button" onClick={() => setConfirming(false)}>{t('Cancel')}</button>
+          <button type="button" class="workspace-confirm workspace-trash-confirm" onClick={() => void clean()}>{t('Confirm move to Trash')}</button>
         </Show>
       </footer>
     </dialog>

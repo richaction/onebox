@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { InputRule, mergeAttributes, Node } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
@@ -106,7 +107,7 @@ export const MarkdownListItem = ListItem.extend({
         contenteditable: 'false',
         class: 'task-toggle',
         role: 'checkbox',
-        'aria-label': '完成任务',
+        'aria-label': t('Complete task'),
         'aria-checked': String(node.attrs.checked),
         'data-task-toggle': '',
       }],

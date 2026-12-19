@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { withEditorScrollPreserved } from './editorScroll'
 
 export function centerSourceDialog(dialog: HTMLDialogElement, anchor: HTMLElement) {
@@ -40,12 +41,12 @@ export function openSourceDialog(anchor: HTMLElement, label: string, source: str
   const footer = document.createElement('footer')
   const cancel = document.createElement('button')
   cancel.type = 'button'
-  cancel.textContent = readOnly ? '关闭' : '取消'
+  cancel.textContent = readOnly ? t('Close') : t('Cancel')
   cancel.dataset.activateOnRelease = ''
   const done = document.createElement('button')
   done.type = 'button'
   done.className = 'math-source-done'
-  done.textContent = '完成'
+  done.textContent = t('Done')
   done.dataset.activateOnRelease = ''
   footer.append(cancel)
   if (!readOnly) footer.append(done)

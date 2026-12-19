@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 // DOM adaptation of WeWrite's link references and make_paste_safe. See public/licenses/wewrite.txt.
 export function addReferences(article: HTMLElement, accent: string) {
   const doc = article.ownerDocument
@@ -16,7 +17,7 @@ export function addReferences(article: HTMLElement, accent: string) {
   const refs = doc.createElement('section')
   refs.style.cssText = 'margin:28px 0 0;border-top:1px solid;padding-top:10px;font-size:13px;overflow-wrap:anywhere'
   const title = doc.createElement('strong')
-  title.textContent = '参考链接'
+  title.textContent = t('References')
   refs.append(title)
   for (const [url, index] of urls) {
     const line = doc.createElement('section')

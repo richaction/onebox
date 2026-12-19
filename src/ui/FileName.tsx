@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createSignal, onSettled, Show, untrack } from 'solid-js'
 
 export function splitName(name: string, directory?: boolean) {
@@ -85,7 +86,7 @@ export function NameField(props: {
       return
     }
     if (!value.trim()) {
-      setError('请输入名称')
+      setError(t('Enter a name'))
       return
     }
     setPending(true)
@@ -107,7 +108,7 @@ export function NameField(props: {
         <span class="filename-inline-stem">
           <span aria-hidden="true">{draft()}</span>
           <input ref={input} value={stem} type="text" autocomplete="off" spellcheck={false}
-            aria-label="新名称" aria-invalid={error() ? 'true' : 'false'} readonly={pending()}
+            aria-label={t('New name')} aria-invalid={error() ? 'true' : 'false'} readonly={pending()}
             onInput={(event) => {
               setDraft(event.currentTarget.value)
               setError(undefined)
@@ -120,7 +121,7 @@ export function NameField(props: {
               else if (!pending()) props.onClose()
             }} />
         </span>
-        <Show when={suffix}><span class="filename-field-suffix" title="扩展名固定">{suffix}</span></Show>
+        <Show when={suffix}><span class="filename-field-suffix" title={t('Fixed extension')}>{suffix}</span></Show>
       </div>
       <Show when={error()}>{(issue) => <span class="filename-error" role="alert">{issue()}</span>}</Show>
     </div>
@@ -149,7 +150,7 @@ export default function FileName(props: { name: string; edit?: TitleEdit; back?:
     return (
       <input ref={input}
         value={stem()} type="text" autocomplete="off" spellcheck={false}
-        aria-label="文件名" aria-invalid={props.edit?.error ? 'true' : 'false'}
+        aria-label={t('Filename')} aria-invalid={props.edit?.error ? 'true' : 'false'}
         onCompositionStart={() => props.edit?.onPause()}
         onCompositionEnd={(event) => props.edit?.onInput(event.currentTarget.value)}
         onInput={(event) => { if (!event.isComposing) props.edit?.onInput(event.currentTarget.value) }}
@@ -165,9 +166,9 @@ export default function FileName(props: { name: string; edit?: TitleEdit; back?:
   return (
     <div class="filename-title">
       <Show when={props.back}>{(back) =>
-        <button type="button" class="file-back" data-activate-on-release aria-label="返回原文"
-          title={`返回《${back().name}》`} onClick={() => back().activate()}>
-          <span aria-hidden="true">‹</span> 返回原文
+        <button type="button" class="file-back" data-activate-on-release aria-label={t('Back to source')}
+          title={t('Back to “{0}”', back().name)} onClick={() => back().activate()}>
+          <span aria-hidden="true">‹</span> {t('Back to source')}
         </button>
       }</Show>
       <Show when={props.edit} fallback={<strong title={props.name}>{props.name}</strong>}>

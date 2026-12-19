@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { translateTrack } from '../io/subtitleTranslation'
 import type { Cue, Language } from './subtitleTimeline'
 import { withEditorScrollPreserved } from './editorScroll'
@@ -10,7 +11,7 @@ export function editCaption(
   const doc = panel.ownerDocument
   const form = doc.createElement('form')
   form.className = 'video-caption-edit'
-  form.setAttribute('aria-label', '修改当前字幕')
+  form.setAttribute('aria-label', t('Edit current caption'))
   const fields = { zh: doc.createElement('textarea'), en: doc.createElement('textarea') }
   const bilingual = panel.dataset.mode === 'both'
   for (const key of ['zh', 'en'] as const) {
@@ -22,8 +23,8 @@ export function editCaption(
     field.spellcheck = false
     field.setAttribute('autocorrect', 'off')
     field.lang = key === 'zh' ? 'zh-CN' : 'en'
-    field.title = key === language ? '原文' : '译文'
-    field.setAttribute('aria-label', (key === 'zh' ? '中文' : '英文') + field.title)
+    field.title = key === language ? t('Original') : t('Translation')
+    field.setAttribute('aria-label', t('{0} {1}', key === 'zh' ? t('Chinese') : t('English'), field.title))
     // Keep the original line wrapping in flow. Draft text scrolls inside that space.
     const row = doc.createElement('div')
     row.lang = field.lang
@@ -51,11 +52,11 @@ export function editCaption(
     tools.append(el)
     return el
   }
-  const translate = button('重译这一句', 'M2 5h13M8.5 2v3M12 5c-1 5-4 9-9 12M5 9c1 2 3 4 6 6M12 22l5-12 5 12M14 18h6')
+  const translate = button(t('Retranslate line'), 'M2 5h13M8.5 2v3M12 5c-1 5-4 9-9 12M5 9c1 2 3 4 6 6M12 22l5-12 5 12M14 18h6')
   translate.hidden = !bilingual
-  translate.title = language === 'en' ? '重译这一句 · 仅将这句英文发给 GPT，更新中文草稿' : '重译这一句 · 仅将这句中文发给 GPT，更新英文草稿'
-  const cancel = button('取消', 'M6 6l12 12M18 6 6 18')
-  const submit = button('保存', 'M4 12l5 5L20 6')
+  translate.title = language === 'en' ? t('Send only this English line to GPT to update the Chinese draft') : t('Send only this Chinese line to GPT to update the English draft')
+  const cancel = button(t('Cancel'), 'M6 6l12 12M18 6 6 18')
+  const submit = button(t('Save'), 'M4 12l5 5L20 6')
   submit.type = 'submit'
   form.append(tools, message)
   // WebKit reveals a selection made after focus even with preventScroll.
@@ -69,7 +70,7 @@ export function editCaption(
   const lock = (busy: boolean) => {
     fields.zh.readOnly = fields.en.readOnly = translate.disabled = submit.disabled = busy
     cancel.disabled = busy && !translation
-    cancel.title = translation ? '停止重译' : '取消'
+    cancel.title = translation ? t('Stop retranslating') : t('Cancel')
     cancel.setAttribute('aria-label', cancel.title)
   }
   const text = (key: Language) => fields[key].value.trim().replace(/[\r\n]+/g, ' ')
@@ -80,19 +81,19 @@ export function editCaption(
   cancel.onclick = exit
   translate.onclick = async () => {
     if (!text(language)) {
-      message.textContent = '请先填写原文'
+      message.textContent = t('Enter the original text first')
       return
     }
     const task = translation = new AbortController()
     lock(true)
-    message.textContent = 'GPT 翻译中…'
+    message.textContent = t('Translating with GPT…')
     try {
       const target = language === 'zh' ? 'en' : 'zh'
       const result = await translateTrack({ language, cues: [{ ...cue, [language]: text(language) }] }, task.signal, () => {})
       task.signal.throwIfAborted()
       fields[target].value = result.cues[0][target]
       fields[target].scrollTop = 0
-      message.textContent = '已重译，保存后生效'
+      message.textContent = t('Translation ready. Save to apply.')
     } catch (err) {
       message.textContent = task.signal.aborted ? '' : err instanceof Error ? err.message : String(err)
     } finally {
@@ -104,11 +105,11 @@ export function editCaption(
     if (submit.disabled) return
     const value = { zh: text('zh'), en: text('en') }
     if ((cue.zh && !value.zh) || (cue.en && !value.en)) {
-      message.textContent = '字幕不能为空'
+      message.textContent = t('Captions cannot be empty')
       return
     }
     lock(true)
-    message.textContent = '正在保存…'
+    message.textContent = t('Saving…')
     try {
       await save(value)
       close()

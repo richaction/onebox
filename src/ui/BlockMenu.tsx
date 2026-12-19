@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import type { MenuItem } from '../core/blockCommands'
 import { headingToward, type Point } from '../core/menuAim'
@@ -154,12 +155,12 @@ export default function BlockMenu(props: {
           ref={results}
           id={props.id}
           role="listbox"
-          aria-label={props.query === undefined ? '编辑器菜单' : '区块命令'}
+          aria-label={props.query === undefined ? t('Editor menu') : t('Block commands')}
         >
           <Show when={props.query && props.groups.length}>
-            <div class="block-menu-section">筛选结果</div>
+            <div class="block-menu-section">{t('Search results')}</div>
           </Show>
-          <For each={props.groups} fallback={<div class="block-menu-empty" role="status">没有匹配的命令</div>}>
+          <For each={props.groups} fallback={<div class="block-menu-empty" role="status">{t('No matching commands')}</div>}>
             {(group) => (
               <div role="group" aria-label={group.label}>
                 <Show when={!props.query && group.layout !== 'bare'}><div class="block-menu-section" aria-hidden="true">{group.label}</div></Show>
@@ -176,9 +177,9 @@ export default function BlockMenu(props: {
                       aria-current={current ? 'true' : undefined}
                       aria-haspopup={'children' in item ? 'listbox' : undefined}
                       aria-expanded={'children' in item ? (props.submenu?.label === item.label ? 'true' : 'false') : undefined}
-                      aria-label={group.layout === 'inline' ? (applied ? `${item.label}，已应用` : item.label) : undefined}
+                      aria-label={group.layout === 'inline' ? (applied ? t('{0}, active', item.label) : item.label) : undefined}
                       title={group.layout === 'inline' ? item.label : undefined}
-                      data-action={group.layout === 'inline' ? item.label : undefined}
+                      data-action={group.layout === 'inline' && 'mark' in item ? String(item.mark) : undefined}
                       data-applied={applied ? '' : undefined}
                       class={{ 'block-menu-item': true, highlighted: index === props.active }}
                       onPointerEnter={(event) => hoverRow(event, index)}
@@ -204,7 +205,7 @@ export default function BlockMenu(props: {
         <Show when={props.onDismiss}>
           <div class="block-menu-footer">
             <button type="button" class="block-menu-item" data-activate-on-release onClick={() => props.onDismiss?.()}>
-              关闭菜单 <kbd>Esc</kbd>
+              {t('Close menu')} <kbd>Esc</kbd>
             </button>
           </div>
         </Show>

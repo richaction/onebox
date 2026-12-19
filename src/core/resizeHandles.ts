@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { isReorderedPointerRelease, reachesDragThreshold } from './buttonClickTolerance'
 
 export function bindResizeHandles(dom: HTMLElement, options: {
@@ -26,9 +27,9 @@ export function bindResizeHandles(dom: HTMLElement, options: {
     grip.tabIndex = side === 'right' ? 0 : -1
     if (side !== 'right') grip.setAttribute('aria-hidden', 'true')
     grip.dataset.pointerDragHandle = ''
-    grip.title = '拖动调整宽度，双击恢复默认宽度'
+    grip.title = t('Drag to resize, double-click to reset')
     grip.setAttribute('role', 'slider')
-    grip.setAttribute('aria-label', '调整' + options.label + '宽度')
+    grip.setAttribute('aria-label', t('Resize {0}', options.label))
     grip.setAttribute('aria-valuemin', String(options.min))
     grip.setAttribute('aria-valuemax', String(options.max))
     dom.append(grip)

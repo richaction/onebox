@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
+import { invoke } from './invoke'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
 import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
@@ -20,7 +21,7 @@ export function watchSubtitles(source: Source, listener: (state: State) => void)
 
 function session(source: Source, release: () => void) {
   const listeners = new Set<(state: State) => void>()
-  let state: State = { progress: '读取字幕…' }
+  let state: State = { progress: t('Reading captions…') }
   let job: AbortController | undefined
   let lastSaved: string | undefined
   let saving = false
@@ -38,7 +39,7 @@ function session(source: Source, release: () => void) {
       if (!['zh', 'en'].includes(track.language) || !Array.isArray(track.cues) || !track.cues.length ||
           !track.cues.every((c, i) => c.start >= 0 && Number.isFinite(c.start) && Number.isFinite(c.end) &&
             c.end > c.start && (!i || c.start >= track.cues[i - 1].end) &&
-            typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error('字幕文件格式不正确')
+            typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error(t('Invalid caption format'))
       lastSaved = content
       update({ track })
     } catch (e) { update({ error: message(e) }) }
@@ -52,9 +53,9 @@ function session(source: Source, release: () => void) {
   }
 
   async function edit(cue: Cue, text: Pick<Cue, 'zh' | 'en'>) {
-    if (state.progress || saving) throw new Error('请等待字幕任务完成')
+    if (state.progress || saving) throw new Error(t('Wait for the caption task to finish'))
     const track = state.track
-    if (!track || !track.cues.includes(cue)) throw new Error('字幕已更改，请重新编辑')
+    if (!track || !track.cues.includes(cue)) throw new Error(t('Captions changed. Edit again.'))
     if (cue.zh === text.zh && cue.en === text.en) return
     const next = { ...track, cues: track.cues.map(item => item === cue ? { ...item, zh: text.zh, en: text.en } : item) }
     saving = true
@@ -81,17 +82,17 @@ function session(source: Source, release: () => void) {
     }
     try {
       if (typeof action !== 'string') {
-        progress('导入字幕…')
-        if (action.size > 4 * 1024 * 1024) throw new Error('字幕文件超过 4 MB')
+        progress(t('Importing captions…'))
+        if (action.size > 4 * 1024 * 1024) throw new Error(t('Caption file exceeds 4 MB'))
         await saveTrack(parseSubtitle(await action.text()))
       } else if (action !== 'translate') {
         const id = 'subtitle:' + crypto.randomUUID()
-        progress('检查字幕插件…')
+        progress(t('Checking caption plugins…'))
         const { ensurePlugin, bilingualEngine } = await import('../ui/subtitlePlugins')
         const engine = action === 'bilingual' ? await bilingualEngine() : action
         if (!await ensurePlugin(engine, signal)) return
         signal.throwIfAborted()
-        progress(engine === 'whisper' ? 'Whisper 识别中…' : 'Qwen 识别与对齐中…')
+        progress(engine === 'whisper' ? t('Transcribing with Whisper…') : t('Transcribing and aligning with Qwen…'))
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         const data = await invoke<string>('transcribe_video', { ...source, id, engine })
@@ -103,8 +104,8 @@ function session(source: Source, release: () => void) {
       if (track && (action === 'translate' || action === 'bilingual')) {
         signal.throwIfAborted()
         const total = track.cues.length
-        progress('GPT 翻译中…')
-        await saveTrack(await translateTrack(track, signal, n => progress(`GPT 翻译 ${n}/${total}`, n / total)))
+        progress(t('Translating with GPT…'))
+        await saveTrack(await translateTrack(track, signal, n => progress(t('GPT translation {0}/{1}', n, total), n / total)))
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)

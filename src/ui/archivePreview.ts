@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import './archivePreview.css'
 
 interface ArchiveNode {
@@ -26,15 +27,15 @@ export function customizeArchivePreview(shell: HTMLElement) {
   toolbar.setAttribute('data-activate-on-release', '')
 
   const heading = document.createElement('h2')
-  heading.textContent = '压缩包内容'
+  heading.textContent = t('Archive contents')
   sidebar.querySelector('.archive-head-main')?.prepend(heading)
-  search.setAttribute('aria-label', '筛选压缩包内的文件')
+  search.setAttribute('aria-label', t('Filter files in archive'))
 
   const list = document.createElement('div')
   list.className = 'ob-archive-list'
   const tree = document.createElement('div')
   tree.setAttribute('role', 'tree')
-  tree.setAttribute('aria-label', '压缩包目录')
+  tree.setAttribute('aria-label', t('Archive directory'))
   const result = document.createElement('p')
   result.className = 'ob-archive-results'
   result.setAttribute('role', 'status')
@@ -44,11 +45,11 @@ export function customizeArchivePreview(shell: HTMLElement) {
   const back = document.createElement('button')
   back.type = 'button'
   back.className = 'ob-archive-back'
-  back.textContent = '‹ 返回目录'
+  back.textContent = t('‹ Back to directory')
   toolbar.prepend(back)
   const hint = document.createElement('p')
   hint.className = 'ob-archive-hint'
-  hint.textContent = '选择文件以预览'
+  hint.textContent = t('Select a file to preview')
   preview.append(hint)
   shell.classList.add('ob-archive')
 
@@ -126,7 +127,7 @@ export function customizeArchivePreview(shell: HTMLElement) {
       focused.button.tabIndex = 0
       if (wasFocused) focusRow(focused)
     }
-    result.textContent = rows.length ? '' : filtering ? '没有匹配的文件' : '压缩包内没有文件'
+    result.textContent = rows.length ? '' : filtering ? t('No matching files') : t('Empty archive')
   }
 
   const update = (filterChanged = false) => {

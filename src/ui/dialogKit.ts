@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Shared building blocks for the small modal dialogs (insert video, insert link).
 // Markup only; the look lives in the `.ob-dialog` rules of editor.css.
 
@@ -58,7 +59,7 @@ export function createDialog(options: { className: string; title: string; descri
   const close = document.createElement('button')
   close.type = 'button'
   close.className = 'ob-dialog-close'
-  close.setAttribute('aria-label', '关闭')
+  close.setAttribute('aria-label', t('Close'))
   close.append(icon('close'))
   close.onclick = options.onClose
   header.append(close)

@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n'
 import { listMarkerCharacters } from '../core/listLayout'
 import { codeLanguage } from '../core/codeLanguages'
 import type { Node as DocNode } from '@tiptap/pm/model'
@@ -43,7 +44,7 @@ function portableDiagram(vector: Element) {
 
 export async function prepareExport(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>, options: { keepRemoteImages?: boolean; layoutImages?: (body: HTMLElement) => Promise<void> } = {}) {
   const page = document.implementation.createHTMLDocument(title)
-  page.documentElement.lang = 'zh-CN'
+  page.documentElement.lang = locale
   const body = page.createElement('article')
   body.className = 'onebox-document'
   body.style.setProperty('--md-marker-chars', String(listMarkerCharacters(doc)))
@@ -60,15 +61,15 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
       loaded = (async () => {
         if (/^data:image\/(?:png|jpeg|webp|gif|avif|svg\+xml|bmp);/i.test(src)) return src
         if (isRelativeResource(src)) return dataUrl(await readImage(src))
-        if (!/^https?:\/\//i.test(src)) throw new Error('不支持此图片地址')
+        if (!/^https?:\/\//i.test(src)) throw new Error(t('Unsupported image URL'))
         if (options.keepRemoteImages) return src
         const res = await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })
-        if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) throw new Error('无法读取远程图片')
+        if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) throw new Error(t('Could not load remote image'))
         return dataUrl(await res.blob())
       })()
       pictures.set(src, loaded)
     }
-    try { img.src = await loaded } catch { throw new Error('无法导出图片：' + (img.alt || src)) }
+    try { img.src = await loaded } catch { throw new Error(t('Could not export image · ') + (img.alt || src)) }
     img.removeAttribute('loading')
     if (img.parentElement?.tagName === 'P' && img.parentElement.childNodes.length === 1) {
       img.parentElement.className = 'figure'
@@ -85,7 +86,7 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
     checkbox.type = 'checkbox'
     checkbox.disabled = true
     checkbox.defaultChecked = btn.getAttribute('aria-checked') === 'true'
-    checkbox.setAttribute('aria-label', '任务完成状态')
+    checkbox.setAttribute('aria-label', t('Task completion'))
     btn.replaceWith(checkbox)
   }
   for (const table of body.querySelectorAll('table')) {
@@ -166,7 +167,7 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
         if (option.geoJSON) registerMap(key, { type: 'FeatureCollection', features: [] })
       }
     }
-    if (!svg) throw new Error(kind + ' 图表导出失败')
+    if (!svg) throw new Error(kind + t(' chart export failed'))
     const figure = page.createElement('p')
     figure.className = 'figure'
     const img = page.createElement('img')

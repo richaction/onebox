@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView, NodeView } from '@tiptap/pm/view'
@@ -30,7 +31,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   const controls = document.createElement('span')
   controls.className = 'object-toolbar editor-image-controls'
   dom.tabIndex = 0
-  dom.title = '单击选中图片，再单击预览'
+  dom.title = t('Click to select the image, then click again to preview')
   dom.setAttribute('aria-haspopup', 'dialog')
   dom.append(controls)
 
@@ -118,7 +119,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
     const value = Math.round(width ?? layoutWidth())
     if (controls.textContent !== value + '%') {
       controls.textContent = value + '%'
-      controls.setAttribute('aria-label', `图片宽度 ${value}%`)
+      controls.setAttribute('aria-label', t('Image width {0}%', value))
     }
     resizeHandles.paint(value)
   }
@@ -133,7 +134,7 @@ export function editorImage(node: Node, view: EditorView, getPos: () => number |
   }
   const resizeHandles = bindResizeHandles(dom, {
     className: 'editor-image-resize',
-    label: '图片',
+    label: t('Image'),
     min: minImageWidth,
     max: maxImageWidth,
     editable: () => view.editable,

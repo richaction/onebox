@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type FileApplications, type WorkspaceEntry } from '../io/tauri'
 import ViewerFrame from './ViewerFrame'
@@ -56,7 +57,7 @@ export function FilePreviewDialog(props: FilePreviewProps & { trigger: HTMLButto
   return (
     <div class="file-preview-overlay">
       <div class="file-preview-dialog" ref={dialog} role="dialog" aria-modal="true" tabindex={-1}
-        aria-label={`预览 ${props.entry?.name ?? ''}`}>
+        aria-label={t('Preview {0}', props.entry?.name ?? '')}>
         <FilePreview {...props} onClose={close} showClose />
       </div>
     </div>
@@ -157,26 +158,26 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
   }
 
   return (
-    <section class="file-preview" aria-label="文件预览">
+    <section class="file-preview" aria-label={t('File preview')}>
       <header class="file-preview-toolbar" data-activate-on-release>
         <FileName name={props.entry?.name ?? ''} edit={props.titleEdit} back={props.back} />
         <div class="file-save-hint" role="status">{props.saveHint}</div>
         <div class="file-preview-actions">
           <Show when={imagePreview()}>
-            <div class="file-preview-image-tools" role="group" aria-label="图片工具栏">
+            <div class="file-preview-image-tools" role="group" aria-label={t('Image toolbar')}>
               <Show when={imageState()?.pages}>{(pages) => <span class="file-preview-image-pages">{pages()}</span>}</Show>
-              <button type="button" class="file-preview-image-rotate" title="顺时针旋转" aria-label="顺时针旋转"
+              <button type="button" class="file-preview-image-rotate" title={t('Rotate clockwise')} aria-label={t('Rotate clockwise')}
                 disabled={!imageState()} onClick={() => setImageCommand({ action: 'rotate' })}>↻</button>
-              <button type="button" title="缩小图片" aria-label="缩小图片" disabled={!imageState()?.canZoomOut}
+              <button type="button" title={t('Zoom out image')} aria-label={t('Zoom out image')} disabled={!imageState()?.canZoomOut}
                 onClick={() => setImageCommand({ action: 'zoom-out' })}>−</button>
-              <button type="button" class="file-preview-image-fit" title="适合窗口" aria-label={`适合窗口，当前缩放 ${imageState()?.label ?? '未知'}`}
-                disabled={!imageState()} onClick={() => setImageCommand({ action: 'fit' })}>{imageState()?.label ?? '适合'}</button>
-              <button type="button" title="放大图片" aria-label="放大图片" disabled={!imageState()?.canZoomIn}
+              <button type="button" class="file-preview-image-fit" title={t('Fit to window')} aria-label={t('Fit to window, current zoom {0}', imageState()?.label ?? t('Unknown'))}
+                disabled={!imageState()} onClick={() => setImageCommand({ action: 'fit' })}>{imageState()?.label ?? t('Fit')}</button>
+              <button type="button" title={t('Zoom in image')} aria-label={t('Zoom in image')} disabled={!imageState()?.canZoomIn}
                 onClick={() => setImageCommand({ action: 'zoom-in' })}>+</button>
             </div>
           </Show>
           <Show when={pdfPreview()}>
-            <button type="button" ref={outlineButton} class="file-preview-outline-toggle" title="PDF 目录" aria-label="PDF 目录"
+            <button type="button" ref={outlineButton} class="file-preview-outline-toggle" title={t('PDF outline')} aria-label={t('PDF outline')}
               aria-expanded={pdfOutlineOpen() ? 'true' : 'false'} disabled={!previewReady()} onClick={() => setPdfOutlineOpen(!pdfOutlineOpen())}
               onKeyDown={(event) => {
                 if (event.key !== 'Escape' || !pdfOutlineOpen()) return
@@ -186,28 +187,28 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
               <span class="sidebar-toggle-symbol" aria-hidden="true" />
             </button>
           </Show>
-          <div class="file-open-with" role="group" aria-label="打开方式">
+          <div class="file-open-with" role="group" aria-label={t('Open with')}>
             <button type="button" class="file-open-with-default"
-              aria-label={`用${defaultApp()?.name ?? '系统默认应用'}打开`}
-              title={`用${defaultApp()?.name ?? '系统默认应用'}打开`} onClick={() => openWith()}>
+              aria-label={t('Open with {0}', defaultApp()?.name ?? t('Default app'))}
+              title={t('Open with {0}', defaultApp()?.name ?? t('Default app'))} onClick={() => openWith()}>
               <AppIcon src={applications()?.defaultIcon} />
             </button>
-            <button type="button" class="file-open-with-toggle" ref={openWithButton} aria-label="打开方式"
+            <button type="button" class="file-open-with-toggle" ref={openWithButton} aria-label={t('Open with')}
               aria-haspopup="menu" aria-expanded={menuOpen() ? 'true' : 'false'} aria-controls={menuId}
               popovertarget={menuId} onClick={positionOpenWith}>
               <span aria-hidden="true" />
             </button>
           </div>
           <Show when={props.showClose}>
-            <button type="button" class="file-preview-close" aria-label="关闭预览"
-              title="关闭预览（Esc）" onClick={props.onClose} />
+            <button type="button" class="file-preview-close" aria-label={t('Close preview')}
+              title={t('Close preview (Esc)')} onClick={props.onClose} />
           </Show>
         </div>
-        <div ref={openWithMenu} id={menuId} class="file-open-with-menu" popover="auto" role="menu" aria-label="打开方式"
+        <div ref={openWithMenu} id={menuId} class="file-open-with-menu" popover="auto" role="menu" aria-label={t('Open with')}
           onToggle={updateOpenWith} onKeyDown={onMenuKey}>
-          <button type="button" role="menuitem" aria-label={`${defaultApp()?.name ?? '系统应用'}，默认`} onClick={() => openWith()}>
+          <button type="button" role="menuitem" aria-label={t('{0}, default', defaultApp()?.name ?? t('System apps'))} onClick={() => openWith()}>
             <AppIcon src={applications()?.defaultIcon} />
-            <span class="file-open-with-name">{defaultApp()?.name ?? '系统应用'}</span>
+            <span class="file-open-with-name">{defaultApp()?.name ?? t('System apps')}</span>
             <span class="file-open-with-check" aria-hidden="true" />
           </button>
           <For each={alternatives()}>{(app) => (
@@ -216,7 +217,7 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
               <span class="file-open-with-name">{app.name}</span>
             </button>
           )}</For>
-          <Show when={!applications()}><span class="file-open-with-loading" role="status">正在查找其他应用…</span></Show>
+          <Show when={!applications()}><span class="file-open-with-loading" role="status">{t('Finding other apps…')}</span></Show>
         </div>
       </header>
       <Show when={requested()} keyed>{(frame) => (

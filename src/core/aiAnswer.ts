@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import MarkdownIt from 'markdown-it'
 import type { AiRevision } from './aiDocument'
 
@@ -7,7 +8,7 @@ markdown.renderer.rules.text = (tokens, index, _options, env: { references: numb
   escape(tokens[index].content).replace(/\[(\d{1,2})\]/gu, (label, id: string) => {
     const ref = Number(id)
     return ref >= 1 && ref <= env.references
-      ? `<button type="button" class="ai-citation" data-reference="${ref - 1}" aria-label="查看引用 ${ref}">${label}</button>`
+      ? `<button type="button" class="ai-citation" data-reference="${ref - 1}" aria-label="${t('View reference {0}', ref)}">${label}</button>`
       : label
   })
 

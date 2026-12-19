@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Vite awaits the reload listeners but ignores their return value. Keep the editor
 // usable while offline, and only let navigation proceed after a successful save.
 export async function guardDevelopmentReload(save: () => Promise<void>, disconnected: boolean) {
@@ -5,7 +6,7 @@ export async function guardDevelopmentReload(save: () => Promise<void>, disconne
   notice.setAttribute('role', 'status')
   notice.style.cssText = 'position:fixed;bottom:36px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:9px 14px;border-radius:9px;background:#292929;color:white;font:13px system-ui;box-shadow:0 2px 12px #0002'
   if (disconnected) {
-    notice.textContent = '开发服务已断开，可继续编辑。正在等待重连…'
+    notice.textContent = t('Development server disconnected. You can keep editing while Onebox reconnects.')
     document.body.append(notice)
     let delay = 1000
     while (true) {
@@ -24,9 +25,9 @@ export async function guardDevelopmentReload(save: () => Promise<void>, disconne
       return
     } catch (error) {
       console.error('[onebox] Paused development reload', error)
-      notice.textContent = '未能安全保存，已暂停刷新。请检查当前文档。'
+      notice.textContent = t('Reload paused because the document could not be saved. Check the document.')
       const retry = document.createElement('button')
-      retry.textContent = '重试'
+      retry.textContent = t('Retry')
       retry.style.cssText = 'color:white;text-decoration:underline;cursor:pointer;padding:0 6px'
       notice.append(retry)
       document.body.append(notice)

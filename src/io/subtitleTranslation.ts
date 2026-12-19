@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { ai, type AiModel } from './ai'
 import type { Track } from '../core/subtitleTimeline'
 
@@ -31,7 +32,7 @@ async function translateBatch(text: string, model: AiModel, signal: AbortSignal,
   try {
     signal.throwIfAborted()
     unsubscribe = await ai.events(event => {
-      if (event.method === 'disconnected') return result.reject(new Error('GPT 连接中断'))
+      if (event.method === 'disconnected') return result.reject(new Error(t('GPT disconnected')))
       if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
       if (event.method === 'turn/started') turn = event.params.turn.id
       if (event.method === 'item/agentMessage/delta' && !signal.aborted) {
@@ -46,7 +47,7 @@ async function translateBatch(text: string, model: AiModel, signal: AbortSignal,
           event.params.item.phase !== 'commentary') output = event.params.item.text
       if (event.method === 'turn/completed') {
         if (event.params.turn.status === 'completed') result.resolve(output)
-        else result.reject(new Error(event.params.turn.error?.message ?? '翻译中断'))
+        else result.reject(new Error(event.params.turn.error?.message ?? t('Translation interrupted')))
       }
     })
     signal.throwIfAborted()
@@ -64,7 +65,7 @@ export async function translateTrack(track: Track, signal: AbortSignal, progress
   const models = await ai.models()
   const preferred = localStorage.getItem('onebox.ai.model')
   const model = models.find(m => m.model === preferred) ?? models.find(m => m.isDefault) ?? models[0]
-  if (!model) throw new Error('请先在 AI 侧栏使用 ChatGPT 登录')
+  if (!model) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
   const { language, cues } = track
   const target = language === 'en' ? 'zh' : 'en'
   const translated = cues.map(c => ({ ...c }))
@@ -82,11 +83,11 @@ export async function translateTrack(track: Track, signal: AbortSignal, progress
       }
     })
     signal.throwIfAborted()
-    if (!Array.isArray(result) || result.length !== lines.length) throw new Error('字幕翻译数量不符')
+    if (!Array.isArray(result) || result.length !== lines.length) throw new Error(t('Caption translation count mismatch'))
     const byId = new Map(result.map(item => [item.id, item.text]))
     for (const { id } of lines) {
       const text = byId.get(id)
-      if (typeof text !== 'string' || !text.trim() || text.length > 1000) throw new Error('字幕翻译缺失或编号有误')
+      if (typeof text !== 'string' || !text.trim() || text.length > 1000) throw new Error(t('Missing translations or invalid caption numbers'))
       translated[id][target] = text.trim().replace(/\s+/g, ' ')
     }
     progress(offset + lines.length)

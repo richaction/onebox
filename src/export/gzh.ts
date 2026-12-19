@@ -1,12 +1,13 @@
+import { t } from '../i18n'
 import { takeHeadingOrdinal } from './headingOrdinal'
 
 const presets = [
-  ['moyu-green', '摸鱼绿', '#059669', '#ecfdf5', '教程与工具清单'],
-  ['red-white', '少数派', '#dc2626', '#fef2f2', '深度分析与观点'],
-  ['graphite-minimal', '石墨极简风', '#52525b', '#f4f4f5', '设计与科技评论'],
-  ['zen-whitespace', '留白禅意风', '#4a5d52', '#f3f6f4', '随笔与生活方式'],
-  ['moyu-ticket', '摸鱼票据风', '#059669', '#e6f6ed', '测评与工具对比'],
-  ['olive-journal', '橄榄手记', '#1e1f23', '#f5f3e8', '内刊与案例复盘'],
+  ['moyu-green', t('Mint'), '#059669', '#ecfdf5', t('Tutorials and tool lists')],
+  ['red-white', t('Sspai'), '#dc2626', '#fef2f2', t('In-depth analysis and opinion')],
+  ['graphite-minimal', t('Graphite'), '#52525b', '#f4f4f5', t('Design and technology')],
+  ['zen-whitespace', t('Zen'), '#4a5d52', '#f3f6f4', t('Essays and lifestyle')],
+  ['moyu-ticket', t('Receipt'), '#059669', '#e6f6ed', t('Reviews and comparisons')],
+  ['olive-journal', t('Olive Notes'), '#1e1f23', '#f5f3e8', t('Newsletters and case studies')],
 ]
 export const gzhThemes = presets.map(([id, name, accent, paper, description]) => ({ id, name, accent, paper, description }))
 export type WechatTheme = typeof gzhThemes[number]
@@ -17,9 +18,9 @@ export function skillFile(path: string) {
   let result = resources.get(path)
   if (!result) {
     result = fetch(import.meta.env.BASE_URL + 'gzh-design/' + path).then(async response => {
-      if (!response.ok) throw new Error('无法读取公众号排版资源')
+      if (!response.ok) throw new Error(t('Could not load WeChat layout assets'))
       const source = await response.text()
-      if (/^\s*<!doctype html/i.test(source)) throw new Error('缺少排版资源 ' + path)
+      if (/^\s*<!doctype html/i.test(source)) throw new Error(t('Missing layout asset ') + path)
       return source
     }).catch(error => { resources.delete(path); throw error })
     resources.set(path, result)
@@ -82,7 +83,7 @@ export function applyGzh(article: HTMLElement, theme: WechatTheme, library: stri
   const root = example(library, /全局容器/, doc)
   const section = example(library, /章节标题/, doc)
   const sample = example(library, /组件 \d+ 正文段落/, doc)
-  if (!root || !section || !sample) throw new Error('主题组件库不完整')
+  if (!root || !section || !sample) throw new Error(t('Incomplete theme library'))
   if (theme.id === 'moyu-green' || theme.id === 'olive-journal') sizeNumberedHeading(section)
   const bodyStyle = (sample.matches('p') ? sample : sample.querySelector('p'))?.style.cssText ?? ''
   article.style.cssText += ';' + root.style.cssText

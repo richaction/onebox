@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { explicitXMedia, sharedHttpsLink } from './mediaLinks'
 import type { JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
@@ -35,7 +36,7 @@ export function videoParagraph(asset: VideoAttachment): JSONContent {
   const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent)) } }]
   const child = asset.poster
     ? { type: 'image', attrs: { src: asset.poster, alt: asset.name }, marks }
-    : { type: 'text', text: asset.name || '视频', marks }
+    : { type: 'text', text: asset.name || t('Video'), marks }
   return { type: 'paragraph', content: [child] }
 }
 
@@ -180,7 +181,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   }
   const handles = bindResizeHandles(card, {
     className: 'editor-video-resize',
-    label: '视频',
+    label: t('Video'),
     min: minImageWidth,
     max: maxImageWidth,
     // Resizable while playing too: the width changes in place and the player keeps going.
@@ -253,7 +254,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const retry = doc.createElement('button')
   retry.type = 'button'
   retry.className = 'video-retry'
-  retry.textContent = '重试'
+  retry.textContent = t('Retry')
   retry.hidden = true
   frame.append(cover, status, retry)
   card.append(frame)
@@ -292,7 +293,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   const fail = () => {
     stop()
-    setStatus('视频缺失或当前系统无法播放')
+    setStatus(t('Video missing or unsupported on this system'))
     cover.hidden = false
     retry.hidden = false
   }
@@ -300,7 +301,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     const current = ++attempt
     retry.hidden = true
     setStatus()
-    slowTimer = setTimeout(() => { status.textContent = '正在加载视频…' }, 400)
+    slowTimer = setTimeout(() => { status.textContent = t('Loading video…') }, 400)
     try {
       const [url] = await Promise.all([resolve(asset.href), loadPlayer()])
       if (!alive || current !== attempt) return
@@ -327,7 +328,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       const path = editor?.document
       if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
         if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href)
-      }).catch(() => { if (video === media) setStatus('字幕组件加载失败') })
+      }).catch(() => { if (video === media) setStatus(t('Could not load captions')) })
       cover.hidden = true
       setStatus()
     } catch {

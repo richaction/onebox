@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createGalleryComposer } from './wechatGalleryCache'
 import type { Node as DocNode } from '@tiptap/pm/model'
 
@@ -18,7 +19,7 @@ export async function wechatImagePng(src: string) {
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
   canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
-  return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('无法生成配图')), 'image/png'))
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error(t('Could not generate image'))), 'image/png'))
 }
 
 export async function prepareWechat(doc: DocNode, title: string, readImage: (href: string) => Promise<Blob>,

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { activeCue, type Language, type Track } from './subtitleTimeline'
 import { editCaption } from './captionEdit'
 import { exportSubtitles, watchSubtitles } from '../io/videoSubtitles'
@@ -22,7 +23,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   cc.type = 'button'
   cc.className = 'video-cc'
   cc.textContent = 'CC'
-  cc.setAttribute('aria-label', '字幕')
+  cc.setAttribute('aria-label', t('Captions'))
   cc.setAttribute('aria-expanded', 'false')
   const menu = doc.createElement('div')
   menu.className = 'video-cc-menu'
@@ -146,7 +147,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     const changed = next !== track
     busy = !!state.progress
     cc.textContent = state.progress ? '…' : 'CC'
-    cc.title = state.progress ?? '字幕'
+    cc.title = state.progress ?? t('Captions')
     if (state.progress) {
       status.textContent = state.progress
       meter.setAttribute('aria-label', state.progress)
@@ -159,14 +160,14 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     if (changed) {
       const keepMode = state.edited && track !== undefined
       track = next
-      zh.title = next?.language === 'zh' ? '双击修改原文' : '双击修改译文'
-      en.title = next?.language === 'en' ? '双击修改原文' : '双击修改译文'
+      zh.title = next?.language === 'zh' ? t('Double-click to edit original') : t('Double-click to edit translation')
+      en.title = next?.language === 'en' ? t('Double-click to edit original') : t('Double-click to edit translation')
       select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
     }
     menu.replaceChildren()
     if (state.error) note(state.error)
     if (next) {
-      const options = { off: '关闭字幕', zh: '中文', en: 'English', both: '中英双语' }
+      const options = { off: t('Captions off'), zh: t('Chinese'), en: 'English', both: t('Chinese and English') }
       for (const key of Object.keys(options) as Mode[]) {
         if (!dual && key !== 'off' && key !== next.language) continue
         button(options[key], () => {
@@ -188,19 +189,19 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       menu.append(row)
     }
     if (state.progress) {
-      progressRow.replaceChildren(status, button('取消', () => job.cancel()), meter)
+      progressRow.replaceChildren(status, button(t('Cancel'), () => job.cancel()), meter)
       menu.append(progressRow)
       return
     }
     if (!next) {
-      button('生成双语字幕 · GPT', () => void job.start('bilingual')).title = '优先使用已安装的 Whisper，否则使用已安装的 Qwen。只向 GPT 发送字幕文本'
+      button(t('Generate bilingual captions · GPT'), () => void job.start('bilingual')).title = t('Uses Whisper if installed, then Qwen. Only caption text goes to GPT.')
     } else {
-      button(dual ? '用 GPT 重新翻译' : '用 GPT 翻译为双语', () => void job.start('translate')).title = '只向 GPT 发送字幕文本'
-      button('导出字幕…', () => void exportSubtitles(next, href).catch(e => note(String(e))))
+      button(dual ? t('Retranslate with GPT') : t('Translate with GPT'), () => void job.start('translate')).title = t('Only caption text goes to GPT')
+      button(t('Export captions…'), () => void exportSubtitles(next, href).catch(e => note(String(e))))
     }
-    button('导入 SRT / VTT…', () => picker.click())
-    button('本地识别 · Whisper', () => void job.start('whisper')).title = 'Whisper Small · 多语言 · 约 198 MB'
-    button('本地识别 · Qwen', () => void job.start('qwen'))
+    button(t('Import SRT / VTT…'), () => picker.click())
+    button(t('Local transcription · Whisper'), () => void job.start('whisper')).title = t('Whisper Small · Multilingual · About 198 MB')
+    button(t('Local transcription · Qwen'), () => void job.start('qwen'))
   })
   return () => {
     editing?.()

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { enableExpandedPreviewZoom } from './expandedPreviewZoom'
 
 /** Lets one preview step through a series, such as the images of a gallery. */
@@ -17,7 +18,7 @@ export function showExpandedPreview(
   draw: (target: HTMLElement) => (() => void) | void, onClose: () => void, pager?: PreviewPager,
 ) {
   const document = trigger.ownerDocument
-  const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表' }[kind]
+  const label = { image: t('Image preview'), mermaid: t('Mermaid diagram'), echarts: t('ECharts chart') }[kind]
   const dialog = document.createElement('dialog')
   dialog.className = 'rich-preview-dialog'
   dialog.setAttribute('aria-label', label)
@@ -30,8 +31,8 @@ export function showExpandedPreview(
   close.type = 'button'
   close.className = 'rich-preview-close'
   close.dataset.activateOnRelease = ''
-  close.setAttribute('aria-label', '关闭放大预览')
-  close.title = '关闭（Esc）'
+  close.setAttribute('aria-label', t('Close expanded preview'))
+  close.title = t('Close (Esc)')
   close.onclick = () => dialog.close()
   bar.append(close)
 
@@ -39,7 +40,7 @@ export function showExpandedPreview(
   viewport.className = 'rich-preview-dialog-viewport'
   viewport.tabIndex = 0
   viewport.setAttribute('role', 'region')
-  viewport.setAttribute('aria-label', '放大预览区域')
+  viewport.setAttribute('aria-label', t('Expanded preview'))
   const content = document.createElement('div')
   content.className = 'rich-preview-dialog-content'
   content.dataset.kind = kind
@@ -91,7 +92,7 @@ export function showExpandedPreview(
     }
   }
   const failed = (error: unknown) => {
-    content.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
+    content.textContent = t('Preview failed · ') + (error instanceof Error ? error.message : String(error))
   }
 
   const host = trigger.closest('.app') ?? document.body
@@ -122,8 +123,8 @@ export function showExpandedPreview(
     button.onclick = () => void go(index + delta)
     return button
   }
-  const previous = arrow('‹', '上一张（←）', -1)
-  const next = arrow('›', '下一张（→）', 1)
+  const previous = arrow('‹', t('Previous image (←)'), -1)
+  const next = arrow('›', t('Next image (→)'), 1)
   // On the right with the zoom controls: the bar's left side stays free for the
   // window buttons and for dragging the window.
   bar.insertBefore(status, close)

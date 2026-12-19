@@ -1,10 +1,10 @@
 # Onebox
 
-[English](README.md) · **简体中文**
+[英文版](README.md) · **简体中文**
 
-[![开发中](https://img.shields.io/badge/status-in_development-B56A18?style=flat-square)](#项目状态)
-[![MIT 许可证](https://img.shields.io/badge/license-MIT-2563EB?style=flat-square)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/desktop-Tauri_2-16847E?style=flat-square&logo=tauri&logoColor=white)](#本地开发)
+[![开发中](https://img.shields.io/badge/状态-开发中-B56A18?style=flat-square)](#项目状态)
+[![MIT 许可证](https://img.shields.io/badge/许可证-MIT-2563EB?style=flat-square)](LICENSE)
+[![Tauri 2](https://img.shields.io/badge/桌面端-Tauri_2-16847E?style=flat-square&logo=tauri&logoColor=white)](#本地开发)
 
 Onebox 是一款本地桌面 Markdown 编辑器与文件工作区。你可以在同一个窗口写笔记、整理文件，查看 PDF、Office 文档、图片和压缩包。笔记直接保存为磁盘上的 `.md` 或 `.markdown` 文件。
 
@@ -17,6 +17,10 @@ Onebox 是一款本地桌面 Markdown 编辑器与文件工作区。你可以在
 **Markdown 编辑器完成度约 70%。** 这是对编辑体验的当前估计。日常写作、表格、代码块、公式与图表已可使用。中文输入、触控板选区、复杂 Markdown 的保存保真度和长文档滚动仍在打磨。
 
 ## 核心功能
+
+### 界面语言
+
+Onebox 默认跟随系统语言。中文系统显示简体中文，其他系统显示英文。可以在 **设置 → 常规 → 语言** 中手动选择英文或简体中文，重新打开 Onebox 后生效。选择「跟随系统」即可恢复自动匹配。
 
 ### Markdown 编辑
 

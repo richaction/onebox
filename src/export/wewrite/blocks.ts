@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 // WeWrite's ::: article components, adapted to the already parsed Onebox document.
 // Split inline nodes at soft/hard breaks while retaining their marks and image attachments.
 import type { WechatTheme } from '../gzh'
@@ -47,8 +48,8 @@ function component(doc: Document, type: string, variant: string, lines: Line[], 
   const box = section('margin:20px 0;line-height:1.75')
   const rows = lines.filter(line => line.text || line.content.querySelector('img,math'))
   const notes: Record<string, [string, string, string]> = {
-    tip: ['提示', '#047857', '#ecfdf5'], info: ['说明', '#1d4ed8', '#eff6ff'],
-    warning: ['注意', '#92400e', '#fffbeb'], danger: ['警告', '#b91c1c', '#fef2f2'],
+    tip: [t('Tip'), '#047857', '#ecfdf5'], info: [t('Info'), '#1d4ed8', '#eff6ff'],
+    warning: [t('Caution'), '#92400e', '#fffbeb'], danger: [t('Warning'), '#b91c1c', '#fef2f2'],
   }
   if (type === 'callout') {
     const [name, ink, paper] = notes[variant] ?? notes.info

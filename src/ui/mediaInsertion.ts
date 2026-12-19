@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { Editor, JSONContent, Range } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -24,7 +25,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const key = new PluginKey<Anchor | null>('onebox-' + kind + '-import')
   const isImage = kind === 'image'
   const isArticle = kind === 'article'
-  const label = isImage ? '图片' : isArticle ? '文章' : '视频'
+  const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
   let current: { id: string; path: string; append: boolean; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string } | undefined
@@ -80,7 +81,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     dialog?.close()
     card.remove()
   }
-  const cancel = button('取消', finish)
+  const cancel = button(t('Cancel'), finish)
   const show = (text: string, state: 'busy' | 'ready' | 'error', ...actions: HTMLButtonElement[]) => {
     message.textContent = text
     card.dataset.state = state
@@ -93,7 +94,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const note = (text: string) => {
     message.textContent = text
     card.dataset.state = 'ready'
-    card.replaceChildren(message, button('知道了', () => { if (!current) card.remove() }, true))
+    card.replaceChildren(message, button(t('Got it'), () => { if (!current) card.remove() }, true))
     tray.append(card)
     setTimeout(() => { if (!current) card.remove() }, 8000)
   }
@@ -150,11 +151,11 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   }
   const pending = (asLink: boolean) => {
     dialog?.close()
-    const name = current?.path.split('/').at(-1) ?? '原文档'
+    const name = current?.path.split('/').at(-1) ?? t('Original document')
     const append = current?.append || (isImage && !asLink)
-    show(asLink ? '请选择链接的插入位置' : label + '已就绪，待插入', 'ready', button(append ? '追加到末尾' : '插入到光标处', async () => {
+    show(asLink ? t('Choose where to insert the link') : t('{0} ready to insert', label), 'ready', button(append ? t('Append to end') : t('Insert at cursor'), async () => {
       try {
-        if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = '请打开「' + name + '」' + (append ? '' : '或同目录的可编辑文档')
+        if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = append ? t('Open “{0}”', name) : t('Open “{0}” or an editable document in the same folder', name)
       } catch (error) { message.textContent = String(error) }
     }, true))
   }
@@ -163,16 +164,16 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (!job || running) return
     running = true
     const attempt = ++sequence
-    show(job.local ? '正在导入本地' + label + '…' : isArticle ? '正在读取文章…' : '正在解析' + label + '链接…', 'busy')
+    show(job.local ? t('Importing local {0}…', label) : isArticle ? t('Loading article…') : t('Resolving {0} link…', label), 'busy')
     const minimumFeedback = new Promise<void>(resolve => setTimeout(resolve, minimumFeedbackMs))
     let step = ''
     const progress = ({ bytes, total, step: next }: DownloadProgress) => {
       if (sequence !== attempt) return
       if (next) {
-        step = '正在下载配图 ' + next[0] + '/' + next[1]
+        step = t('Downloading article images ') + next[0] + '/' + next[1]
         message.textContent = step
       } else if (bytes > 0) message.textContent = (step ? step + ' · ' : '') + (total
-        ? (step ? '' : '正在下载 ') + Math.floor(bytes * 100 / total) + '%' : '已下载 ' + (bytes / 1048576).toFixed(1) + ' MB')
+        ? (step ? '' : t('Downloading ')) + Math.floor(bytes * 100 / total) + '%' : t('Downloaded ') + (bytes / 1048576).toFixed(1) + ' MB')
     }
     try {
       if (isArticle) {
@@ -183,7 +184,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           const empty = doc.childCount <= 1 && !doc.textContent.trim()
           job.content = xArticleContent(article, editor.schema, empty)
           job.images = xArticleImages(article)
-          notice = article.skipped ? '已插入，有 ' + article.skipped + ' 处内容未能识别，已按纯文本保留或略过' : ''
+          notice = article.skipped ? t('Inserted. ') + article.skipped + t(' sections could not be recognized and were kept as plain text or skipped.') : ''
         }
       } else if (isImage) {
         job.checkedDoc = editor.state.doc
@@ -199,7 +200,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         }))
       } else {
         const video = job.local ? await desktopAttachments.localVideo(job.path, job.local, job.id, (fraction) => {
-          if (sequence === attempt) message.textContent = '正在转换为 MP4 ' + Math.floor(fraction * 100) + '%'
+          if (sequence === attempt) message.textContent = t('Converting to MP4 ') + Math.floor(fraction * 100) + '%'
         }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress)
         job.content = [videoParagraph(video)]
       }
@@ -208,8 +209,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     } catch (error) {
       await minimumFeedback
       if (sequence !== attempt) return
-      const actions = [button('重试', () => void start(), true)]
-      if (job.text) actions.push(button('插入原始链接', () => { if (!insert(true)) pending(true) }))
+      const actions = [button(t('Retry'), () => void start(), true)]
+      if (job.text) actions.push(button(t('Insert original link'), () => { if (!insert(true)) pending(true) }))
       show(String(error), 'error', ...actions)
     } finally {
       if (sequence === attempt) running = false
@@ -235,7 +236,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       return
     }
     running = true
-    show('正在插入 ' + choice.picks.length + ' 张图片…', 'busy')
+    show(t('Inserting images ({0})…', choice.picks.length), 'busy')
     try {
       job.checkedDoc = editor.state.doc
       const images = await desktopAttachments.commitStaged(job.path, job.id, choice.picks, documentImageReferences(job.checkedDoc))
@@ -265,21 +266,21 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     card.replaceChildren()
     anchor({ from: range.from, to: range.to, id: job.id })
     const { dialog: picker, header, body, footer } = createDialog({
-      className: kind + '-picker', title: '插入' + label,
-      description: isArticle ? '粘贴公开 X 文章的帖子链接，正文和配图会下载到本地'
-        : isImage ? '粘贴图片直链或公开 X 图帖链接，或从本机选择图片' : '粘贴在线视频链接，或从本机选择视频文件', onClose: finish,
+      className: kind + '-picker', title: t('Insert {0}', label),
+      description: isArticle ? t('Paste a public X article link to download the text and images')
+        : isImage ? t('Paste a direct image URL, a public X post link or choose a local image') : t('Paste a video URL or choose a local video file'), onClose: finish,
     })
     // Open on the header, not the link field: no focus ring until the user clicks or tabs in.
     header.tabIndex = -1
     header.setAttribute('autofocus', '')
     dialog = picker
     const { field, input, setError } = dialogField({
-      label: label + '链接', icon: 'link',
-      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? '粘贴图片或 X 帖子链接' : '粘贴 X 视频链接、视频直链或抖音分享文案',
-      hint: isArticle ? '正文通过 FxTwitter 读取，失败时改用 X 官方接口' : isImage ? '' : '点击「插入」开始下载',
+      label: label + t('Link'), icon: 'link',
+      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
+      hint: isArticle ? t('Articles load via FxTwitter with a fallback to the X API') : isImage ? '' : t('Click Insert to download'),
     })
     const preview = isImage ? imagePickerPreview() : undefined
-    const confirm = dialogButton('插入', () => submit(input.value), 'primary')
+    const confirm = dialogButton(t('Insert'), () => submit(input.value), 'primary')
     input.value = text ?? ''
     confirm.disabled = !input.value
     /** A multi-image link recognized below; confirming it opens the picking tray. */
@@ -288,8 +289,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const submit = (value: string) => {
       if (current !== job || input.disabled || confirm.disabled) return
       const link = job.local ? undefined : sharedHttpsLink(value)
-      if (!job.local && !link) { setError('未识别到 HTTPS 链接，请检查后重试'); input.focus(); return }
-      if (isArticle && !xPostLink(link!)) { setError('请粘贴 x.com 或 twitter.com 的帖子链接'); input.focus(); return }
+      if (!job.local && !link) { setError(t('No HTTPS URL found. Check the link and try again.')); input.focus(); return }
+      if (isArticle && !xPostLink(link!)) { setError(t('Paste a post link from x.com or twitter.com')); input.focus(); return }
       input.disabled = true
       local.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
@@ -301,7 +302,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     // For X photo posts, look up how many photos there are and offer "this one" or picking from all.
     const hint = field.querySelector<HTMLElement>('.ob-field-hint')!
     const defaultHint = hint.textContent ?? ''
-    const all = dialogButton('挑选图片', () => {
+    const all = dialogButton(t('Choose images'), () => {
       const link = sharedHttpsLink(input.value)
       if (!link || current !== job || input.disabled) return
       input.disabled = true
@@ -318,14 +319,14 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       all.style.display = 'none'
       trayFor = undefined
       initialIndex = 0
-      confirm.textContent = '插入'
+      confirm.textContent = t('Insert')
       hint.textContent = defaultHint
       const link = sharedHttpsLink(input.value)
       if (!preview || !link) return
       const post = xPhotoPost(link)
       if (post) {
         confirm.disabled = true
-        hint.textContent = '正在识别帖子中的图片…'
+        hint.textContent = t('Looking for images in this post…')
       }
       timer = setTimeout(async () => {
         if (id !== probe || current !== job || input.disabled) return
@@ -342,45 +343,45 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         if (!info) {
           // An unresolved bare post may contain several photos. Always let the user pick.
           if (!/\/photo\/\d+\/?$/u.test(new URL(link).pathname)) {
-            confirm.textContent = '挑选图片'
+            confirm.textContent = t('Choose images')
             trayFor = link
           }
           return
         }
         if (info.total < 2) return
         initialIndex = info.initialIndex
-        hint.textContent = '这条帖子共有 ' + info.total + ' 张图'
+        hint.textContent = t('Images in this post: {0}', info.total)
 
         if (info.selected) {
-          confirm.textContent = '只插入第 ' + info.selected + ' 张'
+          confirm.textContent = t('Insert image #{0} only', info.selected)
           all.style.display = ''
         } else {
           // A plain post link: picking is the main action.
-          confirm.textContent = '挑选图片'
+          confirm.textContent = t('Choose images')
           trayFor = link
         }
       }, delay)
     }
     input.addEventListener('input', () => {
       job.local = undefined
-      tileTitle.textContent = '选择本地文件'
+      tileTitle.textContent = t('Choose local file')
       confirm.disabled = !input.value.trim()
       recognize(300)
     })
     input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const separator = document.createElement('div')
     separator.className = 'ob-dialog-separator'
-    separator.textContent = '或'
+    separator.textContent = t('or')
     const local = document.createElement('button')
     local.type = 'button'
     local.className = 'ob-file-tile'
-    local.setAttribute('aria-label', '选择本地文件…')
+    local.setAttribute('aria-label', t('Choose local file…'))
     const tileText = document.createElement('span')
     tileText.className = 'ob-file-tile-text'
     const tileTitle = document.createElement('strong')
-    tileTitle.textContent = '选择本地文件'
+    tileTitle.textContent = t('Choose local file')
     const tileHint = document.createElement('small')
-    tileHint.textContent = isImage ? 'PNG、JPEG、WebP、GIF 等图片格式' : 'MP4、MOV、WebM 直接插入，MKV、AVI 等格式自动转为 MP4'
+    tileHint.textContent = isImage ? t('PNG, JPEG, WebP, GIF and more') : t('Insert MP4, MOV and WebM directly. Other formats including MKV and AVI convert to MP4.')
     tileText.append(tileTitle, tileHint)
     local.append(icon(isImage ? 'image' : 'film'), tileText, icon('chevron'))
     local.onclick = async () => {
@@ -404,7 +405,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (isArticle) body.append(field)
     else if (preview) body.append(field, preview.element, separator, local)
     else body.append(field, separator, local)
-    footer.append(dialogButton('取消', finish), all, confirm)
+    footer.append(dialogButton(t('Cancel'), finish), all, confirm)
     if (input.value) recognize(0)
     picker.oncancel = event => { event.preventDefault(); finish() }
     picker.onclose = () => {

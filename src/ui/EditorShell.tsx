@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { changeGallery, galleryAction, galleryImageCount } from '../core/imageGallery'
 import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
@@ -54,20 +55,20 @@ type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuI
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
-const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
-const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
-const unlinkAction: Action = { label: '取消链接', search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
-const linkifyAction: Action = { label: '转为链接', search: '转为链接 网址 link', icon: '↗', linkify: true }
-const addLinkAction: Action = { label: '添加链接…', search: '添加链接 超链接 link', icon: '↗', addLink: true }
+const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
+const editAction: Action = { label: t('Edit inline'), search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
+const unlinkAction: Action = { label: t('Unlink'), search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
+const linkifyAction: Action = { label: t('Convert to link'), search: '转为链接 网址 link', icon: '↗', linkify: true }
+const addLinkAction: Action = { label: t('Add link…'), search: '添加链接 超链接 link', icon: '↗', addLink: true }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
-const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
-const listsAction: Submenu = { label: '列表', search: 'list', icon: '☷', children: listCommands }
+const chartsAction: Submenu = { label: t('ECharts chart'), search: '数据图表 chart', icon: 'charts', children: chartCommands }
+const listsAction: Submenu = { label: t('List'), search: 'list', icon: '☷', children: listCommands }
 const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands, dividerCommand]
 const searchBlocks = [...blockCommands, dividerCommand]
-const openMediaAction: Action = { label: '打开', search: '', icon: '↗', mediaAction: 'open' }
-const copyMediaAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
-const removeMediaAction: Action = { label: '删除', search: '', icon: 'trash', mediaAction: 'remove' }
+const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
+const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
+const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
   return query.split(' ').every((word) => keys.includes(word))
@@ -77,20 +78,20 @@ const typedSlash = 'onebox-typed-slash'
 const contextMenuFormat = 'onebox:context-menu-format'
 
 const attachmentItems: readonly Action[] = [
-  { label: '超链', search: '超链接 链接 link url', icon: '↗', attachment: 'link' },
-  { label: '视频', search: '插入视频 video', icon: '▷', attachment: 'video' },
+  { label: t('Hyperlink'), search: '超链接 链接 link url', icon: '↗', attachment: 'link' },
+  { label: t('Video'), search: '插入视频 video', icon: '▷', attachment: 'video' },
   {
-    label: '图片', search: '插入图片 image photo', icon: '▧',
+    label: t('Image'), search: '插入图片 image photo', icon: '▧',
     attachment: 'image',
   },
   {
-    label: '附件', search: 'attachment file', icon: '▤',
+    label: t('Attachment'), search: 'attachment file', icon: '▤',
     attachment: 'file',
   },
-  { label: '文章', search: '插入文章 x 推特 twitter article 长文', icon: '≡', attachment: 'article' },
+  { label: t('Article'), search: '插入文章 x 推特 twitter article 长文', icon: '≡', attachment: 'article' },
 ]
 
-const insertOrder = ['图片', '视频', '表格', '超链', '文章']
+const insertOrder = [t('Image'), t('Video'), t('Table'), t('Hyperlink'), t('Article')]
 const commonInserts = [...insertCommands, ...attachmentItems].filter(item => insertOrder.includes(item.label))
   .sort((a, b) => insertOrder.indexOf(a.label) - insertOrder.indexOf(b.label))
 const otherInserts = insertCommands.filter(item => !insertOrder.includes(item.label))
@@ -227,12 +228,12 @@ export default function EditorShell(props: {
   const galleryMenuItem = (current: Popup): Action | undefined => {
     if (!handle?.editor.isEditable || (current.media && current.media.kind !== 'image')) return
     const action = galleryAction(current.selection, current.media?.pos)
-    if (action) return { gallery: action.kind, label: action.kind === 'group' ? '组合为网格' : '拆分为单图', icon: '▦', search: '' }
+    if (action) return { gallery: action.kind, label: action.kind === 'group' ? t('Combine into grid') : t('Split into images'), icon: '▦', search: '' }
   }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
     if (current.media) {
-      const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts', math: '公式' }
+      const labels = { image: t('Image'), video: t('Video'), mermaid: 'Mermaid', echarts: 'ECharts', math: t('Equation') }
       const actions = mediaActions(current.media)
       const gallery = galleryMenuItem(current)
       if (gallery) actions.unshift(gallery)
@@ -241,24 +242,24 @@ export default function EditorShell(props: {
     }
     const search = commandQuery(current.trigger)
     const sections: [string, readonly Action[], ('inline' | 'bare')?][] = current.inTable
-      ? [['表格操作', tableCommands]]
+      ? [[t('Table actions'), tableCommands]]
       : [
-        ['转换区块', search ? searchBlocks : compactBlocks],
-        ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
+        [t('Convert block'), search ? searchBlocks : compactBlocks],
+        [t('Charts, math and attachments'), [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
     const gallery = contextMenu && galleryMenuItem(current)
-    if (gallery) sections.unshift(['图片', [gallery]])
+    if (gallery) sections.unshift([t('Image'), [gallery]])
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
-      sections.unshift(['行内格式', formatActions, 'inline'])
+      sections.unshift([t('Inline formatting'), formatActions, 'inline'])
     }
     // Links lead the menu: unlink one, turn a typed address into one, or link the selected text.
     if (contextMenu && handle?.editor.isEditable) {
       const linkActions = contextMenu.link ? [unlinkAction] : contextMenu.bareUrl ? [linkifyAction]
         : contextMenu.kind === 'selection' && !selection.$from.parent.type.spec.code ? [addLinkAction] : []
       // After the inline formats when text is selected, otherwise at the top.
-      const formats = sections.findIndex(([label]) => label === '行内格式')
-      if (linkActions.length) sections.splice(formats + 1, 0, ['链接', linkActions])
+      const formats = sections.findIndex(([label]) => label === t('Inline formatting'))
+      if (linkActions.length) sections.splice(formats + 1, 0, [t('Link'), linkActions])
     }
     const actions = []
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
@@ -266,12 +267,12 @@ export default function EditorShell(props: {
     // The item labels already say AI, so the group has no heading.
     if (actions.length) sections.unshift(['AI', actions, 'bare'])
     if (contextMenu && !current.inTable && handle?.editor.isEditable) {
-      sections.push(['视图', [{ label: '画廊模式', search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
+      sections.push([t('View'), [{ label: t('Gallery mode'), search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
     }
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
-      sections.unshift(search ? ['插入', inserts] : ['插入', [{ label: '插入', search: '', icon: '＋', children: inserts }], 'bare'])
+      sections.unshift(search ? [t('Insert'), inserts] : [t('Insert'), [{ label: t('Insert'), search: '', icon: '＋', children: inserts }], 'bare'])
     }
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
@@ -565,7 +566,7 @@ export default function EditorShell(props: {
       sourceInsert = undefined
       if (value?.trim()) insert(value)
       handle?.editor.view.focus()
-    }, label === 'LaTeX 源码' ? { rows: 8 } : undefined)
+    }, label === t('LaTeX source') ? { rows: 8 } : undefined)
   }
 
   onSettled(() => {
@@ -985,7 +986,7 @@ export default function EditorShell(props: {
                 const { selection } = current()
                 const editor = handle!.editor
                 closeSelectionMenu()
-                requestSource('LaTeX 源码', draft, (value) => {
+                requestSource(t('LaTeX source'), draft, (value) => {
                   if (!editor.isEditable || editor.state.doc !== selection.$from.doc) return
                   const formula = { type: 'math', attrs: { latex: value.trim(), display } }
                   editor.chain().command(({ tr }) => {
@@ -1005,7 +1006,7 @@ export default function EditorShell(props: {
       </Show>
       <Show when={popup()?.searchHint}>
         {(point) => <Portal><span class="editor-slash-search-hint" id={`${menuId}-search-hint`}
-          style={{ '--slash-hint-x': `${point().x}px`, top: `${point().y}px` }}>输入以搜索</span></Portal>}
+          style={{ '--slash-hint-x': `${point().x}px`, top: `${point().y}px` }}>{t('Type to search')}</span></Portal>}
       </Show>
       <Show when={popup()}>
         {(current) => (

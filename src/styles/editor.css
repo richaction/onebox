@@ -535,6 +535,8 @@ body {
   box-shadow: var(--ob-shadow-menu);
 }
 
+.workspace-context-menu:lang(en) { width: min(228px, calc(100vw - 16px)); }
+
 .workspace-context-menu button {
   padding: 5px 9px;
   text-align: start;
@@ -1580,11 +1582,11 @@ body {
   border-block-start: 1px solid var(--ob-border);
 }
 .editor-selection-menu .selection-toolbar-icon { min-block-size: 26px; font-size: 14px; }
-.selection-toolbar-icon[data-action='粗体'] { font-weight: 700; }
-.selection-toolbar-icon[data-action='斜体'] { font: italic 16px Georgia, serif; }
-.selection-toolbar-icon[data-action='下划线'] { text-decoration: underline; text-underline-offset: 2px; }
-.selection-toolbar-icon[data-action='删除线'] { text-decoration: line-through; }
-.selection-toolbar-icon[data-action='行内代码'] { font: 13px var(--ob-font-mono); }
+.selection-toolbar-icon[data-action='bold'] { font-weight: 700; }
+.selection-toolbar-icon[data-action='italic'] { font: italic 16px Georgia, serif; }
+.selection-toolbar-icon[data-action='underline'] { text-decoration: underline; text-underline-offset: 2px; }
+.selection-toolbar-icon[data-action='strike'] { text-decoration: line-through; }
+.selection-toolbar-icon[data-action='code'] { font: 13px var(--ob-font-mono); }
 .selection-toolbar-options { display: grid; gap: 1px; }
 .selection-toolbar-link { display: flex; gap: 3px; padding: 2px; }
 .selection-toolbar-link input { flex: 1; min-inline-size: 0; border: 0; border-radius: 5px; padding: 5px; background: var(--ob-bg-hover); color: inherit; font: inherit; }
@@ -1620,12 +1622,14 @@ body {
   padding: var(--ob-block-padding) 0;
 }
 
+:root:lang(zh) { --slash-hint: '按 / 插入区块'; }
+
 .editor-shell .ProseMirror-focused[contenteditable='true'] :is(p[data-slash-hint], [data-slash-hint] > p) {
   position: relative;
 }
 
 .editor-shell .ProseMirror-focused[contenteditable='true'] :is(p[data-slash-hint], [data-slash-hint] > p)::before {
-  content: '按 / 插入区块';
+  content: var(--slash-hint, 'Press / to insert a block');
   position: absolute;
   inset-inline-start: 0;
   color: var(--ob-text-faint);
@@ -2809,16 +2813,16 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: var(--ob-selection);
 }
 
-.block-menu-inline [data-action='高亮'] > span {
+.block-menu-inline [data-action='highlight'] > span {
   border-radius: 3px;
   padding-inline: 3px;
   background: light-dark(#fff0ae, #5b461e);
 }
 
-.block-menu-inline [data-action='粗体'] { font-weight: 700; }
-.block-menu-inline [data-action='斜体'] { font: italic 16px Georgia, serif; }
-.block-menu-inline [data-action='下划线'] { text-decoration: underline; text-underline-offset: 2px; }
-.block-menu-inline [data-action='删除线'] { text-decoration: line-through; }
+.block-menu-inline [data-action='bold'] { font-weight: 700; }
+.block-menu-inline [data-action='italic'] { font: italic 16px Georgia, serif; }
+.block-menu-inline [data-action='underline'] { text-decoration: underline; text-underline-offset: 2px; }
+.block-menu-inline [data-action='strike'] { text-decoration: line-through; }
 
 @media (pointer: coarse) {
   .block-menu-item { min-height: 40px; }
@@ -3561,10 +3565,12 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .editor-mount[hidden] { display: none; }
 .gallery-view { --gallery-gap: 4px; max-width: min(1200px, 100%); margin: 0 auto; padding: 0 24px 48px; }
 .document-gallery-tools { display: flex; align-items: center; margin-inline-end: 6px; }
+.document-actions:has(.gallery-toolbar) { min-width: 0; flex-shrink: 1; max-width: 100%; }
+.document-gallery-tools:has(.gallery-toolbar) { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .document-gallery-tools:empty { display: none; }
 .gallery-toolbar { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 /* Without a title-bar slot the controls sit above the grid, styled like title-bar buttons. */
-.gallery-toolbar-inline { position: sticky; top: 0; z-index: 2; padding: 10px 0; background: var(--ob-bg); font-size: 13px; }
+.gallery-toolbar-inline { overflow-x: auto; position: sticky; top: 0; z-index: 2; padding: 10px 0; background: var(--ob-bg); font-size: 13px; }
 .gallery-toolbar-inline .gallery-action {
   padding: 5px 8px; border: 1px solid var(--ob-border); border-radius: 6px; font: inherit; color: inherit; background: transparent; cursor: pointer;
 }

@@ -1,9 +1,10 @@
+import { t, locale } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { position } from '@ui-sdk/core'
 
 export type ConversationListItem = { id: number; title: string; updatedAt?: number }
 
-const dayFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
+const dayFormatter = new Intl.DateTimeFormat(locale, { month: 'long', day: 'numeric' })
 
 export default function AiConversationMenu(props: {
   current: ConversationListItem
@@ -26,9 +27,9 @@ export default function AiConversationMenu(props: {
     const now = new Date()
     const midnight = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).getTime()
     const ranges = [
-      { label: '今天', start: midnight(0) }, { label: '昨天', start: midnight(1) },
-      { label: '最近 7 天', start: midnight(6) }, { label: '过去 30 天', start: midnight(29) },
-      { label: '更早', start: -Infinity },
+      { label: t('Today'), start: midnight(0) }, { label: t('Yesterday'), start: midnight(1) },
+      { label: t('Last 7 days'), start: midnight(6) }, { label: t('Last 30 days'), start: midnight(29) },
+      { label: t('Earlier'), start: -Infinity },
     ].map((range) => ({ ...range, items: [] as ConversationListItem[] }))
     const undated: ConversationListItem[] = []
     const conversations = [props.current, ...props.history].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
@@ -70,19 +71,19 @@ export default function AiConversationMenu(props: {
       if (next < 0) searchField?.focus()
       else options[next]?.focus()
     }}>
-      <button ref={trigger} class="ai-conversation-trigger" type="button" aria-label="会话列表" aria-haspopup="dialog"
+      <button ref={trigger} class="ai-conversation-trigger" type="button" aria-label={t('Conversations')} aria-haspopup="dialog"
         aria-expanded={props.open ? 'true' : 'false'} aria-controls={popupId} disabled={props.disabled} onClick={props.onToggle}>
         <span>{props.current.title}</span><i aria-hidden="true" />
       </button>
       <Show when={props.open}>
-        <div ref={popup} class="onebox-popup ai-conversation-popup" id={popupId} role="dialog" aria-label="选择会话">
+        <div ref={popup} class="onebox-popup ai-conversation-popup" id={popupId} role="dialog" aria-label={t('Choose conversation')}>
           <label class="ai-conversation-search">
             <span aria-hidden="true" />
-            <input ref={searchField} type="search" aria-label="搜索会话" placeholder="搜索会话"
+            <input ref={searchField} type="search" aria-label={t('Search conversations')} placeholder={t('Search conversations')}
               value={search()} onInput={(event) => setSearch(event.currentTarget.value)} />
           </label>
           <div class="ai-conversation-list">
-            <For each={groups()} fallback={<p class="ai-conversation-empty" role="status">没有匹配的会话</p>}>
+            <For each={groups()} fallback={<p class="ai-conversation-empty" role="status">{t('No matching conversations')}</p>}>
               {(group) => <section aria-label={group.label || undefined}>
                 <Show when={group.label}><h3>{group.label}</h3></Show>
                 <For each={group.items}>{(conversation) =>

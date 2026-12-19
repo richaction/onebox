@@ -1,6 +1,8 @@
+import { t } from '../i18n'
 import type { VideoAttachment } from '../core/video'
 import type { XArticle } from '../core/xArticle'
-import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, Resource } from '@tauri-apps/api/core'
+import { invoke } from './invoke'
 import type { JSONContent } from '@tiptap/core'
 import type { ImageReferences, MediaResource, RelativeReference } from '../core/attachmentLinks'
 import type { WebLinkPreview } from '../core/footnoteNavigation'
@@ -216,7 +218,7 @@ export const desktopAttachments = {
     invoke<Attachment>('import_attachment', { document, source, references }),
   async importFile(document: string, file: File, references: ImageReferences) {
     if ((file.type.startsWith('image/') || imageMimes[file.name.split('.').pop()?.toLowerCase() ?? '']) && file.size > 32 * 1024 * 1024) {
-      throw new Error('单张原图超过 32 MiB，请先缩小再插入')
+      throw new Error(t('Image exceeds 32 MiB. Reduce its size before inserting.'))
     }
     const metadata = new TextEncoder().encode(JSON.stringify(references))
     const bytes = new Uint8Array(metadata.byteLength + file.size)
@@ -224,7 +226,7 @@ export const desktopAttachments = {
     bytes.set(new Uint8Array(await file.arrayBuffer()), metadata.byteLength)
     const imageExtension = Object.keys(imageMimes).find((extension) => imageMimes[extension] === file.type)
     const hasImageExtension = !!imageMimes[file.name.split('.').at(-1)?.toLowerCase() ?? ''] && file.name.includes('.')
-    const name = imageExtension && !hasImageExtension ? `${file.name || '图片'}.${imageExtension}` : file.name
+    const name = imageExtension && !hasImageExtension ? `${file.name || t('Image')}.${imageExtension}` : file.name
     return invoke<Attachment>('import_inline_attachment', bytes, {
       headers: {
         'x-onebox-document': encodeURIComponent(document),

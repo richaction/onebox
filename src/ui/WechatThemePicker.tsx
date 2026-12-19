@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createEffect, createSignal, createUniqueId, Show } from 'solid-js'
 import { wechatThemes, type WechatTheme } from '../export/wechat'
 
@@ -41,7 +42,7 @@ export default function WechatThemePicker(props: { theme: WechatTheme; choose: (
   }} onKeyDown={e => {
     if (open() && e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); dismiss() }
   }}>
-    <button class="theme-picker-trigger" type="button" ref={trigger} aria-label={'排版主题，' + props.theme.name}
+    <button class="theme-picker-trigger" type="button" ref={trigger} aria-label={t('Theme, ') + props.theme.name}
       aria-haspopup="listbox" aria-controls={id} aria-expanded={open() ? 'true' : 'false'}
       onClick={() => setOpen(v => !v)} onKeyDown={e => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setOpen(true) }
@@ -49,7 +50,7 @@ export default function WechatThemePicker(props: { theme: WechatTheme; choose: (
       <Specimen theme={props.theme} /><b>{props.theme.name}</b><i class="theme-chevron" aria-hidden="true" />
     </button>
     <Show when={open()}>
-      <div class="theme-picker-menu" id={id} role="listbox" aria-label="排版主题" onKeyDown={move}>
+      <div class="theme-picker-menu" id={id} role="listbox" aria-label={t('Theme')} onKeyDown={move}>
         {wechatThemes.map(item => <button type="button" role="option" tabindex={-1}
           aria-selected={props.theme.id === item.id ? 'true' : 'false'}
           title={item.description} onClick={() => { props.choose(item); dismiss() }}>

@@ -1,4 +1,7 @@
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { nativeMessage } from '../i18n/native'
+import { t } from '../i18n'
+import { Channel } from '@tauri-apps/api/core'
+import { invoke } from '../io/invoke'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import './subtitlePlugins.css'
 
@@ -27,7 +30,7 @@ type Task = {
   update?: (progress: Progress) => void
 }
 const catalog = () => invoke<Catalog>('subtitle_plugins')
-const unsupported = '本地识别目前仅支持 Apple Silicon。仍可导入 SRT 或 VTT 字幕。'
+const unsupported = t('Local transcription currently requires Apple silicon. You can still import SRT or VTT subtitles.')
 // Reuse an installed engine before offering a new download.
 export async function bilingualEngine(): Promise<Engine> {
   const info = await catalog()
@@ -70,10 +73,10 @@ function start(engine: Engine, remove: boolean, latest: string) {
   const id = 'subtitle:plugin:' + crypto.randomUUID()
   const updates = new Channel<Progress>()
   const task: Task = {
-    id, engine, remove, progress: { stage: remove ? '正在卸载' : '准备安装' },
+    id, engine, remove, progress: { stage: remove ? t('Uninstalling') : t('Preparing installation') },
     done: invoke<void>('manage_subtitle_plugin', { engine, remove, id, updates, targetVersion: remove ? null : latest })
       .then(() => true, err => {
-        if (String(err) !== '已取消安装') lastError = String(err)
+        if (String(err) !== t('Installation canceled')) lastError = String(err)
         return false
       })
       .finally(() => { active = undefined }),
@@ -113,7 +116,7 @@ function progressView(container: HTMLElement, task: Task) {
   container.replaceChildren(view)
   const update = ({ stage, step, steps, bytes = 0, total = 0 }: Progress) => {
     const verifying = total > 0 && bytes >= total
-    label.textContent = verifying ? '正在校验模型…' : stage + '…'
+    label.textContent = verifying ? t('Verifying model…') : nativeMessage(stage) + '…'
     meter.setAttribute('aria-label', label.textContent)
     if (total && !verifying) {
       meter.max = total
@@ -122,7 +125,7 @@ function progressView(container: HTMLElement, task: Task) {
       count.textContent = size(bytes) + ' / ' + size(total) + (total < 1e9 ? ' MB' : ' GB') + ' · ' + Math.floor(bytes / total * 100) + '%'
     } else {
       meter.removeAttribute('value')
-      count.textContent = step && steps ? '步骤 ' + step + ' / ' + steps : ''
+      count.textContent = step && steps ? t('Step ') + step + ' / ' + steps : ''
     }
   }
   task.update = update
@@ -130,33 +133,33 @@ function progressView(container: HTMLElement, task: Task) {
 }
 
 function actionLabel({ version, latest, ready }: Info) {
-  return !version ? '安装' : !ready ? '修复' : version !== latest ? '更新' : '重新安装'
+  return !version ? t('Install') : !ready ? t('Repair') : version !== latest ? t('Update') : t('Reinstall')
 }
 
 function componentVersion(current: string | null, target: string, plugin: Info, short = false) {
   const format = (value: string) => short ? value.slice(0, 7) : value
   if (!plugin.version) return format(target)
-  if (!current) return '未知'
+  if (!current) return t('Unknown')
   const update = plugin.version !== plugin.latest && current !== target
   return format(current) + (update ? ' → ' + format(target) : '')
 }
 
 function description(engine: Engine, { version, ready, runtimeMb }: Info, remove: boolean) {
   if (engine === 'whisper') return remove
-    ? '将移除 Whisper Small 模型和识别引擎，保留其他插件、视频和已生成的字幕。'
-    : '将下载 DeepAILab 打包的 whisper.cpp 和多语言模型（约 192 MB）。安装后可离线识别，音视频留在本机。'
-  if (remove) return '将移除 Qwen3-ASR 的模型和运行环境。视频和已生成的字幕都会保留。'
+    ? t('Remove the Whisper Small model and engine. Other plugins, videos and existing subtitles will be kept.')
+    : t('Download whisper.cpp and the multilingual model packaged by DeepAILab (about 192 MB). Transcription runs offline and your media stays on this device.')
+  if (remove) return t('Remove the Qwen3-ASR model and runtime. Videos and existing subtitles will be kept.')
   if (version && ready && runtimeMb) {
-    return '运行环境和引擎预计下载 ' + runtimeMb + ' MB。优先复用已校验的模型，缺失或损坏时会重新下载。验证成功后再切换版本。'
+    return t('The runtime and engine download is about ') + runtimeMb + t(' MB. Verified models are reused. Missing or damaged models will be downloaded again. Versions switch after verification.')
   }
-  return '将下载识别引擎、独立运行环境和模型，安装后约占 4.5 GB。' +
-    (version ? '可复用的模型会保留，校验成功后再切换版本。' : '安装后可离线识别，音视频留在本机。')
+  return t('Download the engine, isolated runtime and model. The installation uses about 4.5 GB.') +
+    (version ? t(' Reusable models will be kept. Versions switch after verification.') : t(' Transcription runs offline and your media stays on this device.'))
 }
 
 export function mountPlugins(panel: HTMLElement) {
   const content = line('', 'plugin-content')
   const header = line('', 'plugin-header')
-  const check = dialogButton('检查更新', () => {
+  const check = dialogButton(t('Check for updates'), () => {
     if (active || checking) return
     void checkUpdates(true)
     updateButton()
@@ -172,7 +175,7 @@ export function mountPlugins(panel: HTMLElement) {
 
   function updateButton() {
     check.disabled = !!checking || !!active || confirming
-    check.textContent = checking ? '正在检查…' : '检查更新'
+    check.textContent = checking ? t('Checking…') : t('Check for updates')
     if (checking) message.textContent = ''
   }
 
@@ -192,14 +195,14 @@ export function mountPlugins(panel: HTMLElement) {
       message.textContent = manualResult ?? ''
       if (manualResult === '' && info.qwen.canInstall !== false) {
         const { version, latest } = info.qwen
-        message.textContent = !version ? '可安装 Qwen3-ASR-1.7B' : version !== latest ? '发现可用更新' : '已是最新兼容版本'
+        message.textContent = !version ? t('Qwen3-ASR-1.7B available') : version !== latest ? t('Update available') : t('Latest compatible version installed')
       }
-      content.replaceChildren(line('视频字幕', 'plugin-heading'))
+      content.replaceChildren(line(t('Video subtitles'), 'plugin-heading'))
       if (info.whisper) renderPlugin('whisper', info.whisper, info.supported)
       renderPlugin('qwen', info.qwen, info.supported)
-      content.append(line(info.supported ? '识别在本机完成。生成双语字幕时优先使用已安装的 Whisper，仅将字幕文本发送给 GPT。' : unsupported, 'plugin-note'))
+      content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to GPT for bilingual subtitles.') : unsupported, 'plugin-note'))
     } catch (err) {
-      if (!disposed && current === request) content.replaceChildren(line(String(err), 'plugin-error'), dialogButton('重试', () => void list()))
+      if (!disposed && current === request) content.replaceChildren(line(String(err), 'plugin-error'), dialogButton(t('Retry'), () => void list()))
     }
   }
 
@@ -211,29 +214,29 @@ export function mountPlugins(panel: HTMLElement) {
     const mark = line('', 'plugin-mark')
     mark.append(icon('waveform'))
     const name = line(names[engine], 'plugin-name')
-    const label = !version ? '未安装' : !ready ? '需修复' : version === latest ? '已安装' : '可更新'
+    const label = !version ? t('Not installed') : !ready ? t('Needs repair') : version === latest ? t('Installed') : t('Updatable')
     const badge = line(label, ready ? 'plugin-badge plugin-ready' : 'plugin-badge')
     name.append(badge)
     const text = line('', 'plugin-copy')
-    text.append(name, line(whisper ? '轻量多语言识别 · 分段时间轴' : '本地语音识别与逐词对齐', 'plugin-note'))
+    text.append(name, line(whisper ? t('Lightweight multilingual transcription · Segment timing') : t('Local transcription with word alignment'), 'plugin-note'))
     row.append(mark, text)
     const card = line('', 'plugin-card')
     const details = line('', 'plugin-details')
     if (whisper) {
       details.append(
-        line('识别模型', 'plugin-note'), line('Whisper Small · 多语言 · Q5_1'),
-        line('推理引擎', 'plugin-note'), line('whisper.cpp ' + (version || latest)),
-        line('安装大小', 'plugin-note'), line('约 198 MB'),
+        line(t('Speech model'), 'plugin-note'), line(t('Whisper Small · Multilingual · Q5_1')),
+        line(t('Inference engine'), 'plugin-note'), line('whisper.cpp ' + (version || latest)),
+        line(t('Installed size'), 'plugin-note'), line(t('About 198 MB')),
       )
     } else {
       const revision = line(componentVersion(plugin.revision ?? null, plugin.latestRevision, plugin, true))
       revision.title = componentVersion(plugin.revision ?? null, plugin.latestRevision, plugin)
       const mlx = componentVersion(plugin.mlxAudio ?? null, plugin.latestMlxAudio ?? '', plugin)
       details.append(
-        line('识别模型', 'plugin-note'), line('Qwen3-ASR-1.7B · 8-bit'),
-        line('模型修订', 'plugin-note'), revision,
-        line('推理引擎', 'plugin-note'), line('MLX Audio ' + mlx),
-        line('安装大小', 'plugin-note'), line('约 4.5 GB'),
+        line(t('Speech model'), 'plugin-note'), line('Qwen3-ASR-1.7B · 8-bit'),
+        line(t('Model revision'), 'plugin-note'), revision,
+        line(t('Inference engine'), 'plugin-note'), line('MLX Audio ' + mlx),
+        line(t('Installed size'), 'plugin-note'), line(t('About 4.5 GB')),
       )
     }
     const area = line('', 'plugin-action')
@@ -241,17 +244,17 @@ export function mountPlugins(panel: HTMLElement) {
     card.append(row, details)
     if (newer && plugin.notes) {
       const update = line('', 'plugin-release')
-      if (ready && plugin.runtimeMb) update.append(line('复用模型时预计下载 ' + plugin.runtimeMb + ' MB'))
+      if (ready && plugin.runtimeMb) update.append(line(t('Estimated download when reusing model: ') + plugin.runtimeMb + ' MB'))
       update.append(line(plugin.notes, 'plugin-note'))
       card.append(update)
     }
-    if (plugin.canInstall === false) card.append(line('当前插件比可用版本更新，暂时无法重新安装。', 'plugin-note'))
+    if (plugin.canInstall === false) card.append(line(t('The installed plugin is newer than the available version. Reinstallation is unavailable.'), 'plugin-note'))
     card.append(area)
     content.append(card)
     if (!supported) return
 
     const controls = line('', 'plugin-controls')
-    if (version) controls.append(dialogButton('卸载', () => confirm(true)))
+    if (version) controls.append(dialogButton(t('Uninstall'), () => confirm(true)))
     if (plugin.canInstall !== false) controls.append(dialogButton(verb, () => confirm(false), !version || version !== latest ? 'primary' : 'secondary'))
     if (active && active.engine !== engine) for (const button of controls.querySelectorAll('button')) button.disabled = true
     row.append(controls)
@@ -265,16 +268,16 @@ export function mountPlugins(panel: HTMLElement) {
       ++request
       updateButton()
       controls.hidden = true
-      const question = line((remove ? '卸载' : verb) + ' ' + names[engine] + '？', 'plugin-heading')
+      const question = line(t('{0} {1}?', remove ? t('Uninstall') : verb, names[engine]), 'plugin-heading')
       const buttons = line('', 'plugin-controls')
-      const back = dialogButton('取消', () => {
+      const back = dialogButton(t('Cancel'), () => {
         confirming = false
         controls.hidden = false
         area.replaceChildren()
         updateButton()
         if (!checking) void list()
       })
-      const accept = dialogButton(remove ? '确认卸载' : verb, () => void observe(start(engine, remove, latest)), 'primary')
+      const accept = dialogButton(remove ? t('Confirm uninstall') : verb, () => void observe(start(engine, remove, latest)), 'primary')
       if (remove) accept.classList.add('plugin-danger')
       buttons.append(back, accept)
       area.replaceChildren(question, line(description(engine, plugin, remove), 'plugin-note'), buttons)
@@ -293,10 +296,10 @@ export function mountPlugins(panel: HTMLElement) {
       updateButton()
       message.textContent = ''
       controls.hidden = true
-      badge.textContent = (task.remove ? '卸载' : verb) + '中'
+      badge.textContent = task.remove ? t('Uninstalling…') : t('{0}…', verb)
       badge.className = 'plugin-badge'
       progressView(area, task)
-      if (!task.remove) area.append(dialogButton('取消', () => cancel(task)))
+      if (!task.remove) area.append(dialogButton(t('Cancel'), () => cancel(task)))
       await task.done
       if (!disposed) void list()
     }
@@ -314,10 +317,10 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
   const info = await catalog()
   signal.throwIfAborted()
   if (!info.supported) throw new Error(unsupported)
-  if (active) throw new Error('请等待设置中的插件操作完成')
-  if (!info[engine]) throw new Error('请重启 Onebox 以加载新插件')
+  if (active) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+  if (!info[engine]) throw new Error(t('Restart Onebox to load the new plugin'))
   if (info[engine].ready) return true
-  if (info[engine].canInstall === false) throw new Error('请先在设置中检查插件更新')
+  if (info[engine].canInstall === false) throw new Error(t('Check for plugin updates in Settings first'))
   if (document.querySelector('dialog[open]')) return false
   return new Promise<boolean>(resolve => {
     let task: Task | undefined
@@ -326,7 +329,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
       else finish(false)
     }
     const { dialog, body, footer } = createDialog({
-      className: 'plugin-prompt', title: actionLabel(info[engine]) + ' ' + names[engine] + '？',
+      className: 'plugin-prompt', title: t('{0} {1}?', actionLabel(info[engine]), names[engine]),
       onClose: close,
     })
     const finish = (ok: boolean) => {
@@ -336,7 +339,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
       resolve(ok)
     }
     const progress = line('', 'plugin-action')
-    const action = dialogButton('安装并继续', async () => {
+    const action = dialogButton(t('Install and continue'), async () => {
       action.disabled = true
       task = start(engine, false, info[engine].latest)
       progressView(progress, task)
@@ -350,7 +353,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
       }
     }, 'primary')
     body.append(line(description(engine, info[engine], false)), progress)
-    footer.append(dialogButton('取消', close), action)
+    footer.append(dialogButton(t('Cancel'), close), action)
     dialog.oncancel = event => { event.preventDefault(); close() }
     signal.addEventListener('abort', close, { once: true })
     document.body.append(dialog)

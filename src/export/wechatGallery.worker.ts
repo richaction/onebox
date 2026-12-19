@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { pairedGalleryTail } from '../core/imageGallery'
 
 const width = 1440
@@ -6,9 +7,9 @@ const maxHeight = Math.floor(8_000_000 / width)
 const maxBytes = 12 * 1024 * 1024
 
 async function loadPhoto(src: string, signal: AbortSignal) {
-  if (!/^(?:data:image\/|https?:\/\/)/i.test(src)) throw Error('图片地址不可用')
+  if (!/^(?:data:image\/|https?:\/\/)/i.test(src)) throw Error(t('Image URL unavailable'))
   const response = await fetch(src, { credentials: 'omit', referrerPolicy: 'no-referrer', signal })
-  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) throw Error('无法读取配图')
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBytes) throw Error(t('Could not read image'))
   const reader = response.body.getReader()
   const chunks: Uint8Array<ArrayBuffer>[] = []
   let bytes = 0
@@ -16,7 +17,7 @@ async function loadPhoto(src: string, signal: AbortSignal) {
     const { done, value } = await reader.read()
     if (done) break
     bytes += value.byteLength
-    if (bytes > maxBytes) { await reader.cancel(); throw Error('配图过大') }
+    if (bytes > maxBytes) { await reader.cancel(); throw Error(t('Image too large')) }
     chunks.push(value)
   }
   const blob = new Blob(chunks, { type: response.headers.get('content-type') ?? '' })
@@ -26,14 +27,14 @@ async function loadPhoto(src: string, signal: AbortSignal) {
   // Inspect the file itself, including remote files served without a MIME type.
   if (tag(0) === 0x89504e47) {
     for (let pos = 8; pos + 12 <= bytes; pos += 12 + tag(pos)) {
-      if (tag(pos + 4) === 0x6163544c) throw Error('保留动图') // acTL
+      if (tag(pos + 4) === 0x6163544c) throw Error(t('Keep animated image')) // acTL
       if (tag(pos + 4) === 0x49444154) break // IDAT
     }
   } else if (tag(0) === 0x52494646 && tag(8) === 0x57454250) {
-    if (tag(12) === 0x56503858 && (header.getUint8(20) & 2)) throw Error('保留动图')
+    if (tag(12) === 0x56503858 && (header.getUint8(20) & 2)) throw Error(t('Keep animated image'))
   } else if (header.getUint16(0) !== 0xffd8 && header.getUint16(0) !== 0x424d) {
     // GIF, SVG and other potentially animated formats keep their original images.
-    throw Error('保留原格式')
+    throw Error(t('Keep original format'))
   }
   return createImageBitmap(blob)
 }
@@ -51,7 +52,7 @@ async function compose(sources: string[]) {
       const bitmap = await loadPhoto(sources[offset++], signal)
       try {
         const height = Math.max(1, Math.round(tileWidth * bitmap.height / bitmap.width))
-        if (y + height > maxHeight) throw Error('拼图过长')
+        if (y + height > maxHeight) throw Error(t('Collage too long'))
         const tile = new OffscreenCanvas(tileWidth, height)
         const context = tile.getContext('2d')!
         context.imageSmoothingQuality = 'high'
@@ -69,7 +70,7 @@ async function compose(sources: string[]) {
     tile.width = tile.height = 1
   }
   const png = await canvas.convertToBlob({ type: 'image/png' })
-  if (png.size > maxBytes) throw Error('拼图过大')
+  if (png.size > maxBytes) throw Error(t('Collage too large'))
   return png
 }
 

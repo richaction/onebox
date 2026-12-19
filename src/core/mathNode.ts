@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { InputRule } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import { MarkdownMath } from './markdownNodes'
@@ -30,23 +31,23 @@ export const EditorMath = MarkdownMath.extend({
       const preview = document.createElement('button')
       preview.className = 'math-preview'
       preview.type = 'button'
-      preview.title = '单击选中公式'
-      preview.setAttribute('aria-label', '选中公式')
+      preview.title = t('Click to select the equation')
+      preview.setAttribute('aria-label', t('Select equation'))
       preview.textContent = mathSource(node.attrs.latex, node.attrs.display)
       const source = () => node.attrs.latex.trim()
       registerMediaTarget(preview, { kind: 'math', snapshot: async () => {
         if (!preview.firstElementChild) await render()
-        if (disposed || !preview.firstElementChild) throw new Error('公式预览尚未就绪')
+        if (disposed || !preview.firstElementChild) throw new Error(t('Equation preview is not ready'))
         const { formulaImage } = await import('./formulaImage')
         return formulaImage(preview)
       } }, getPos)
       const copy = document.createElement('button')
-      const disposeCopy = bindSourceCopy(copy, source, '复制 LaTeX 源码')
+      const disposeCopy = bindSourceCopy(copy, source, t('Copy LaTeX source'))
       const toolbar = document.createElement('span')
       toolbar.className = 'object-toolbar math-object-toolbar code-actions'
       toolbar.contentEditable = 'false'
       toolbar.onmousedown = (event) => { if (event.button === 0) event.preventDefault() }
-      toolbar.append(copy, sourceEditButton(document, '编辑 LaTeX', editSource))
+      toolbar.append(copy, sourceEditButton(document, t('Edit LaTeX'), editSource))
       dom.append(preview, toolbar)
       let disposed = false
       let rendering: Promise<void> | undefined
@@ -124,7 +125,7 @@ export const EditorMath = MarkdownMath.extend({
         if (!(selection instanceof NodeSelection && selection.from === pos) && !select()) return
         if (disposed) return
         dom.dataset.mathEdit = 'source'
-        sourceEditor = openSourceDialog(preview, 'LaTeX 源码', initial, false, (value, restoreFocus) => {
+        sourceEditor = openSourceDialog(preview, t('LaTeX source'), initial, false, (value, restoreFocus) => {
           sourceEditor = undefined
           delete dom.dataset.mathEdit
           const at = getPos()

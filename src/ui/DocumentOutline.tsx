@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { EditorView } from '@tiptap/pm/view'
 import { TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from 'solid-js'
@@ -75,7 +76,7 @@ export default function DocumentOutline(props: {
     schedule()
   }
 
-  return <nav class="document-outline" aria-label="文档大纲"
+  return <nav class="document-outline" aria-label={t('Document outline')}
     onPointerEnter={event => { if (event.pointerType !== 'touch') show() }}
     onPointerLeave={event => { if (!event.currentTarget.contains(document.activeElement)) setOpen(false) }}
     onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setOpen(false) }}
@@ -91,7 +92,7 @@ export default function DocumentOutline(props: {
         event.preventDefault()
       }
     }}>
-    <button class="outline-rail" ref={trigger} type="button" aria-label="文档大纲" aria-controls={id}
+    <button class="outline-rail" ref={trigger} type="button" aria-label={t('Document outline')} aria-controls={id}
       aria-expanded={open() ? 'true' : 'false'} onFocus={show} onClick={show}>
       <For each={marks()}>{index =>
         <span aria-hidden="true" class={index === currentMark() ? 'current' : ''}

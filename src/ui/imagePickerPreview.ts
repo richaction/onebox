@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { showExpandedPreview } from '../core/expandedPreview'
 import { desktopAttachments } from '../io/tauri'
 
@@ -54,15 +55,15 @@ export function imagePickerPreview() {
     stage = undefined
     element.replaceChildren()
   }
-  const unavailable = () => { element.textContent = '暂时无法预览，可继续尝试插入' }
+  const unavailable = () => { element.textContent = t('Preview unavailable. You can still try inserting.') }
   const show = (url: string, largeUrl?: string) => {
     const trigger = document.createElement('button')
     trigger.type = 'button'
-    trigger.title = '放大预览'
-    trigger.setAttribute('aria-label', '放大预览图片')
+    trigger.title = t('Enlarge preview')
+    trigger.setAttribute('aria-label', t('Enlarge image preview'))
     trigger.setAttribute('aria-haspopup', 'dialog')
     const image = document.createElement('img')
-    image.alt = '待插入图片的预览'
+    image.alt = t('Preview of image to insert')
     image.onerror = () => { if (element.contains(image)) unavailable() }
     image.src = url
     trigger.append(image)
@@ -98,7 +99,7 @@ export function imagePickerPreview() {
     element.replaceChildren(trigger)
   }
   const load = (url: string, largeUrl?: string) => {
-    element.textContent = '正在加载预览…'
+    element.textContent = t('Loading preview…')
     stage = stageImage(url, asset => show(asset, largeUrl), unavailable)
   }
   return { element, clear, show, load, takeReady: () => stage?.takeReady(), unavailable }

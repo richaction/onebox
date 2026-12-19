@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { browserAddress, sideBrowser, type BrowserBounds } from '../io/browser'
 import PanelDivider from './PanelDivider'
@@ -119,24 +120,24 @@ export default function BrowserPanel(props: {
   const go = () => {
     const url = browserAddress(address())
     if (!url) {
-      setError('请输入 http 或 https 网址。')
+      setError(t('Enter an HTTP or HTTPS URL.'))
       return
     }
     open(url)
     field.blur()
   }
 
-  return <aside class="browser-panel" aria-label="侧栏浏览器" data-activate-on-release>
+  return <aside class="browser-panel" aria-label={t('Browser sidebar')} data-activate-on-release>
     <Show when={props.onResizing && props.onResizeBy}>
-      <PanelDivider label="调整正文与侧栏浏览器的分界" onResizing={(resizing) => props.onResizing?.(resizing)}
+      <PanelDivider label={t('Resize browser sidebar')} onResizing={(resizing) => props.onResizing?.(resizing)}
         onResizeBy={(delta) => props.onResizeBy?.(delta)} />
     </Show>
     <header class="browser-toolbar">
-      <button type="button" aria-label="后退" title="后退" onClick={() => void sideBrowser.history(-1).catch(fail)}><Icon name="back" /></button>
-      <button type="button" aria-label="前进" title="前进" onClick={() => void sideBrowser.history(1).catch(fail)}><Icon name="forward" /></button>
-      <button type="button" aria-label="刷新" title="刷新" onClick={() => void sideBrowser.reload().catch(fail)}><Icon name="reload" /></button>
+      <button type="button" aria-label={t('Back')} title={t('Back')} onClick={() => void sideBrowser.history(-1).catch(fail)}><Icon name="back" /></button>
+      <button type="button" aria-label={t('Forward')} title={t('Forward')} onClick={() => void sideBrowser.history(1).catch(fail)}><Icon name="forward" /></button>
+      <button type="button" aria-label={t('Reload')} title={t('Reload')} onClick={() => void sideBrowser.reload().catch(fail)}><Icon name="reload" /></button>
       <form class="browser-address" onSubmit={(event) => { event.preventDefault(); go() }}>
-        <input ref={field} type="text" inputmode="url" spellcheck={false} aria-label="网址" value={address()}
+        <input ref={field} type="text" inputmode="url" spellcheck={false} aria-label={t('URL')} value={address()}
           onInput={(event) => setAddress(event.currentTarget.value)}
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={(event) => {
@@ -145,15 +146,15 @@ export default function BrowserPanel(props: {
             setAddress(current())
             field.blur()
           }} />
-        <Show when={loading()}><span class="browser-loading" role="status" aria-label="正在加载" /></Show>
+        <Show when={loading()}><span class="browser-loading" role="status" aria-label={t('Loading page')} /></Show>
       </form>
-      <button type="button" aria-label="在默认浏览器打开" title="在默认浏览器打开" onClick={() => props.onExternal(current())}><Icon name="external" /></button>
-      <button type="button" aria-label="关闭侧栏浏览器" title="关闭" onClick={() => props.onClose()}><Icon name="close" /></button>
+      <button type="button" aria-label={t('Open in default browser')} title={t('Open in default browser')} onClick={() => props.onExternal(current())}><Icon name="external" /></button>
+      <button type="button" aria-label={t('Close browser sidebar')} title={t('Close')} onClick={() => props.onClose()}><Icon name="close" /></button>
     </header>
     <Show when={props.source}>{(source) =>
-      <button type="button" class="browser-source" title={title() ? `${title()} · 回到文档中的链接` : '回到文档中的链接'}
+      <button type="button" class="browser-source" title={title() ? t('{0} · Return to link in document', title()) : t('Return to link in document')}
         onClick={() => props.onSource()}>
-        <span>来自：</span><b>{source()}</b><Icon name="source" />
+        <span>{t('From: ')}</span><b>{source()}</b><Icon name="source" />
       </button>
     }</Show>
     <Show when={error()}><p class="browser-error" role="alert">{error()}</p></Show>

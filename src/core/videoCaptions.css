@@ -161,6 +161,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
+.video-cc-menu:lang(en) { width: min(264px, 85%); }
 /* Anchor to the top bar even when a wrapped subtitle changes its height. */
 .video-letterbox:not([hidden]) ~ .video-cc {
   grid-row: 1 / 2;

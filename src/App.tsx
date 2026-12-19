@@ -1,6 +1,8 @@
+import { locale, t } from './i18n'
 import { IMAGE_EXTENSIONS } from './core/mediaLinks'
 import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
-import { invoke, isTauri } from '@tauri-apps/api/core'
+import { isTauri } from '@tauri-apps/api/core'
+import { invoke } from './io/invoke'
 import { listen } from '@tauri-apps/api/event'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -49,9 +51,9 @@ const LARGE_DOC_MAX_WAIT_MS = 15_000
 const TITLE_SAVE_DELAY_MS = 700
 const AUTO_SAVE_HINT_MS = 2200
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
-const IMAGE_FILTERS = [{ name: '图片', extensions: IMAGE_EXTENSIONS }]
+const IMAGE_FILTERS = [{ name: t('Image'), extensions: IMAGE_EXTENSIONS }]
 
-type Failure = '打开失败' | '保存失败' | '附件操作失败' | '读取工作区失败' | '复制失败' | '移动失败' | '移动已完成，请重新打开文档' | '导入失败' | '删除失败' | '重命名失败' | '重命名已完成，请重新打开文档'
+type Failure = 'Could not open' | 'Could not save' | 'Attachment operation failed' | 'Could not load workspace' | 'Copy failed' | 'Move failed' | 'Moved. Reopen the document.' | 'Import failed' | 'Delete failed' | 'Rename failed' | 'Renamed. Reopen the document.'
 
 function nameOf(path: string) {
   return path.split(path.startsWith('/') ? '/' : '\\').at(-1) ?? path
@@ -65,7 +67,7 @@ function attachmentProgress(file: File | string, current = 1, total = 1) {
   // md_images::prepare only tries lossless repacking above the single-image limit.
   const largePng = typeof file !== 'string' && file.size > 8 * 1024 * 1024 &&
     (mime === 'image/png' || (!mime && ext === 'png'))
-  const action = largePng ? '正在尝试无损压缩图片' : image ? '正在处理图片' : '正在导入附件'
+  const action = largePng ? t('Trying lossless compression') : image ? t('Processing image') : t('Importing attachment')
   return total > 1 ? `${action} · ${current}/${total}` : `${action}…`
 }
 
@@ -206,7 +208,7 @@ export default function App() {
   createEffect(() => [titleDraft(), activeFile()] as const, ([draft, active]) => {
     if (draft?.error && draft.entry.path !== active) setTitleDraft(undefined)
   })
-  const sidebarLabel = () => sidebarVisible() ? '关闭侧栏' : '打开侧栏'
+  const sidebarLabel = () => sidebarVisible() ? t('Hide sidebar') : t('Show sidebar')
   const toggleSidebar = () => {
     if (sidebarVisible() && workspaceSlot?.contains(document.activeElement)) {
       sidebarToggle?.focus({ preventScroll: true })
@@ -373,7 +375,7 @@ export default function App() {
     if (typeof document !== 'string') return
     if (document === path() && handle) return captureAiReference(handle.editor, 'page', nameOf(document))
     const text = await tauriFileSystem.readText(document)
-    if (!text.trim()) throw new Error('这个 Markdown 文件没有可引用的文字。')
+    if (!text.trim()) throw new Error(t('This Markdown file has no text to quote.'))
     return {
       label: nameOf(document), text: text.slice(0, 24_000), external: true,
       shortened: text.length > 24_000 ? true : undefined,
@@ -404,7 +406,7 @@ export default function App() {
       return true
     } catch (error) {
       if (error instanceof ChangedOnDisk) markExternalChange(target)
-      else setFailure('保存失败')
+      else setFailure(t('Could not save'))
       return false
     } finally {
       setSaving(false)
@@ -456,7 +458,7 @@ export default function App() {
     try {
       return await action(editor)
     } catch (cause) {
-      setFailure(error === '附件操作失败' ? String(cause instanceof Error ? cause.message : cause) : error)
+      setFailure(error === 'Attachment operation failed' ? String(cause instanceof Error ? cause.message : cause) : t(error))
       return false
     } finally {
       busy = false
@@ -557,14 +559,14 @@ export default function App() {
     } catch { /* The external edit removed the old position. */ }
     requestAnimationFrame(() => { if (scroller) scroller.scrollTop = scrollTop })
     return true
-  }, '打开失败')
+  }, 'Could not open')
 
   const keepLocalVersion = (target: string) => runFileAction(async (editor) => {
     if (path() !== target) return true
     clearSaveTimers()
     while (writer) await writer
     return writeDocument(target, documentWithoutEmptyContinuation(editor.editor.state), true)
-  }, '保存失败')
+  }, 'Could not save')
 
   const scheduleDiskCheck = (delay = 150) => {
     clearTimeout(diskCheckTimer)
@@ -641,13 +643,13 @@ export default function App() {
   const reportMediaCopy = async (label: string, copy: () => Promise<void>) => {
     const id = ++mediaCopyId
     clearTimeout(mediaCopyTimer)
-    setMediaCopyMessage(`正在复制${label}…`)
+    setMediaCopyMessage(t('Copying {0}…', label))
     let message: string
     try {
       await copy()
-      message = `已复制${label}`
+      message = t('Copied {0}', label)
     } catch {
-      message = `复制${label}失败`
+      message = t('Could not copy {0}', label)
     }
     if (disposed || id !== mediaCopyId) return
     setMediaCopyMessage(message)
@@ -657,11 +659,11 @@ export default function App() {
   const copyMedia = (media: MediaResource) => {
     const source = path()
     if (!source || source !== activeFile()) return
-    return reportMediaCopy(media.kind === 'image' ? '图片' : '视频文件', () => desktopAttachments.copyMedia(source, media))
+    return reportMediaCopy(media.kind === 'image' ? t('Image') : t('Video file'), () => desktopAttachments.copyMedia(source, media))
   }
 
   const copyPreview = (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) =>
-    reportMediaCopy(kind === 'math' ? '公式图片' : '图表图片', () => {
+    reportMediaCopy(kind === 'math' ? t('Equation image') : t('Diagram image'), () => {
       if (desktop) return snapshot().then(desktopAttachments.copyImage)
       // Keep the user gesture active while the PNG is being rendered.
       return navigator.clipboard.write([new ClipboardItem({ 'image/png': snapshot() })])
@@ -670,7 +672,7 @@ export default function App() {
   const followLink = (href: string, how?: LinkOpening) => {
     if (/^https?:\/\//i.test(href)) {
       if (sideBrowserAvailable && !how?.external) openBrowser(href, how?.from)
-      else void desktopAttachments.openWeb(href).catch(() => setFailure('打开失败'))
+      else void desktopAttachments.openWeb(href).catch(() => setFailure(t('Could not open')))
       return
     }
     const source = path()
@@ -699,7 +701,7 @@ export default function App() {
       revealLinkedFile(target)
       setFailure(undefined)
       return true
-    }, '打开失败')
+    }, 'Could not open')
   }
 
   const returnToLink = async () => {
@@ -722,7 +724,7 @@ export default function App() {
       if (scroller) scroller.scrollTop = last.scrollTop
       setFailure(undefined)
       return true
-    }, '打开失败')
+    }, 'Could not open')
   }
 
   const openFile = async (folder?: string) => {
@@ -762,7 +764,7 @@ export default function App() {
         openedPath = picked
       } else setWorkspaceReveal(undefined)
       return true
-    }, '打开失败')
+    }, 'Could not open')
     return openedPath
   }
 
@@ -774,17 +776,17 @@ export default function App() {
     const source = path()
     let disposed = false
     let unmount: (() => void) | undefined
-    host.textContent = source ? '正在读取文件…' : '请先保存当前文档'
+    host.textContent = source ? t('Reading file…') : t('Save the document first')
     if (source) void desktopAttachments.previewTarget(source, href).then(target => {
       if (disposed || source !== path()) return
       const entry = fileEntry(target)
       const workspaceRoot = folderFor(target)
       host.replaceChildren()
       unmount = render(() => <ViewerFrame entry={entry} root={workspaceRoot} preparedPath={workspaceRoot ? undefined : target}
-        unavailableMessage="预览未能加载，可以点「打开」查看文件。"
+        unavailableMessage={t('Preview unavailable. Choose Open to view the file.')}
         onClose={close} onSaveHint={showAutoSaveHint} />, host)
     }).catch(() => {
-      if (!disposed) host.textContent = '无法预览，请检查文件位置或访问权限'
+      if (!disposed) host.textContent = t('Check the file location and access permissions.')
     })
     return () => { disposed = true; unmount?.() }
   }
@@ -812,7 +814,7 @@ export default function App() {
   const openWorkspace = () => runFileAction(async () => {
     await pickWorkspace()
     return true
-  }, '读取工作区失败')
+  }, 'Could not load workspace')
 
   const clearDocument = (editor: EditorHandle) => {
     setPath(null)
@@ -842,15 +844,15 @@ export default function App() {
       await openingTask
     }
     if (titleWrite || belongs(titleDraft()?.entry.path)) {
-      if (!await saveTitle()) throw new Error('请先保存文件名')
+      if (!await saveTitle()) throw new Error(t('Save the file name first'))
     }
     if (workspace() !== current) return
-    if (busy || !handle || developmentPreparing) throw new Error('请等待当前文件操作完成')
+    if (busy || !handle || developmentPreparing) throw new Error(t('Wait for the current file operation to finish'))
     await runFileAction(async editor => {
       const closePreview = belongs(preview()?.path)
       const closeDocument = belongs(path()) || (closePreview && !!path())
       if (closeDocument && !await flush()) {
-        if (conflictPath) setFailure('请先处理文档的外部修改，再移除根目录')
+        if (conflictPath) setFailure(t('Resolve external changes before removing this folder'))
         return false
       }
       const updated = await desktopWorkspace.updateFolder(current.root, removePath, true)
@@ -874,7 +876,7 @@ export default function App() {
       refreshWorkspace()
       if (import.meta.env.DEV) await invoke('remember_document', { path: path() })
       return true
-    }, '读取工作区失败')
+    }, 'Could not load workspace')
   }
 
   const openDemoWorkspace = () => runFileAction(async (editor) => {
@@ -889,16 +891,16 @@ export default function App() {
     const guide = demo + (demo.startsWith('/') ? '/' : '\\') + '00 开始测试.md'
     setWorkspaceReveal(guide)
     return readDocument(editor, guide)
-  }, '读取工作区失败')
+  }, 'Could not load workspace')
 
   const createWorkspaceEntry = async (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => {
     const current = workspace()
-    if (!current || busy) throw new Error('请先打开工作区并等待文件操作完成')
+    if (!current || busy) throw new Error(t('Open a workspace and wait for the current operation to finish'))
     let cause: unknown
     let opened = false
     const success = await runFileAction(async (editor) => {
       try {
-        if (!await flush()) throw new Error('当前文档保存失败')
+        if (!await flush()) throw new Error(t('Could not save the current document'))
         const entry = await desktopWorkspace.create(folderFor(folder) ?? current.root, folder, name, directory)
         onCreated(entry)
         setWorkspaceReveal(entry.path)
@@ -908,7 +910,7 @@ export default function App() {
           try {
             opened = await readDocument(editor, entry.path)
           } catch {
-            setFailure('打开失败')
+            setFailure(t('Could not open'))
           }
         }
         return true
@@ -916,20 +918,20 @@ export default function App() {
         cause = err
         return false
       }
-    }, '保存失败')
-    if (!success) throw cause ?? new Error('新建失败')
+    }, 'Could not save')
+    if (!success) throw cause ?? new Error(t('Could not create item'))
     if (opened) requestAnimationFrame(() => handle?.editor.view.focus())
   }
 
   const trashWorkspaceEntry = async (entry: WorkspaceEntry) => {
     const current = workspace()
-    if (!current || busy) throw new Error('请等待当前文件操作完成')
+    if (!current || busy) throw new Error(t('Wait for the current file operation to finish'))
     const contains = (target?: string | null) =>
       !!target && (target === entry.path || (entry.directory && inWorkspace(target, entry.path)))
     let cause: unknown
     const deleted = await runFileAction(async (editor) => {
       try {
-        if (contains(path()) && !await flush()) throw new Error('当前文档保存失败')
+        if (contains(path()) && !await flush()) throw new Error(t('Could not save the current document'))
         await desktopWorkspace.trash(folderFor(entry.path) ?? current.root, entry.path)
         const removingActive = contains(activeFile())
         if (contains(path())) clearDocument(editor)
@@ -944,8 +946,8 @@ export default function App() {
         cause = err
         return false
       }
-    }, '删除失败')
-    if (!deleted) throw cause ?? new Error('删除失败')
+    }, 'Delete failed')
+    if (!deleted) throw cause ?? new Error(t('Delete failed'))
   }
 
   // A pending autosave may contain the only reference to an attachment.
@@ -954,15 +956,15 @@ export default function App() {
     let cause: unknown
     const done = await runFileAction(async editor => {
       try {
-        if (!await flush()) throw new Error('当前文档未保存，请先处理保存错误或文件冲突')
+        if (!await flush()) throw new Error(t('Resolve save errors or file conflicts first.'))
         value = await action(editor)
         return true
       } catch (error) {
         cause = error
         return false
       }
-    }, '附件操作失败')
-    if (!done) throw cause ?? new Error('请等待当前文件操作完成后重试')
+    }, 'Attachment operation failed')
+    if (!done) throw cause ?? new Error(t('Wait for the file operation to finish and try again'))
     return value!
   }
 
@@ -980,8 +982,8 @@ export default function App() {
       return result
     }),
     source: ({ document, href }, replace) => withSavedDocument(async editor => {
-      if (!folderFor(document)) throw new Error('文档已移出工作区')
-      if (path() !== document && !await readDocument(editor, document)) throw new Error('无法打开引用文档')
+      if (!folderFor(document)) throw new Error(t('The document is no longer in the workspace'))
+      if (path() !== document && !await readDocument(editor, document)) throw new Error(t('Could not open the referencing document'))
       setPreview(undefined)
       setEmptyAfterDeletion(false)
       setLinkHistory([])
@@ -999,22 +1001,22 @@ export default function App() {
           match = { from: pos, to: pos + node.nodeSize }
         }
       })
-      if (!match) throw new Error('无法在文档中定位该引用，请重新扫描')
+      if (!match) throw new Error(t('Reference not found. Scan again.'))
       if (!replace) {
         view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, match.from, match.to)).scrollIntoView())
         requestAnimationFrame(() => { if (!view.isDestroyed) view.focus() })
         return true
       }
-      if (readonly()) throw new Error('只读文档无法重新关联')
-      const chosen = await open({ title: '选择替换文件并更新本文档中的相同链接', multiple: false, filters: image ? IMAGE_FILTERS : undefined })
+      if (readonly()) throw new Error(t('Cannot relink a read-only document'))
+      const chosen = await open({ title: t('Choose a replacement for all matching links in this document'), multiple: false, filters: image ? IMAGE_FILTERS : undefined })
       if (typeof chosen !== 'string') return false
       const file = await desktopAttachments.import(document, chosen, documentImageReferences(state.doc))
-      if (image && !file.image) throw new Error('请选择图片文件')
-      if (view.state.doc !== state.doc) throw new Error('文档已更改，请重新扫描')
+      if (image && !file.image) throw new Error(t('Choose an image file'))
+      if (view.state.doc !== state.doc) throw new Error(t('Document changed. Scan again.'))
       const suffix = href.match(/[?#].*$/u)?.[0] ?? ''
       view.dispatch(rewriteAttachmentLinks(view.state, { [href]: file.href + suffix }))
       editor.refreshImages()
-      if (!await flush()) throw new Error('重新关联后保存失败，请检查文档')
+      if (!await flush()) throw new Error(t('Could not save after relinking. Check the document.'))
       refreshWorkspace()
       return true
     }),
@@ -1048,7 +1050,7 @@ export default function App() {
         setEmptyAfterDeletion(false)
         setFailure(undefined)
         return true
-      }, '打开失败').finally(() => {
+      }, 'Could not open').finally(() => {
         openingTask = undefined
         openingPath = undefined
         if (pendingOpen() === pending) setPendingOpen(undefined)
@@ -1101,7 +1103,7 @@ export default function App() {
     let cause: unknown
     await runFileAction(async () => {
       try {
-        if (!await flush()) throw new Error('当前文档保存失败')
+        if (!await flush()) throw new Error(t('Could not save the current document'))
         result = await desktopWorkspace.renameRoot(current.root, folder, name, path())
       } catch (error) {
         cause = error
@@ -1117,8 +1119,8 @@ export default function App() {
       setFailure(undefined)
       if (import.meta.env.DEV) await invoke('remember_document', { path: path() })
       return true
-    }, '重命名失败')
-    if (!result) throw cause ?? new Error('请等待当前文件操作完成')
+    }, 'Rename failed')
+    if (!result) throw cause ?? new Error(t('Wait for the current file operation to finish'))
     return result.destination
   }
 
@@ -1128,7 +1130,7 @@ export default function App() {
     let cause: unknown
     await runFileAction(async (editor) => {
       try {
-        if (!await flush()) throw new Error('当前文档保存失败')
+        if (!await flush()) throw new Error(t('Could not save the current document'))
         result = await desktopWorkspace.rename(root, entry.path, stem, path())
       } catch (error) {
         cause = error
@@ -1159,14 +1161,14 @@ export default function App() {
           if (scroller) scroller.scrollTop = scrollTop
         } catch {
           setReadonly(true)
-          setFailure('重命名已完成，请重新打开文档')
+          setFailure(t('Renamed. Reopen the document.'))
         }
       } else if (activeDocument && path() === activeDocument) {
         editor.refreshImages()
       }
       return true
-    }, '重命名失败')
-    if (!result) throw cause ?? new Error('请等待当前文件操作完成')
+    }, 'Rename failed')
+    if (!result) throw cause ?? new Error(t('Wait for the current file operation to finish'))
     return result.destination
   }
 
@@ -1199,7 +1201,7 @@ export default function App() {
       return Promise.resolve(true)
     }
     if (!draft.stem.trim()) {
-      setTitleDraft({ ...draft, error: '请输入文件名' })
+      setTitleDraft({ ...draft, error: t('Enter a file name') })
       queueMicrotask(openPendingEntry)
       return Promise.resolve(false)
     }
@@ -1249,13 +1251,13 @@ export default function App() {
   }
 
   const openWorkspaceAttachment = (entry: PreviewEntry, application?: string) => {
-    void desktopWorkspace.openAttachment(entry.workspaceRoot, entry.path, application).catch(() => setFailure('打开失败'))
+    void desktopWorkspace.openAttachment(entry.workspaceRoot, entry.path, application).catch(() => setFailure(t('Could not open')))
   }
 
   const relocateWorkspaceEntry = async (editor: EditorHandle, root: string, entry: WorkspaceEntry, target: string) => {
     setWorkspaceMoving(true)
     try {
-      if (!await flush()) throw new Error('当前文档保存失败')
+      if (!await flush()) throw new Error(t('Could not save the current document'))
       const result = await desktopWorkspace.move(root, entry.path, target, path())
       setPreview((current) => {
         if (!current || (current.path !== entry.path && !(entry.directory && inWorkspace(current.path, entry.path)))) return current
@@ -1271,7 +1273,7 @@ export default function App() {
           if (!await readDocument(editor, result.activeDocument, false)) throw new Error('Load cancelled')
         } catch {
           setReadonly(true)
-          setFailure('移动已完成，请重新打开文档')
+          setFailure(t('Moved. Reopen the document.'))
           return
         }
       }
@@ -1283,7 +1285,7 @@ export default function App() {
 
   const moveWorkspaceEntry = async (entry: WorkspaceEntry, target: string) => {
     const current = workspace()
-    if (!current || busy) throw new Error('请等待当前文件操作完成')
+    if (!current || busy) throw new Error(t('Wait for the current file operation to finish'))
     let cause: unknown
     const moved = await runFileAction(async (editor) => {
       try {
@@ -1293,8 +1295,8 @@ export default function App() {
         cause = err
         return false
       }
-    }, '移动失败')
-    if (!moved) throw cause ?? new Error('移动失败')
+    }, 'Move failed')
+    if (!moved) throw cause ?? new Error(t('Move failed'))
   }
 
   const containsCurrentDocument = (entry: WorkspaceEntry) => {
@@ -1304,12 +1306,12 @@ export default function App() {
 
   const copyWorkspaceEntriesToClipboard = async (entries: WorkspaceEntry[]) => {
     const current = workspace()
-    if (!current) throw new Error('请先打开此工作区')
+    if (!current) throw new Error(t('Open this workspace first'))
     while (openingTask) await openingTask
-    if (workspace() !== current || developmentPreparing || disposed) throw new Error('工作区已切换，请重新复制')
+    if (workspace() !== current || developmentPreparing || disposed) throw new Error(t('Workspace changed. Copy again.'))
     if (entries.some(containsCurrentDocument)) {
-      if (busy) throw new Error('请等待当前文件操作完成')
-      if (!await flush()) throw new Error('当前文档保存失败')
+      if (busy) throw new Error(t('Wait for the current file operation to finish'))
+      if (!await flush()) throw new Error(t('Could not save the current document'))
     }
     return desktopWorkspace.copyToClipboard(current.root, entries.map((entry) => entry.path))
   }
@@ -1317,12 +1319,12 @@ export default function App() {
   const pasteWorkspaceEntry = async (entry: WorkspaceEntry, target: string, move: boolean) => {
     const current = workspace()
     while (openingTask) await openingTask
-    if (!current || workspace() !== current || busy) throw new Error('请等待当前文件操作完成')
+    if (!current || workspace() !== current || busy) throw new Error(t('Wait for the current file operation to finish'))
     if (move) return moveWorkspaceEntry(entry, target)
     let cause: unknown
     const copied = await runFileAction(async () => {
       try {
-        if (containsCurrentDocument(entry) && !await flush()) throw new Error('当前文档保存失败')
+        if (containsCurrentDocument(entry) && !await flush()) throw new Error(t('Could not save the current document'))
         const destination = await desktopWorkspace.copy(folderFor(entry.path) ?? current.root, entry.path, target)
         setWorkspaceReveal(destination)
         refreshWorkspace()
@@ -1332,15 +1334,15 @@ export default function App() {
         cause = err
         return false
       }
-    }, '复制失败')
-    if (!copied) throw cause ?? new Error('复制失败')
+    }, 'Copy failed')
+    if (!copied) throw cause ?? new Error(t('Copy failed'))
   }
 
   const pasteWorkspaceClipboard = async (folder: string, localChangeCount?: number) => {
     const current = workspace()
     while (openingTask) await openingTask
     if (!current || workspace() !== current || busy || developmentPreparing || workspaceImporting()) {
-      throw new Error('请等待当前文件操作完成')
+      throw new Error(t('Wait for the current file operation to finish'))
     }
     setWorkspaceImporting(true)
     try {
@@ -1354,8 +1356,8 @@ export default function App() {
         }
         setFailure(undefined)
         setImportMessage(result.failed
-          ? `已粘贴 ${result.paths.length} 项，${result.failed} 项无法粘贴`
-          : `已粘贴 ${result.paths.length} 项`)
+          ? t('Pasted {0} · Failed {1}', result.paths.length, result.failed)
+          : t('Pasted {0}', result.paths.length))
       }
       return 'pasted'
     } finally {
@@ -1389,7 +1391,7 @@ export default function App() {
     }
     refreshWorkspace()
     return true
-  }, '保存失败')
+  }, 'Could not save')
 
   const insertAttachments = (editor: EditorHandle, attachments: (Attachment | VideoAttachment)[], range?: Range | 'end') => {
     if (!attachments.length) return
@@ -1433,14 +1435,14 @@ export default function App() {
       insertAttachments(editor, [attachment], range)
       setFailure(undefined)
       return true
-    }, '附件操作失败')
+    }, 'Attachment operation failed')
   }
 
   const pasteImages = (slice: Slice, sources: Map<string, string>) => {
     const document = path()
     if (!document) return
     void runFileAction(async editor => {
-      setAttachmentMessage('正在处理图片…')
+      setAttachmentMessage(t('Processing image…'))
       const references = documentImageReferences(editor.editor.state.doc)
       const replacements = new Map<string, string>()
       const local = [...sources.keys()].filter(src => !src.startsWith('data:'))
@@ -1452,12 +1454,12 @@ export default function App() {
       }
       for (const [src, name] of sources) {
         if (!src.startsWith('data:')) continue
-        if (src.length > 45 * 1024 * 1024) throw new Error('单张原图超过 32 MiB，请选择其他图片或使用链接')
+        if (src.length > 45 * 1024 * 1024) throw new Error(t('Image exceeds 32 MiB. Choose another image or use a link.'))
         const blob = await (await fetch(src)).blob()
         const file = new File([blob], name, { type: blob.type })
         setAttachmentMessage(attachmentProgress(file, replacements.size + 1, sources.size - local.length))
         const image = await desktopAttachments.importFile(document, file, references)
-        if (!image.image) throw new Error('无法识别剪贴板中的图片格式')
+        if (!image.image) throw new Error(t('Unrecognized clipboard image format'))
         replacements.set(src, image.href)
         references.hrefs.push(image.href)
       }
@@ -1466,7 +1468,7 @@ export default function App() {
       view.dispatch(view.state.tr.replaceSelection(pasted).setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView())
       setFailure(undefined)
       return true
-    }, '附件操作失败')
+    }, 'Attachment operation failed')
   }
 
   const insertFiles = (files: (File | string)[], range?: Range | 'end') => {
@@ -1481,7 +1483,7 @@ export default function App() {
             setAttachmentMessage(undefined)
             try {
               imported.push(await desktopAttachments.localVideo(document, file, crypto.randomUUID(), (fraction) => {
-                setImportMessage(`正在把 ${nameOf(file)} 转换为 MP4 ${Math.floor(fraction * 100)}%`)
+                setImportMessage(t('Converting {0} to MP4 · {1}%', nameOf(file), Math.floor(fraction * 100)))
               }))
             } finally {
               setImportMessage(undefined)
@@ -1499,7 +1501,7 @@ export default function App() {
       } finally {
         insertAttachments(editor, imported, range)
       }
-    }, '附件操作失败')
+    }, 'Attachment operation failed')
   }
 
   const importWorkspaceFiles = async (root: string, folder: string, files: string[], openCopy = false) => {
@@ -1515,12 +1517,12 @@ export default function App() {
         refreshWorkspace()
       }
       setImportMessage(result.failed
-        ? `已导入 ${result.paths.length} 项，${result.failed} 项无法导入`
-        : `已导入 ${result.paths.length} 项`)
+        ? t('Imported {0} · Failed {1}', result.paths.length, result.failed)
+        : t('Imported {0}', result.paths.length))
       if (openCopy && result.paths.length === 1) openWorkspaceEntry(fileEntry(result.paths[0]))
       return result.paths
     } catch {
-      setFailure('导入失败')
+      setFailure(t('Import failed'))
       return []
     } finally {
       setWorkspaceImporting(false)
@@ -1590,12 +1592,12 @@ export default function App() {
       }
       if (directories.size) {
         setFailure(undefined)
-        setImportMessage(`已打开 ${directories.size} 个工作区根目录`)
+        setImportMessage(t('Workspace folders opened · {0}', directories.size))
       }
       const files = payload.paths.filter(file => !directories.has(file))
       if (!files.length) return
       if (directories.size && !root && current && !intoDocument) {
-        if (current.folders?.length) setFailure('请将文件拖到目标根目录或文件夹')
+        if (current.folders?.length) setFailure(t('Drop files on a workspace folder or subfolder'))
         else await importWorkspaceFiles(current.root, current.root, files)
         return
       }
@@ -1613,14 +1615,14 @@ export default function App() {
           const toCopy = files.filter(file => file.slice(0, file.lastIndexOf(separator) + 1) !== destination)
           if (toCopy.length) await importWorkspaceFiles(current.root, current.root, toCopy)
           return true
-        }, '导入失败')
-      } else if (root) setFailure('请将文件拖到目标根目录或文件夹')
+        }, 'Import failed')
+      } else if (root) setFailure(t('Drop files on a workspace folder or subfolder'))
     } catch (error) {
-      setFailure(`导入失败 · ${String(error)}`)
+      setFailure(t('Import failed · {0}', String(error)))
     }
   })
 
-  const autoSaveMessage = () => autoSaveHint() ? '无需手动保存，编辑会自动保存' : ''
+  const autoSaveMessage = () => autoSaveHint() ? t('Changes are saved automatically') : ''
 
   const showAutoSaveHint = () => {
     clearTimeout(autoSaveHintTimer)
@@ -1688,6 +1690,7 @@ export default function App() {
   onSettled(() => {
     if (!desktop) return
     if (mac) {
+      void invoke('set_menu_locale', { locale }).catch(console.error)
       void import('./ui/subtitlePlugins').then(m => m.checkPluginsDaily()).catch(() => {})
       void invoke<number | null>('title_bar_button_center').then((center) => {
         if (!disposed && center !== null && center > 0 && Number.isFinite(center)) setTitleBarButtonCenter(`${center}px`)
@@ -1700,10 +1703,10 @@ export default function App() {
         if (import.meta.env.DEV) {
           const document = await invoke<string | null>('restore_document')
           if (!document || disposed) return
-          await runFileAction((editor) => readDocument(editor, document), '打开失败')
+          await runFileAction((editor) => readDocument(editor, document), 'Could not open')
           restoreDevelopmentPosition(document)
         }
-      }).catch(() => { if (!disposed) setFailure('读取工作区失败') }).finally(() => {
+      }).catch(() => { if (!disposed) setFailure(t('Could not load workspace')) }).finally(() => {
         if (!disposed) setRestoringWorkspace(false)
       })
     }
@@ -1714,7 +1717,7 @@ export default function App() {
       scheduleDiskCheck(0)
     }
     window.addEventListener('focus', onWindowFocus)
-    const fileDrops = desktop ? listenForFileDrops().catch(() => { setFailure('导入失败') }) : undefined
+    const fileDrops = desktop ? listenForFileDrops().catch(() => { setFailure(t('Import failed')) }) : undefined
     const listener = getCurrentWindow().onCloseRequested(async (event) => {
       if (busy || !handle) {
         event.preventDefault()
@@ -1732,7 +1735,7 @@ export default function App() {
       busy = false
       setEditable(handle, editorIsEditable())
     }).catch(() => {
-      setFailure('保存失败')
+      setFailure(t('Could not save'))
     })
     return () => {
       void settingsMenu?.then(unlisten => unlisten?.())
@@ -1786,7 +1789,7 @@ export default function App() {
         const target = path()
         if (target) {
           savedDoc = editor.editor.state.doc
-          void runFileAction((handle) => readDocument(handle, target, false), '打开失败')
+          void runFileAction((handle) => readDocument(handle, target, false), 'Could not open')
         }
       }
     }
@@ -1855,7 +1858,7 @@ export default function App() {
       } satisfies DevelopmentSnapshot
     }
     const saveSession = async (id: string) => {
-      if ((titleDraft() || titleWrite) && !await saveTitle()) throw new Error('文件名保存失败，已保留当前窗口')
+      if ((titleDraft() || titleWrite) && !await saveTitle()) throw new Error(t('Could not save the file name. The window is still open.'))
       developmentPreparing = id
       if (handle && !handle.editor.isDestroyed) setEditable(handle, false)
       // Give up before the dev bridge's 30 s timeout so the script reports why instead of a bare timeout.
@@ -1866,7 +1869,7 @@ export default function App() {
       if (disposed) throw new Error('Wait for the current hot update to finish')
       if (busy) throw new Error('A file operation has not finished after 20 s (busy); restart refused to avoid losing it')
       if (developmentPreparing !== id) throw new Error('Restart cancelled')
-      if (!await flush()) throw new Error('保存失败，已保留当前窗口')
+      if (!await flush()) throw new Error(t('Could not save. The window is still open.'))
       if (developmentPreparing !== id) throw new Error('Restart cancelled')
       await invoke('remember_document', { path: path() })
       if (developmentPreparing !== id) throw new Error('Restart cancelled')
@@ -1988,10 +1991,10 @@ export default function App() {
                 </Show>
                 <Show when={desktop && externalChange() && externalChange() === path() ? path() : undefined}>{(document) => (
                   <div class="external-change" role="alert">
-                    <span>这个文件在 Onebox 之外被修改了，这里还有没保存的编辑。</span>
+                    <span>{t('This file changed outside Onebox. You have unsaved edits.')}</span>
                     <div class="external-change-actions">
-                      <button type="button" onClick={() => void reloadFromDisk(document())}>载入外部版本</button>
-                      <button type="button" class="external-change-primary" onClick={() => void keepLocalVersion(document())}>保留我的版本</button>
+                      <button type="button" onClick={() => void reloadFromDisk(document())}>{t('Load external version')}</button>
+                      <button type="button" class="external-change-primary" onClick={() => void keepLocalVersion(document())}>{t('Keep my version')}</button>
                     </div>
                   </div>
                 )}</Show>
@@ -2024,12 +2027,12 @@ export default function App() {
                   sideBrowser={sideBrowserAvailable}
                 />
               </div>
-              <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">正在载入公众号排版…</aside>}><WechatPreview path={current().path} doc={current().doc}
+              <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">{t('Loading WeChat layout…')}</aside>}><WechatPreview path={current().path} doc={current().doc}
                 close={closeWechat} onResizing={resizingSide} onResizeBy={resizeSideBy} /></Loading>}</Show>
               <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
                 onResizing={resizingSide} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
-                onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure('打开失败'))} />}</Show>
+                onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
               <Show when={desktop && path()} keyed>
                 {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
                   editor={() => loading() ? undefined : handle?.editor}
@@ -2049,18 +2052,18 @@ export default function App() {
                 onClose={() => setPreview(undefined)} />
             </Show>
             <Show when={openingEntry()}>{(entry) => (
-              <section class="file-preview" aria-label="正在打开文件">
+              <section class="file-preview" aria-label={t('Opening file')}>
                 <header class="file-preview-toolbar">
                   <FileName name={entry().name} />
                   <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                 </header>
                 <div class={['preview-surface', { 'preview-surface-text': entry().markdown || /\.txt$/iu.test(entry().name) }]}>
-                  <PreviewLoading label="正在打开文件…" />
+                  <PreviewLoading label={t('Opening file…')} />
                 </div>
               </section>
             )}</Show>
             <Show when={emptyAfterDeletion() && !preview() && !openingEntry()}>
-              <div class="editor-empty" role="status">没有打开的文件</div>
+              <div class="editor-empty" role="status">{t('No file open')}</div>
             </Show>
           </div>
           <Show when={selectionPreview()} keyed>{(selection) => (
@@ -2073,13 +2076,13 @@ export default function App() {
       </div>
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
-        <span>{loadingStatus() && (openingEntry() || loading()) ? '正在载入' : saving() ? '正在保存' : workspaceMoving() ? '正在移动' : workspaceImporting() ? '正在导入' : activeFile() && (preview() || readonly()) ? '只读' : ''}</span>
+        <span>{loadingStatus() && (openingEntry() || loading()) ? t('Loading') : saving() ? t('Saving') : workspaceMoving() ? t('Moving') : workspaceImporting() ? t('Importing') : activeFile() && (preview() || readonly()) ? t('Read-only') : ''}</span>
         <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
         <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
-          <span class="document-word-count" title="汉字按字、英文按词统计">{wordCount().read().toLocaleString()} 字</span>
+          <span class="document-word-count" title={t('Counts individual Chinese characters and English words')}>{wordCount().read().toLocaleString(locale)} {t('words')}</span>
         </Show>
         <Show when={desktop}>
-          <button type="button" class="plugin-settings-button" aria-label="设置" title="设置" onClick={openSettings}>
+          <button type="button" class="plugin-settings-button" aria-label={t('Settings')} title={t('Settings')} onClick={openSettings}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3.4"/>
               <path d="M9.8 2h4.4l.7 2.5 2.1 1.2 2.5-.6 2.2 3.8-1.8 1.9v2.4l1.8 1.9-2.2 3.8-2.5-.6-2.1 1.2-.7 2.5H9.8l-.7-2.5L7 18.3l-2.5.6-2.2-3.8 1.8-1.9v-2.4L2.3 8.9l2.2-3.8 2.5.6 2.1-1.2Z"/>

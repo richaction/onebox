@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Gallery mode presents an image-heavy document as a photo grid. It is a view of
 // the same ProseMirror document, so every gallery edit is an ordinary transaction:
 // undo, autosave and external-change detection behave exactly as in the editor.
@@ -14,17 +15,17 @@ export type GalleryItem =
   | { kind: 'other'; key: string; pos: number; label: string }
 
 const otherLabels: Readonly<Record<string, string>> = {
-  table: '表格', codeBlock: '代码', blockquote: '引用', bulletList: '列表', orderedList: '列表',
-  footnoteDefinition: '脚注',
+  table: t('Table'), codeBlock: t('Code'), blockquote: t('Blockquote'), bulletList: t('List'), orderedList: t('List'),
+  footnoteDefinition: t('Footnote'),
 }
 
 function otherLabel(node: Node) {
-  if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return '图表'
+  if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return t('Chart')
   if (node.type.name === 'paragraph') {
-    if (markedVideo(node)) return '视频'
-    if (node.childCount === 1 && node.firstChild?.type.name === 'math') return '公式'
+    if (markedVideo(node)) return t('Video')
+    if (node.childCount === 1 && node.firstChild?.type.name === 'math') return t('Equation')
   }
-  return otherLabels[node.type.name] ?? '内容'
+  return otherLabels[node.type.name] ?? t('Content')
 }
 
 /** Whether a paragraph holds only images: one standalone image or a 「组合为网格」 group. */

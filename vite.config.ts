@@ -63,5 +63,5 @@ export default defineConfig({
     entries: ['index.html'],
     include: ['lowlight', 'mathlive/ssr', 'yaml', ...codeLanguageIds.map((id) => `highlight.js/lib/languages/${id}`)],
   },
-  test: { environment: 'happy-dom', globals: false, include: ['tests/**/*.test.ts'] },
+  test: { environment: 'happy-dom', setupFiles: ['./tests/setup.ts'], globals: false, include: ['tests/**/*.test.ts'] },
 })

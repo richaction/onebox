@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { reachesDragThreshold } from './buttonClickTolerance'
 
 type PreviewMedia = HTMLElement | SVGSVGElement
@@ -16,7 +17,7 @@ export function prepareDiagramImage(original: SVGSVGElement) {
   svg.setAttribute('height', String(height))
   svg.style.removeProperty('max-width')
   const image = original.ownerDocument.createElement('img')
-  image.alt = original.querySelector('title')?.textContent || 'Mermaid 图'
+  image.alt = original.querySelector('title')?.textContent || t('Mermaid diagram')
   const description = original.querySelector('desc')?.textContent
   if (description) image.setAttribute('aria-description', description)
   image.draggable = false
@@ -36,7 +37,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   const toolbar = viewport.ownerDocument.createElement('div')
   toolbar.className = 'rich-preview-zoom-tools'
   toolbar.setAttribute('role', 'group')
-  toolbar.setAttribute('aria-label', '预览缩放')
+  toolbar.setAttribute('aria-label', t('Preview zoom'))
   const button = (label: string, text: string, activate: () => void) => {
     const control = viewport.ownerDocument.createElement('button')
     control.type = 'button'
@@ -53,15 +54,15 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   let painted = { ...offset, scale }
   let geometry: { viewport: DOMRect; media: DOMRect } | undefined
   let frame = 0
-  const zoomOut = button('缩小', '−', () => zoom(scale / zoomStep))
-  const reset = button('恢复默认缩放', '100%', () => {
+  const zoomOut = button(t('Zoom out'), '−', () => zoom(scale / zoomStep))
+  const reset = button(t('Reset zoom'), '100%', () => {
     scale = 1
     offset = { x: 0, y: 0 }
     schedule()
   })
-  const zoomIn = button('放大', '+', () => zoom(scale * zoomStep))
+  const zoomIn = button(t('Zoom in'), '+', () => zoom(scale * zoomStep))
   viewport.dataset.pointerDragHandle = ''
-  viewport.setAttribute('aria-description', '用方向键移动图面')
+  viewport.setAttribute('aria-description', t('Pan with the arrow keys'))
 
   function useNaturalSize() {
     if (!(media instanceof HTMLImageElement || media instanceof SVGSVGElement)) return

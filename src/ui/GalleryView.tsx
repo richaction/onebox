@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Gallery mode: the open document as a photo grid. Every edit made here is a
 // transaction on the same editor, so undo, autosave and conflict detection apply.
 import type { Node } from '@tiptap/pm/model'
@@ -78,8 +79,8 @@ export default function GalleryView(props: {
   }
   const editCaption = (item: ImageItem) => {
     if (!props.editable) return
-    const { dialog, body, footer } = createDialog({ className: 'gallery-caption', title: '编辑说明', onClose: () => dialog.close() })
-    const { field, input } = dialogField({ label: '图片说明', icon: 'type', placeholder: '描述这张图片', hint: '保存为 Markdown 图片的替代文字' })
+    const { dialog, body, footer } = createDialog({ className: 'gallery-caption', title: t('Edit caption'), onClose: () => dialog.close() })
+    const { field, input } = dialogField({ label: t('Image caption'), icon: 'type', placeholder: t('Describe this image'), hint: t('Save as Markdown alt text') })
     input.value = item.alt
     const save = () => {
       const current = byKey(item.key)
@@ -88,7 +89,7 @@ export default function GalleryView(props: {
     }
     input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) save() }
     body.append(field)
-    footer.append(dialogButton('取消', () => dialog.close()), dialogButton('保存', save, 'primary'))
+    footer.append(dialogButton(t('Cancel'), () => dialog.close()), dialogButton(t('Save'), save, 'primary'))
     dialog.onclose = () => dialog.remove()
     document.body.append(dialog)
     dialog.showModal()
@@ -185,9 +186,9 @@ export default function GalleryView(props: {
     const ratio = () => ratios()[image().key] ?? 1
     return (
       <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={false}
-        title={props.editable ? '点击查看，拖动排序' : '点击查看'}
+        title={props.editable ? t('Click to view, drag to reorder') : t('Click to view')}
         style={{ '--ratio': ratio() }}
-        aria-label={image().alt || '图片'}
+        aria-label={image().alt || t('Image')}
         // A click previews straight away; there is no selection state.
         onClick={() => openPreview(image().key)}
         onKeyDown={event => onKey(event, image())}
@@ -210,32 +211,32 @@ export default function GalleryView(props: {
   /** The gallery controls; in the document title bar when a slot is given, else above the grid. */
   function Toolbar(bar: { inline?: boolean }) {
     return (
-      <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label="画廊">
-        <span class="gallery-count">画廊 · {images().length} 张</span>
-        <div class="gallery-segment" role="radiogroup" aria-label="排法">
+      <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label={t('Gallery')}>
+        <span class="gallery-count">{t('Gallery · {0}', images().length)}</span>
+        <div class="gallery-segment" role="radiogroup" aria-label={t('Layout')}>
           <button type="button" role="radio" aria-checked={props.layout === 'portrait' ? 'true' : 'false'} disabled={!props.editable}
-            onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>竖屏</button>
+            onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>{t('Portrait')}</button>
           <button type="button" role="radio" aria-checked={props.layout === 'rows' ? 'true' : 'false'} disabled={!props.editable}
-            onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>原比例</button>
+            onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>{t('Original ratio')}</button>
         </div>
-        <div class="gallery-segment" role="radiogroup" aria-label="大小">
+        <div class="gallery-segment" role="radiogroup" aria-label={t('Size')}>
           <For each={['small', 'medium', 'large'] as const}>{value => (
             <button type="button" role="radio" aria-checked={size() === value ? 'true' : 'false'} onClick={() => chooseSize(value)}>
-              {{ small: '小', medium: '中', large: '大' }[value]}
+              {{ small: t('Small'), medium: t('Medium'), large: t('Large') }[value]}
             </button>
           )}</For>
         </div>
         <Show when={props.editable && props.onAddImage}>
-          <button type="button" class="gallery-action" title="也可直接粘贴图片（⌘V / Ctrl+V）" onClick={() => props.onAddImage?.()}>＋ 添加图片</button>
+          <button type="button" class="gallery-action" title={t('You can also paste images (⌘V / Ctrl+V)')} onClick={() => props.onAddImage?.()}>{t('＋ Add images')}</button>
         </Show>
-        <button type="button" class="gallery-action" title="退出画廊模式（⌘⇧G）" onClick={() => props.onExit()}>退出</button>
+        <button type="button" class="gallery-action" title={t('Exit gallery mode (⌘⇧G)')} onClick={() => props.onExit()}>{t('Exit')}</button>
       </div>
     )
   }
 
   return (
     <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px' }}
-      aria-label="画廊">
+      aria-label={t('Gallery')}>
       <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
         <Portal mount={host()}><Toolbar /></Portal>
       )}</Show>
@@ -250,7 +251,7 @@ export default function GalleryView(props: {
             </Match>
             <Match when={item().kind === 'other'}>
               <button type="button" class="gallery-other" onClick={() => props.onExit(item().pos)}>
-                此处有 1 个{(item() as OtherItem).label} · 在编辑器中查看
+                {t('Contains 1 ')}{(item() as OtherItem).label} {t('· View in editor')}
               </button>
             </Match>
           </Switch>
@@ -263,16 +264,16 @@ export default function GalleryView(props: {
         return (
           <Portal>
             <div class="gallery-menu block-menu" role="menu" style={{ left: open().x + 'px', top: open().y + 'px' }}>
-              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>查看</button>
+              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>{t('View item')}</button>
               <Show when={props.onCopyImage}>
-                <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onCopyImage?.(target.src))}>复制图片</button>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onCopyImage?.(target.src))}>{t('Copy image')}</button>
               </Show>
               <Show when={props.editable}>
-                <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>编辑说明</button>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>{t('Edit caption')}</button>
               </Show>
-              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onExit(target.pos))}>在编辑器中定位</button>
+              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onExit(target.pos))}>{t('Reveal in editor')}</button>
               <Show when={props.editable}>
-                <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>删除</button>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>{t('Delete')}</button>
               </Show>
             </div>
           </Portal>

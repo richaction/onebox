@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Keep the box and its label separate so wrapped lines and strike-through survive rich-text paste.
 export function taskRow(item: Element, accent: string) {
   const doc = item.ownerDocument
@@ -47,7 +48,7 @@ export function taskRow(item: Element, accent: string) {
 
   const box = doc.createElement('span')
   box.setAttribute('role', 'img')
-  box.setAttribute('aria-label', done ? '已完成' : '待办')
+  box.setAttribute('aria-label', done ? t('Completed') : t('To do'))
   box.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:1em;height:1em;margin-left:-1.5em;margin-right:.5em;' +
     'border-radius:.25em;vertical-align:middle;overflow:hidden;text-align:center;text-indent:0;letter-spacing:0;' +
     'font-family:Arial,sans-serif;font-weight:700;line-height:1;border:1.4px solid ' +

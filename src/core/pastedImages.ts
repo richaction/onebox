@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { Fragment, Slice, type Node } from '@tiptap/pm/model'
 import { isRelativeResource } from './attachmentLinks'
 
@@ -18,7 +19,7 @@ export function pastedImageSources(slice: Slice) {
   slice.content.descendants(node => {
     if (node.type.name !== 'image') return
     const src = node.attrs.src as string
-    if (src.startsWith('data:image/') || isRelativeResource(src)) sources.set(src, node.attrs.alt || '图片')
+    if (src.startsWith('data:image/') || isRelativeResource(src)) sources.set(src, node.attrs.alt || t('Image'))
   })
   return sources
 }

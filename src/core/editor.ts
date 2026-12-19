@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { Editor, Extension, type JSONContent } from '@tiptap/core'
 import { Fragment, Mark } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
@@ -237,7 +238,7 @@ export function createEditor(opts: {
     editorProps: {
       attributes: state => ({
         style: `--md-marker-chars: ${listMarkerCharacters(state.doc)}`,
-        'aria-label': opts.editable === false ? 'Markdown 预览' : 'Markdown 编辑器',
+        'aria-label': opts.editable === false ? t('Markdown preview') : t('Markdown editor'),
         'aria-multiline': 'true', role: 'textbox',
         autocorrect: 'off', autocapitalize: 'none',
       }),
