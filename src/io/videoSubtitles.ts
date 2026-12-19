@@ -9,7 +9,7 @@ import { translateTrack } from './subtitleTranslation'
 type Source = { document: string; href: string }
 type Burn = { kind: 'burn'; mode: 'en' | 'zh' | 'both'; shift: number }
 type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | Burn
-type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean }
+type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean; videoExport?: 'active' | 'done' | 'failed' | 'cancelled' }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
 const sessions = new Map<string, ReturnType<typeof session>>()
@@ -80,29 +80,35 @@ function session(source: Source, release: () => void) {
     const { signal } = job
     let track = state.track
     let error: string | undefined
-    const progress = (progress: string, fraction?: number) => update({ track, progress, fraction })
+    const exporting = typeof action !== 'string' && 'kind' in action
+    let videoExport: State['videoExport']
+    const progress = (progress: string, fraction?: number) => update({ track, progress, fraction, videoExport })
     const saveTrack = async (next: Track) => {
       signal.throwIfAborted()
       await persist(next)
       track = next
     }
     try {
-      if (typeof action !== 'string' && 'kind' in action) {
+      if (exporting) {
         if (!track) return
-        progress(t('Exporting captioned video…'))
+        videoExport = 'active'
+        progress(t('Preparing captions…'))
         const cues = exportCues(track, action.mode, action.shift)
         if (!cues.length) throw new Error(t('No usable captions found'))
         const filename = decodeURIComponent(source.href.split('/').at(-1)!).split(/[/\\]/).at(-1)!.replace(/\.[^.]*$/, '') + '-subtitled.mp4'
         const path = await save({ defaultPath: await join(await downloadDir(), filename), filters: [{ name: 'MP4', extensions: ['mp4'] }] })
-        if (!path || signal.aborted) return
+        if (!path || signal.aborted) { videoExport = undefined; return }
         const id = 'burn:' + crypto.randomUUID()
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         try {
           const updates = new Channel<number>(fraction => {
-            if (job?.signal === signal && !signal.aborted) progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
+            if (job?.signal !== signal || signal.aborted) return
+            if (fraction >= 1) progress(t('Saving video…'), 1)
+            else progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
           })
           await invoke('export_captioned_video', { ...source, id, path, cues, updates })
+          videoExport = 'done'
         } finally {
           signal.removeEventListener('abort', cancel)
         }
@@ -134,9 +140,10 @@ function session(source: Source, release: () => void) {
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)
+      if (exporting) videoExport = signal.aborted ? 'cancelled' : 'failed'
     } finally {
       job = undefined
-      update({ track, error })
+      update({ track, error, videoExport })
     }
   }
   return {

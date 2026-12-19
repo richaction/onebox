@@ -52,7 +52,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -68,6 +68,7 @@ const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...oth
 const searchBlocks = [...blockCommands, dividerCommand]
 const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
+const exportVideoAction: Action = { label: t('Export video with captions…'), search: '', icon: 'export', mediaAction: 'export' }
 const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
@@ -229,12 +230,14 @@ export default function EditorShell(props: {
     if (!open) return
     return { label: open.menu.label, items: children(), active: open.active }
   })
-  const mediaActions = ({ kind, href, openPreview, snapshot, pos }: MediaTarget) => {
+  const mediaActions = (media: MediaTarget) => {
+    const { kind, href, openPreview, snapshot, pos } = media
     const actions: Action[] = []
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
     if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
       actions.push(copyMediaAction)
     }
+    if (media.kind === 'video' && media.exportVideo) actions.push(exportVideoAction)
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
@@ -477,6 +480,8 @@ export default function EditorShell(props: {
       const { kind, href, pos, openPreview, snapshot } = current.media
       if (item.mediaAction === 'remove') {
         if (pos !== undefined) removeMediaReference(editor.view, pos)
+      } else if (item.mediaAction === 'export') {
+        if (current.media.kind === 'video') current.media.exportVideo?.()
       } else if (item.mediaAction === 'open') {
         if (openPreview) openPreview()
         else if (href) props.openResource?.(href)

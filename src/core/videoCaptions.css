@@ -224,3 +224,60 @@
   .video-cc-job progress:indeterminate { animation: none; background-position: center; }
   .video-cc-job progress::-webkit-progress-value { transition: none; }
 }
+
+.video-export-item,
+.video-export-status {
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  max-width: calc(100% - 12px);
+  color: #fff;
+  background: #161618f5;
+  border: 1px solid #ffffff30;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #0003;
+  font: 13px/1.4 system-ui, sans-serif;
+  user-select: none;
+}
+.video-export-item {
+  width: max-content;
+  padding: 9px 14px;
+  cursor: pointer;
+}
+.video-export-item:hover { background: #303033; }
+.video-export-status {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  margin: 0;
+  padding: 8px 10px;
+  column-gap: 12px;
+  text-align: left;
+}
+.video-export-status [role=status] { overflow-wrap: anywhere; min-width: 0; }
+.video-export-status[data-state=active] { width: min(280px, 92%); padding-bottom: 12px; }
+.video-export-status[data-state=active] [role=status]::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #ffffff42;
+  border-top-color: #75bcff;
+  border-radius: 50%;
+  vertical-align: -2px;
+  margin-right: 7px;
+  animation: preview-spin .8s linear infinite;
+}
+.video-export-status button {
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: #96cdff;
+  cursor: pointer;
+}
+.video-export-status button:hover { background: #ffffff20; }
+.video-export-status button:disabled { opacity: .6; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .video-export-status[data-state=active] [role=status]::before { animation: none; }
+}

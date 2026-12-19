@@ -6,7 +6,8 @@ import './videoCaptions.css'
 
 type Mode = 'off' | 'zh' | 'en' | 'both'
 
-export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path: string, href: string) {
+export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path: string, href: string,
+  mediaActions?: { exportVideo?: () => void }) {
   const doc = card.ownerDocument
   const top = doc.createElement('div')
   top.className = 'video-letterbox'
@@ -62,7 +63,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   for (const name of events) media.addEventListener(name, sync)
   function select(value: Mode) {
     mode = value
-    if (exportVideo) exportVideo.disabled = value === 'off'
+    updateExportAction()
     top.hidden = panel.hidden = mode === 'off'
     panel.dataset.mode = value
     cc.dataset.active = String(!panel.hidden)
@@ -73,7 +74,42 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     menu.hidden = !open
     cc.setAttribute('aria-expanded', String(open))
   }
+  const exportItem = doc.createElement('button')
+  exportItem.type = 'button'
+  exportItem.className = 'video-export-item'
+  exportItem.textContent = t('Export video with captions…')
+  const exportMode = () => track && mode !== 'off' && !busy && !editing ? mode : undefined
+  function exportVideo() {
+    exportItem.remove()
+    const selected = exportMode()
+    if (!selected) return
+    toggle(false)
+    media.pause()
+    void job.start({ kind: 'burn', mode: selected, shift })
+  }
+  function updateExportAction() {
+    const available = exportMode()
+    if (mediaActions) mediaActions.exportVideo = available ? exportVideo : undefined
+    if (!available) exportItem.remove()
+  }
+  // Expanded gallery previews live in a dialog outside the editor's block menu.
+  function openExportMenu(event: MouseEvent) {
+    if (!exportMode() || !(event.target instanceof Element) || event.target.closest('button, textarea, .video-cc-menu')) return
+    event.preventDefault()
+    event.stopPropagation()
+    toggle(false)
+    card.append(exportItem)
+    const rect = card.getBoundingClientRect()
+    exportItem.style.left = Math.max(0, Math.min(event.clientX - rect.left, rect.width - exportItem.offsetWidth)) + 'px'
+    exportItem.style.top = Math.max(0, Math.min(event.clientY - rect.top, rect.height - exportItem.offsetHeight)) + 'px'
+    exportItem.focus({ preventScroll: true })
+  }
+  exportItem.onmousedown = event => event.preventDefault()
+  exportItem.onclick = exportVideo
+  exportItem.onblur = () => exportItem.remove()
+  if (!mediaActions) card.addEventListener('contextmenu', openExportMenu, true)
   const outside = (e: Event) => {
+    if (exportItem.parentNode && !e.composedPath().includes(exportItem)) exportItem.remove()
     if (!menu.hidden && !e.composedPath().includes(menu) && !e.composedPath().includes(cc)) toggle(false)
   }
   doc.addEventListener('pointerdown', outside, true)
@@ -88,9 +124,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       if (!editing) return
       editing()
       editing = undefined
+      updateExportAction()
       cc.disabled = false
       paint(media.currentTime, true)
     }, offset)
+    updateExportAction()
   }
   for (const [line, language] of [[zh, 'zh'], [en, 'en']] as const) {
     // Keep the focusable preview from scrolling into view before the double-click.
@@ -112,6 +150,12 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     }
   }
   const escape = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && exportItem.parentNode) {
+      e.preventDefault()
+      e.stopPropagation()
+      exportItem.remove()
+      return
+    }
     if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); toggle(false); cc.focus() }
   }
   card.addEventListener('keydown', escape)
@@ -143,12 +187,27 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   const status = doc.createElement('span')
   status.setAttribute('role', 'status')
   const meter = doc.createElement('progress')
-  let exportVideo: HTMLButtonElement | undefined
+  let dismissTimer: ReturnType<typeof setTimeout> | undefined
+  const stop = doc.createElement('button')
+  stop.type = 'button'
+  const dismiss = () => {
+    clearTimeout(dismissTimer)
+    progressRow.remove()
+    progressRow.classList.remove('video-export-status')
+  }
+  stop.onclick = () => {
+    if (!busy) return dismiss()
+    stop.disabled = true
+    status.textContent = t('Cancelling export…')
+    job.cancel()
+  }
   const job = watchSubtitles({ document: path, href }, state => {
     const next = state.track
     const changed = next !== track
     busy = !!state.progress
-    cc.textContent = state.progress ? '…' : 'CC'
+    updateExportAction()
+    cc.disabled = !!editing || state.videoExport === 'active'
+    cc.textContent = state.progress && !state.videoExport ? '…' : 'CC'
     cc.title = state.progress ?? t('Captions')
     if (state.progress) {
       status.textContent = state.progress
@@ -156,7 +215,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       if (state.fraction === undefined) meter.removeAttribute('value')
       else meter.value = state.fraction
       // Keep focus on Cancel and preserve the bar transition between streamed lines.
-      if (!changed && progressRow.parentNode === menu) return
+      if (!changed && progressRow.parentNode === (state.videoExport ? card : menu)) return
     }
     const dual = next?.cues.every(c => c.en && c.zh)
     if (changed) {
@@ -166,9 +225,23 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       en.title = next?.language === 'en' ? t('Double-click to edit original') : t('Double-click to edit translation')
       select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
     }
+    dismiss()
     menu.replaceChildren()
-    exportVideo = undefined
-    if (state.error) note(state.error)
+    if (state.videoExport) {
+      toggle(false)
+      progressRow.classList.add('video-export-status')
+      progressRow.dataset.state = state.videoExport
+      stop.disabled = false
+      stop.textContent = busy ? t('Cancel') : t('Close')
+      progressRow.replaceChildren(status, stop)
+      card.append(progressRow)
+      if (busy) {
+        progressRow.append(meter)
+        return
+      }
+      status.textContent = state.error ?? (state.videoExport === 'done' ? t('Video exported') : t('Video export cancelled'))
+      if (!state.error) dismissTimer = setTimeout(dismiss, 3200)
+    } else if (state.error) note(state.error)
     if (next) {
       const options = { off: t('Captions off'), zh: t('Chinese'), en: 'English', both: t('Chinese and English') }
       for (const key of Object.keys(options) as Mode[]) {
@@ -201,11 +274,6 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     } else {
       button(dual ? t('Retranslate with GPT') : t('Translate with GPT'), () => void job.start('translate')).title = t('Only caption text goes to GPT')
       button(t('Export captions…'), () => void exportSubtitles(next, href).catch(e => note(String(e))))
-      exportVideo = button(t('Export video with captions…'), () => {
-        if (mode !== 'off') void job.start({ kind: 'burn', mode, shift })
-      })
-      exportVideo.disabled = mode === 'off'
-      exportVideo.title = t('Burn the selected captions and timing adjustment into a new MP4')
     }
     button(t('Import SRT / VTT…'), () => picker.click())
     button(t('Local transcription · Whisper'), () => void job.start('whisper')).title = t('Whisper Small · Multilingual · About 198 MB')
@@ -215,6 +283,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     editing?.()
     editing = undefined
     job.destroy()
+    track = undefined
+    dismiss()
+    if (mediaActions) mediaActions.exportVideo = undefined
+    exportItem.remove()
+    card.removeEventListener('contextmenu', openExportMenu, true)
     doc.removeEventListener('pointerdown', outside, true)
     card.removeEventListener('keydown', escape)
     for (const name of events) media.removeEventListener(name, sync)

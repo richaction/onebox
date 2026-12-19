@@ -139,17 +139,29 @@ fn bitrate(height: u32) -> &'static str {
     }
 }
 
-fn arguments(plan: &Plan, input: &Path, output: &Path, subtitles: Option<&Path>) -> Vec<std::ffi::OsString> {
+#[derive(Clone, Copy)]
+pub(crate) struct CaptionStrip<'a> {
+    pub playlist: &'a Path,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn arguments(plan: &Plan, input: &Path, output: &Path, subtitles: Option<CaptionStrip<'_>>) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = ["-nostdin", "-hide_banner", "-v", "error", "-progress", "pipe:1", "-y", "-i"]
         .map(Into::into)
         .to_vec();
     args.push(input.into());
-    if let Some(list) = subtitles {
-        args.extend(["-f", "concat", "-safe", "1", "-i"].map(Into::into));
-        args.push(list.into());
+    if let Some(strip) = subtitles {
+        args.extend(["-stats_period", "0.25", "-f", "concat", "-safe", "1", "-i"].map(Into::into));
+        args.push(strip.playlist.into());
+        // Keep both bars in the padded base, even between cues and after the last one.
+        // YUV 4:2:0 requires an even offset for the original picture.
+        let width = plan.display_width.next_multiple_of(2);
+        let scaled = width as f64 * strip.height as f64 / strip.width as f64;
+        let bar = ((scaled / 2.0).round() as u32).max(1) * 2;
         let graph = format!(
-            "[1:v]format=rgba,scale={}:-2[subs];[0:{}]pad=ceil(iw/2)*2:ceil(ih/2)*2[base];[base][subs]overlay=0:H-h:eof_action=pass[out]",
-            plan.display_width, plan.video
+            "[1:v]format=rgba,scale={width}:{bar}[subs];[0:{}]pad=ceil(iw/2)*2:ceil(ih/2)*2+2*{bar}:0:{bar}:black[base];[base][subs]overlay=0:H-h:eof_action=pass[out]",
+            plan.video
         );
         args.extend(["-filter_complex".into(), graph.into(), "-map".into(), "[out]".into()]);
     } else {
@@ -200,7 +212,7 @@ pub(crate) fn to_mp4(input: &Path, output: &Path, job: &dyn Job) -> Result<(), S
     encode_mp4(input, output, job, None)
 }
 
-pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: Option<&Path>) -> Result<(), String> {
+pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: Option<CaptionStrip<'_>>) -> Result<(), String> {
     let (Some(ffmpeg), Some(ffprobe)) = (sidecar("ffmpeg"), sidecar("ffprobe")) else {
         return Err("缺少视频转换组件（ffmpeg），无法导入这种格式".into());
     };

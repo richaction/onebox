@@ -1,7 +1,7 @@
 #import <AppKit/AppKit.h>
 
-// Render a transparent subtitle strip at a fixed resolution. FFmpeg scales it to the frame.
-static void drawLine(NSString *text, NSRect region, CGFloat size) {
+// Render one subtitle strip on a transparent canvas. FFmpeg scales it to the frame.
+static void drawLine(NSString *text, NSRect region, CGFloat size, BOOL secondary) {
     if (!text.length) return;
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.alignment = NSTextAlignmentCenter;
@@ -10,8 +10,8 @@ static void drawLine(NSString *text, NSRect region, CGFloat size) {
     NSRect bounds;
     NSStringDrawingOptions options = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
     do {
-        attributes = @{ NSFontAttributeName: [NSFont systemFontOfSize:size weight:NSFontWeightMedium],
-                        NSForegroundColorAttributeName: NSColor.whiteColor,
+        attributes = @{ NSFontAttributeName: [NSFont systemFontOfSize:size weight:(secondary ? NSFontWeightRegular : NSFontWeightMedium)],
+                        NSForegroundColorAttributeName: secondary ? [NSColor colorWithWhite:0.80 alpha:1] : NSColor.whiteColor,
                         NSParagraphStyleAttributeName: paragraph };
         bounds = [text boundingRectWithSize:NSMakeSize(region.size.width, CGFLOAT_MAX)
                                    options:options attributes:attributes];
@@ -22,10 +22,10 @@ static void drawLine(NSString *text, NSRect region, CGFloat size) {
     [text drawWithRect:region options:options attributes:attributes];
 }
 
-int onebox_caption_png(const char *path, const char *zh, const char *en) {
+int onebox_caption_png(const char *path, unsigned width, unsigned height, const char *zh, const char *en) {
     @autoreleasepool {
         NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
-            initWithBitmapDataPlanes:NULL pixelsWide:1280 pixelsHigh:144 bitsPerSample:8
+            initWithBitmapDataPlanes:NULL pixelsWide:width pixelsHigh:height bitsPerSample:8
             samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
             bytesPerRow:0 bitsPerPixel:0];
         NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
@@ -33,19 +33,16 @@ int onebox_caption_png(const char *path, const char *zh, const char *en) {
         [NSGraphicsContext saveGraphicsState];
         @try {
             NSGraphicsContext.currentContext = context;
-            NSRectFillUsingOperation(NSMakeRect(0, 0, 1280, 144), NSCompositingOperationClear);
+            NSRectFillUsingOperation(NSMakeRect(0, 0, width, height), NSCompositingOperationClear);
             NSString *top = [NSString stringWithUTF8String:zh];
             NSString *bottom = [NSString stringWithUTF8String:en];
-            if (top.length || bottom.length) {
-                BOOL dual = top.length && bottom.length;
-                [[NSColor colorWithWhite:0 alpha:0.68] setFill];
-                NSRectFill(NSMakeRect(0, 0, 1280, dual ? 144 : 84));
-                if (dual) {
-                    drawLine(top, NSMakeRect(40, 72, 1200, 68), 38);
-                    drawLine(bottom, NSMakeRect(40, 4, 1200, 68), 32);
-                } else {
-                    drawLine(top.length ? top : bottom, NSMakeRect(40, 4, 1200, 76), 38);
-                }
+            CGFloat inset = width * 0.04;
+            CGFloat lineWidth = width - 2 * inset;
+            if (top.length && bottom.length) {
+                drawLine(top, NSMakeRect(inset, 54, lineWidth, 44), 34, NO);
+                drawLine(bottom, NSMakeRect(inset, 12, lineWidth, 40), 28, YES);
+            } else {
+                drawLine(top.length ? top : bottom, NSMakeRect(inset, 6, lineWidth, height - 12), 34, NO);
             }
         } @finally {
             [NSGraphicsContext restoreGraphicsState];

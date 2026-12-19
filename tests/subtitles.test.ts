@@ -130,10 +130,51 @@ it('exports the selected lines and shifts the timeline without changing the edit
   expect(track.cues[0].zh).toBe('一')
 })
 
-it('exports from CC using the current language and offset without writing the track or document', async () => {
+it('offers export in the editor video context menu and surfaces failures on the video', async () => {
+  const { render } = await import('@solidjs/web')
+  const { createComponent } = await import('solid-js')
+  const { afterUiEvent } = await import('./uiEvents')
+  const { default: EditorShell } = await import('../src/ui/EditorShell')
+  const calls = vi.mocked(invoke).mockClear().mockImplementation(async command => {
+    if (command === 'video_subtitles') return JSON.stringify(parseSubtitle(source))
+    if (command === 'export_captioned_video') throw new Error('无法写入')
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const onUpdate = vi.fn()
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: '[视频](assets/video.mp4 "onebox-video")',
+    onReady: vi.fn(), onUpdate, resolveVideo: async () => 'asset://localhost/video.mp4',
+    imageContext: () => '/notes/test.md',
+  }), host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.video-captions[data-mode=en]')).toBeTruthy())
+    const card = host.querySelector('.video-card')!
+    afterUiEvent(() => card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 90,
+    })))
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+      .find(button => button.textContent?.includes('导出带字幕的视频'))
+    expect(item).toBeTruthy()
+    afterUiEvent(() => item!.click())
+    await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('无法写入'))
+    expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.objectContaining({ href: 'assets/video.mp4' }))
+    card.querySelector<HTMLButtonElement>('.video-export-status button')!.click()
+    expect(card.querySelector('.video-export-status')).toBeNull()
+    expect(onUpdate).not.toHaveBeenCalled()
+  } finally { dispose(); host.remove() }
+})
+
+it('exports from the preview context menu with the current CC selection, timing and visible progress', async () => {
   const track = { language: 'en', cues: [{ start: 1, end: 2, zh: '你好', en: 'Hello' }] }
-  const calls = vi.mocked(invoke).mockClear().mockImplementation(async command =>
-    command === 'video_subtitles' ? JSON.stringify(track) : undefined)
+  const pending = Promise.withResolvers<void>()
+  let updates!: { onmessage: (fraction: number) => void }
+  const calls = vi.mocked(invoke).mockClear().mockImplementation(async (command, args) => {
+    if (command === 'video_subtitles') return JSON.stringify(track)
+    if (command === 'export_captioned_video') {
+      updates = (args as { updates: typeof updates }).updates
+      return pending.promise
+    }
+  })
   const card = document.createElement('div')
   const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'test.md', 'assets/clip.mp4')
   const button = (text: string) => Array.from(card.querySelectorAll('button')).find(b => b.textContent === text)!
@@ -143,13 +184,49 @@ it('exports from CC using the current language and offset without writing the tr
     button('English').click()
     button('CC').click()
     button('+').click()
+    expect(button('导出带字幕的视频…')).toBeUndefined()
+    card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
     button('导出带字幕的视频…').click()
+    expect(card.querySelector<HTMLElement>('.video-cc-menu')!.hidden).toBe(true)
+    const meter = card.querySelector<HTMLProgressElement>('.video-export-status progress')!
+    expect(meter.hasAttribute('value')).toBe(false)
     await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.objectContaining({
       document: 'test.md', href: 'assets/clip.mp4', path: '/exports/copy.mp4',
       cues: [{ start: 1.1, end: 2.1, en: 'Hello', zh: '' }],
     })))
+    updates.onmessage(.37)
+    expect(meter.value).toBe(.37)
+    expect(card.querySelector('.video-export-status')?.textContent).toContain('37%')
+    updates.onmessage(1)
+    expect(card.querySelector('.video-export-status')?.textContent).toContain('正在保存视频')
+    pending.resolve()
+    await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('视频已导出'))
     expect(calls.mock.calls.map(([command]) => command)).toEqual(['video_subtitles', 'export_captioned_video'])
   } finally { destroy() }
+})
+
+it('cancels a video export outside CC and restores the context action', async () => {
+  const pending = Promise.withResolvers<void>()
+  const calls = vi.mocked(invoke).mockClear().mockImplementation(async command => {
+    if (command === 'video_subtitles') return JSON.stringify(parseSubtitle(source))
+    if (command === 'export_captioned_video') return pending.promise
+    if (command === 'cancel_media_import') pending.reject('已取消')
+  })
+  const card = document.createElement('div')
+  const actions: { exportVideo?: () => void } = {}
+  const destroy = attachCaptions(card, card.appendChild(document.createElement('video')), 'cancel.md', 'clip.mp4', actions)
+  try {
+    await vi.waitFor(() => expect(actions.exportVideo).toBeTruthy())
+    actions.exportVideo!()
+    expect(actions.exportVideo).toBeUndefined()
+    await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_captioned_video', expect.anything()))
+    card.querySelector<HTMLButtonElement>('.video-export-status button')!.click()
+    await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('已取消视频导出'))
+    expect(calls).toHaveBeenCalledWith('cancel_media_import', { id: (calls.mock.calls[1][1] as { id: string }).id })
+    expect(actions.exportVideo).toBeTruthy()
+  } finally { destroy() }
+  expect(actions.exportVideo).toBeUndefined()
+  expect(card.querySelector('.video-export-status')).toBeNull()
 })
 
 it('renders both languages below the frame and clears the panel on seek and destroy', async () => {
@@ -158,7 +235,8 @@ it('renders both languages below the frame and clears the panel on seek and dest
   vi.mocked(invoke).mockResolvedValue(JSON.stringify(track))
   const card = document.createElement('div')
   const video = card.appendChild(document.createElement('video'))
-  const destroy = attachCaptions(card, video, 'a.md', 'a.mp4')
+  const actions: { exportVideo?: () => void } = {}
+  const destroy = attachCaptions(card, video, 'a.md', 'a.mp4', actions)
   try {
     await vi.waitFor(() => expect(card.querySelector('.video-cc')!.textContent).toBe('CC'))
     const panel = card.querySelector<HTMLElement>('.video-captions')!
@@ -169,10 +247,9 @@ it('renders both languages below the frame and clears the panel on seek and dest
     video.currentTime = 5
     video.dispatchEvent(new Event('seeked'))
     expect(panel.textContent).toBe('中文Okay.')
-    const burn = Array.from(card.querySelectorAll('button')).find(b => b.textContent === '导出带字幕的视频…')!
-    expect(burn.disabled).toBe(false)
+    expect(typeof actions.exportVideo).toBe('function')
     card.querySelector<HTMLButtonElement>('button[aria-pressed=false]')!.click()
-    expect(burn.disabled).toBe(true)
+    expect(actions.exportVideo).toBeUndefined()
     expect(panel.hidden).toBe(true)
     expect(top.hidden).toBe(true)
     video.currentTime = 6

@@ -3,7 +3,7 @@
 use super::{video, MediaJobs};
 use crate::{
     attachments::ConvertTask,
-    convert::{encode_mp4, Job},
+    convert::{encode_mp4, CaptionStrip, Job},
 };
 use serde::Deserialize;
 use std::{
@@ -20,24 +20,35 @@ pub(crate) struct Cue {
     en: String,
 }
 
+const STRIP_WIDTH: u32 = 1280;
+
 #[cfg(target_os = "macos")]
-fn draw(file: &Path, zh: &str, en: &str) -> Result<(), String> {
+fn draw(file: &Path, height: u32, zh: &str, en: &str) -> Result<(), String> {
     use std::ffi::{c_char, c_int, CString};
     extern "C" {
-        fn onebox_caption_png(path: *const c_char, zh: *const c_char, en: *const c_char) -> c_int;
+        fn onebox_caption_png(
+            path: *const c_char,
+            width: u32,
+            height: u32,
+            zh: *const c_char,
+            en: *const c_char,
+        ) -> c_int;
     }
     let cstr = |s: &str| CString::new(s).map_err(|_| "字幕格式或大小不符合要求");
     let path = cstr(file.to_str().ok_or("无效文件名")?)?;
     let (zh, en) = (cstr(zh)?, cstr(en)?);
     // All UTF-8 buffers outlive the synchronous AppKit drawing call.
-    if unsafe { onebox_caption_png(path.as_ptr(), zh.as_ptr(), en.as_ptr()) } == 0 {
+    let rendered = unsafe {
+        onebox_caption_png(path.as_ptr(), STRIP_WIDTH, height, zh.as_ptr(), en.as_ptr())
+    };
+    if rendered == 0 {
         return Err("无法绘制字幕".into());
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn draw(_: &Path, _: &str, _: &str) -> Result<(), String> {
+fn draw(_: &Path, _: u32, _: &str, _: &str) -> Result<(), String> {
     Err("当前平台不支持字幕视频导出".into())
 }
 
@@ -55,7 +66,11 @@ fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<()
         return Err("字幕格式或大小不符合要求".into());
     }
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    draw(&dir.path().join("blank.png"), "", "")?;
+    let bilingual = cues
+        .iter()
+        .any(|cue| !cue.zh.is_empty() && !cue.en.is_empty());
+    let height = if bilingual { 108 } else { 68 };
+    draw(&dir.path().join("blank.png"), height, "", "")?;
     let mut list = String::from("ffconcat version 1.0\n");
     let mut previous = 0.0;
     for (i, cue) in cues.iter().enumerate() {
@@ -77,7 +92,7 @@ fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<()
                 cue.start - previous
             ));
         }
-        draw(&dir.path().join(format!("{i}.png")), &cue.zh, &cue.en)?;
+        draw(&dir.path().join(format!("{i}.png")), height, &cue.zh, &cue.en)?;
         list.push_str(&format!(
             "file {i}.png\nduration {:.6}\n",
             cue.end - cue.start
@@ -89,7 +104,12 @@ fn export(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<()
     std::fs::write(&playlist, list).map_err(|e| e.to_string())?;
     let tmp = tempfile::NamedTempFile::new_in(output.parent().ok_or("无效文件名")?)
         .map_err(|e| e.to_string())?;
-    encode_mp4(input, tmp.path(), job, Some(&playlist))?;
+    let strip = CaptionStrip {
+        playlist: &playlist,
+        width: STRIP_WIDTH,
+        height,
+    };
+    encode_mp4(input, tmp.path(), job, Some(strip))?;
     if job.cancelled() {
         return Err("已取消".into());
     }
@@ -212,24 +232,36 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&streams.stdout).trim(), "h264\naac");
-        let frames = Command::new(ffmpeg)
-            .args(["-v", "error", "-i"])
-            .arg(&output)
-            .args(["-an", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
-            .output()
-            .unwrap();
-        assert!(frames.status.success());
-        let frames: Vec<_> = frames.stdout.chunks_exact(640 * 360).collect();
-        assert_eq!(frames.len(), 25);
-        let bright = |frame: usize, rows: std::ops::Range<usize>| {
-            frames[frame][640 * rows.start..640 * rows.end]
-                .iter()
-                .filter(|&&v| v > 185)
-                .count()
+        let check_frames = |file: &Path, bar: usize| {
+            let frames = Command::new(&ffmpeg)
+                .args(["-v", "error", "-i"])
+                .arg(file)
+                .args(["-an", "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            assert!(frames.status.success());
+            let bottom = bar + 360;
+            let frame_size = 640 * (bottom + bar);
+            assert_eq!(frames.stdout.len(), 25 * frame_size);
+            let frames: Vec<_> = frames.stdout.chunks_exact(frame_size).collect();
+            for frame in &frames {
+                assert!(frame[..640 * bar].iter().all(|&v| v < 16));
+                assert!(frame[640 * bar..640 * bottom]
+                    .iter()
+                    .all(|&v| (110..=145).contains(&v)));
+            }
+            for index in [2, 21] {
+                assert!(frames[index][640 * bottom..].iter().all(|&v| v < 16));
+            }
+            for half in frames[10][640 * bottom..].chunks_exact(640 * bar / 2) {
+                assert!(half.iter().filter(|&&v| v > 185).count() > 30);
+            }
         };
-        assert_eq!(bright(2, 288..360), 0);
-        assert!(bright(10, 288..324) > 30);
-        assert!(bright(10, 324..360) > 30);
-        assert_eq!(bright(21, 288..360), 0);
+        check_frames(&output, 54);
+        let single = path.join("English.mp4");
+        let mut single_cues = cues;
+        single_cues[0].zh.clear();
+        export(&source, &single, &single_cues, &TestJob(false)).unwrap();
+        check_frames(&single, 34);
     }
 }

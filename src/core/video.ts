@@ -243,7 +243,8 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const card = doc.createElement('div')
   card.className = 'video-card'
   card.dataset.videoHref = asset.href
-  if (editor) registerMediaTarget(card, { kind: 'video', href: asset.href }, editor.getPos)
+  const actions: { kind: 'video'; href: string; exportVideo?: () => void } = { kind: 'video', href: asset.href }
+  if (editor) registerMediaTarget(card, actions, editor.getPos)
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
   // Keeps the layout and shows the cover until the player is ready (or after it fails).
@@ -329,7 +330,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       if (context && !editor) void media.play().catch(() => {})
       const path = context?.document
       if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
-        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href)
+        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href, editor ? actions : undefined)
       }).catch(() => { if (video === media) setStatus(t('Could not load captions')) })
       cover.hidden = true
       setStatus()
