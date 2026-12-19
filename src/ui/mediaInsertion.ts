@@ -279,7 +279,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const { field, input, setError } = dialogField({
       label: t('{0} URL', label), icon: 'link',
       placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
-      hint: isArticle ? t('Articles load via FxTwitter with a fallback to the X API') : isImage ? '' : t('Click Insert to download'),
+      hint: isArticle ? t('Articles load from X first, with FxTwitter as a fallback') : isImage ? '' : t('Click Insert to download'),
     })
     const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
     const original = dialogButton(t('Insert original link'), () => {

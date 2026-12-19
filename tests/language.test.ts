@@ -87,6 +87,8 @@ it('translates known native diagnostics while preserving paths and unknown error
   localStorage.setItem('onebox.language', 'en')
   const { nativeMessage } = await import('../src/i18n/native')
   expect(nativeMessage('已取消安装')).toBe('Installation canceled')
+  expect(nativeMessage('X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）'))
+    .toBe('Could not resolve X post (X API: Server returned HTTP 403, FxTwitter: Server returned HTTP 502)')
   expect(nativeMessage('无法读取 你好.md：EIO')).toBe('Cannot read 你好.md: EIO')
   expect(nativeMessage('changed on disk')).toBe('changed on disk')
   expect(nativeMessage('未识别的错误')).toBe('未识别的错误')

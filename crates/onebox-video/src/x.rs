@@ -1,5 +1,5 @@
-use super::{fetch, Source, Task, MAX_PAGE};
-use serde_json::{json, Value};
+use super::{fetch, fxtwitter, Source, Task, MAX_PAGE};
+use serde_json::Value;
 use std::fs::File;
 use url::Url;
 
@@ -56,16 +56,13 @@ pub(super) fn post<'a>(
 /// Posts may carry more than four media items now; links number them from 1.
 pub(super) const MAX_MEDIA: usize = 20;
 
-/// Reads a post through X's embed endpoint. Posts marked sensitive come back as
-/// an empty `TweetTombstone` there, so FxTwitter is asked instead and its answer
-/// is reshaped into the embed format.
-pub(super) fn metadata(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
+pub(super) fn official_metadata(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
     let mut api = Url::parse("https://cdn.syndication.twimg.com/tweet-result").unwrap();
     api.query_pairs_mut()
         .append_pair("id", id)
         .append_pair("lang", "en")
         .append_pair("token", "1");
-    let official = fetch(api, None, file, MAX_PAGE, task, false).and_then(|_| {
+    fetch(api, None, file, MAX_PAGE, task, false).and_then(|_| {
         let value: Value = serde_json::from_reader(&mut *file).map_err(|_| "无法解析 X 帖子")?;
         if value["id_str"].as_str() == Some(id) {
             Ok(value)
@@ -74,64 +71,41 @@ pub(super) fn metadata(id: &str, file: &mut File, task: &dyn Task) -> Result<Val
         } else {
             Err("无法读取这条公开 X 帖子".into())
         }
-    });
-    match official {
-        Ok(value) => Ok(value),
-        Err(error) if task.cancelled() => Err(error),
-        Err(error) => fxtwitter(id, file, task).map_err(|_| error),
-    }
+    })
 }
 
-fn fxtwitter(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
-    let url = Url::parse(&format!("https://api.fxtwitter.com/2/status/{id}")).unwrap();
-    fetch(url, None, file, MAX_PAGE, task, false)?;
-    let value: Value = serde_json::from_reader(file).map_err(|_| "无法解析 X 帖子")?;
-    from_fxtwitter(&value, id).ok_or_else(|| "无法读取这条公开 X 帖子".into())
-}
-
-/// FxTwitter `status` → the embed fields this crate reads (`mediaDetails`, `text`, `article`).
-fn from_fxtwitter(value: &Value, id: &str) -> Option<Value> {
-    let status = &value["status"];
-    if status["id"].as_str() != Some(id) {
-        return None;
+/// Only contact a third party if the official response cannot satisfy the request.
+pub(super) fn with_fallback<T>(
+    task: &dyn Task,
+    official: Result<T, String>,
+    fallback: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if task.cancelled() {
+        return Err("已取消".into());
     }
-    let media: Vec<Value> = status["media"]["all"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let without_query = |v: &Value| {
-                let mut url = Url::parse(v.as_str()?).ok()?;
-                url.set_query(None);
-                Some(url.to_string())
-            };
-            match item["type"].as_str()? {
-                "photo" => Some(json!({"type": "photo", "media_url_https": without_query(&item["url"])?})),
-                kind @ ("video" | "gif") => {
-                    let variants: Vec<Value> = match item["variants"].as_array() {
-                        Some(list) if !list.is_empty() => list.clone(),
-                        _ => vec![json!({"content_type": "video/mp4", "url": item["url"]})],
-                    };
-                    Some(json!({
-                        "type": if kind == "gif" { "animated_gif" } else { "video" },
-                        "media_url_https": item["thumbnail_url"],
-                        "video_info": {"variants": variants},
-                    }))
-                }
-                _ => None,
-            }
+    official.or_else(|primary| {
+        let result = fallback();
+        if task.cancelled() {
+            return Err("已取消".into());
+        }
+        result.map_err(|secondary| {
+            format!("X 解析失败（官方：{primary}；FxTwitter：{secondary}）")
         })
-        .collect();
-    let mut out = json!({
-        "id_str": id,
-        "text": status["text"],
-        "mediaDetails": media,
-        "user": {"screen_name": status["author"]["screen_name"]},
-    });
-    if let Some(article) = status["article"]["id"].as_str() {
-        out["article"] = json!({"rest_id": article});
-    }
-    Some(out)
+    })
+}
+
+pub(super) fn resolve<T>(
+    id: &str,
+    file: &mut File,
+    task: &dyn Task,
+    extract: impl Fn(&Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let primary = official_metadata(id, file, task).and_then(|post| extract(&post));
+    with_fallback(task, primary, || {
+        let value = fxtwitter::fetch_post(id, file, task)?;
+        let post = fxtwitter::normalize(&value, id).ok_or("无法读取这条公开 X 帖子")?;
+        extract(&post)
+    })
 }
 
 fn cdn_url(value: &Value, host: &str) -> Option<Url> {
@@ -202,6 +176,27 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    struct Probe(bool);
+    impl Task for Probe {
+        fn cancelled(&self) -> bool { self.0 }
+        fn progress(&self, _: u64, _: Option<u64>) {}
+    }
+
+    #[test]
+    fn tries_the_backup_only_after_failure_and_preserves_both_errors() {
+        let active = Probe(false);
+        let forbidden = || Err::<i32, _>("服务器返回 HTTP 403".to_string());
+        assert_eq!(with_fallback(&active, Ok(1), || panic!()), Ok(1));
+        assert_eq!(with_fallback(&active, forbidden(), || Ok(2)), Ok(2));
+        assert_eq!(
+            with_fallback(&active, forbidden(), forbidden).unwrap_err(),
+            "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 403）"
+        );
+        let result = with_fallback(&active, forbidden(), || Err("服务器返回 HTTP 502".into()));
+        assert_eq!(result.unwrap_err(), "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）");
+        assert_eq!(with_fallback(&Probe(true), forbidden(), || panic!()).unwrap_err(), "已取消");
+    }
+
     #[test]
     fn previews_only_the_requested_video_even_without_an_mp4_variant() {
         let post = json!({"mediaDetails": [
@@ -257,10 +252,10 @@ mod tests {
                 {"type": "video", "url": "https://video.twimg.com/v.mp4", "thumbnail_url": "https://pbs.twimg.com/t.jpg"},
                 {"type": "photo", "url": "https://pbs.twimg.com/media/B.png"}
             ]}}});
-        let value = from_fxtwitter(&fx, "42").unwrap();
+        let value = fxtwitter::normalize(&fx, "42").unwrap();
         let photos = crate::images::tests_support::photos(&value);
         assert_eq!(photos, ["https://pbs.twimg.com/media/A.jpg?name=orig", "https://pbs.twimg.com/media/B.png?name=orig"]);
         assert_eq!(video(&value, Some(2)).unwrap().media.as_str(), "https://video.twimg.com/v.mp4");
-        assert!(from_fxtwitter(&fx, "43").is_none());
+        assert!(fxtwitter::normalize(&fx, "43").is_none());
     }
 }

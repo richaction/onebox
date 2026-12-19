@@ -1,5 +1,6 @@
 //! Resolve shared media and stream it into caller-owned staging.
 pub mod article;
+mod fxtwitter;
 pub mod images;
 #[cfg(target_os = "macos")]
 mod public_player;
@@ -166,6 +167,10 @@ fn pin_public_host(easy: &mut Easy, host: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn http_error(status: u32) -> String {
+    format!("服务器返回 HTTP {status}")
+}
+
 fn fetch(
     url: Url,
     referer: Option<&str>,
@@ -251,7 +256,7 @@ fn fetch_with(
             continue;
         }
         if !(200..300).contains(&status) {
-            return Err(format!("服务器返回 HTTP {status}"));
+            return Err(http_error(status));
         }
         file.rewind().map_err(|e| e.to_string())?;
         return Ok(url);
@@ -456,7 +461,9 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
     let url = share_url(text)?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
     let cover = if let Some((id, index)) = x::post(&url, "video")? {
-        x::video_cover(&x::metadata(id, &mut file, task)?, index)
+        Some(x::resolve(id, &mut file, task, |post| {
+            x::video_cover(post, index).ok_or_else(|| "没有可用的视频封面".into())
+        })?)
     } else if douyin(&url) {
         douyin_source(url, &mut file, task, false)?.0.cover
     } else {
@@ -470,9 +477,10 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
     let mut referer = None;
-    let source = if let Some((id, index)) = x::post(&url, "video")? {
-        let post = x::metadata(id, file.as_file_mut(), task)?;
-        x::video(&post, index)?
+    let x_post = x::post(&url, "video")?;
+    let resolved_post = x_post.is_some();
+    let source = if let Some((id, index)) = x_post {
+        x::resolve(id, file.as_file_mut(), task, |post| x::video(post, index))?
     } else if douyin(&url) {
         let (source, origin) = douyin_source(url, file.as_file_mut(), task, true)?;
         referer = Some(origin);
@@ -499,7 +507,14 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
         MAX_VIDEO,
         task,
         true,
-    )?;
+    )
+    .map_err(|error| {
+        if resolved_post && error == http_error(403) {
+            "X 帖子已解析，视频服务器返回 HTTP 403".into()
+        } else {
+            error
+        }
+    })?;
     let extension = video_extension(&prefix(file.as_file_mut())?)
         .ok_or("返回内容不是可播放的 MP4、MOV 或 WebM 视频")?;
     let cover = source.cover.and_then(|url| {

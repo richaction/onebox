@@ -203,6 +203,8 @@ const messages: Record<string, string> = {
   'X 媒体序号无效': 'Invalid X media index',
   'X 帖子编号无效': 'Invalid X post ID',
   '无法解析 X 帖子': 'Cannot parse X post',
+  '没有可用的视频封面': 'No video cover available',
+  'X 帖子已解析，视频服务器返回 HTTP 403': 'X post resolved, but the video server returned HTTP 403',
   '这条帖子被 X 标记为敏感内容，需要登录才能查看': 'X flagged this post as sensitive. Sign in to view it.',
   '无法读取这条公开 X 帖子': 'Cannot load public X post',
   '这条 X 链接没有可下载的公开视频': 'No public video to download from this X link',
@@ -245,7 +247,6 @@ const patterns: [RegExp, string, boolean?][] = [
   [/^目标路径不是普通文件夹：(.+?)$/u, 'Destination is not a regular folder: {0}'],
   [/^文章配图超过 (.+?) 张，暂不支持导入$/u, 'Articles with more than {0} images cannot be imported'],
   [/^无法解析(.+?)返回的数据$/u, 'Cannot parse data from {0}'],
-  [/^无法读取这篇 X 文章（FxTwitter：(.+?)；X 官方接口：(.+?)）$/u, 'Cannot read X Article (FxTwitter: {0}, X API: {1})'],
   [/^请求失败 · (.+?)$/u, 'Request failed · {0}'],
   [/^服务器返回 HTTP (.+?)$/u, 'Server returned HTTP {0}'],
   [/^已识别作品 (.+?)，公开作品页未提供可下载的视频$/u, 'Post {0} has no downloadable public video'],
@@ -254,6 +255,8 @@ const patterns: [RegExp, string, boolean?][] = [
 export function nativeMessage(value: string): string {
   if (locale !== 'en') return value
   if (Object.hasOwn(messages, value)) return messages[value]
+  const failure = /^X 解析失败（官方：(.+?)；FxTwitter：(.+)）$/u.exec(value)
+  if (failure) return `Could not resolve X post (X API: ${nativeMessage(failure[1])}, FxTwitter: ${nativeMessage(failure[2])})`
   for (const [pattern, template, translateStage] of patterns) {
     const match = pattern.exec(value)
     if (match) return template.replace(/\{(\d+)\}/g, (_, index) => {

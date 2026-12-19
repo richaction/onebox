@@ -1,6 +1,6 @@
 //! Read a public X Article and normalize its Draft.js body into neutral blocks.
 //!
-//! The body comes from FxTwitter first and from X's guest GraphQL API as a fallback.
+//! The body comes from X's guest GraphQL API first, with FxTwitter as a fallback.
 //! Both return the same `content_state` shape: `blocks` plus an `entityMap` array.
 use super::{fetch, fetch_with, images, prefix, x, Extra, Task, MAX_PAGE};
 use serde_json::{json, Value};
@@ -478,9 +478,7 @@ fn read_json(file: &mut NamedTempFile, what: &str) -> Result<Value, String> {
 }
 
 fn fxtwitter(id: &str, file: &mut NamedTempFile, task: &dyn Task) -> Result<Source, String> {
-    let url = Url::parse(&format!("https://api.fxtwitter.com/2/status/{id}")).unwrap();
-    fetch(url, None, file.as_file_mut(), MAX_PAGE, task, false)?;
-    let mut value = read_json(file, " FxTwitter ")?;
+    let mut value = super::fxtwitter::fetch_post(id, file.as_file_mut(), task)?;
     let status = &mut value["status"];
     let author = status["author"]["screen_name"].as_str().map(str::to_owned);
     let article = status["article"].take();
@@ -576,7 +574,7 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, Stri
     let mut author = None;
     let mut published = None;
     // Detect articles through X's own embed endpoint before any third party sees the id.
-    match x::metadata(&id, file.as_file_mut(), task) {
+    match x::official_metadata(&id, file.as_file_mut(), task) {
         Ok(post) => {
             let Some(rest_id) = post["article"]["rest_id"].as_str() else {
                 let media = post["mediaDetails"].as_array().is_some_and(|m| !m.is_empty());
@@ -596,22 +594,18 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, Stri
         Err(error) if task.cancelled() => return Err(error),
         Err(_) => {}
     }
-    let source = match fxtwitter(&id, &mut file, task) {
-        Ok(source) => source,
-        Err(_) if task.cancelled() => return Err("已取消".into()),
-        Err(fx) => graphql(&id, &mut file, task).map_err(|official| {
-            if task.cancelled() {
-                "已取消".into()
-            } else {
-                format!("无法读取这篇 X 文章（FxTwitter：{fx}；X 官方接口：{official}）")
-            }
-        })?,
+    let checked = |source: Source| {
+        let article_id = key(&source.article["rest_id"]).or_else(|| key(&source.article["id"]));
+        if expected.is_some() && article_id != expected {
+            return Err("读取到的文章与帖子不一致，请稍后重试".into());
+        }
+        let parsed = parse(&source.article)?;
+        Ok((source, parsed))
     };
-    let article_id = key(&source.article["rest_id"]).or_else(|| key(&source.article["id"]));
-    if expected.is_some() && article_id != expected {
-        return Err("读取到的文章与帖子不一致，请稍后重试".into());
-    }
-    let parsed = parse(&source.article)?;
+    let official = graphql(&id, &mut file, task).and_then(checked);
+    let (source, parsed) = x::with_fallback(task, official, || {
+        fxtwitter(&id, &mut file, task).and_then(checked)
+    })?;
     let author = author.or(source.author);
     let total = parsed.images.len();
     let mut images = Vec::with_capacity(total);

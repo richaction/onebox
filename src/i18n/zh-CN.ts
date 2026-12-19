@@ -624,7 +624,7 @@ export const zhCN = {
   'Paste a video URL or choose a local video file': '粘贴在线视频链接，或从本机选择视频文件',
   'Paste an image URL or X post link': '粘贴图片或 X 帖子链接',
   'Paste an X video URL, a direct video URL or Douyin share text': '粘贴 X 视频链接、视频直链或抖音分享文案',
-  'Articles load via FxTwitter with a fallback to the X API': '正文通过 FxTwitter 读取，失败时改用 X 官方接口',
+  'Articles load from X first, with FxTwitter as a fallback': '优先通过 X 官方接口读取，失败时自动改用 FxTwitter',
   'Click Insert to download': '点击「插入」开始下载',
   'No HTTPS URL found. Check the link and try again.': '未识别到 HTTPS 链接，请检查后重试',
   'Paste a post link from x.com or twitter.com': '请粘贴 x.com 或 twitter.com 的帖子链接',
