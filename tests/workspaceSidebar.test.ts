@@ -21,7 +21,7 @@ function tapToolbar(button: HTMLButtonElement) {
 
 it('remembers a collapsed primary root without hiding other roots', () => {
   const host = document.body.appendChild(document.createElement('div'))
-  const root = '/Onebox 调试样例'
+  const root = '/work'
   const linked = '/notes'
   const key = `onebox:workspace-root-collapsed:${root}`
   const previous = localStorage.getItem(key)
@@ -30,7 +30,7 @@ it('remembers a collapsed primary root without hiding other roots', () => {
     'track.flac': 'audio', 'report.pdf': 'pdf', 'data.csv': 'spreadsheet', 'deck.pptx': 'slides',
     'backup.tar.gz': 'archive', 'app.tsx': 'code', 'unknown.bin': 'file' }
   const mount = () => render(() => createComponent(WorkspaceSidebar, {
-    workspace: { root, demo: root, folders: [linked], entries: Object.keys(icons).map(name => ({
+    workspace: { root, folders: [linked], entries: Object.keys(icons).map(name => ({
       path: `${root}/${name}`, name, directory: false, markdown: name.endsWith('.md'),
     })) },
     visible: true, restoring: false, active: null, revision: 0,

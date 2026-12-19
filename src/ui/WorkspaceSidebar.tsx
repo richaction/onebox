@@ -151,7 +151,6 @@ export default function WorkspaceSidebar(props: {
   onRenameRoot?: (folder: string, name: string) => Promise<string | undefined>
   onOpenWorkspace: () => void
   onRevealLocation: (path: string) => Promise<void>
-  onOpenDemo?: () => void
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   assetCheck?: AssetCheckActions
   onTrash: (entry: WorkspaceEntry) => Promise<void>
@@ -811,7 +810,7 @@ export default function WorkspaceSidebar(props: {
       }
     } })
     // A root is a referenced folder: renaming it renames the real folder, so it asks first.
-    if (available && isRoot(entry.path) && props.onRenameRoot && props.workspace?.demo !== entry.path) {
+    if (available && isRoot(entry.path) && props.onRenameRoot) {
       actions.push({ label: t('Rename…'), run: () => setRenamingRoot(entry), separator: true })
     }
     if (isRoot(entry.path) && props.onUpdateFolder) actions.push({
@@ -1298,9 +1297,6 @@ export default function WorkspaceSidebar(props: {
       <Show when={root} fallback={
         <div class="workspace-start">
           <Show when={props.restoring}><span role="status">{t('Restoring workspace…')}</span></Show>
-          <Show when={props.onOpenDemo}>
-            <button type="button" disabled={props.restoring} onClick={props.onOpenDemo}>{t('Open sample workspace')}</button>
-          </Show>
           <RootDropZone />
         </div>
       }>

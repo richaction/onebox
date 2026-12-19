@@ -28,7 +28,7 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 
 - **Text and blocks.** Drag to select text. Type `/` or right-click to open the block menu for headings, tasks, quotes, code blocks, tables, and attachments. Edit table rows and columns, and use footnotes, nested lists, and common inline formatting.
 - **Code blocks.** Hover over a code block to choose a language, copy the code, or continue writing below it. The language picker is searchable and the editor highlights the code as you work.
-- **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. Right-click an equation and choose **Copy** to paste it as an image. Use the small copy button beside the equation to copy its LaTeX source. The demo includes matrices, multiline derivations, piecewise functions, and equations mixed with prose.
+- **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. Right-click an equation and choose **Copy** to paste it as an image. Use the small copy button beside the equation to copy its LaTeX source. The repository includes examples of matrices, multiline derivations, piecewise functions, and equations mixed with prose.
 - **Mermaid and ECharts.** Edit Mermaid source alongside a live preview. Onebox displays syntax diagnostics and keeps the last successful preview visible. Edit ECharts configurations and see the charts in the document. Select a chart and click it again for a larger preview.
 - **Images, videos, and attachments.** Insert, drag in, or paste local attachments. In the image dialog, paste an HTTPS image URL or a public X post, then choose **Insert** to download the photos. For a post with several photos, insert just the linked one or choose to pick from all of them: every photo downloads to a staging area and appears as a thumbnail, you tick and reorder the ones to keep and insert them one per paragraph or as a grid, and the rest are discarded without touching `assets/`. Onebox uses the system HTTPS or SOCKS proxy for X requests on macOS. If X cannot resolve the media, Onebox sends the post ID to FxTwitter for a second attempt. Standalone images default to 80% of the content width. Mermaid diagrams fit the available space. Drag an image edge to resize it and save its width with the document. Click an image to select it and click again to enlarge it. Insert and play local videos or videos from supported online links. Paste a public X video post or MP4 link in the video dialog, then choose **Insert** to download it for offline playback. A link ending in `/video/2` selects the second media item. Imported attachments live in an `assets/` directory next to the document and are referenced with relative paths.
 - **Keep the original link.** Paste an HTTPS URL in the video, image or article dialog and choose **Insert original link** to add a standard Markdown link without saving a local attachment.
@@ -41,7 +41,7 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 - **Import X Articles.** Right-click in the body or type `/`, choose **Insert → Article**, paste the link of a public post that shares an X Article (`…/status/…`), and click Insert. The title, formatting, lists, quotes, code, formulas and every image are inserted at the cursor, with images saved to `assets/`. One undo removes the whole article. Onebox requests the article from X first and tries FxTwitter if that fails.
 - **Media context menus.** Right-click an image or video to open its source or remove it from the document. Local source files stay on disk, and you can undo the edit. On macOS, images copy as image data and videos copy as files. Clicking the space to the right of a standalone image or video releases editor focus in place.
 - **Select, delete, and copy previews.** Click an image, video, Mermaid diagram, or ECharts chart to select it, then press Delete to remove it. The right-click menu also supports removal. Right-click a Mermaid diagram or ECharts chart and choose **Copy** to paste its rendered image into another app. The small copy button copies the Mermaid source or ECharts configuration.
-- **Local saving.** Existing documents autosave and can be saved as a new file. Onebox opens documents in read-only mode when it encounters syntax it cannot safely write back. Long documents load in batches and render around the viewport. The demo includes documents with 100,000 and 1,000,000 characters.
+- **Local saving.** Existing documents autosave and can be saved as a new file. Onebox opens documents in read-only mode when it encounters syntax it cannot safely write back. Long documents load in batches and render around the viewport. The repository includes test documents with 100,000 and 1,000,000 characters.
 
 ### Gallery mode
 
@@ -57,7 +57,7 @@ Use **＋ Add video** or paste a supported video link. For X and Douyin posts, O
 - **Copy and paste.** Press ⌘V (Ctrl+V on Windows and Linux) to append clipboard images in order. Onebox stores them in `assets/`. On macOS, right-click a tile and choose **Copy image** or press ⌘C in the enlarged preview to copy the current image.
 - **Other editors are unaffected.** Gallery mode only writes a `<!--onebox:gallery-->` comment on the first line. Renderers that allow HTML, such as GitHub, Typora and Obsidian, show nothing for it, so the file stays an ordinary Markdown document with its images in order. A renderer with raw HTML switched off shows that line as text.
 
-The demo workspace includes a [gallery mode sample](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E7%94%BB%E5%BB%8A%E6%A8%A1%E5%BC%8F%E6%A0%B7%E5%BC%A0.md) with images from the NASA Image Library (public domain).
+The repository includes a [gallery mode sample](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E7%94%BB%E5%BB%8A%E6%A8%A1%E5%BC%8F%E6%A0%B7%E5%BC%A0.md) with images from the NASA Image Library (public domain).
 
 ### File workspace
 
@@ -91,13 +91,13 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 
 ![A nested Mermaid state diagram rendered in a Markdown document](docs/screenshots/mermaid-editor-en.png)
 
-Click **Edit** above a diagram to open its source editor and live preview. The demo also includes sequence diagrams, entity relationships, and a release schedule.
+Click **Edit** above a diagram to open its source editor and live preview. The sample files also include sequence diagrams, entity relationships, and a release schedule.
 
 ### Equations
 
 ![A matrix quadratic form, a piecewise function, and a Bayesian posterior in the equation demo](docs/screenshots/formula-editor-en.png)
 
-The demo has inline equations, matrices, piecewise functions, and multiline derivations. Click an equation to try selection and in-place editing.
+The sample files include inline equations, matrices, piecewise functions, and multiline derivations. Click an equation to try selection and in-place editing.
 
 ### AI writing and revisions
 
@@ -127,7 +127,7 @@ bun run dev:app
 
 The FFmpeg script builds `ffmpeg` and `ffprobe` into `src-tauri/binaries/` and downloads their source on the first run. On other platforms, install the Tauri system dependencies and provide those two executables for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
 
-In the sidebar, choose **Add folder or drag it here**. Each folder appears as a separate root. In development builds, choose **Open Demo** to try equations, Mermaid, file previews, and large documents in a separate editable copy.
+In the sidebar, choose **Add folder or drag it here**. Each folder appears as a separate root. Onebox restores the folders you add. To try the examples, make a copy of [examples/manual-testing](examples/manual-testing) and add it from the sidebar. The sample files are only in the repository.
 
 ### Connect AI
 

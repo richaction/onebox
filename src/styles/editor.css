@@ -314,8 +314,7 @@ body {
   font-size: 13px;
 }
 
-.workspace-start > span,
-.workspace-start > button {
+.workspace-start > span {
   padding-inline: var(--workspace-label-padding);
   text-align: start;
 }

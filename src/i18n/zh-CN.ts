@@ -791,7 +791,6 @@ export const zhCN = {
   'Add or drop a folder': '添加文件夹或拖入',
   'Workspace actions': '工作区操作',
   'Restoring workspace…': '正在恢复工作区…',
-  'Open sample workspace': '打开调试样例',
   'File tree': '文件目录',
   'View reference {0}': '查看引用 {0}',
   'Filename must end in .{0}': '文件名需要以 .{0} 结尾',

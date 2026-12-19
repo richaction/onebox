@@ -881,20 +881,6 @@ export default function App() {
     }, 'Could not load workspace')
   }
 
-  const openDemoWorkspace = () => runFileAction(async (editor) => {
-    if (!await flush()) return false
-    const current = await desktopWorkspace.openDemo()
-    setWorkspace(current)
-    setWorkspaceReveal(undefined)
-    setSidebarVisible(true)
-    setPreview(undefined)
-    setFailure(undefined)
-    const demo = current.demo ?? current.root
-    const guide = demo + (demo.startsWith('/') ? '/' : '\\') + '00 开始测试.md'
-    setWorkspaceReveal(guide)
-    return readDocument(editor, guide)
-  }, 'Could not load workspace')
-
   const createWorkspaceEntry = async (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => {
     const current = workspace()
     if (!current || busy) throw new Error(t('Open a workspace and wait for the current operation to finish'))
@@ -1972,7 +1958,6 @@ export default function App() {
         const root = folderFor(target)
         return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
       }}
-      onOpenDemo={import.meta.env.DEV ? () => void openDemoWorkspace() : undefined}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}
       onPasteSystem={mac ? pasteWorkspaceClipboard : undefined}

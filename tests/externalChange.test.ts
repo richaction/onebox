@@ -482,7 +482,7 @@ it.each(['tauri.conf.json', 'tauri.macos.conf.json'])('enables native folder dro
 
 it('opens dropped directories as peer roots below existing roots without importing their files', async () => {
   setup('第一版')
-  const workspace = { root, demo: root, entries: [doc] }
+  const workspace = { root, entries: [doc] }
   vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue(workspace)
   const paths = ['/projects/first', '/articles/second']
   vi.mocked(desktopWorkspace.droppedDirectories).mockResolvedValue(paths)
@@ -542,9 +542,9 @@ it('chooses a destination when files are dropped into an empty workspace and the
   vi.spyOn(desktopWorkspace, 'selectRoot').mockResolvedValue({ root, entries: [doc] })
   const importFiles = vi.spyOn(desktopWorkspace, 'importFiles').mockResolvedValue({ paths: [doc.path], failed: 0 })
   const element = mount()
-  await vi.waitFor(() => expect(element.querySelector('.workspace-start')?.textContent?.trim()).toBe('打开调试样例'))
-  expect([...element.querySelectorAll('.workspace-start button')].map(button => button.textContent)).toEqual(['打开调试样例'])
-  expect(element.querySelector('.workspace-start')?.textContent).not.toContain('没有打开的文件夹')
+  await vi.waitFor(() => expect(element.querySelector<HTMLButtonElement>('.workspace-add-folder')?.disabled).toBe(false))
+  expect(element.querySelector('.workspace-start')?.textContent?.trim()).toBe('')
+  expect(element.querySelectorAll('.workspace-start button')).toHaveLength(0)
   expect(element.querySelectorAll('.workspace-title button')).toHaveLength(1)
   vi.spyOn(document, 'elementFromPoint').mockImplementation(() => element.querySelector('#workspace-sidebar'))
   const position = new PhysicalPosition(15, 60)

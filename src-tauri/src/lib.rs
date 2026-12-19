@@ -215,7 +215,6 @@ pub fn run() {
             workspace::rename_workspace_root,
             workspace::update_workspace_folder,
             workspace::dropped_workspace_directories,
-            workspace::open_demo_workspace,
             workspace::restore_workspace_root,
             workspace::clear_workspace_root,
             workspace::create_workspace_entry,

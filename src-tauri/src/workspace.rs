@@ -30,7 +30,6 @@ pub(crate) struct WorkspaceEntry {
 pub(crate) struct WorkspaceRoot {
     root: PathBuf,
     folders: Vec<PathBuf>,
-    demo: Option<PathBuf>,
     entries: Vec<WorkspaceEntry>,
 }
 
@@ -158,7 +157,6 @@ fn workspace_root(app: &AppHandle, roots: &[PathBuf]) -> Result<Option<Workspace
     else {
         return Ok(None);
     };
-    let demo = demo_workspace_path(app)?.canonicalize().ok();
     for path in roots {
         if path.is_dir() && path.canonicalize().is_ok_and(|real| real == *path) {
             app.fs_scope()
@@ -170,7 +168,6 @@ fn workspace_root(app: &AppHandle, roots: &[PathBuf]) -> Result<Option<Workspace
         root: root.clone(),
         entries: list_entries(root).map_err(|e| e.to_string())?,
         folders: roots.iter().filter(|p| *p != root).cloned().collect(),
-        demo,
     }))
 }
 
@@ -244,15 +241,11 @@ pub(crate) async fn rename_workspace_root(
     active_document: Option<PathBuf>,
 ) -> Result<RootRename, String> {
     let settings = workspace_preference(&app)?;
-    let demo = demo_workspace_path(&app)?.canonicalize().ok();
     tauri::async_runtime::spawn_blocking(move || {
         let _lock = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
         let mut roots = active_roots(&settings)?;
         if !roots.contains(&root) {
             return Err("工作区已切换".into());
-        }
-        if demo.as_ref() == Some(&folder) {
-            return Err("示例工作区不能改名".into());
         }
         let destination = rename_root(&mut roots, &folder, &name)?;
         if destination == folder {
@@ -321,138 +314,9 @@ pub(crate) async fn select_workspace_root(
     path: String,
 ) -> Result<WorkspaceRoot, String> {
     let selected = selected_path(&app, path)?;
-    activate_workspace(app, selected, false).await
-}
-
-#[tauri::command]
-pub(crate) async fn open_demo_workspace(app: AppHandle) -> Result<WorkspaceRoot, String> {
-    if !cfg!(debug_assertions) {
-        return Err("调试样例仅在开发版提供".into());
-    }
-    let demo = demo_workspace_path(&app)?;
-    activate_workspace(app, demo, true).await
-}
-
-fn demo_workspace_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_data_dir()
-        .map_err(|err| err.to_string())?
-        .join("Onebox 调试样例"))
-}
-
-fn copy_sample_files(from: &Path, to: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let destination = to.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            fs::create_dir(&destination)?;
-            copy_sample_files(&entry.path(), &destination)?;
-        } else if kind.is_file() {
-            fs::copy(entry.path(), destination)?;
-        }
-    }
-    Ok(())
-}
-
-fn seed_demo_workspace(path: &Path) -> io::Result<()> {
-    let seed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/manual-testing");
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("Missing sample directory parent"))?;
-    if !path.exists() {
-        fs::create_dir_all(parent)?;
-        let staging = tempfile::tempdir_in(parent)?;
-        copy_sample_files(&seed, staging.path())?;
-        fs::rename(staging.path(), path)?;
-    }
-    for (version, directory, names) in [
-        ("demo-excel-v1", "04 文件预览", &["Excel 冻结窗格与两万行.xlsx"][..]),
-        ("demo-charts-v1", "01 编辑器", &["图表数字与公式.md"][..]),
-        ("demo-chart-types-v1", "01 编辑器", &["图表全类型样张.md"][..]),
-        (
-            "demo-mermaid-v1",
-            "01 编辑器",
-            &["Mermaid 多场景编辑.md", "Mermaid 联调与压力样张.md"][..],
-        ),
-        ("demo-formulas-v1", "01 编辑器", &["公式专项验收.md"][..]),
-        ("demo-format-v1", "01 编辑器", &["全格式验收.md"][..]),
-        (
-            "demo-images-v1",
-            "04 文件预览",
-            &[
-                "AVIF 山雾.avif",
-                "BMP 网格.bmp",
-                "ICO 小图标.ico",
-                "TIFF 多页.tiff",
-                "WebP 透明图层.webp",
-            ][..],
-        ),
-        (
-            "demo-archives-v1",
-            "04 文件预览",
-            &["ZIP 中文目录.zip", "TAR.GZ 多文件.tar.gz", "7Z 多文件.7z"][..],
-        ),
-        (
-            "demo-gallery-v1",
-            "01 编辑器",
-            &[
-                "画廊模式样张.md",
-                "assets/gallery/ring-nebula.jpg",
-                "assets/gallery/lagoon-nebula.jpg",
-                "assets/gallery/crab-nebula.jpg",
-                "assets/gallery/ant-nebula.jpg",
-                "assets/gallery/earth-from-iss.jpg",
-                "assets/gallery/aurora-australis.jpg",
-                "assets/gallery/aurora-kennedy.jpg",
-                "assets/gallery/saturn-mosaic.jpg",
-                "assets/gallery/jupiter-auroras.jpg",
-            ][..],
-        ),
-    ] {
-        let marker = parent.join(version);
-        if marker.exists() {
-            continue;
-        }
-        // Add new fixtures to existing editable workspaces without overwriting user edits.
-        let folder = path.join(directory);
-        match fs::create_dir(&folder) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err),
-        }
-        if folder.symlink_metadata()?.is_dir() {
-            for name in names {
-                // A fixture may sit in a subfolder, such as a sample's assets.
-                let target = folder.join(name);
-                let into = target.parent().unwrap_or(&folder);
-                fs::create_dir_all(into)?;
-                let mut staged = tempfile::NamedTempFile::new_in(into)?;
-                io::copy(&mut File::open(seed.join(directory).join(name))?, &mut staged)?;
-                match staged.persist_noclobber(target) {
-                    Ok(_) => {}
-                    Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(err) => return Err(err.error),
-                }
-            }
-        }
-        File::create(marker)?;
-    }
-    Ok(())
-}
-
-async fn activate_workspace(
-    app: AppHandle,
-    selected: PathBuf,
-    demo: bool,
-) -> Result<WorkspaceRoot, String> {
     let settings = workspace_preference(&app)?;
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
-        if demo {
-            seed_demo_workspace(&selected).map_err(|err| format!("无法准备调试样例：{err}"))?;
-        }
         let root = selected.canonicalize().map_err(|err| err.to_string())?;
         let mut roots = active_roots(&settings)?;
         add_root(&mut roots, root)?;
@@ -472,12 +336,6 @@ pub(crate) async fn restore_workspace_root(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         let roots = active_roots(&settings)?;
-        if cfg!(debug_assertions) {
-            let demo = demo_workspace_path(&app)?;
-            if roots.contains(&demo) {
-                seed_demo_workspace(&demo).map_err(|e| e.to_string())?;
-            }
-        }
         workspace_root(&app, &roots)
     })
     .await
@@ -2277,43 +2135,6 @@ mod tests {
         assert_eq!(source.len(), 2);
         assert_eq!(source[0].name, "assets");
         assert_eq!(source[1].name, "Note.md");
-    }
-
-    #[test]
-    fn adds_the_chart_type_sample_to_existing_demo_workspaces() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Onebox 调试样例");
-        let editor = root.join("01 编辑器");
-        fs::create_dir_all(&editor).unwrap();
-        fs::write(temp.path().join("demo-charts-v1"), "").unwrap();
-        let sample = editor.join("图表全类型样张.md");
-
-        seed_demo_workspace(&root).unwrap();
-        assert!(fs::read_to_string(&sample).unwrap().starts_with("# 图表全类型样张"));
-
-        fs::write(&sample, "my chart notes").unwrap();
-        fs::remove_file(temp.path().join("demo-chart-types-v1")).unwrap();
-        seed_demo_workspace(&root).unwrap();
-        assert_eq!(fs::read_to_string(&sample).unwrap(), "my chart notes");
-    }
-
-    #[test]
-    fn adds_the_gallery_sample_with_its_images_to_existing_demo_workspaces() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Onebox 调试样例");
-        let editor = root.join("01 编辑器");
-        fs::create_dir_all(&editor).unwrap();
-        let sample = editor.join("画廊模式样张.md");
-
-        seed_demo_workspace(&root).unwrap();
-        assert!(fs::read_to_string(&sample).unwrap().starts_with("<!--onebox:gallery-->"));
-        let image = editor.join("assets/gallery/saturn-mosaic.jpg");
-        assert!(fs::read(&image).unwrap().starts_with(&[0xff, 0xd8, 0xff]));
-
-        fs::write(&sample, "my album").unwrap();
-        fs::remove_file(temp.path().join("demo-gallery-v1")).unwrap();
-        seed_demo_workspace(&root).unwrap();
-        assert_eq!(fs::read_to_string(&sample).unwrap(), "my album");
     }
 
     #[test]

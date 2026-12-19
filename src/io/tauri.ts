@@ -65,7 +65,6 @@ export interface WorkspaceEntry {
 }
 
 export interface WorkspaceRoot {
-  demo?: string | null
   folders?: string[]
   root: string
   entries: WorkspaceEntry[]
@@ -112,7 +111,6 @@ export const desktopWorkspace = {
   checkAssets: () => invoke<AssetReport>('check_workspace_assets'),
   trashUnused: (roots: string[], items: AssetCandidate[]) =>
     invoke<{ removed: string[]; error: string | null }>('trash_unused_assets', { roots, items }),
-  openDemo: () => invoke<WorkspaceRoot>('open_demo_workspace'),
   selectRoot: (path: string) => invoke<WorkspaceRoot>('select_workspace_root', { path }),
   restoreRoot: () => invoke<WorkspaceRoot | null>('restore_workspace_root'),
   updateFolder: (root: string, path: string, remove: boolean) =>
