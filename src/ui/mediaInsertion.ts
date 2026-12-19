@@ -270,7 +270,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const { dialog: picker, header, body, footer } = createDialog({
       className: kind + '-picker', title: t('Insert {0}', label),
       description: isArticle ? t('Paste a public X article link to download the text and images')
-        : isImage ? t('Paste a direct image URL, a public X post link or choose a local image') : t('Paste a video URL or choose a local video file'), onClose: finish,
+        : isImage ? t('Paste a direct image URL, a public X post link or choose a local image') : undefined,
+      onClose: finish,
     })
     // Open on the header, not the link field: no focus ring until the user clicks or tabs in.
     header.tabIndex = -1
@@ -279,7 +280,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const { field, input, setError } = dialogField({
       label: t('{0} URL', label), icon: 'link',
       placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
-      hint: isArticle ? t('Articles load from X first, with FxTwitter as a fallback') : isImage ? '' : t('Click Insert to download'),
+      hint: isArticle ? t('Articles load from X first, with FxTwitter as a fallback') : undefined,
     })
     const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
     const original = dialogButton(t('Insert original link'), () => {
@@ -324,7 +325,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     all.style.display = 'none'
     let probe = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const recognize = (delay: number) => {
+    const recognize = (delay: number, retry = true) => {
       const id = ++probe
       preview?.clear()
       clearTimeout(timer)
@@ -338,13 +339,38 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       if (!preview || !link) return
       if (!isImage) {
         if (!xPostLink(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
+        const active = () => id === probe && current === job && !input.disabled
+        const failed = (message: string, detail = '') => {
+          if (!active()) return
+          // Retry transient HTTP and curl transport errors once, never a denial alone.
+          if (retry && /HTTP (?:408|5\d\d)\b|\[(?:5|6|7|18|28|35|52|55|56|92)\]/u.test(detail)) {
+            recognize(500, false)
+            return
+          }
+          preview.clear()
+          const reason = document.createElement('span')
+          const codes = [...new Set(detail.match(/HTTP \d{3}/gu))]
+          reason.textContent = [message, ...codes].join(' · ')
+          reason.title = detail
+          const again = document.createElement('button')
+          again.type = 'button'
+          again.className = 'video-cover-retry'
+          again.textContent = t('Retry')
+          again.onclick = () => { if (active()) recognize(0) }
+          hint.replaceChildren(reason, again)
+        }
         preview.element.textContent = t('Loading preview…')
         timer = setTimeout(async () => {
-          if (id !== probe || current !== job || input.disabled) return
-          const cover = await desktopAttachments.videoCover(link).catch(() => null)
-          if (id !== probe || current !== job || input.disabled) return
-          if (cover) preview.load(cover)
-          else preview.unavailable()
+          if (!active()) return
+          try {
+            const cover = await desktopAttachments.videoCover(link)
+            if (!active()) return
+            if (!cover) return failed(t('No video cover available'))
+            preview.load(cover, undefined, (step, detail) =>
+              failed(step === 'download' ? t('Cover download failed') : t('Could not display cover'), detail))
+          } catch (error) {
+            failed(t('Could not resolve video cover'), error instanceof Error ? error.message : String(error))
+          }
         }, delay)
         return
       }

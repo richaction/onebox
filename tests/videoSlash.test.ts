@@ -16,6 +16,59 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => pick.file, save:
 let cleanup: (() => void) | undefined
 afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks() })
 
+function openVideoPicker() {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '正文', onUpdate() {} })
+  const controller = mediaInsertion('video', handle.editor, () => '/vault/doc.md', document.createElement('div'))
+  cleanup = () => { controller.destroy(); handle.destroy(); mount.remove() }
+  controller.begin('end', 'https://x.com/example/status/42/video/1')
+  return document.querySelector<HTMLDialogElement>('dialog.video-picker[open]')!
+}
+
+it('retries a transient video cover failure once and allows a preview-only retry', async () => {
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockRejectedValue('服务器返回 HTTP 502')
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo')
+  const picker = openVideoPicker()
+  expect(picker.querySelector('.ob-dialog-description')).toBeNull()
+  const hint = picker.querySelector('.ob-field-hint')!
+  expect(hint.textContent).toBe('')
+  await vi.waitFor(() => expect(hint.textContent).toContain('封面解析失败 · HTTP 502'), { timeout: 2000 })
+  expect(cover).toHaveBeenCalledTimes(2)
+  expect(picker.querySelector('.image-picker-preview')!.childElementCount).toBe(0)
+  expect(picker.querySelector<HTMLButtonElement>('.media-link-original')!.hidden).toBe(false)
+  cover.mockResolvedValue(null)
+  hint.querySelector('button')!.click()
+  await vi.waitFor(() => expect(hint.textContent).toContain('该视频没有可用封面'))
+  expect(cover).toHaveBeenCalledTimes(3)
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('distinguishes a cover download denial from a display failure and clears stale errors', async () => {
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/cover.jpg')
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  vi.spyOn(desktopAttachments, 'stagedUrl').mockReturnValue('asset://cover.jpg')
+  vi.spyOn(desktopAttachments, 'stageImages')
+    .mockImplementationOnce(async (_url, _id, _all, emit) => {
+      emit({ type: 'failed', index: 0, error: '服务器返回 HTTP 403' })
+      return 1
+    }).mockImplementationOnce(async (_url, _id, _all, emit) => {
+      emit({ type: 'item', index: 0, path: '/tmp/cover.jpg', bytes: 100 })
+      return 1
+    })
+  const picker = openVideoPicker()
+  const hint = picker.querySelector('.ob-field-hint')!
+  await vi.waitFor(() => expect(hint.textContent).toContain('封面下载失败 · HTTP 403'))
+  expect(cover).toHaveBeenCalledTimes(1)
+  hint.querySelector('button')!.click()
+  await vi.waitFor(() => expect(picker.querySelector('.image-picker-preview img')).toBeTruthy())
+  picker.querySelector('.image-picker-preview img')!.dispatchEvent(new Event('error'))
+  expect(hint.textContent).toContain('封面显示失败')
+  const input = picker.querySelector('input')!
+  input.value = 'https://example.org/clip.mp4'
+  input.dispatchEvent(new Event('input'))
+  expect(hint.textContent).toBe('')
+})
+
 it.each([
   ['an empty line', '前文\n\n/视频', '前文\n\n[样片](assets/file.mp4 "onebox-video")'],
   ['the end of a sentence', '前文 /视频', '前文\n\n[样片](assets/file.mp4 "onebox-video")'],

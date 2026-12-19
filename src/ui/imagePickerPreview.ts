@@ -1,9 +1,10 @@
 import { t } from '../i18n'
+import { nativeMessage } from '../i18n/native'
 import { showExpandedPreview } from '../core/expandedPreview'
 import { desktopAttachments } from '../io/tauri'
 
 /** Keep a preview file private until discarded or handed off to the insertion job. */
-function stageImage(url: string, show: (asset: string) => void, failed: () => void) {
+function stageImage(url: string, show: (asset: string) => void, failed: (reason: string) => void) {
   const id = crypto.randomUUID()
   let active = true
   let ready = false
@@ -16,10 +17,10 @@ function stageImage(url: string, show: (asset: string) => void, failed: () => vo
         if (event.type === 'item') {
           ready = true
           show(desktopAttachments.stagedUrl(event.path))
-        } else if (event.type === 'failed') failed()
+        } else if (event.type === 'failed') failed(nativeMessage(event.error))
       })
-    } catch {
-      if (active) failed()
+    } catch (error) {
+      if (active) failed(error instanceof Error ? error.message : String(error))
     } finally {
       // Cancellation may have arrived before the native stage was created.
       if (discarded) discard()
@@ -56,7 +57,7 @@ export function imagePickerPreview(alt = t('Preview of image to insert')) {
     element.replaceChildren()
   }
   const unavailable = () => { element.textContent = t('Preview unavailable. You can still try inserting.') }
-  const show = (url: string, largeUrl?: string) => {
+  const show = (url: string, largeUrl?: string, onError = unavailable) => {
     const trigger = document.createElement('button')
     trigger.type = 'button'
     trigger.title = t('Enlarge preview')
@@ -64,7 +65,7 @@ export function imagePickerPreview(alt = t('Preview of image to insert')) {
     trigger.setAttribute('aria-haspopup', 'dialog')
     const image = document.createElement('img')
     image.alt = alt
-    image.onerror = () => { if (element.contains(image)) unavailable() }
+    image.onerror = () => { if (element.contains(image)) onError() }
     image.src = url
     trigger.append(image)
     trigger.onclick = () => {
@@ -98,9 +99,9 @@ export function imagePickerPreview(alt = t('Preview of image to insert')) {
     }
     element.replaceChildren(trigger)
   }
-  const load = (url: string, largeUrl?: string) => {
+  const load = (url: string, largeUrl?: string, failed: (step: 'download' | 'display', reason?: string) => void = unavailable) => {
     element.textContent = t('Loading preview…')
-    stage = stageImage(url, asset => show(asset, largeUrl), unavailable)
+    stage = stageImage(url, asset => show(asset, largeUrl, () => failed('display')), reason => failed('download', reason))
   }
   return { element, clear, show, load, takeReady: () => stage?.takeReady(), unavailable }
 }

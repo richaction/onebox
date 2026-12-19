@@ -23,16 +23,23 @@ fn retry_missing<T>(
     task: &dyn Task,
     mut request: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
-    match request() {
-        Err(error) if error == http_error(404) && !task.cancelled() => {
-            std::thread::sleep(std::time::Duration::from_millis(350));
+    let mut result = request();
+    for delay in [350, 1200] {
+        if !matches!(&result, Err(error) if error == &http_error(404)) {
+            break;
+        }
+        for _ in 0..delay / 50 {
             if task.cancelled() {
                 return Err("已取消".into());
             }
-            request()
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        result => result,
+        if task.cancelled() {
+            return Err("已取消".into());
+        }
+        result = request();
     }
+    result
 }
 
 /// FxTwitter `status` → the embed fields this crate reads (`mediaDetails`, `text`, `article`).
@@ -105,8 +112,8 @@ mod tests {
     }
 
     #[test]
-    fn retries_a_missing_post_once_but_never_retries_forbidden() {
-        for (status, count) in [(404, 2), (403, 1), (429, 1)] {
+    fn bounds_missing_post_retries_and_stops_on_denial_or_rate_limit() {
+        for (status, count) in [(404, 3), (403, 1), (429, 1)] {
             let mut calls = 0;
             let result = retry_missing(&Active, || {
                 calls += 1;

@@ -1,6 +1,8 @@
 use super::{fetch, fxtwitter, Source, Task, MAX_PAGE};
 use serde_json::Value;
 use std::fs::File;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use url::Url;
 
 pub(super) fn post<'a>(
@@ -154,12 +156,83 @@ fn video_item(value: &Value, selected: Option<usize>) -> Option<&Value> {
         .map(|(_, media)| media)
 }
 
-pub(super) fn video_cover(value: &Value, selected: Option<usize>) -> Option<Url> {
+// Keep the last validated preview in memory so clicking Insert doesn't need
+// a second metadata lookup. Never cache an error or the video itself.
+struct Preview {
+    id: String,
+    selected: Option<usize>,
+    created: Instant,
+    source: Source,
+}
+
+static PREVIEW: Mutex<Option<Preview>> = Mutex::new(None);
+
+fn cached_video(id: &str, selected: Option<usize>, consume: bool) -> Option<Source> {
+    let mut slot = PREVIEW.lock().ok()?;
+    let entry = slot.as_ref()?;
+    if entry.created.elapsed() >= Duration::from_secs(300) {
+        *slot = None;
+        return None;
+    }
+    if entry.id != id || entry.selected != selected {
+        return None;
+    }
+    if consume {
+        slot.take().map(|p| p.source)
+    } else {
+        Some(entry.source.clone())
+    }
+}
+
+pub(super) fn preview_cover(
+    id: &str,
+    selected: Option<usize>,
+    file: &mut File,
+    task: &dyn Task,
+) -> Result<Url, String> {
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    if let Some(url) = cached_video(id, selected, false).and_then(|s| s.cover) {
+        return Ok(url);
+    }
+    let (cover, source) = resolve(id, file, task, Provider::FxTwitter, |post| {
+        let cover = video_cover(post, selected).ok_or("没有可用的视频封面")?;
+        Ok((cover, video(post, selected).ok()))
+    })?;
+    if let (Some(source), Ok(mut slot)) = (source, PREVIEW.lock()) {
+        *slot = Some(Preview {
+            id: id.to_owned(),
+            selected,
+            created: Instant::now(),
+            source,
+        });
+    }
+    Ok(cover)
+}
+
+pub(super) fn video_source(
+    id: &str,
+    selected: Option<usize>,
+    file: &mut File,
+    task: &dyn Task,
+) -> Result<Source, String> {
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    // Consume the entry so a retry after a failed CDN download gets fresh URLs.
+    if let Some(source) = cached_video(id, selected, true) {
+        return Ok(source);
+    }
+    resolve(id, file, task, Provider::FxTwitter, |post| video(post, selected))
+}
+
+fn video_cover(value: &Value, selected: Option<usize>) -> Option<Url> {
     let media = video_item(value, selected)?;
     cdn_url(&media["media_url_https"], "pbs.twimg.com")
 }
 
-pub(super) fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
+fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
     let media = video_item(value, selected)
         .ok_or("这条 X 链接没有可下载的公开视频")?;
     let variants = media["video_info"]["variants"]
@@ -254,6 +327,32 @@ mod tests {
         fx["status"]["media"]["all"][0]["formats"] = json!([]);
         let post = fxtwitter::normalize(&fx, "42").unwrap();
         assert_eq!(video(&post, Some(1)).unwrap().media.path(), "/default.mp4");
+    }
+
+    #[test]
+    fn reuses_only_a_matching_recent_preview_and_consumes_it_on_insert() {
+        let preview = |created| Preview {
+            id: "42".into(),
+            selected: Some(1),
+            created,
+            source: Source {
+                media: Url::parse("https://video.twimg.com/a.mp4").unwrap(),
+                title: String::new(),
+                cover: Some(Url::parse("https://pbs.twimg.com/a.jpg").unwrap()),
+            },
+        };
+        let mut file = tempfile::tempfile().unwrap();
+        *PREVIEW.lock().unwrap() = Some(preview(Instant::now()));
+        assert!(cached_video("43", Some(1), true).is_none());
+        assert!(cached_video("42", Some(2), true).is_none());
+        assert!(video_source("42", Some(1), &mut file, &Probe(true)).is_err());
+        let cover = preview_cover("42", Some(1), &mut file, &Probe(false)).unwrap();
+        assert_eq!(cover.path(), "/a.jpg");
+        let source = video_source("42", Some(1), &mut file, &Probe(false)).unwrap();
+        assert_eq!(source.media.path(), "/a.mp4");
+        assert!(cached_video("42", Some(1), false).is_none());
+        *PREVIEW.lock().unwrap() = Some(preview(Instant::now() - Duration::from_secs(301)));
+        assert!(cached_video("42", Some(1), false).is_none());
     }
 
     #[test]
