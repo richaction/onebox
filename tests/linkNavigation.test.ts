@@ -123,6 +123,50 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
   }
 })
 
+it('keeps gallery thumbnails mounted while renaming the open Markdown file', async () => {
+  const root = '/notes'
+  let file = { name: 'album.md', path: root + '/album.md', markdown: true, directory: false }
+  vi.spyOn(desktopWorkspace, 'fileApplications').mockResolvedValue({})
+  vi.spyOn(desktopWorkspace, 'restoreRoot').mockResolvedValue({ root, entries: [file] })
+  vi.spyOn(desktopWorkspace, 'entries').mockImplementation(async () => [file])
+  vi.spyOn(desktopWorkspace, 'rename').mockImplementation(async () => {
+    file = { ...file, name: 'renamed.md', path: root + '/renamed.md' }
+    return { destination: file.path, activeDocument: file.path, activeDocumentChanged: false }
+  })
+  const open = vi.spyOn(desktopDocuments, 'open').mockResolvedValue({
+    id: 1, total: 1, readonly: false, version: 'v1', gallery: 'portrait',
+    blocks: [{ type: 'paragraph', content: [{ type: 'image', attrs: { src: 'assets/a.jpg' } }] }],
+  })
+  vi.spyOn(desktopDocuments, 'release').mockResolvedValue(undefined)
+  const version = vi.spyOn(desktopAttachments, 'imageVersion').mockResolvedValue('v1')
+  const read = vi.spyOn(desktopAttachments, 'readImage').mockResolvedValue(new Blob(['thumbnail'], { type: 'image/jpeg' }))
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(App, {}), host)
+  try {
+    const row = '[data-workspace-entry="/notes/album.md"] .workspace-row-button'
+    await vi.waitFor(() => expect(host.querySelector(row)).toBeTruthy())
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>(row)!.click())
+    const thumbnail = () => host.querySelector<HTMLImageElement>('.gallery-tile img')
+    await vi.waitFor(() => expect(thumbnail()?.src).toBeTruthy())
+    const before = thumbnail()!
+    const src = before.src
+    const input = host.querySelector<HTMLInputElement>('.editor-document .filename-title input')!
+    input.focus()
+    input.value = 'renamed'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    afterUiEvent(() => input.blur())
+    await vi.waitFor(() => expect(version).toHaveBeenCalledWith('/notes/renamed.md', 'assets/a.jpg'))
+    expect(thumbnail() === before).toBe(true)
+    expect(thumbnail()?.src).toBe(src)
+    expect(read).toHaveBeenCalledOnce()
+    expect(open).toHaveBeenCalledOnce()
+  } finally {
+    dispose()
+    host.remove()
+    vi.restoreAllMocks()
+  }
+})
+
 it('keeps a Markdown hover preview open while crossing into the frame and scrolling', async () => {
   const pane = document.body.appendChild(document.createElement('div'))
   const mount = pane.appendChild(document.createElement('div'))

@@ -34,11 +34,16 @@ function savedSize(): Size {
 /** Resolves a document image to a displayable URL through the editor's image cache. */
 function useImage(src: () => string, context: () => string | null | undefined, watch?: WatchImage) {
   const [asset, setAsset] = createSignal<ImageAsset>()
+  let release: (() => void) | undefined
   createEffect(() => [src(), context()] as const, ([href, ctx]) => {
     if (!watch) return
-    setAsset(undefined)
-    return watch(href, ctx, next => setAsset(next))
+    // Subscribe first so even an over-budget thumbnail stays pinned across a rename.
+    // watch synchronously supplies the cached asset or clears it for a new folder.
+    const previous = release
+    release = watch(href, ctx, next => setAsset(next))
+    previous?.()
   })
+  onCleanup(() => release?.())
   return () => watch ? asset()?.url : src()
 }
 

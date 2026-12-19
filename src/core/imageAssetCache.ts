@@ -12,6 +12,7 @@ export type WatchImage = (href: string, document: string | null | undefined, lis
 
 type Entry = {
   listeners: Set<Listener>
+  document: string | null | undefined
   asset?: ImageAsset
   version?: string
   pending?: Promise<void>
@@ -24,8 +25,15 @@ export class ImageAssetCache {
   constructor(private read: ImageReader, private version?: ImageVersion, private budget = 64 * 1024 * 1024) {}
 
   watch(href: string, document: string | null | undefined, listener: Listener) {
-    const key = JSON.stringify([document ?? null, href])
-    const entry = this.entries.get(key) ?? { listeners: new Set<Listener>() }
+    // Relative attachments are resolved against the parent directory. A rename
+    // changes the document passed to native reads, but not the attachment URL.
+    const folder = document?.slice(0, Math.max(document.lastIndexOf('/'), document.lastIndexOf('\\')) + 1)
+    const key = JSON.stringify([folder ?? null, href])
+    const entry: Entry = this.entries.get(key) ?? { document, listeners: new Set() }
+    if (entry.document !== document) {
+      entry.document = document
+      if (entry.pending) entry.refreshRequested = true
+    }
     this.entries.delete(key)
     this.entries.set(key, entry)
     entry.listeners.add(listener)
@@ -33,7 +41,7 @@ export class ImageAssetCache {
     const refresh = (recheck = false) => {
       if (recheck && entry.pending && this.version) entry.refreshRequested = true
       if (!entry.pending && this.entries.get(key) === entry && (!entry.asset || this.version)) {
-        entry.pending = this.refresh(key, entry, href, document).finally(() => {
+        entry.pending = this.refresh(key, entry, href, entry.document).finally(() => {
           entry.pending = undefined
           if (entry.refreshRequested) {
             entry.refreshRequested = false
@@ -58,13 +66,14 @@ export class ImageAssetCache {
     let version: string | undefined
     try {
       version = await this.version?.(href, document).catch(() => undefined)
+      if (this.entries.get(key) !== entry || entry.document !== document) return
       if (entry.asset && version !== undefined && entry.version === version) return
       const blob = await this.read(href, document)
-      if (blob && this.entries.get(key) === entry) {
+      if (blob && this.entries.get(key) === entry && entry.document === document) {
         asset = { url: URL.createObjectURL(blob), bytes: blob.size }
       }
     } catch { /* An unavailable or removed attachment has no preview. */ }
-    if (this.entries.get(key) !== entry) return
+    if (this.entries.get(key) !== entry || entry.document !== document) return
     const previous = entry.asset
     entry.asset = asset
     entry.version = version

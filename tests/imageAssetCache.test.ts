@@ -63,6 +63,27 @@ it('reuses images and video posters on a document return and replaces changed fi
   }
 })
 
+it('discards a pending read from the old document path after a rename', async () => {
+  const first = Promise.withResolvers<Blob>()
+  const read = vi.fn(async (_href: string, path?: string | null) =>
+    path === '/a/old.md' ? first.promise : new Blob(['new']))
+  const cache = new ImageAssetCache(read)
+  const listener = vi.fn()
+  try {
+    const old = cache.watch('assets/a.jpg', '/a/old.md', () => {})
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    const current = cache.watch('assets/a.jpg', '/a/new.md', listener)
+    old.release()
+    first.resolve(new Blob(['stale']))
+    await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ bytes: 3 })))
+    expect(listener).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenLastCalledWith('assets/a.jpg', '/a/new.md')
+    current.release()
+  } finally {
+    cache.clear()
+  }
+})
+
 it('evicts idle images under memory pressure without revoking a visible image', async () => {
   let nextUrl = 0
   vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:https://example.test/${++nextUrl}`)
