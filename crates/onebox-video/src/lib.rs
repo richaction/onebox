@@ -461,7 +461,7 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
     let url = share_url(text)?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
     let cover = if let Some((id, index)) = x::post(&url, "video")? {
-        Some(x::resolve(id, &mut file, task, |post| {
+        Some(x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| {
             x::video_cover(post, index).ok_or_else(|| "没有可用的视频封面".into())
         })?)
     } else if douyin(&url) {
@@ -480,7 +480,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
     let x_post = x::post(&url, "video")?;
     let resolved_post = x_post.is_some();
     let source = if let Some((id, index)) = x_post {
-        x::resolve(id, file.as_file_mut(), task, |post| x::video(post, index))?
+        x::resolve(id, file.as_file_mut(), task, x::Provider::FxTwitter, |post| x::video(post, index))?
     } else if douyin(&url) {
         let (source, origin) = douyin_source(url, file.as_file_mut(), task, true)?;
         referer = Some(origin);

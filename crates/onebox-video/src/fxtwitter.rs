@@ -56,10 +56,20 @@ pub(super) fn normalize(value: &Value, id: &str) -> Option<Value> {
                     Some(json!({"type": "photo", "media_url_https": without_query(&item["url"])?}))
                 }
                 kind @ ("video" | "gif") => {
-                    let variants: Vec<Value> = match item["variants"].as_array() {
-                        Some(list) if !list.is_empty() => list.clone(),
-                        _ => vec![json!({"content_type": "video/mp4", "url": item["url"]})],
-                    };
+                    let mut variants = item["variants"].as_array().cloned().unwrap_or_default();
+                    // The v2 response also lists MP4 and HLS renditions under formats.
+                    for format in item["formats"].as_array().into_iter().flatten() {
+                        if format["container"] == "mp4" {
+                            variants.push(json!({
+                                "content_type": "video/mp4",
+                                "bitrate": format["bitrate"],
+                                "url": format["url"],
+                            }));
+                        }
+                    }
+                    if item["format"].is_null() || item["format"] == "video/mp4" {
+                        variants.push(json!({"content_type": "video/mp4", "url": item["url"]}));
+                    }
                     Some(json!({
                         "type": if kind == "gif" { "animated_gif" } else { "video" },
                         "media_url_https": item["thumbnail_url"],

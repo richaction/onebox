@@ -602,9 +602,12 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, Stri
         let parsed = parse(&source.article)?;
         Ok((source, parsed))
     };
-    let official = graphql(&id, &mut file, task).and_then(checked);
-    let (source, parsed) = x::with_fallback(task, official, || {
-        fxtwitter(&id, &mut file, task).and_then(checked)
+    let (source, parsed) = x::with_fallback(task, x::Provider::Official, |provider| {
+        match provider {
+            x::Provider::Official => graphql(&id, &mut file, task),
+            x::Provider::FxTwitter => fxtwitter(&id, &mut file, task),
+        }
+        .and_then(checked)
     })?;
     let author = author.or(source.author);
     let total = parsed.images.len();

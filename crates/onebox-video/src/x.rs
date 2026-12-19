@@ -74,22 +74,40 @@ pub(super) fn official_metadata(id: &str, file: &mut File, task: &dyn Task) -> R
     })
 }
 
-/// Only contact a third party if the official response cannot satisfy the request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Provider {
+    Official,
+    FxTwitter,
+}
+
 pub(super) fn with_fallback<T>(
     task: &dyn Task,
-    official: Result<T, String>,
-    fallback: impl FnOnce() -> Result<T, String>,
+    first: Provider,
+    mut attempt: impl FnMut(Provider) -> Result<T, String>,
 ) -> Result<T, String> {
+    use Provider::*;
     if task.cancelled() {
         return Err("已取消".into());
     }
-    official.or_else(|primary| {
-        let result = fallback();
+    let primary = attempt(first);
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    primary.or_else(|error| {
+        let result = attempt(match first {
+            Official => FxTwitter,
+            FxTwitter => Official,
+        });
         if task.cancelled() {
             return Err("已取消".into());
         }
-        result.map_err(|secondary| {
-            format!("X 解析失败（官方：{primary}；FxTwitter：{secondary}）")
+        result.map_err(|other| {
+            // Keep error labels stable for nativeMessage in both languages.
+            let (official, fx) = match first {
+                Official => (error, other),
+                FxTwitter => (other, error),
+            };
+            format!("X 解析失败（官方：{official}；FxTwitter：{fx}）")
         })
     })
 }
@@ -98,12 +116,17 @@ pub(super) fn resolve<T>(
     id: &str,
     file: &mut File,
     task: &dyn Task,
+    first: Provider,
     extract: impl Fn(&Value) -> Result<T, String>,
 ) -> Result<T, String> {
-    let primary = official_metadata(id, file, task).and_then(|post| extract(&post));
-    with_fallback(task, primary, || {
-        let value = fxtwitter::fetch_post(id, file, task)?;
-        let post = fxtwitter::normalize(&value, id).ok_or("无法读取这条公开 X 帖子")?;
+    with_fallback(task, first, |provider| {
+        let post = match provider {
+            Provider::Official => official_metadata(id, file, task)?,
+            Provider::FxTwitter => {
+                let value = fxtwitter::fetch_post(id, file, task)?;
+                fxtwitter::normalize(&value, id).ok_or("无法读取这条公开 X 帖子")?
+            }
+        };
         extract(&post)
     })
 }
@@ -183,18 +206,54 @@ mod tests {
     }
 
     #[test]
-    fn tries_the_backup_only_after_failure_and_preserves_both_errors() {
-        let active = Probe(false);
-        let forbidden = || Err::<i32, _>("服务器返回 HTTP 403".to_string());
-        assert_eq!(with_fallback(&active, Ok(1), || panic!()), Ok(1));
-        assert_eq!(with_fallback(&active, forbidden(), || Ok(2)), Ok(2));
-        assert_eq!(
-            with_fallback(&active, forbidden(), forbidden).unwrap_err(),
-            "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 403）"
-        );
-        let result = with_fallback(&active, forbidden(), || Err("服务器返回 HTTP 502".into()));
-        assert_eq!(result.unwrap_err(), "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）");
-        assert_eq!(with_fallback(&Probe(true), forbidden(), || panic!()).unwrap_err(), "已取消");
+    fn prefers_the_requested_provider_and_keeps_error_labels_in_either_order() {
+        use Provider::*;
+        for (first, second) in [(FxTwitter, Official), (Official, FxTwitter)] {
+            let mut calls = vec![];
+            let result = with_fallback(&Probe(false), first, |provider| {
+                calls.push(provider);
+                Ok(1)
+            });
+            assert_eq!(result, Ok(1));
+            assert_eq!(calls, [first]);
+            calls.clear();
+            let result = with_fallback(&Probe(false), first, |provider| {
+                calls.push(provider);
+                if provider == first {
+                    Err("没有可用的视频封面".into())
+                } else {
+                    Ok(2)
+                }
+            });
+            assert_eq!(result, Ok(2));
+            assert_eq!(calls, [first, second]);
+            let result = with_fallback(&Probe(false), first, |provider| {
+                let code = if provider == Official { 403 } else { 502 };
+                Err::<(), _>(crate::http_error(code))
+            });
+            assert_eq!(result.unwrap_err(), "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）");
+            assert_eq!(with_fallback::<()>(&Probe(true), first, |_| panic!()).unwrap_err(), "已取消");
+        }
+    }
+
+    #[test]
+    fn resolves_fx_formats_and_falls_back_to_the_direct_mp4() {
+        let mut fx = json!({"status": {"id": "42", "media": {"all": [{
+            "type": "video", "format": "video/mp4", "url": "https://video.twimg.com/default.mp4",
+            "thumbnail_url": "https://pbs.twimg.com/cover.jpg",
+            "formats": [
+                {"container":"mp4", "bitrate": 950000, "url":"https://video.twimg.com/large.mp4"},
+                {"container":"mp4", "bitrate": 632000, "url":"https://video.twimg.com/small.mp4"},
+                {"container":"m3u8", "bitrate": 2000000, "url":"https://video.twimg.com/list.m3u8"},
+                {"container":"mp4", "bitrate": 3000000, "url":"https://other.invalid/bad.mp4"}
+            ]
+        }]}}});
+        let post = fxtwitter::normalize(&fx, "42").unwrap();
+        assert_eq!(video_cover(&post, Some(1)).unwrap().path(), "/cover.jpg");
+        assert_eq!(video(&post, Some(1)).unwrap().media.path(), "/large.mp4");
+        fx["status"]["media"]["all"][0]["formats"] = json!([]);
+        let post = fxtwitter::normalize(&fx, "42").unwrap();
+        assert_eq!(video(&post, Some(1)).unwrap().media.path(), "/default.mp4");
     }
 
     #[test]
