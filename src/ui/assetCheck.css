@@ -53,6 +53,3 @@
 .asset-check footer label { display: flex; gap: 5px; align-items: center; }
 .asset-check footer span { flex: 1; min-width: 90px; }
 .asset-check footer button:first-of-type { margin-inline-start: auto; }
-.workspace .workspace-title .workspace-options { padding-inline: 4px; flex: none; }
-.workspace-title .workspace-add-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.workspace-title:has(.workspace-options) strong { min-width: 3em; }

@@ -40,7 +40,7 @@ interface SidebarContext {
   y: number
   trigger: HTMLElement
   toggle?: HTMLElement
-  entry: WorkspaceEntry
+  entry?: WorkspaceEntry
 }
 
 interface SidebarAction {
@@ -106,7 +106,8 @@ function ContextMenu(props: { at: SidebarContext; actions: SidebarAction[]; clos
     }
   })
   return (
-    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu" aria-label={t('Actions for {0}', props.at.entry.name)} data-activate-on-release
+    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu"
+      aria-label={props.at.entry ? t('Actions for {0}', props.at.entry.name) : t('Workspace actions')} data-activate-on-release
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' || event.key === 'Tab') {
@@ -559,7 +560,7 @@ export default function WorkspaceSidebar(props: {
   }
   createEffect(() => props.visible, (visible) => { if (!visible) untrack(() => closeContext(false)) })
 
-  const showContext = (event: MouseEvent | KeyboardEvent, entry: WorkspaceEntry) => {
+  const showContext = (event: MouseEvent | KeyboardEvent, entry?: WorkspaceEntry) => {
     event.preventDefault()
     event.stopPropagation()
     if (event.type === 'contextmenu' && entry?.path === controlClick && controlClick !== undefined) return
@@ -754,11 +755,14 @@ export default function WorkspaceSidebar(props: {
     })
   })
 
+  const addFolder = () => {
+    if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
+    else props.onOpenWorkspace()
+  }
+
   const actionsFor = ({ entry, trigger }: SidebarContext) => {
+    if (!entry) return [{ label: t('Add folder…'), run: addFolder }]
     const actions: SidebarAction[] = []
-    if (trigger.classList.contains('workspace-options')) {
-      return [{ label: t('Check assets…'), run: () => setAssetFolder('') }]
-    }
     const available = entry.accessible !== false
     if (available && entry.directory) {
       actions.push(
@@ -769,10 +773,10 @@ export default function WorkspaceSidebar(props: {
           if (path) placeFile(entry.path, path)
         } },
       )
-      if (props.assetCheck && isAssetsFolder(entry)) {
+      if (clipboard() || props.onPasteSystem) actions.push({ label: t('Paste'), run: () => void paste(entry.path) })
+      if (props.assetCheck && isRoot(entry.path)) {
         actions.push({ label: t('Check assets…'), run: () => setAssetFolder(entry.path) })
       }
-      if (clipboard() || props.onPasteSystem) actions.push({ label: t('Paste'), run: () => void paste(entry.path) })
     }
     if (available && !isRoot(entry.path)) {
       const items = !entry.directory && selection().has(entry.path)
@@ -1274,7 +1278,11 @@ export default function WorkspaceSidebar(props: {
 
   return (
     <aside class="workspace" id="workspace-sidebar" aria-label={t('Workspace files')} ref={tree}
-      inert={!props.visible} onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('input')) event.preventDefault() }}
+      inert={!props.visible} onContextMenu={(event) => {
+        const target = event.target as HTMLElement
+        if (target.matches('.workspace, .workspace-tree, .workspace-start, .workspace-linked-roots')) showContext(event)
+        else if (!target.closest('input')) event.preventDefault()
+      }}
       onKeyDown={(event) => {
         if (cancelCutShortcut(event)) return
         const target = event.target as HTMLElement
@@ -1285,14 +1293,7 @@ export default function WorkspaceSidebar(props: {
       >
         <strong>{t('Workspace')}</strong>
         <button type="button" class="workspace-add-folder" data-activate-on-release
-          disabled={moving() || props.restoring} onClick={() => {
-            if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
-            else props.onOpenWorkspace()
-          }}>{t('Add or drop a folder')}</button>
-        <Show when={root && props.assetCheck}>
-          <button type="button" class="workspace-options" title={t('Workspace actions')} aria-haspopup="menu" data-activate-on-release
-            aria-label={t('Workspace actions')} onClick={event => showContext(event, { ...roots[0], name: t('Workspace') })}>···</button>
-        </Show>
+          disabled={moving() || props.restoring} onClick={addFolder}>{t('Add or drop a folder')}</button>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
@@ -1314,7 +1315,7 @@ export default function WorkspaceSidebar(props: {
       <Show when={context()} keyed>
         {(current) => <ContextMenu at={current} actions={actionsFor(current)} close={closeContext} />}
       </Show>
-      <Show when={assetFolder() !== undefined && props.assetCheck}>
+      <Show when={assetFolder() && props.assetCheck}>
         <AssetCheckDialog folder={assetFolder()!} actions={props.assetCheck!} owner={owner}
           onClose={() => setAssetFolder(undefined)}
           onOpen={entry => { selectOnly(entry.path); props.onOpen(entry) }}

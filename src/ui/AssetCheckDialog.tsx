@@ -40,7 +40,8 @@ export default function AssetCheckDialog(props: {
   const [notice, setNotice] = createSignal('')
   const [limit, setLimit] = createSignal(80)
   const rows = createMemo(() => Object.entries(report()?.assets ?? {}).flatMap(([path, asset]) => {
-    if (props.folder && !path.startsWith(props.folder + (props.folder.startsWith('/') ? '/' : '\\'))) return []
+    // Check references across roots, but list and clean only the selected root's assets.
+    if (props.owner(path) !== props.folder) return []
     const entry = { path, name: nameOf(path), directory: false, markdown: false }
     const kind = !asset.version ? 'missing' : asset.sources.length ? 'used' : 'unused'
     return [{ ...asset, entry, kind }]
@@ -120,7 +121,7 @@ export default function AssetCheckDialog(props: {
       onCancel={event => { event.preventDefault(); close() }}>
       <header>
         <strong>{t('Asset check')}</strong>
-        <span title={props.folder}>{props.folder ? shortPath(props.folder) : t('Entire workspace')}</span>
+        <span title={props.folder}>{shortPath(props.folder)}</span>
         <button type="button" autofocus disabled={!!busy()} onClick={close} aria-label={t('Close')}>×</button>
       </header>
       <div class="asset-check-filters" role="group" aria-label={t('Filter assets')}>
@@ -133,7 +134,7 @@ export default function AssetCheckDialog(props: {
       </div>
       <Show when={report()}>{data => (
         <div class="asset-check-summary">
-          {t('Documents checked: {0}. Only standard Markdown images and links are counted.', data().documents)}
+          {t('Checked {0} documents across all workspace folders for standard Markdown images and links.', data().documents)}
           <Show when={data().issues.length}>
             <details class="workspace-move-error"><summary>{t('Incomplete scan. Cleanup disabled ({0} issues)', data().issues.length)}</summary>
               <For each={data().issues}>{issue => <div>{nativeMessage(issue)}</div>}</For>

@@ -280,13 +280,16 @@ body {
 
 .workspace-title strong {
   flex: 1;
-  min-width: 0;
+  min-width: 3em;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .workspace-title .workspace-add-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   white-space: nowrap;
   color: var(--ob-text-secondary);
