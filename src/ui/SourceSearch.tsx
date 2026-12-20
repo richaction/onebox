@@ -1,14 +1,15 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
-import { t } from '../i18n'
-import { postLink, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
+import { locale, t } from '../i18n'
+import { postLink, publicationTime, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
-import { Highlight, sourceSnippet, SourceBody, SourcePreview, SourceTranslation } from './SourcePreview'
+import { Highlight, sourceSnippet, SourceBody, SourcePreview, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
 import './sourceSearch.css'
 
 const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
+const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
 function mediaLabel(item: SearchItem) {
@@ -232,7 +233,8 @@ export default function SourceSearch(props: {
       const text = result?.excerpt?.trim()
       if (!text || text.length < item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length) throw new Error()
       const media = sourceMedia(item.site, result?.media)
-      const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media }
+      const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media,
+        publishedAt: publicationTime({ href: item.href, publishedAt: result?.publishedAt ?? item.publishedAt }) }
       if (full.missingMedia && !full.media?.length) await refreshMedia(full)
       if (!disposed && id === generation) store(submitted, [full])
       return full
@@ -402,22 +404,31 @@ export default function SourceSearch(props: {
           }</For>
         </div>
         <Show when={original()} keyed fallback={
-          <Show when={detail()} keyed>{item =>
-            <article class="source-detail">
+          <Show when={detail()} keyed>{item => {
+            const date = publicationTime(item)
+            const translation = createSourceTranslation(item, () => store(submitted, [item]))
+            return <article class="source-detail">
               <div class="source-page">
                 <div class="source-tools">
-                  <h2>{item.title}</h2>
-                  <button title={item.href} onClick={() => setOriginal(item.href)}>{t('View original')}</button>
-                  <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
-                  <SourceMark site={item.site} />
+                  <div class="source-byline">
+                    <h2 title={item.title}>{item.title}</h2>
+                    <Show when={date}>{value => <time datetime={value()}>{dateFormat.format(new Date(value()))}</time>}</Show>
+                  </div>
+                  <div class="source-commands">
+                    <Show when={translation.available && !reading() && !item.truncated}>
+                      <button class="source-translate" onClick={translation.toggle}
+                        title={translation.busy() ? t('Cancel') : translation.translated() ? t('Show original') : t('Translate to Chinese with GPT')}>
+                        {translation.busy() ? t('Translating…') : translation.translated() ? t('Show original') : t('Translate')}
+                      </button>
+                    </Show>
+                    <button class="source-open" title={item.href} onClick={() => setOriginal(item.href)}>{t('Open source')}</button>
+                    <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Import to Markdown')}</button>
+                    <SourceMark site={item.site} />
+                  </div>
                 </div>
-                <SourceBody text={item.excerpt} query={submitted} open={setOriginal} />
-                <Show when={!reading() && !item.truncated}>
-                  <SourceTranslation item={item} query={submitted} save={translation => {
-                    item.translation = translation
-                    store(submitted, [item])
-                  }} />
-                </Show>
+                <Show when={translation.error()}><small role="alert">{translation.error()}</small></Show>
+                <SourceBody text={translation.translated() || item.excerpt} query={submitted}
+                  translated={!!translation.translated()} open={setOriginal} />
                 <Show when={showMedia()} fallback={
                   <Show when={item.media?.length || item.missingMedia}>
                     <button class="source-load-media" onClick={() => {
@@ -435,7 +446,7 @@ export default function SourceSearch(props: {
                 </Show>
               </div>
             </article>
-          }</Show>
+          }}</Show>
         }>{url => <BrowserPanel request={{ url, id: 1 }} onClose={() => setOriginal(undefined)}
             onExternal={href => props.onExternal?.(href)} onSource={() => setOriginal(undefined)} />}</Show>
       </div>

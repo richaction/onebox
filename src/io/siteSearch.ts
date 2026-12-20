@@ -4,7 +4,7 @@ import type { BrowserBounds } from './browser'
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
 export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
-export type Source = { title: string; href: string; excerpt: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string }
+export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string }
 export type SearchItem = Source & { site: Site; keyword: string }
 
 export function postLink(text: string) {
@@ -13,6 +13,19 @@ export function postLink(text: string) {
   if (!/^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.origin) || url.username || url.password) return
   const match = /^\/(?:\w+|i\/web)\/status\/(\d{1,20})(?:\/(?:photo|video)\/\d+)?\/?$/.exec(url.pathname)
   if (match) return 'https://x.com/i/status/' + match[1]
+}
+
+// X post IDs encode publication time, including older cached rows with no <time>.
+// https://github.com/twitter-archive/snowflake/blob/snowflake-2010/src/main/scala/com/twitter/service/snowflake/IdWorker.scala
+export function publicationTime(item: Pick<Source, 'href' | 'publishedAt'>) {
+  if (typeof item.publishedAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(item.publishedAt)) {
+    const time = Date.parse(item.publishedAt)
+    if (Number.isFinite(time)) return new Date(time).toISOString()
+  }
+  const id = postLink(item.href)?.split('/').pop()
+  if (id && /^[1-9]\d{14,18}$/.test(id) && BigInt(id) < 1n << 63n) {
+    return new Date(Number(BigInt(id) >> 22n) + 1288834974657).toISOString()
+  }
 }
 
 export type RecentSearch = { sites: Site[]; query: string }
@@ -60,7 +73,7 @@ export function saveSearches(entries: RecentSearch[]) {
 export const siteSearch = {
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
-  detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media'> | null> => {
+  detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media' | 'publishedAt'> | null> => {
     const raw = await invoke<string | null>('site_detail', { href })
     return raw ? JSON.parse(raw) : null
   },
@@ -141,10 +154,12 @@ export function sources(site: Site, items: Source[]) {
     const raw = typeof item.excerpt === 'string' ? item.excerpt.replace(/\r\n?/g, '\n').trim() : ''
     const excerpt = raw.replace(/\s*(?:显示更多|展开阅读全文|阅读全文|Show more|Read more)\s*$/i, '').trim().slice(0, 250000)
     const truncated = item.truncated === true || excerpt !== raw
+    const publishedAt = publicationTime(item)
     const title = clean(item.title).slice(0, 250)
     const media = sourceMedia(site, item.media)
     const missing = site === 'x' && !media.length && (item.missingMedia === true || (Array.isArray(item.media) && item.media.length))
     if (title || excerpt || media.length) unique.set(href, {
+      ...(publishedAt ? { publishedAt } : {}),
       ...(missing ? { missingMedia: true } : {}),
       href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}), ...(media.length ? { media } : {}),
     })

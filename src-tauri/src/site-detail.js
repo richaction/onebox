@@ -1,7 +1,7 @@
 // Read only the target post or answer. Never import the comments, sidebar or forms.
 (() => {
   const path = location.pathname
-  let body, root
+  let body, root, publishedAt
   if (location.origin === 'https://x.com') {
     const id = path.match(/^\/\w+\/status\/(\d+)$/)?.[1]
     if (!id) return null
@@ -10,9 +10,11 @@
       link.origin === location.origin && link.pathname.endsWith('/status/' + id)
       && link.closest('[role="article"], article') === node))
     root = card
+    publishedAt = card?.querySelector('a[href$="/status/' + id + '"] time[datetime]')?.getAttribute('datetime')
     if (card?.querySelector('[data-testid="tweet-text-show-more-link"]')) return null
     body = card?.querySelector('[data-testid="tweetText"]') || card?.querySelector('[lang][dir]')
   } else if (location.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(path)) {
+    publishedAt = document.querySelector('meta[property="article:published_time"], meta[itemprop="datePublished"]')?.content
     body = document.querySelector('.Post-RichTextContainer .RichText, .Post-RichText, .Post-RichTextContainer')
   } else if (location.origin === 'https://www.zhihu.com') {
     if (/^\/zvideo\/\d+$/.test(path)) {
@@ -27,9 +29,10 @@
       node.getAttribute('data-zop')?.includes('"itemId":' + id + ',') ||
       [...node.querySelectorAll('meta[itemprop="url"], a[href*="/answer/"]')].some(link =>
         (link.content || link.href || '').split('?')[0].endsWith('/answer/' + id)))
+    publishedAt = answer?.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
     body = answer?.querySelector('.RichContent-inner .RichText, .RichContent-inner')
   }
   const text = (body?.innerText || body?.textContent || '').trim()
   if (!text || text.length > 250000 || /(?:显示更多|展开阅读全文|Show more|Read more)$/i.test(text)) return null
-  return JSON.stringify({ excerpt: text, media: mediaFor(root || body, !!root) })
+  return JSON.stringify({ excerpt: text, publishedAt, media: mediaFor(root || body, !!root) })
 })()

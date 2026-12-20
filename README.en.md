@@ -81,8 +81,8 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 ### Search sources
 
 - Search X or Zhihu, or paste an X post link. Saved results appear first, followed by updates from the sites. Select **Search locally only** to find titles, authors, text, and translations across past searches. Online previews and full articles load on request in this mode.
-- **Temporary preview.** View images and video posters in the results. Video streams load when you press play. Choose **Insert into Markdown** to download media into the document’s `assets` folder and insert relative links alongside the original text and source link.
-- **Translation and storage.** Choose **Translate to Chinese with GPT** to send the post text to GPT. The translation is for reading only. Onebox stores results, keywords, media references, and translations in `sources.sqlite3` in the app data directory and uses SQLite FTS5 for full-text search. Clear saved results under **Recent searches** without affecting imported attachments.
+- **Temporary preview.** View images and video posters in the results. Video streams load when you press play. Choose **Import to Markdown** to download media into the document’s `assets` folder and insert relative links alongside the original text and source link.
+- **Translation and storage.** Choose **Translate** to send the post text to GPT and read the Chinese translation in place. **Show original** switches back. Imports keep the original text. Onebox stores results, keywords, media references, and translations in `sources.sqlite3` in the app data directory and uses SQLite FTS5 for full-text search. Clear saved results under **Recent searches** without affecting imported attachments.
 
 ### AI writing sidebar
 

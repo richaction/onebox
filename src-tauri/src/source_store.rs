@@ -19,6 +19,8 @@ pub struct Item {
     excerpt: String,
     #[serde(default)]
     truncated: bool,
+    #[serde(rename = "publishedAt")]
+    published_at: Option<String>,
     translation: Option<String>,
     media: Option<Vec<Media>>,
 }
@@ -56,14 +58,15 @@ pub enum Request {
 
 fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA foreign_keys = ON;")?;
-    if db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? == 0 {
+    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    if version == 0 {
         db.execute_batch(
             "BEGIN IMMEDIATE;
              CREATE TABLE IF NOT EXISTS posts (
                 id INTEGER PRIMARY KEY, permalink TEXT NOT NULL UNIQUE, site TEXT NOT NULL,
                 title TEXT NOT NULL, href TEXT NOT NULL, excerpt TEXT NOT NULL,
                 truncated INTEGER NOT NULL, translation TEXT, media TEXT,
-                created INTEGER NOT NULL, updated INTEGER NOT NULL
+                created INTEGER NOT NULL, updated INTEGER NOT NULL, published_at TEXT
              );
              CREATE TABLE IF NOT EXISTS searches (
                 term TEXT NOT NULL, post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -88,8 +91,15 @@ fn initialize(db: &Connection) -> Result<()> {
                 INSERT INTO posts_fts(rowid,title,excerpt,translation)
                 VALUES(new.id,new.title,new.excerpt,new.translation);
              END;
-             PRAGMA user_version = 1;
+             PRAGMA user_version = 2;
              COMMIT;"
+        )?;
+    } else if version == 1 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE posts ADD COLUMN published_at TEXT;
+             PRAGMA user_version = 2;
+             COMMIT;",
         )?;
     }
     Ok(())
@@ -103,6 +113,7 @@ fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
         href: row.get("href")?,
         excerpt: row.get("excerpt")?,
         truncated: row.get("truncated")?,
+        published_at: row.get("published_at")?,
         translation: row.get("translation")?,
         media: media
             .map(|json| serde_json::from_str(&json))
@@ -145,6 +156,9 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
             if incoming.excerpt == previous.excerpt && incoming.translation.is_none() {
                 incoming.translation.clone_from(&previous.translation);
             }
+            if incoming.published_at.is_none() {
+                incoming.published_at.clone_from(&previous.published_at);
+            }
             if incoming.media.is_none() {
                 incoming.media.clone_from(&previous.media);
             }
@@ -159,13 +173,13 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
                     .media
                     .map(|list| serde_json::to_string(&list).expect("serializable media"));
                 tx.prepare_cached(
-                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)
+                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)
                      ON CONFLICT(permalink) DO UPDATE SET title=excluded.title,href=excluded.href,
                      excerpt=excluded.excerpt,truncated=excluded.truncated,translation=excluded.translation,
-                     media=excluded.media,updated=excluded.updated RETURNING id"
+                     media=excluded.media,updated=excluded.updated,published_at=excluded.published_at RETURNING id"
                 )?.query_row(params![id, incoming.site, incoming.title, incoming.href, incoming.excerpt,
-                                    incoming.truncated, incoming.translation, media, created], |r| r.get(0))?
+                                    incoming.truncated, incoming.translation, media, created, incoming.published_at], |r| r.get(0))?
             }
         };
         for term in searches {
@@ -291,6 +305,7 @@ mod tests {
                 title: "Sample @Author".into(),
                 excerpt: text.into(),
                 truncated: false,
+                published_at: Some("2026-01-18T18:33:47.000Z".into()),
                 translation: Some("今天写知识库笔记".into()),
                 media: Some(vec![Media::Video {
                     index: 1,
@@ -306,6 +321,28 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn upgrades_existing_search_results_without_losing_text_or_publication_time() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
+        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; PRAGMA user_version = 1;")
+            .unwrap();
+        initialize(&db).unwrap();
+        let existing = load(&db, query("article"), 0, 10).unwrap();
+        assert_eq!(existing[0].published_at, None);
+        let fresh = row(1, "key", "Saved article");
+        let date = fresh.item.published_at.clone();
+        save(&mut db, vec![fresh]).unwrap();
+        let mut card = row(1, "key", "Saved article");
+        card.item.published_at = None;
+        save(&mut db, vec![card]).unwrap();
+        assert_eq!(
+            load(&db, query("article"), 0, 10).unwrap()[0].published_at,
+            date
+        );
     }
 
     #[test]

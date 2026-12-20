@@ -24,7 +24,9 @@
       const link = links.find(a => a.querySelector('time')) || links[0]
       if (!link) continue
       const handle = link.pathname.split('/')[1]
-      const name = text(node.querySelector('[data-testid="User-Name"]') || node.querySelector('a [dir="auto"]:not([lang])'))
+      const publishedAt = link.querySelector('time')?.getAttribute('datetime')
+      const author = node.querySelector('[data-testid="User-Name"]')
+      const name = text(author?.querySelector('a [dir="auto"]') || author || node.querySelector('a [dir="auto"]:not([lang])'))
       const title = name.includes('@') ? name : [name, '@' + handle].filter(Boolean).join(' ')
       const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
       const excerpt = text(body)
@@ -33,18 +35,20 @@
         .some(el => el.closest('article, [role="article"]') === node && !el.closest('[data-testid="quoteTweet"]'))
       const truncated = excerpt.length > 250000 || /(?:…|\.\.\.)$/.test(excerpt) || !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
         [...node.querySelectorAll('button, [role="button"]')].some(el => /^(?:显示更多|Show more)$/i.test(text(el)))
-      if (name || excerpt || media.length || missingMedia) items.push({ title, media, missingMedia, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
+      if (name || excerpt || media.length || missingMedia) items.push({ title, publishedAt, media, missingMedia, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
     } else {
       const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
       if (!link) continue
       const title = text(node.querySelector('.ContentItem-title, h2'))
+      const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content ||
+        node.querySelector('time[datetime]')?.getAttribute('datetime')
       const excerpt = text(node.querySelector('.RichText, .RichContent-inner'))
       const media = mediaFor(node, false)
       if (/^\/zvideo\/\d+$/.test(link.pathname) && !media.some(item => item.kind === 'video')) {
         media.push({ kind: 'video', index: 1, poster: node.querySelector('img')?.src })
       }
       const truncated = /\/answer\/|\/p\//.test(link.pathname)
-      if (title || excerpt || media.length) items.push({ title, media, excerpt: excerpt.slice(0, 250000), truncated: truncated || excerpt.length > 250000, href: link.href })
+      if (title || excerpt || media.length) items.push({ title, publishedAt, media, excerpt: excerpt.slice(0, 250000), truncated: truncated || excerpt.length > 250000, href: link.href })
     }
     if (items.length >= 120) break
   }

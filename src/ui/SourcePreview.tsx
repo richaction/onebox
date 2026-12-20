@@ -34,16 +34,16 @@ export function Highlight(props: { text: string; query: string }) {
 }
 
 // Use the editor's typography without interpreting remote text as HTML or embedding media.
-export function SourceBody(props: { text: string; query: string; open?: (url: string) => void }) {
+export function SourceBody(props: { text: string; query: string; open: (url: string) => void; translated: boolean }) {
   const paragraphs = () => props.text.trim().split(/\n(?:[ \t]*\n)+/).filter(Boolean).map(line => {
     const value = line.trim()
     const link = /^(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]\S*)?$/i.test(value)
       ? (/^https?:\/\//i.test(value) ? value : 'https://' + value) : ''
-    return <p>{link && props.open && URL.canParse(link)
-      ? <a href={link} onClick={event => { event.preventDefault(); props.open?.(link) }}><Highlight text={line} query={props.query} /></a>
+    return <p>{link && URL.canParse(link)
+      ? <a href={link} onClick={event => { event.preventDefault(); props.open(link) }}><Highlight text={line} query={props.query} /></a>
       : <Highlight text={line} query={props.query} />}</p>
   })
-  return <div class="source-prose">{props.open ? paragraphs() : <blockquote lang="zh-CN">{paragraphs()}</blockquote>}</div>
+  return <div class="source-prose" lang={props.translated ? 'zh-CN' : undefined}>{paragraphs()}</div>
 }
 
 type Media = NonNullable<SearchItem['media']>
@@ -152,37 +152,47 @@ export function SourcePreview(props: { item: SearchItem; refresh: () => Promise<
   </Show>
 }
 
-export function SourceTranslation(props: { item: SearchItem; query: string; save: (text: string) => void }) {
-  const [text, setText] = createSignal(props.item.translation)
-  const match = pattern(props.query)
-  const [visible, setVisible] = createSignal(!!(match && text() && match.test(text()!) && !match.test(props.item.excerpt)))
+export function createSourceTranslation(item: SearchItem, save: (text: string) => void) {
+  const [translated, setTranslated] = createSignal('')
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   let controller: AbortController | undefined
   onCleanup(() => controller?.abort())
   const toggle = async () => {
-    if (busy()) { controller?.abort(); return }
-    if (text()) { setVisible(!visible()); return }
+    if (busy()) {
+      controller?.abort()
+      controller = undefined
+      setTranslated('')
+      setBusy(false)
+      return
+    }
+    if (translated()) { setTranslated(''); return }
+    if (item.translation) { setTranslated(item.translation); return }
     const request = controller = new AbortController()
     setBusy(true)
     setError('')
     try {
-      const translated = await translateSource(props.item.excerpt, request.signal)
+      const text = await translateSource(item.excerpt, request.signal, partial => {
+        if (!request.signal.aborted) setTranslated(partial)
+      })
       if (request.signal.aborted) return
-      setText(translated)
-      setVisible(true)
-      props.save(translated)
+      setTranslated(text)
+      item.translation = text
+      save(text)
     } catch (reason) {
-      if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason))
-    } finally { setBusy(false) }
+      if (!request.signal.aborted) {
+        setTranslated('')
+        setError(reason instanceof Error ? reason.message : String(reason))
+      }
+    } finally {
+      if (controller === request) {
+        controller = undefined
+        setBusy(false)
+      }
+    }
   }
-  return <Show when={/[a-z]{2}/i.test(props.item.excerpt.replace(/https?:\/\/\S+/g, ''))}>
-    <div class="source-translation">
-      <button onClick={toggle}>{busy() ? t('Cancel') : visible() ? t('Hide translation') :
-        text() ? t('Show translation') : t('Translate to Chinese with GPT')}</button>
-      <Show when={busy()}><small role="status">{t('Translating with GPT…')}</small></Show>
-      <Show when={error()}><small role="alert">{error()}</small></Show>
-      <Show when={visible()}><SourceBody text={text()!} query={props.query} /></Show>
-    </div>
-  </Show>
+  return {
+    available: !!item.translation || /[a-z]{2}/i.test(item.excerpt.replace(/https?:\/\/\S+/g, '')),
+    busy, translated, error, toggle,
+  }
 }

@@ -12,7 +12,7 @@ import { downloadSourceBlocks, sourceBlocks } from '../src/core/sourceNotes'
 import { serializeMarkdownForFile } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
 import { afterUiEvent } from './uiEvents'
-import { postLink, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
+import { postLink, publicationTime, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
 import SourceSearch from '../src/ui/SourceSearch'
 
 afterEach(() => {
@@ -409,7 +409,7 @@ it('expands a truncated card, opens its original in the shared browser, and inse
     expect(recentSearches()).toEqual([{ sites: ['x', 'zhihu'], query: 'Rattle' }])
     expect(host.textContent).not.toContain('显示更多')
     expect(sideBrowser.open).not.toHaveBeenCalled()
-    click('.source-tools button')
+    click('.source-tools .source-open')
     await vi.waitFor(() => expect(sideBrowser.open).toHaveBeenCalledWith(href, expect.anything()))
     click('.browser-toolbar button:last-child')
     click('.source-tools button:last-of-type')
@@ -596,6 +596,77 @@ it('recovers missing X media through the public post resolver without preloading
     expect(host.querySelector('video')).toBeNull()
     expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('photo.jpg')
     expect(host.querySelector('.source-video img')?.getAttribute('src')).toContain('cover.jpg')
+  } finally {
+    dispose()
+    host.remove()
+    for (const mock of mocks) mock.mockRestore()
+  }
+})
+
+it('uses the post publication time, including older X rows and Zhihu metadata', () => {
+  const cards = snapshot(`<article><a href="https://x.com/user/status/456"><time datetime="2026-01-01T12:00:00+08:00">2h</time></a>
+    <div data-testid="tweetText">News</div></article>`, 'https://x.com/search')
+  expect(sources('x', cards.items)[0].publishedAt).toBe('2026-01-01T04:00:00.000Z')
+  expect(publicationTime({ href: 'https://x.com/i/status/2012956603297964167' })?.slice(0, 19)).toBe('2026-01-18T18:33:47')
+  expect(publicationTime({ href: 'https://x.com/i/status/20' })).toBeUndefined()
+  const zh = snapshot(`<div class="List-item"><div class="ContentItem"><meta itemprop="datePublished" content="2025-08-05T10:11:12Z">
+    <h2><a href="https://www.zhihu.com/question/11/answer/12">回答</a></h2></div></div>`, 'https://www.zhihu.com/search')
+  expect(sources('zhihu', zh.items)[0].publishedAt).toBe('2025-08-05T10:11:12.000Z')
+})
+
+it('streams in place and switches back without retranslating or changing the imported original', async () => {
+  let receive: (event: AiEvent) => void
+  const item = { title: 'Author', href: 'https://x.com/user/status/456', excerpt: 'Hello world',
+    publishedAt: '2026-01-01T04:00:00.000Z', site: 'x' as const, keyword: 'world' }
+  const onInsert = vi.fn(() => true)
+  const models = Promise.withResolvers<Awaited<ReturnType<typeof ai.models>>>()
+  const mocks = [
+    vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [item], more: false }),
+    vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined),
+    vi.spyOn(ai, 'models').mockReturnValue(models.promise),
+    vi.spyOn(ai, 'newThread').mockResolvedValue('preview'),
+    vi.spyOn(ai, 'events').mockImplementation(async handler => { receive = handler; return () => {} }),
+    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined),
+    vi.spyOn(ai, 'start').mockResolvedValue('turn'),
+  ]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(SourceSearch, { onInsert, onClose() {} }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  const body = () => host.querySelector('.source-detail .source-prose')?.textContent
+  try {
+    click('.source-local input')
+    afterUiEvent(() => {
+      const input = host.querySelector<HTMLInputElement>('input')!
+      input.value = 'world'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(body()).toBe('Hello world'))
+    expect(host.querySelector('.source-tools time')?.getAttribute('datetime')).toBe(item.publishedAt)
+    const translate = '.source-tools .source-translate'
+    click(translate)
+    expect(ai.newThread).toHaveBeenCalledWith('translation')
+    models.resolve([{ model: 'mock', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }])
+    await vi.waitFor(() => expect(ai.start).toHaveBeenCalledWith('preview', item.excerpt, 'mock', 'low', { purpose: 'translation' }))
+    const ids = { threadId: 'preview', turnId: 'turn' }
+    receive!({ method: 'item/agentMessage/delta', params: { ...ids, itemId: 'message', delta: '{"text":"你好\\u4' } })
+    await vi.waitFor(() => expect(body()).toBe('你好'))
+    expect(sourceStore.save).not.toHaveBeenCalled()
+    receive!({ method: 'item/completed', params: { ...ids, item: {
+      id: 'message', type: 'agentMessage', text: JSON.stringify({ text: '你好世界' }),
+    } } })
+    receive!({ method: 'turn/completed', params: { threadId: 'preview', turn: { id: 'turn', status: 'completed' } } })
+    await vi.waitFor(() => expect(body()).toBe('你好世界'))
+    expect(host.querySelector(translate)?.textContent).toBe('显示原文')
+    click(translate)
+    expect(body()).toBe('Hello world')
+    click(translate)
+    expect(body()).toBe('你好世界')
+    expect(ai.start).toHaveBeenCalledTimes(1)
+    expect(sourceStore.save).toHaveBeenCalledTimes(1)
+    click('.source-commands button:last-of-type')
+    expect(onInsert).toHaveBeenCalledWith([expect.objectContaining({ excerpt: 'Hello world' })])
   } finally {
     dispose()
     host.remove()

@@ -88,22 +88,22 @@
 .source-cached { margin-inline-start: auto; }
 .source-tools { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--ob-border); font-size: 12px; justify-content: flex-end; }
 .source-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.source-meta strong, .source-tools h2 {
-  flex: 1;
-  min-width: 64px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--ob-text-secondary);
+.source-meta strong, .source-byline h2 {
+  min-width: 0;
   text-align: start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   margin: 0;
 }
-.source-tools button:last-of-type { background: var(--ob-bg-hover); }
-.source-tools button:first-of-type, .source-translation button { color: var(--ob-text-secondary); }
-.source-panel .source-translation button { padding-inline: 0; }
-.source-panel .source-translation button:enabled:hover { background: none; color: var(--ob-text); }
+.source-meta strong { flex: 1; font-size: 13px; font-weight: 500; color: var(--ob-text-secondary); }
+.source-byline { flex: 1 1 140px; min-width: 0; max-width: 100%; line-height: 1.4; }
+.source-byline h2 { font-size: 15px; font-weight: 600; color: var(--ob-text); }
+.source-byline time { display: block; margin-top: 2px; font-size: 12px; color: var(--ob-text-secondary); }
+.source-commands { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
+.source-commands button { padding-inline: 6px; white-space: nowrap; }
+.source-commands .source-open { color: var(--ob-text-secondary); }
+.source-panel .source-commands button:enabled:hover { background: transparent; color: var(--ob-text); text-decoration: underline; text-underline-offset: 3px; }
 .source-panel mark { color: inherit; background: transparent; font-weight: 700; }
 .source-tools button:disabled, .source-actions button:disabled { opacity: .5; cursor: default; }
 .source-save-status { padding: 10px 14px; text-align: center; overflow-wrap: anywhere; }
@@ -122,12 +122,8 @@
 .source-detail { overflow: auto; overflow-wrap: anywhere; padding: 24px clamp(18px, 4cqw, 64px); user-select: text; }
 .source-page { max-width: var(--ob-content-width); margin-inline: auto; }
 .source-prose > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.source-prose blockquote p { margin: 0; white-space: pre-wrap; }
-.source-prose blockquote p + p { margin-top: var(--ob-paragraph-inset); }
 .source-prose a { cursor: pointer; }
 .source-panel .source-load-media { color: var(--ob-text-secondary); background: var(--ob-bg-hover); font-size: 12px; padding: 7px 12px; }
-.source-translation { font-size: 12px; margin: 6px 0 12px; }
-.source-translation small { margin-left: 8px; }
 
 .source-media { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 18px 0; }
 .source-panel .source-photo { display: block; margin-inline: auto; padding: 0; max-width: 100%; cursor: zoom-in; }
