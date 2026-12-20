@@ -8,6 +8,16 @@ import './sourceSearch.css'
 const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
+function SourceMark(props: { site: Site }) {
+  return <small class="source-mark" title={label(props.site)}>
+    <Show when={props.site === 'x'} fallback={label(props.site)}>
+      <svg viewBox="0 0 1200 1227" fill="currentColor" role="img" aria-label="X">
+        <path d="M714.163 519.284L1160.89 0H1055.03L667.137 450.887L357.328 0H0L468.492 681.821L0 1226.37H105.866L515.491 750.218L842.672 1226.37H1200L714.137 519.284H714.163ZM569.165 687.828L521.697 619.934L144.011 79.6944H306.615L611.412 515.685L658.88 583.579L1055.08 1150.3H892.476L569.165 687.854V687.828Z" />
+      </svg>
+    </Show>
+  </small>
+}
+
 export default function SourceSearch(props: {
   onClose: () => void
   onInsert: (items: SearchItem[]) => boolean | Promise<string[]>
@@ -289,7 +299,7 @@ export default function SourceSearch(props: {
                     ? [...rows, item] : rows.filter(row => row.href !== item.href))
                 }} />
               <button onClick={() => { setOriginal(undefined); setActive(item) }}>
-                <small>{label(item.site)}</small><strong>{item.title}</strong><span>{item.excerpt}</span>
+                <SourceMark site={item.site} /><strong>{item.title}</strong><span>{item.excerpt}</span>
               </button>
             </div>
           }</For>
@@ -298,7 +308,7 @@ export default function SourceSearch(props: {
           <Show when={detail()} keyed>{item =>
             <article class="source-detail">
               <div class="source-tools">
-                <small>{label(item.site)}</small>
+                <SourceMark site={item.site} />
                 <button onClick={() => setOriginal(item.href)}>{t('View original')}</button>
                 <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
               </div>

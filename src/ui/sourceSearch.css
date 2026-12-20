@@ -71,9 +71,11 @@
 .source-issues, .source-issue, .source-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
 .source-issues { padding: 0 12px 8px; color: var(--ob-text-secondary); }
 .source-issues button { color: var(--ob-text); background: var(--ob-bg-hover); }
-.source-row small { color: var(--ob-text-secondary); font-weight: normal; margin-right: 7px; }
+.source-mark { display: inline-flex; align-items: center; vertical-align: middle; font-size: 12px; font-weight: 600; }
+.source-mark svg { width: 15px; height: 15px; }
 .source-tools { margin-bottom: 14px; font-size: 12px; }
-.source-tools small { margin-right: auto; }
+.source-tools .source-mark { margin-right: auto; font-size: 14px; }
+.source-tools .source-mark svg { width: 20px; height: 20px; }
 .source-tools button { background: var(--ob-bg-hover); }
 .source-tools button:disabled, .source-actions button:disabled { opacity: .5; cursor: default; }
 .source-panel .source-link { display: block; padding: 4px 0; font-size: 12px; color: var(--ob-text-secondary); text-align: start; overflow-wrap: anywhere; max-width: 100%; }
@@ -90,7 +92,7 @@
 .source-row[data-active="true"] { background: var(--ob-bg-active); }
 .source-row button { flex: 1; min-width: 0; text-align: start; line-height: 1.55; overflow-wrap: anywhere; }
 .source-row strong, .source-row span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.source-row span, .source-detail small { color: var(--ob-text-secondary); }
+.source-row span, .source-detail small[role=status] { color: var(--ob-text-secondary); }
 .source-detail { overflow: auto; overflow-wrap: anywhere; padding: 24px clamp(18px, 4cqw, 64px); user-select: text; }
 .source-detail h2 { font-size: 19px; margin: 8px 0; }
 .source-detail p { font-size: 15px; line-height: 1.8; white-space: pre-line; }
