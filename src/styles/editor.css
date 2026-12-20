@@ -3495,8 +3495,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   border: 1px solid var(--ob-border); border-radius: 8px; color: var(--ob-text); background: var(--ob-bg-overlay);
 }
 .video-job:empty { display: none; }
-:is(.image-picker, .video-picker) .ob-dialog-footer { align-items: center; flex-wrap: wrap; }
-:is(.image-picker, .video-picker) .ob-dialog-footer [role="status"] { flex: 1; }
+:is(.image-picker, .video-picker, .article-picker) .ob-dialog-footer {
+  align-items: center;
+  flex-wrap: wrap;
+  & .ob-button { flex: none; white-space: nowrap; }
+  & [role="status"] { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  &[data-state="error"] [role="status"] {
+    flex-basis: 100%;
+    margin-bottom: 6px;
+    font-size: 13px;
+    color: light-dark(#a52b27, #ff9c94);
+  }
+}
 .video-job[data-state="error"] { color: light-dark(#a52b27, #ff9c94); }
 .video-job .ob-button { height: 26px; padding: 0 10px; font-size: 12.5px; }
 
@@ -3522,7 +3532,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 @media (prefers-reduced-motion: reduce) { .ob-dialog[open], .ob-dialog::backdrop { animation: none; } }
 
 .ob-dialog-header { position: relative; padding: 18px 52px 4px var(--ob-dialog-pad); }
-.image-picker .ob-dialog-header:focus { outline: none; }
+:is(.image-picker, .article-picker) .ob-dialog-header:focus { outline: none; }
 .ob-dialog-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
 .ob-dialog-description { margin: 2px 0 0; font-size: 13px; color: var(--ob-text-secondary); }
 .ob-dialog-close {
@@ -3704,7 +3714,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .gallery-view[data-layout="rows"] .gallery-row-end { display: block; flex: 10000 1 0; }
 .gallery-menu { position: fixed; z-index: 30; width: 160px; padding: 4px; }
 .gallery-menu .block-menu-item { width: 100%; }
-.ob-dialog:is(.image-picker, .video-picker) { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.ob-dialog:is(.image-picker, .video-picker, .article-picker) { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .video-picker .image-picker-preview:not(:empty) { display: grid; place-items: center; height: min(216px, 36dvh); }
 .image-picker-preview { color: var(--ob-text-secondary); font-size: 12px; }
 .image-picker-preview:empty, .image-picker .ob-field-hint:empty { display: none; }

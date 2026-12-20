@@ -9,7 +9,7 @@ const CLI_URL: &str = "https://registry.npmjs.org/@deepailab/whisper-cpp-darwin-
 const PACKAGE_HASH: &str = "c1a912b5111ca88bf4b834c7d85029fc8cf49249be01d5611c01f42960029f9c";
 const CLI_HASH: &str = "c77d49a8823279f7e8023a74aba95c6fef2a199ab20a8d1b27919687dc960473";
 const ARCHIVE: &str = "package/whisper-cpp-b5907-darwin-arm64.tar.gz";
-const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+pub(super) const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 const MODEL_HASH: &str = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
 pub(crate) const MODEL: &str = "ggml-small-q5_1.bin";
 pub(super) const SIZE: u64 = 190085487;
@@ -35,18 +35,18 @@ pub(super) struct Info {
     ready: bool,
 }
 
-pub(super) fn info(root: &Path) -> Info {
-    let base = root.join("whisper");
+pub(super) fn info(root: &Path, engine: super::Engine, latest: &'static str, revision: &'static str) -> Info {
+    let base = root.join(engine.name());
     let dir = active(&base).map(|slot| base.join(slot));
     let version = dir
         .as_ref()
         .map(|d| fs::read_to_string(d.join(OWNER)).unwrap_or_default());
-    let ready = dir.is_some_and(|d| complete(&d));
+    let ready = dir.is_some_and(|d| super::complete(&d, engine));
     Info {
-        can_install: version.as_deref().and_then(release::version) <= release::version(VERSION),
+        can_install: version.as_deref().and_then(release::version) <= release::version(latest),
         version,
-        latest: VERSION,
-        latest_revision: REVISION,
+        latest,
+        latest_revision: revision,
         ready,
     }
 }
@@ -152,13 +152,13 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert!(info(root).ready);
+        assert!(info(root, engine, VERSION, REVISION).ready);
         let original = installed(root, engine).unwrap();
         assert!(command(&original).is_err());
         assert!(manage(root, engine, Some(VERSION), |_, _, _| Err("cancel".into())).is_err());
         assert_eq!(installed(root, engine), Some(original));
         manage(root, engine, None, |_, _, _| unreachable!()).unwrap();
-        assert!(!info(root).ready);
+        assert!(!info(root, engine, VERSION, REVISION).ready);
         assert_eq!(fs::read_to_string(root.join("qwen/active")).unwrap(), "a");
     }
 
@@ -173,7 +173,7 @@ mod tests {
             install(dir, old, engine, package, &cancel, |_| {})
         })
         .unwrap();
-        assert!(info(&root).ready);
+        assert!(info(&root, Engine::Whisper, VERSION, REVISION).ready);
         if let Some(video) = std::env::var_os("ONEBOX_TEST_VIDEO") {
             let result =
                 crate::subtitles::recognize(&root, Path::new(&video), engine, &cancel).unwrap();

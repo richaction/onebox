@@ -4,8 +4,17 @@ import type { BrowserBounds } from './browser'
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
 export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
-export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string }
+export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
 export type SearchItem = Source & { site: Site; keyword: string }
+
+export function sourceByline(item: SearchItem) {
+  const account = item.site === 'x' ? /^https:\/\/x\.com\/(\w+)\/status\//.exec(item.href)?.[1] : undefined
+  const name = account && account !== 'i' ? '@' + account : item.title
+  const timestamp = publicationTime(item)
+  const local = timestamp && new Date(timestamp)
+  const date = local && [local.getFullYear(), local.getMonth() + 1, local.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  return { name, timestamp, date }
+}
 
 export function postLink(text: string) {
   if (!URL.canParse(text)) return
@@ -77,7 +86,7 @@ export const siteSearch = {
     const raw = await invoke<string | null>('site_detail', { href })
     return raw ? JSON.parse(raw) : null
   },
-  stream: (link: string) => invoke<string>('x_stream_url', { link }),
+  stream: (link: string) => invoke<{ urls: string[]; still?: string }>('x_playback', { link }),
   frame: (bounds?: BrowserBounds, site?: Site | 'login') => invoke('site_search_frame', { bounds, site }),
   poll: (site: Site | 'login') => invoke<string | null>('site_results', { site }),
   advance: async (site: Site) => {
@@ -125,16 +134,24 @@ export function videoLink(item: Source, video: Extract<SourceMedia, { kind: 'vid
   return item.href + '/video/' + video.index
 }
 
-// A Zhihu stream may be signed, absent on the card, or expired in a saved result.
-export async function resolveSourceVideo(item: SearchItem, media: Extract<SourceMedia, { kind: 'video' }>) {
+type SourceVideo = Extract<SourceMedia, { kind: 'video' }>
+
+// Only resolve signed CDN addresses on demand. Keep them out of the search store.
+export async function sourcePlayback(item: SearchItem, media: SourceVideo): Promise<{ urls: string[]; still?: string }> {
   if (item.site === 'x') {
-    if (media.stream) return media.stream
-    return mediaUrl('x', await siteSearch.stream(videoLink(item, media)), true)
+    const result = await siteSearch.stream(videoLink(item, media)).catch(() => undefined)
+    const urls = [...(result?.urls ?? []), media.stream].map(url => mediaUrl('x', url, true))
+      .filter((url): url is string => !!url)
+    return { urls: [...new Set(urls)], still: mediaUrl('x', result?.still) }
   }
-  if (media.stream) return media.stream
+  if (media.stream) return { urls: [media.stream] }
   const result = await siteSearch.detail(item.href)
   const fresh = sourceMedia(item.site, result?.media).find(m => m.kind === 'video' && m.index === media.index)
-  if (fresh?.kind === 'video') return fresh.stream
+  return { urls: fresh?.kind === 'video' && fresh.stream ? [fresh.stream] : [] }
+}
+
+export async function resolveSourceVideo(item: SearchItem, media: SourceVideo): Promise<string | undefined> {
+  return (await sourcePlayback(item, media)).urls[0]
 }
 
 // Treat page output as untrusted text. Only canonical post, answer and article links

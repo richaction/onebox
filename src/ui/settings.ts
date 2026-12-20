@@ -1,5 +1,6 @@
 import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
+import { searchEngine, translationPreference } from '../io/translation'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
@@ -94,7 +95,12 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
     else delete document.documentElement.dataset.theme
     localStorage.setItem('onebox.theme', select.value)
   }
-  panel.append(language.row, row)
+  const translation = selectSetting(t('Search translation'), t('Local translation runs offline. The first use offers to install the plugin.'), {
+    gpt: 'GPT', hymt: t('Local · HY-MT1.5'),
+  })
+  translation.select.value = searchEngine()
+  translation.select.onchange = () => localStorage.setItem(translationPreference, translation.select.value)
+  panel.append(language.row, row, translation.row)
 }
 
 function account(panel: HTMLElement, openAi?: () => void) {

@@ -1,7 +1,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { t } from '../i18n'
-import { resolveSourceVideo, type SearchItem, type SourceMedia } from '../io/siteSearch'
-import { translateSource } from '../io/translation'
+import { sourcePlayback, type SearchItem, type SourceMedia } from '../io/siteSearch'
+import { searchEngine, translateSource } from '../io/translation'
 import { showExpandedPreview } from '../core/expandedPreview'
 
 function pattern(query: string) {
@@ -49,6 +49,17 @@ export function SourceBody(props: { text: string; query: string; open: (url: str
 type Media = NonNullable<SearchItem['media']>
 type PreviewProps = { media: Media[number]; refresh: () => Promise<Media> }
 
+function enlargeImage(trigger: HTMLElement, url: string, onClose: () => void) {
+  return showExpandedPreview(trigger, 'image', content => {
+    const image = new Image()
+    image.referrerPolicy = 'no-referrer'
+    image.alt = t('Image')
+    image.draggable = false
+    image.src = url
+    content.append(image)
+  }, onClose)
+}
+
 function PreviewImage(props: PreviewProps & { index: number }) {
   const [url, setUrl] = createSignal(props.media.kind === 'image' ? props.media.url : '')
   const [failed, setFailed] = createSignal(false)
@@ -65,21 +76,10 @@ function PreviewImage(props: PreviewProps & { index: number }) {
     if (next.href === url()) setFailed(true)
     else setUrl(next.href)
   }
-  const enlarge = (trigger: HTMLElement) => {
-    if (close) return
-    close = showExpandedPreview(trigger, 'image', content => {
-      const image = new Image()
-      image.referrerPolicy = 'no-referrer'
-      image.alt = t('Image')
-      image.draggable = false
-      image.src = url()
-      content.append(image)
-    }, () => { close = undefined })
-  }
   return <Show when={!failed()} fallback={
     <button onClick={() => { retried = false; setFailed(false) }}>{t('Retry image preview')}</button>
   }>
-    <button class="source-photo" aria-label={t('Enlarge image preview')} onClick={e => enlarge(e.currentTarget)}>
+    <button class="source-photo" aria-label={t('Enlarge image preview')} onClick={e => { close = enlargeImage(e.currentTarget, url(), () => { close = undefined }) }}>
       <img loading="lazy" referrerpolicy="no-referrer" src={url()} alt={t('Image')} onError={recover} />
     </button>
   </Show>
@@ -92,10 +92,13 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
   const [failed, setFailed] = createSignal(false)
   let disposed = false
   let refreshed = false
-  let direct = false
+  let remaining: string[] = []
+  let closeStill: (() => void) | undefined
+  const [still, setStill] = createSignal('')
   let player: HTMLVideoElement | undefined
   onCleanup(() => {
     disposed = true
+    closeStill?.()
     if (player) {
       player.pause()
       player.removeAttribute('src')
@@ -109,29 +112,47 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
     if (!disposed) setPoster(fresh?.kind === 'video' && fresh.poster !== poster() ? fresh.poster : undefined)
   }
   if (!poster()) void cover()
+  let button: HTMLButtonElement | undefined
+  const enlarge = () => {
+    if (button && !closeStill) closeStill = enlargeImage(button, still(), () => { closeStill = undefined })
+  }
   const play = async (renew: boolean) => {
+    if (still()) return enlarge()
     if (loading() || disposed) return
     setLoading(true)
-    direct = !renew && !!props.media.stream
     try {
-      const src = await resolveSourceVideo(props.item, renew ? { ...props.media, stream: undefined } : props.media)
-      if (!src) throw new Error()
-      if (!disposed) { setFailed(false); setUrl(src) }
+      const result = await sourcePlayback(props.item, renew ? { ...props.media, stream: undefined } : props.media)
+      if (disposed) return
+      remaining = result.urls
+      setFailed(false)
+      if (result.still) {
+        setStill(result.still)
+        setPoster(result.still)
+        enlarge()
+        return
+      }
+      const first = remaining.shift()
+      if (!first) throw new Error()
+      setUrl(first)
     } catch { if (!disposed) setFailed(true) }
     finally { if (!disposed) setLoading(false) }
   }
   const playbackFailed = () => {
     if (disposed) return
+    const next = remaining.shift()
+    if (next) { setUrl(next); return }
     setUrl('')
-    if (direct) void play(true)
-    else setFailed(true)
+    if (props.item.site === 'zhihu' && props.media.stream && !refreshed) {
+      refreshed = true
+      void play(true)
+    } else setFailed(true)
   }
   return <div class="source-video">
     <Show when={url()} fallback={
-      <button type="button" disabled={loading()} aria-label={t('Play video')} onClick={() => void play(failed())}>
-        <Show when={poster()}><img src={poster()} alt="" referrerpolicy="no-referrer" onError={cover} /></Show>
-        <span>{loading() ? '…' : failed() ? t('Retry') :
-          <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M5 3a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 5 17Z" /></svg>}</span>
+      <button ref={el => { button = el }} type="button" disabled={loading()} aria-label={still() ? t('Enlarge image preview') : t('Play video')} onClick={() => void play(failed())}>
+        <Show when={poster()}><img src={poster()} alt="" referrerpolicy="no-referrer" onError={() => { if (still()) { closeStill?.(); setStill(''); playbackFailed() } else void cover() }} /></Show>
+        <Show when={!still()}><span>{loading() ? '…' : failed() ? t('Retry') :
+          <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M5 3a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 5 17Z" /></svg>}</span></Show>
       </button>
     }>
       <video ref={element => { player = element }} src={url()} controls playsinline autoplay poster={poster()}
@@ -167,15 +188,15 @@ export function createSourceTranslation(item: SearchItem, save: (text: string) =
       return
     }
     if (translated()) { setTranslated(''); return }
-    if (item.translation) { setTranslated(item.translation); return }
+    const engine = searchEngine()
+    if (item.translation && (item.translationEngine ?? 'gpt') === engine) { setTranslated(item.translation); return }
     const request = controller = new AbortController()
     setBusy(true)
     setError('')
     try {
-      const text = await translateSource(item.excerpt, request.signal, partial => {
-        if (!request.signal.aborted) setTranslated(partial)
-      })
-      if (request.signal.aborted) return
+      const text = await translateSource(item.excerpt, request.signal, engine)
+      if (!text || request.signal.aborted) return
+      item.translationEngine = engine
       setTranslated(text)
       item.translation = text
       save(text)

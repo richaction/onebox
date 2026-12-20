@@ -28,6 +28,7 @@ pub(crate) const CACHE_SUFFIX: &str = ".onebox-subtitles.json";
 pub enum Engine {
     Qwen,
     Whisper,
+    Hymt,
 }
 
 fn video(app: AppHandle, document: String, href: String) -> Result<PathBuf, String> {
@@ -181,6 +182,7 @@ pub(crate) fn recognize(
         "视频没有可用音轨或音频提取失败",
     )?;
     let output = match engine {
+        Engine::Hymt => return Err("翻译插件不支持语音识别".into()),
         Engine::Qwen => {
             let output = scratch.path().join("transcript.json");
             run(

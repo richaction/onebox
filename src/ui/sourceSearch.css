@@ -88,7 +88,7 @@
 .source-cached { margin-inline-start: auto; }
 .source-tools { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--ob-border); font-size: 12px; justify-content: flex-end; }
 .source-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.source-meta strong, .source-byline h2 {
+.source-meta strong {
   min-width: 0;
   text-align: start;
   white-space: nowrap;
@@ -97,12 +97,13 @@
   margin: 0;
 }
 .source-meta strong { flex: 1; font-size: 13px; font-weight: 500; color: var(--ob-text-secondary); }
-.source-byline { flex: 1 1 140px; min-width: 0; max-width: 100%; line-height: 1.4; }
-.source-byline h2 { font-size: 15px; font-weight: 600; color: var(--ob-text); }
-.source-byline time { display: block; margin-top: 2px; font-size: 12px; color: var(--ob-text-secondary); }
+.source-byline { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+.source-byline h2 { margin: 0; font-size: 15px; font-weight: 400; line-height: 1.5; color: var(--ob-text); overflow-wrap: anywhere; }
+.source-byline a { color: inherit; text-underline-offset: 3px; text-decoration: underline var(--ob-text-faint); }
+.source-byline a:hover { text-decoration-color: currentColor; }
+.source-byline time { white-space: nowrap; }
 .source-commands { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
 .source-commands button { padding-inline: 6px; white-space: nowrap; }
-.source-commands .source-open { color: var(--ob-text-secondary); }
 .source-panel .source-commands button:enabled:hover { background: transparent; color: var(--ob-text); text-decoration: underline; text-underline-offset: 3px; }
 .source-panel mark { color: inherit; background: transparent; font-weight: 700; }
 .source-tools button:disabled, .source-actions button:disabled { opacity: .5; cursor: default; }

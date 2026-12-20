@@ -5,8 +5,8 @@ import { invoke } from '../io/invoke'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import './subtitlePlugins.css'
 
-type Engine = 'qwen' | 'whisper'
-const names = { qwen: 'Qwen3-ASR', whisper: 'Whisper Small' }
+type Engine = 'qwen' | 'whisper' | 'hymt'
+const names = { qwen: 'Qwen3-ASR', whisper: 'Whisper Small', hymt: 'HY-MT1.5' }
 type Info = {
   version: string | null
   latest: string
@@ -32,7 +32,7 @@ type Task = {
 const catalog = () => invoke<Catalog>('subtitle_plugins')
 const unsupported = t('Local transcription currently requires Apple silicon. You can still import SRT or VTT subtitles.')
 // Reuse an installed engine before offering a new download.
-export async function bilingualEngine(): Promise<Engine> {
+export async function bilingualEngine(): Promise<'qwen' | 'whisper'> {
   const info = await catalog()
   return info.whisper?.ready || (!info.qwen.ready && info.whisper) ? 'whisper' : 'qwen'
 }
@@ -147,6 +147,9 @@ function componentVersion(current: string | null, target: string, plugin: Info, 
 }
 
 function description(engine: Engine, { version, ready, runtimeMb }: Info, remove: boolean) {
+  if (engine === 'hymt') return remove
+    ? t('Remove HY-MT and its runtime. Saved translations are kept.')
+    : t('Download Tencent HY-MT1.5 and llama.cpp (about 1.5 GB). Translations run offline on Apple silicon.')
   if (engine === 'whisper') return remove
     ? t('Remove the Whisper Small model and engine. Other plugins, videos and existing subtitles will be kept.')
     : t('Download whisper.cpp and the multilingual model packaged by DeepAILab (about 192 MB). Transcription runs offline and your media stays on this device.')
@@ -203,6 +206,10 @@ export function mountPlugins(panel: HTMLElement) {
       if (info.whisper) renderPlugin('whisper', info.whisper, info.supported)
       renderPlugin('qwen', info.qwen, info.supported)
       content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to GPT for bilingual subtitles.') : unsupported, 'plugin-note'))
+      if (info.hymt && info.supported) {
+        content.append(line(t('Search translation'), 'plugin-heading'))
+        renderPlugin('hymt', info.hymt, true)
+      }
     } catch (err) {
       if (!disposed && current === request) content.replaceChildren(line(String(err), 'plugin-error'), dialogButton(t('Retry'), () => void list()))
     }
@@ -212,19 +219,26 @@ export function mountPlugins(panel: HTMLElement) {
     const { version, latest, ready } = plugin
     const newer = !!version && version !== latest
     const whisper = engine === 'whisper'
+    const translation = engine === 'hymt'
     const row = line('', 'plugin-row')
     const mark = line('', 'plugin-mark')
-    mark.append(icon('waveform'))
+    mark.append(icon(translation ? 'type' : 'waveform'))
     const name = line(names[engine], 'plugin-name')
     const label = !version ? t('Not installed') : !ready ? t('Needs repair') : version === latest ? t('Installed') : t('Updatable')
     const badge = line(label, ready ? 'plugin-badge plugin-ready' : 'plugin-badge')
     name.append(badge)
     const text = line('', 'plugin-copy')
-    text.append(name, line(whisper ? t('Lightweight multilingual transcription · Segment timing') : t('Local transcription with word alignment'), 'plugin-note'))
+    text.append(name, line(translation ? t('Choose HY-MT in General to translate search results offline.') : whisper ? t('Lightweight multilingual transcription · Segment timing') : t('Local transcription with word alignment'), 'plugin-note'))
     row.append(mark, text)
     const card = line('', 'plugin-card')
     const details = line('', 'plugin-details')
-    if (whisper) {
+    if (translation) {
+      details.append(
+        line(t('Translation model'), 'plugin-note'), line('HY-MT1.5 · 1.8B · Q6_K'),
+        line(t('Inference engine'), 'plugin-note'), line('llama.cpp b13548'),
+        line(t('Installed size'), 'plugin-note'), line(t('About 1.5 GB')),
+      )
+    } else if (whisper) {
       details.append(
         line(t('Speech model'), 'plugin-note'), line(t('Whisper Small · Multilingual · Q5_1')),
         line(t('Inference engine'), 'plugin-note'), line('whisper.cpp ' + (version || latest)),
@@ -318,7 +332,7 @@ export function mountPlugins(panel: HTMLElement) {
 export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
   const info = await catalog()
   signal.throwIfAborted()
-  if (!info.supported) throw new Error(unsupported)
+  if (!info.supported) throw new Error(engine === 'hymt' ? t('Local translation requires Apple silicon.') : unsupported)
   if (active) throw new Error(t('Wait for the plugin operation in Settings to finish'))
   if (!info[engine]) throw new Error(t('Restart Onebox to load the new plugin'))
   if (info[engine].ready) return true

@@ -1385,8 +1385,8 @@ pub(crate) async fn public_x_post(link: String) -> Result<serde_json::Value, Str
 }
 
 #[tauri::command]
-pub(crate) async fn x_stream_url(link: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || onebox_video::x_stream_url(&link, &MediaProbe::default()))
+pub(crate) async fn x_playback(link: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || onebox_video::x_playback(&link, &MediaProbe::default()))
         .await.map_err(|e| e.to_string())?
 }
 

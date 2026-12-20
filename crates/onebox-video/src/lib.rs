@@ -480,11 +480,11 @@ pub fn public_x_post(link: &str, task: &dyn Task) -> Result<Value, String> {
 }
 
 /// Resolve fresh public playback metadata on demand, without staging video bytes.
-pub fn x_stream_url(link: &str, task: &dyn Task) -> Result<String, String> {
+pub fn x_playback(link: &str, task: &dyn Task) -> Result<Value, String> {
     let url = share_url(link)?;
     let (id, index) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
-    Ok(x::video_source(id, index, &mut file, task)?.media.into())
+    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| x::playback(post, index))
 }
 
 /// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.
@@ -633,6 +633,10 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let sample = std::env::var("ONEBOX_TEST_VIDEO_URL").unwrap();
+        if x::post(&share_url(&sample).unwrap(), "video").unwrap().is_some() {
+            let preview = x_playback(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap();
+            println!("{} playback URLs, still={}", preview["urls"].as_array().unwrap().len(), preview["still"].is_string());
+        }
         let media = download(
             &sample,
             dir.path(),

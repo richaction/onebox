@@ -95,8 +95,10 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     message.textContent = text
     card.dataset.state = state
     const footer = dialog?.open ? dialog.querySelector<HTMLElement>('.ob-dialog-footer') : null
+    if (footer) footer.dataset.state = state
     const target = footer ?? card
-    target.replaceChildren(...(state === 'busy' ? [spinner] : []), message, ...actions, cancel)
+    const buttons = footer && state === 'error' ? [cancel, ...actions.reverse()] : [...actions, cancel]
+    target.replaceChildren(...(state === 'busy' ? [spinner] : []), message, ...buttons)
     if (!footer && (editor.state.doc.attrs.gallery || !key.getState(editor.state))) tray.append(card)
   }
   /** A dismissible tray notice after the job has finished. */
@@ -225,7 +227,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       if (sequence !== attempt) return
       const actions = [button(t('Retry'), () => void start(), true)]
       if (job.text) actions.push(button(t('Insert original link'), () => { if (!insert(true)) pending(true) }))
-      show(String(error), 'error', ...actions)
+      show(error instanceof Error ? error.message : String(error), 'error', ...actions)
     } finally {
       if (sequence === attempt) running = false
     }
@@ -281,7 +283,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     anchor({ from: range.from, to: range.to, id: job.id })
     const { dialog: picker, header, body, footer } = createDialog({
       className: kind + '-picker', title: t('Insert {0}', label),
-      description: isArticle ? t('Paste a public X article link to download the text and images')
+      description: isArticle ? t('Paste a public X Article or long post link to import its text and images.')
         : isImage ? t('Paste a direct image URL, a public X post link or choose a local image') : undefined,
       onClose: finish,
     })
@@ -292,7 +294,6 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const { field, input, setError } = dialogField({
       label: t('{0} URL', label), icon: 'link',
       placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
-      hint: isArticle ? t('Articles load from X first, with FxTwitter as a fallback') : undefined,
     })
     const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
     const original = dialogButton(t('Insert original link'), () => {

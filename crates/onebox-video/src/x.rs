@@ -109,6 +109,12 @@ pub(super) fn with_fallback<T>(
                 Official => (error, other),
                 FxTwitter => (other, error),
             };
+            if [&official, &fx].iter().all(|e| e.trim_start_matches("X ") == "未返回文章正文") {
+                return "未能读取公开 X 文章或长帖，请检查链接或插入原始链接".into();
+            }
+            if official == fx {
+                return official;
+            }
             format!("X 解析失败（官方：{official}；FxTwitter：{fx}）")
         })
     })
@@ -252,23 +258,34 @@ fn video_cover(value: &Value, selected: Option<usize>) -> Option<Url> {
     cdn_url(&media["media_url_https"], "pbs.twimg.com")
 }
 
+fn mp4_urls(media: &Value) -> Vec<Url> {
+    let mut sources: Vec<_> = media["video_info"]["variants"].as_array().into_iter().flatten()
+        .filter(|v| v["content_type"] == "video/mp4")
+        .filter_map(|v| Some((v["bitrate"].as_u64().unwrap_or(0), cdn_url(&v["url"], "video.twimg.com")?)))
+        .collect();
+    sources.sort_by_key(|(rate, _)| std::cmp::Reverse(*rate));
+    let mut urls = Vec::new();
+    for (_, url) in sources {
+        if !urls.contains(&url) { urls.push(url); }
+        if urls.len() == 4 { break; }
+    }
+    urls
+}
+
+pub(super) fn playback(post: &Value, selected: Option<usize>) -> Result<Value, String> {
+    let media = video_item(post, selected).ok_or("这条 X 链接没有可下载的公开视频")?;
+    let urls: Vec<String> = mp4_urls(media).into_iter().map(String::from).collect();
+    if urls.is_empty() { return Err("X 未提供可下载的 MP4 视频".into()); }
+    let duration = media["video_info"]["duration_millis"].as_f64();
+    let poster = duration.filter(|ms| *ms > 0.0 && *ms <= 50.0)
+        .and_then(|_| video_cover(post, selected)).map(String::from);
+    Ok(serde_json::json!({"urls": urls, "still": poster}))
+}
+
 fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
     let media = video_item(value, selected)
         .ok_or("这条 X 链接没有可下载的公开视频")?;
-    let variants = media["video_info"]["variants"]
-        .as_array()
-        .ok_or("X 未提供可下载的 MP4 视频")?;
-    let (_, url) = variants
-        .iter()
-        .filter(|v| v["content_type"] == "video/mp4")
-        .filter_map(|v| {
-            Some((
-                v["bitrate"].as_u64().unwrap_or(0),
-                cdn_url(&v["url"], "video.twimg.com")?,
-            ))
-        })
-        .max_by_key(|(rate, _)| *rate)
-        .ok_or("X 未提供可下载的 MP4 视频")?;
+    let url = mp4_urls(media).into_iter().next().ok_or("X 未提供可下载的 MP4 视频")?;
     let title = value["text"]
         .as_str()
         .unwrap_or("")
@@ -326,6 +343,11 @@ mod tests {
                 Err::<(), _>(crate::http_error(code))
             });
             assert_eq!(result.unwrap_err(), "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）");
+            let missing = with_fallback::<()>(&Probe(false), first, |provider| match provider {
+                Official => Err("X 未返回文章正文".into()),
+                FxTwitter => Err("未返回文章正文".into()),
+            });
+            assert_eq!(missing.unwrap_err(), "未能读取公开 X 文章或长帖，请检查链接或插入原始链接");
             assert_eq!(with_fallback::<()>(&Probe(true), first, |_| panic!()).unwrap_err(), "已取消");
         }
     }
@@ -345,6 +367,13 @@ mod tests {
         let post = fxtwitter::normalize(&fx, "42").unwrap();
         assert_eq!(video_cover(&post, Some(1)).unwrap().path(), "/cover.jpg");
         assert_eq!(video(&post, Some(1)).unwrap().media.path(), "/large.mp4");
+        assert_eq!(playback(&post, Some(1)).unwrap(), json!({
+            "urls":["https://video.twimg.com/large.mp4","https://video.twimg.com/small.mp4","https://video.twimg.com/default.mp4"],
+            "still":null
+        }));
+        fx["status"]["media"]["all"][0]["duration"] = json!(0.04);
+        let brief = fxtwitter::normalize(&fx, "42").unwrap();
+        assert_eq!(playback(&brief, Some(1)).unwrap()["still"], "https://pbs.twimg.com/cover.jpg");
         fx["status"]["media"]["all"][0]["formats"] = json!([]);
         let post = fxtwitter::normalize(&fx, "42").unwrap();
         assert_eq!(video(&post, Some(1)).unwrap().media.path(), "/default.mp4");

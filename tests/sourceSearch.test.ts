@@ -6,7 +6,7 @@ import { sourceSession, type SearchSnapshot } from '../src/io/sourceSession'
 import { sideBrowser } from '../src/io/browser'
 import { desktopAttachments } from '../src/io/tauri'
 import { ai, type AiEvent } from '../src/io/ai'
-import { translateSource } from '../src/io/translation'
+import { translateSource, localTranslation, translationPreference } from '../src/io/translation'
 import { mergeSource, sourceStore } from '../src/io/sourceStore'
 import { downloadSourceBlocks, sourceBlocks } from '../src/core/sourceNotes'
 import { serializeMarkdownForFile } from '../src/core/markdown'
@@ -16,6 +16,7 @@ import { postLink, publicationTime, recentSearches, saveSearches, siteSearch, so
 import SourceSearch from '../src/ui/SourceSearch'
 
 afterEach(() => {
+  localStorage.removeItem(translationPreference)
   localStorage.removeItem('onebox.sourceSearch.sites')
   localStorage.removeItem('onebox.sourceSearch.recent')
 })
@@ -126,7 +127,7 @@ it('only shows the login dialog on request, resumes the query, and collects acro
     click('.source-tabs button:first-child')
     click('button[type=submit]')
     await vi.waitFor(() => expect(host.querySelector('.source-row')?.textContent).toContain('Two'))
-    expect(host.querySelector('.source-detail h2')?.textContent).toBe('Two')
+    expect(host.querySelector('.source-detail h2')?.textContent).toBe('来源：Two')
     expect(host.querySelector('.source-tools .source-mark')?.textContent).toBe('知乎')
     expect(host.querySelector('.source-mark svg')).toBeNull()
     click('.source-row input')
@@ -228,7 +229,7 @@ it('pages by 20 unique posts, keeps overflow and cross-page selections, and reus
     expect(titles()).toHaveLength(20)
     expect(titles()[0]).toBe('Post 21')
     expect(titles().at(-1)).toBe('Post 40')
-    expect(host.querySelector('.source-detail h2')?.textContent).toBe('Post 21')
+    expect(host.querySelector('.source-detail h2')?.textContent).toBe('来源：@u')
     click('.source-row input')
     click('.source-pages button:first-child')
     expect(titles()[0]).toBe('Post 1')
@@ -382,6 +383,7 @@ it('expands a truncated card, opens its original in the shared browser, and inse
   const onInsert = vi.fn(async () => ['/workspace/2026-12-20_Rattle.md'])
   const detail = vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: text })
   const mocks = [
+    vi.spyOn(siteSearch, 'post').mockResolvedValue({ title: 'Author', href, excerpt: 'First' }),
     detail, vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
     vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
     vi.spyOn(siteSearch, 'poll').mockImplementation(async site => JSON.stringify(site === 'x'
@@ -434,7 +436,7 @@ it('extracts just the requested original and renders full source paragraphs with
   expect(extract(page, new URL('https://x.com/u/status/3'))).toBeNull()
   const content = sourceBlocks([{ title: 'Test', site: 'x', href, keyword: 'rattle', excerpt: 'First\n\nSecond' }])
   const markdown = serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content }))
-  expect(markdown).toContain('[Test](' + href + ')')
+  expect(markdown).toContain('来源：[@u](' + href + ')')
   expect(markdown).toContain('First\n\nSecond')
 })
 
@@ -575,7 +577,7 @@ it('recovers missing X media through the public post resolver without preloading
     media: [{ kind: 'image', url: 'https://pbs.twimg.com/media/photo.jpg' },
       { kind: 'video', index: 2, poster: 'https://pbs.twimg.com/media/cover.jpg' }],
   })
-  const stream = vi.spyOn(siteSearch, 'stream').mockResolvedValue('https://video.twimg.com/test.mp4')
+  const stream = vi.spyOn(siteSearch, 'stream').mockResolvedValue({ urls: ['https://video.twimg.com/test.mp4', 'https://video.twimg.com/smaller.mp4'] })
   const mocks = [post, stream, vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
     vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
     vi.spyOn(siteSearch, 'poll').mockResolvedValue(JSON.stringify({ ...cards, paged: false }))]
@@ -596,6 +598,11 @@ it('recovers missing X media through the public post resolver without preloading
     expect(host.querySelector('video')).toBeNull()
     expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('photo.jpg')
     expect(host.querySelector('.source-video img')?.getAttribute('src')).toContain('cover.jpg')
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-video button')!.click())
+    await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('test.mp4'))
+    afterUiEvent(() => host.querySelector('video')!.dispatchEvent(new Event('error')))
+    await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('smaller.mp4'))
+    expect(stream).toHaveBeenCalledTimes(1)
   } finally {
     dispose()
     host.remove()
@@ -614,7 +621,7 @@ it('uses the post publication time, including older X rows and Zhihu metadata', 
   expect(sources('zhihu', zh.items)[0].publishedAt).toBe('2025-08-05T10:11:12.000Z')
 })
 
-it('streams in place and switches back without retranslating or changing the imported original', async () => {
+it('replaces the whole passage once and switches back without retranslating or changing the imported original', async () => {
   let receive: (event: AiEvent) => void
   const item = { title: 'Author', href: 'https://x.com/user/status/456', excerpt: 'Hello world',
     publishedAt: '2026-01-01T04:00:00.000Z', site: 'x' as const, keyword: 'world' }
@@ -651,7 +658,7 @@ it('streams in place and switches back without retranslating or changing the imp
     await vi.waitFor(() => expect(ai.start).toHaveBeenCalledWith('preview', item.excerpt, 'mock', 'low', { purpose: 'translation' }))
     const ids = { threadId: 'preview', turnId: 'turn' }
     receive!({ method: 'item/agentMessage/delta', params: { ...ids, itemId: 'message', delta: '{"text":"你好\\u4' } })
-    await vi.waitFor(() => expect(body()).toBe('你好'))
+    expect(body()).toBe('Hello world')
     expect(sourceStore.save).not.toHaveBeenCalled()
     receive!({ method: 'item/completed', params: { ...ids, item: {
       id: 'message', type: 'agentMessage', text: JSON.stringify({ text: '你好世界' }),
@@ -672,4 +679,17 @@ it('streams in place and switches back without retranslating or changing the imp
     host.remove()
     for (const mock of mocks) mock.mockRestore()
   }
+})
+
+it('uses the selected offline engine without sending any text to GPT, even on failure', async () => {
+  localStorage.setItem(translationPreference, 'hymt')
+  const thread = vi.spyOn(ai, 'newThread')
+  const setup = vi.spyOn(localTranslation, 'prepare').mockResolvedValue(true)
+  const run = vi.spyOn(localTranslation, 'run').mockResolvedValueOnce('本地译文').mockRejectedValueOnce(new Error('offline'))
+  try {
+    const signal = new AbortController().signal
+    expect(await translateSource('Research', signal)).toBe('本地译文')
+    await expect(translateSource('Retry', signal)).rejects.toThrow('offline')
+    expect(thread).not.toHaveBeenCalled()
+  } finally { thread.mockRestore(); setup.mockRestore(); run.mockRestore() }
 })

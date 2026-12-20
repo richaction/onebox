@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { schema } from './schema'
 import { serializeDocument } from './serializeDocument'
-import { resolveSourceVideo, videoLink, type SearchItem } from '../io/siteSearch'
+import { resolveSourceVideo, sourceByline, videoLink, type SearchItem } from '../io/siteSearch'
 import { desktopAttachments } from '../io/tauri'
 import { videoParagraph } from './video'
 import type { ImageReferences } from './attachmentLinks'
@@ -10,14 +10,19 @@ import { invoke } from '../io/invoke'
 
 // Construct document nodes instead of treating scraped content as Markdown or HTML.
 export function sourceBlocks(items: SearchItem[]): JSONContent[] {
-  return items.flatMap(item => [
-    { type: 'paragraph', content: [
-      { type: 'text', text: item.title, marks: [{ type: 'link', attrs: { href: item.href } }] },
-    ] },
-    ...item.excerpt.split(/\n+/).filter(line => line.trim()).map(text => ({
-      type: 'paragraph', content: [{ type: 'text', text }],
-    })),
-  ])
+  return items.flatMap(item => {
+    const { name, date } = sourceByline(item)
+    return [
+      { type: 'paragraph', content: [
+        { type: 'text', text: t('Source · ') },
+        { type: 'text', text: name, marks: [{ type: 'link', attrs: { href: item.href } }] },
+        ...(date ? [{ type: 'text', text: ' · ' + date }] : []),
+      ] },
+      ...item.excerpt.split(/\n+/).filter(line => line.trim()).map(text => ({
+        type: 'paragraph', content: [{ type: 'text', text }],
+      })),
+    ]
+  })
 }
 
 export type SourceDownload = { signal: AbortSignal; progress: (message: string) => void }

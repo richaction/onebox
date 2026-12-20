@@ -157,3 +157,12 @@ it('only accepts X links and offers the original link on failure', async () => {
   fallback.click()
   expect(serializeMarkdown(editor.state.doc).trim()).toBe('<https://x.com/a/status/9>')
 })
+
+it('keeps the source line and paragraphs without adding an empty heading to long posts', () => {
+  const blocks = xArticleContent({ ...sample, title: '', cover: null, blocks: [
+    { type: 'paragraph', spans: [plain('First')] }, { type: 'paragraph', spans: [plain('Second')] },
+  ] }, schema, true)
+  expect(blocks.map(b => b.type)).toEqual(['paragraph', 'paragraph', 'paragraph'])
+  expect(serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content: blocks })))
+    .toBe('来源：[@writer](https://x.com/writer/status/42) · 2026-01-18\n\nFirst\n\nSecond')
+})

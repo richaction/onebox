@@ -1,4 +1,5 @@
 import { t } from '../i18n'
+import { invoke } from './invoke'
 import { ai, type AiModel } from './ai'
 
 export async function translationModel() {
@@ -38,7 +39,7 @@ export async function translateBatch(purpose: 'subtitles' | 'translation', text:
           prefix = ''
         }
         prefix += event.params.delta
-        if (purpose === 'translation' || event.params.delta.includes('}')) onLine(prefix)
+        if (event.params.delta.includes('}')) onLine(prefix)
       }
       if (event.method === 'item/completed' && event.params.item.type === 'agentMessage' &&
           event.params.item.phase !== 'commentary') output = event.params.item.text
@@ -61,37 +62,47 @@ export async function translateBatch(purpose: 'subtitles' | 'translation', text:
   }
 }
 
-// Deltas may end in the middle of a JSON escape. Preview only complete characters.
-function partialText(raw: string) {
-  const match = /^\s*\{\s*"text"\s*:\s*"((?:[^"\\]|\\(?:u[\da-f]{4}|["\\/bfnrt]))*)/iu.exec(raw)
-  if (!match) return ''
-  try { return (JSON.parse('"' + match[1] + '"') as string).replace(/[\uD800-\uDBFF]$/, '') }
-  catch { return '' }
+export const translationPreference = 'onebox.search.translation'
+export function searchEngine() {
+  return localStorage.getItem(translationPreference) === 'hymt' ? 'hymt' : 'gpt'
 }
 
-export async function translateSource(excerpt: string, signal: AbortSignal, preview?: (text: string) => void) {
+export const localTranslation = {
+  async prepare(signal: AbortSignal) {
+    const { ensurePlugin } = await import('../ui/subtitlePlugins')
+    return ensurePlugin('hymt', signal)
+  },
+  async run(text: string, signal: AbortSignal) {
+    const id = 'subtitle:translation:' + crypto.randomUUID()
+    const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      return await invoke<string>('translate_local', { text, id })
+    } finally { signal.removeEventListener('abort', cancel) }
+  },
+}
+
+export async function translateSource(excerpt: string, signal: AbortSignal, engine = searchEngine()) {
   if (!excerpt) return ''
   signal.throwIfAborted()
-  const model = translationModel()
+  if (engine === 'hymt' && !await localTranslation.prepare(signal)) return ''
+  signal.throwIfAborted()
+  const model = engine === 'gpt' ? translationModel() : undefined
   const parts: string[] = []
   let rest = excerpt
   while (rest) {
-    let end = Math.min(rest.length, 5000)
+    signal.throwIfAborted()
+    let end = Math.min(rest.length, model ? 5000 : 1600)
     if (end < rest.length) {
       for (const separator of ['\n', '. ', ' ']) {
         const split = rest.lastIndexOf(separator, end - separator.length)
-        if (split > 2500) { end = split + separator.length; break }
+        if (split > end / 2) { end = split + separator.length; break }
       }
       if (/[\uD800-\uDBFF]/.test(rest[end - 1])) end--
     }
-    let next = 0
-    const { text } = await translateBatch('translation', rest.slice(0, end), model, signal, preview && (prefix => {
-      if (Date.now() < next) return
-      const partial = partialText(prefix)
-      if (!partial) return
-      next = Date.now() + 60
-      preview([...parts, partial].join('\n\n'))
-    }))
+    const chunk = rest.slice(0, end)
+    const text = model ? (await translateBatch('translation', chunk, model, signal)).text
+      : await localTranslation.run(chunk, signal)
     signal.throwIfAborted()
     if (typeof text !== 'string' || !text.trim()) throw new Error(t('Translation interrupted'))
     parts.push(text.trim())

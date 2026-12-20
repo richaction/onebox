@@ -86,7 +86,8 @@ function lists(items: readonly ListBlock[]): JSONContent[] {
  */
 export function xArticleContent(article: XArticle, schema: Schema, emptyDocument: boolean): JSONContent[] {
   const base = emptyDocument ? 1 : 2
-  const out: JSONContent[] = [{ type: 'heading', attrs: { level: base }, content: text(article.title) }]
+  const out: JSONContent[] = []
+  if (article.title) out.push({ type: 'heading', attrs: { level: base }, content: text(article.title) })
   const source: JSONContent[] = [{ type: 'text', text: t('Source · ') }]
   source.push(...text(article.author ? '@' + article.author : t('Original post on X'), [{ type: 'link', attrs: { href: article.url } }]))
   if (article.published) source.push({ type: 'text', text: ' · ' + article.published })

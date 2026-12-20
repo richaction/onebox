@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
-import { locale, t } from '../i18n'
-import { postLink, publicationTime, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
+import { t } from '../i18n'
+import { postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
@@ -9,7 +9,6 @@ import BrowserPanel from './BrowserPanel'
 import './sourceSearch.css'
 
 const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
-const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
 function mediaLabel(item: SearchItem) {
@@ -228,17 +227,19 @@ export default function SourceSearch(props: {
     const cached = expanded.get(item)
     if (cached) return cached
     const id = generation
-    const pending = siteSearch.detail(item.href).catch(() => null).then(async result => {
-      if (!result?.excerpt && item.site === 'x') result = await publicPost(item)
+    const pending = (async () => {
+      const min = item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length
+      const post = item.site === 'x' ? await publicPost(item).catch(() => null) : null
+      const result = post?.excerpt?.trim() && post.excerpt.trim().length >= min ? post : await siteSearch.detail(item.href)
       const text = result?.excerpt?.trim()
-      if (!text || text.length < item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length) throw new Error()
+      if (!text || text.length < min) throw new Error()
       const media = sourceMedia(item.site, result?.media)
       const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media,
         publishedAt: publicationTime({ href: item.href, publishedAt: result?.publishedAt ?? item.publishedAt }) }
       if (full.missingMedia && !full.media?.length) await refreshMedia(full)
       if (!disposed && id === generation) store(submitted, [full])
       return full
-    }).catch(() => {
+    })().catch(() => {
       expanded.delete(item)
       return item
     })
@@ -405,23 +406,24 @@ export default function SourceSearch(props: {
         </div>
         <Show when={original()} keyed fallback={
           <Show when={detail()} keyed>{item => {
-            const date = publicationTime(item)
+            const byline = sourceByline(item)
             const translation = createSourceTranslation(item, () => store(submitted, [item]))
             return <article class="source-detail">
               <div class="source-page">
                 <div class="source-tools">
                   <div class="source-byline">
-                    <h2 title={item.title}>{item.title}</h2>
-                    <Show when={date}>{value => <time datetime={value()}>{dateFormat.format(new Date(value()))}</time>}</Show>
+                    <h2>{t('Source · ')}<a class="source-open" href={item.href} title={item.title}
+                      onClick={event => { event.preventDefault(); setOriginal(item.href) }}>{byline.name}</a>
+                      <Show when={byline.date}>{date => <time datetime={byline.timestamp}> · {date()}</time>}</Show>
+                    </h2>
                   </div>
                   <div class="source-commands">
                     <Show when={translation.available && !reading() && !item.truncated}>
                       <button class="source-translate" onClick={translation.toggle}
-                        title={translation.busy() ? t('Cancel') : translation.translated() ? t('Show original') : t('Translate to Chinese with GPT')}>
+                        title={translation.busy() ? t('Cancel') : translation.translated() ? t('Show original') : t('Translate to Chinese')}>
                         {translation.busy() ? t('Translating…') : translation.translated() ? t('Show original') : t('Translate')}
                       </button>
                     </Show>
-                    <button class="source-open" title={item.href} onClick={() => setOriginal(item.href)}>{t('Open source')}</button>
                     <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Import to Markdown')}</button>
                     <SourceMark site={item.site} />
                   </div>

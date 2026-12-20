@@ -22,6 +22,8 @@ pub struct Item {
     #[serde(rename = "publishedAt")]
     published_at: Option<String>,
     translation: Option<String>,
+    #[serde(rename = "translationEngine")]
+    translation_engine: Option<String>,
     media: Option<Vec<Media>>,
 }
 
@@ -102,6 +104,14 @@ fn initialize(db: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 3 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE posts ADD COLUMN translation_engine TEXT;
+             PRAGMA user_version = 3;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -115,6 +125,7 @@ fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
         truncated: row.get("truncated")?,
         published_at: row.get("published_at")?,
         translation: row.get("translation")?,
+        translation_engine: row.get("translation_engine")?,
         media: media
             .map(|json| serde_json::from_str(&json))
             .transpose()
@@ -155,6 +166,7 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
             }
             if incoming.excerpt == previous.excerpt && incoming.translation.is_none() {
                 incoming.translation.clone_from(&previous.translation);
+                incoming.translation_engine.clone_from(&previous.translation_engine);
             }
             if incoming.published_at.is_none() {
                 incoming.published_at.clone_from(&previous.published_at);
@@ -173,13 +185,13 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
                     .media
                     .map(|list| serde_json::to_string(&list).expect("serializable media"));
                 tx.prepare_cached(
-                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10)
+                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at,translation_engine)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)
                      ON CONFLICT(permalink) DO UPDATE SET title=excluded.title,href=excluded.href,
-                     excerpt=excluded.excerpt,truncated=excluded.truncated,translation=excluded.translation,
+                     excerpt=excluded.excerpt,truncated=excluded.truncated,translation=excluded.translation,translation_engine=excluded.translation_engine,
                      media=excluded.media,updated=excluded.updated,published_at=excluded.published_at RETURNING id"
                 )?.query_row(params![id, incoming.site, incoming.title, incoming.href, incoming.excerpt,
-                                    incoming.truncated, incoming.translation, media, created, incoming.published_at], |r| r.get(0))?
+                                    incoming.truncated, incoming.translation, media, created, incoming.published_at, incoming.translation_engine], |r| r.get(0))?
             }
         };
         for term in searches {
@@ -307,6 +319,7 @@ mod tests {
                 truncated: false,
                 published_at: Some("2026-01-18T18:33:47.000Z".into()),
                 translation: Some("今天写知识库笔记".into()),
+                translation_engine: Some("hymt".into()),
                 media: Some(vec![Media::Video {
                     index: 1,
                     poster: None,
@@ -328,11 +341,12 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
         save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
-        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; PRAGMA user_version = 1;")
+        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; PRAGMA user_version = 1;")
             .unwrap();
         initialize(&db).unwrap();
         let existing = load(&db, query("article"), 0, 10).unwrap();
         assert_eq!(existing[0].published_at, None);
+        assert_eq!(existing[0].translation_engine, None);
         let fresh = row(1, "key", "Saved article");
         let date = fresh.item.published_at.clone();
         save(&mut db, vec![fresh]).unwrap();

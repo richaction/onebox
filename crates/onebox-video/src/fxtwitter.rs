@@ -80,7 +80,7 @@ pub(super) fn normalize(value: &Value, id: &str) -> Option<Value> {
                     Some(json!({
                         "type": if kind == "video" { "video" } else { "animated_gif" },
                         "media_url_https": item["thumbnail_url"],
-                        "video_info": {"variants": variants},
+                        "video_info": {"variants": variants, "duration_millis": item["duration"].as_f64().map(|s| s * 1000.0)},
                     }))
                 }
                 _ => None,

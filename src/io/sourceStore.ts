@@ -13,6 +13,7 @@ export function mergeSource(previous: SearchItem | undefined, incoming: SearchIt
     ...incoming, excerpt, truncated: keepFull ? false : incoming.truncated,
     publishedAt: incoming.publishedAt ?? previous.publishedAt,
     media: incoming.media ?? previous.media,
+    translationEngine: incoming.translation ? incoming.translationEngine : excerpt === previous.excerpt ? previous.translationEngine : undefined,
     translation: incoming.translation ?? (excerpt === previous.excerpt ? previous.translation : undefined),
   }
 }

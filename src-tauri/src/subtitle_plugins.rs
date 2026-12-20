@@ -1,11 +1,13 @@
 //! Signed catalog, optional on-disk plugins. The webview can select an engine,
 //! never a package, executable, directory or URL. Only a verified install becomes active.
 mod release;
+pub(crate) mod hymt;
 pub(crate) mod whisper;
 
 enum Package {
     Qwen(release::Release),
     Whisper,
+    Hymt,
 }
 
 impl Package {
@@ -13,6 +15,7 @@ impl Package {
         match self {
             Self::Qwen(r) => &r.version,
             Self::Whisper => whisper::VERSION,
+            Self::Hymt => hymt::VERSION,
         }
     }
 }
@@ -46,11 +49,13 @@ impl Engine {
         match self {
             Self::Qwen => "qwen",
             Self::Whisper => "whisper",
+            Self::Hymt => "hymt",
         }
     }
 
     fn models(self) -> &'static [(&'static str, &'static str, u64)] {
         match self {
+            Self::Hymt => &[("", hymt::MODEL, hymt::SIZE)],
             Self::Whisper => &[("", whisper::MODEL, whisper::SIZE)],
             Self::Qwen => &[
                 ("Qwen3-ASR-1.7B-8bit", "model.safetensors", 2463307541),
@@ -77,6 +82,9 @@ fn real_dir(path: &Path) -> bool {
 }
 
 fn complete(dir: &Path, engine: Engine) -> bool {
+    if matches!(engine, Engine::Hymt) {
+        return hymt::complete(dir);
+    }
     if matches!(engine, Engine::Whisper) {
         return whisper::complete(dir);
     }
@@ -200,6 +208,7 @@ pub struct Catalog {
     supported: bool,
     qwen: Info,
     whisper: whisper::Info,
+    hymt: whisper::Info,
 }
 
 #[tauri::command]
@@ -208,7 +217,8 @@ pub async fn subtitle_plugins(app: AppHandle) -> Result<Catalog, String> {
     tokio::task::spawn_blocking(move || Catalog {
         supported: SUPPORTED,
         qwen: info(&root, Engine::Qwen),
-        whisper: whisper::info(&root),
+        whisper: whisper::info(&root, Engine::Whisper, whisper::VERSION, whisper::REVISION),
+        hymt: whisper::info(&root, Engine::Hymt, hymt::VERSION, hymt::REVISION),
     })
     .await
     .map_err(|e| e.to_string())
@@ -303,6 +313,7 @@ fn manage(
     let candidate = match engine {
         Engine::Qwen => Package::Qwen(release::latest(root)),
         Engine::Whisper => Package::Whisper,
+        Engine::Hymt => Package::Hymt,
     };
     let installed_version = current
         .and_then(|slot| fs::read_to_string(base.join(slot).join(OWNER)).ok())
@@ -454,7 +465,11 @@ fn install(
             }
         };
     let Package::Qwen(release) = release else {
-        whisper::install(dir, tmp, run)?;
+        if matches!(release, Package::Hymt) {
+            hymt::install(dir, tmp, run)?;
+        } else {
+            whisper::install(dir, tmp, run)?;
+        }
         return check();
     };
     let wheel = tmp.join("uv.whl");
