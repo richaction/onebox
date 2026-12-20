@@ -143,6 +143,26 @@ fn cdn_url(value: &Value, host: &str) -> Option<Url> {
     .then_some(url)
 }
 
+pub(super) fn post_previews(post: &Value) -> Vec<Value> {
+    post["mediaDetails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_MEDIA)
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let url = cdn_url(&item["media_url_https"], "pbs.twimg.com").map(String::from);
+            match item["type"].as_str()? {
+                "photo" => Some(serde_json::json!({"kind": "image", "url": url?})),
+                "video" | "animated_gif" => Some(serde_json::json!({
+                    "kind": "video", "poster": url, "index": index + 1
+                })),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn video_item(value: &Value, selected: Option<usize>) -> Option<&Value> {
     value["mediaDetails"]
         .as_array()
@@ -368,6 +388,20 @@ mod tests {
         assert_eq!(video_cover(&post, Some(2)), video_cover(&post, None));
         assert!(video_cover(&post, Some(1)).is_none());
         assert!(video_cover(&post, Some(3)).is_none());
+    }
+
+    #[test]
+    fn previews_preserve_positions_without_exposing_playback_urls() {
+        let post = json!({"mediaDetails": [
+            {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/img.jpg"},
+            {"type": "video", "media_url_https": "https://pbs.twimg.com/media/thumb.jpg",
+                "video_info": {"variants": [{"url": "https://video.twimg.com/movie.mp4"}]}},
+            {"type": "photo", "media_url_https": "https://other.invalid/fake.jpg"}
+        ]});
+        assert_eq!(post_previews(&post), vec![
+            json!({"kind": "image", "url": "https://pbs.twimg.com/media/img.jpg"}),
+            json!({"kind": "video", "poster": "https://pbs.twimg.com/media/thumb.jpg", "index": 2}),
+        ]);
     }
 
     #[test]

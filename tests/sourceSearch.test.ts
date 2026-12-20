@@ -4,7 +4,11 @@ import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { sourceSession, type SearchSnapshot } from '../src/io/sourceSession'
 import { sideBrowser } from '../src/io/browser'
-import { sourceBlocks } from '../src/core/sourceNotes'
+import { desktopAttachments } from '../src/io/tauri'
+import { ai, type AiEvent } from '../src/io/ai'
+import { translateSource } from '../src/io/translation'
+import { mergeSource } from '../src/io/sourceStore'
+import { downloadSourceBlocks, sourceBlocks } from '../src/core/sourceNotes'
 import { serializeMarkdownForFile } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
 import { afterUiEvent } from './uiEvents'
@@ -17,7 +21,9 @@ afterEach(() => {
 })
 
 const code = readFileSync(new URL('../src-tauri/src/site-search.js', import.meta.url), 'utf8')
-const read = new Function('document', 'location', 'return ' + code.trimStart().slice(code.indexOf('(() =>')))
+const mediaCode = readFileSync(new URL('../src-tauri/src/site-media.js', import.meta.url), 'utf8')
+const reader = (script: string) => new Function('document', 'location', 'return (mediaFor => (' + script + '))(' + mediaCode + ')')
+const read = reader(code)
 const loginCode = readFileSync(new URL('../src-tauri/src/site-login.js', import.meta.url), 'utf8')
 const watchLogin = new Function('document', 'location', loginCode)
 function snapshot(html: string, url: string) {
@@ -372,7 +378,7 @@ it('expands a truncated card, opens its original in the shared browser, and inse
   const href = 'https://x.com/example/status/42'
   const text = 'First paragraph\n\n' + '细节'.repeat(900)
   const onInsert = vi.fn(async () => ['/workspace/2026-12-20_Rattle.md'])
-  const detail = vi.spyOn(siteSearch, 'detail').mockResolvedValue(text)
+  const detail = vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: text })
   const mocks = [
     detail, vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
     vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
@@ -403,7 +409,7 @@ it('expands a truncated card, opens its original in the shared browser, and inse
     click('.source-tools button')
     await vi.waitFor(() => expect(sideBrowser.open).toHaveBeenCalledWith(href, expect.anything()))
     click('.browser-toolbar button:last-child')
-    click('.source-tools button:last-child')
+    click('.source-tools button:last-of-type')
     await vi.waitFor(() => expect(host.textContent).toContain('2026-12-20_Rattle.md'))
     expect(onInsert).toHaveBeenCalledWith([expect.objectContaining({ keyword: 'Rattle', excerpt: text, href })])
     expect(detail).toHaveBeenCalledTimes(1)
@@ -416,15 +422,105 @@ it('expands a truncated card, opens its original in the shared browser, and inse
 
 it('extracts just the requested original and renders full source paragraphs with their link', () => {
   const detailCode = readFileSync(new URL('../src-tauri/src/site-detail.js', import.meta.url), 'utf8')
-  const extract = new Function('document', 'location', 'return ' + detailCode.slice(detailCode.indexOf('(() =>')))
+  const extract = reader(detailCode)
   const page = document.implementation.createHTMLDocument('')
   const href = 'https://x.com/u/status/22'
   page.body.innerHTML = '<article><a href="https://x.com/other/status/9"></a><div lang="en" dir="auto">reply</div></article>' +
     '<article><a href="' + href + '"></a><div lang="en" dir="auto">Full content</div></article>'
-  expect(extract(page, new URL(href))).toBe('Full content')
+  expect(JSON.parse(extract(page, new URL(href))).excerpt).toBe('Full content')
   expect(extract(page, new URL('https://x.com/u/status/3'))).toBeNull()
   const content = sourceBlocks([{ title: 'Test', site: 'x', href, keyword: 'rattle', excerpt: 'First\n\nSecond' }])
   const markdown = serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content }))
   expect(markdown).toContain('[Test](' + href + ')')
   expect(markdown).toContain('First\n\nSecond')
+})
+
+it('keeps mixed media in order, omitting quoted posts, avatar images and untrusted hosts', () => {
+  const x = snapshot(`<article><a href="https://x.com/user/status/33"><time>1h</time></a>
+    <img src="https://pbs.twimg.com/profile_images/avatar.jpg">
+    <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/x.jpg"></div>
+    <a href="https://x.com/user/status/33/video/2"><div data-testid="videoPlayer">
+      <video poster="https://pbs.twimg.com/ext_tw_video_thumb/y.jpg" src="blob:https://x.com/fake"></video>
+    </div></a>
+    <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com.invalid/media/z.jpg"></div>
+    <article><div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/quoted.jpg"></div></article>
+    </article>`, 'https://x.com/search')
+  const [row] = sources('x', x.items)
+  expect(row.media).toEqual([
+    { kind: 'image', url: 'https://pbs.twimg.com/media/x.jpg' },
+    { kind: 'video', index: 2, poster: 'https://pbs.twimg.com/ext_tw_video_thumb/y.jpg', stream: undefined },
+  ])
+  const zh = snapshot(`<div class="List-item"><div class="ContentItem"><h2>
+    <a href="https://www.zhihu.com/question/32/answer/14">Title</a></h2>
+    <div class="RichText">${'text'.repeat(500)}<img data-original="https://pic1.zhimg.com/example.jpg">
+      <video src="https://vdn.zhimg.com/movie.mp4"></video></div></div></div>`, 'https://www.zhihu.com/search')
+  const [answer] = sources('zhihu', zh.items)
+  expect(answer.excerpt).toHaveLength(2000)
+  expect(answer.media?.map(media => media.kind)).toEqual(['image', 'video'])
+})
+
+it('refreshes saved posts by ID, preserves full text and discards translations of edited posts', async () => {
+  const cached = { keyword: 'Rattle', site: 'x' as const, title: 'Author', href: 'https://x.com/old/status/1',
+    excerpt: 'A complete post', translation: '全文' }
+  const other = { ...cached, href: 'https://x.com/old/status/2' }
+  const save = vi.fn()
+  const mocks = [
+    vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'poll').mockResolvedValue(JSON.stringify({ status: 'ready', items: [
+      { title: 'New', href: 'https://x.com/user/status/3', excerpt: 'New result' },
+      { title: 'Author', href: 'https://x.com/user/status/1', excerpt: 'A complete…', truncated: true },
+    ] })),
+  ]
+  let state!: SearchSnapshot
+  const session = sourceSession('Rattle', ['x'], snapshot => { state = snapshot }, [cached, other], save)
+  try {
+    session.start()
+    expect(state.rows).toEqual([cached, other])
+    await vi.waitFor(() => expect(state.busy).toBe(false))
+    expect(state.rows.map(item => item.href.split('/').pop())).toEqual(['3', '1', '2'])
+    expect(state.rows[1]).toMatchObject({ excerpt: cached.excerpt, translation: '全文', truncated: false })
+    expect(mergeSource(cached, { ...cached, excerpt: 'New text', translation: undefined }).translation).toBeUndefined()
+    expect(save).toHaveBeenCalledTimes(1)
+  } finally { await session.close(); mocks.forEach(mock => mock.mockRestore()) }
+})
+
+it('downloads media only on insertion and serializes local Markdown links', async () => {
+  const images = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([{ name: 'pic', href: 'assets/pic.jpg', image: true }])
+  const videos = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({ name: 'clip', href: 'assets/clip.mp4', poster: 'assets/poster.jpg' })
+  const item = { keyword: 'Rattle', site: 'x' as const, title: 'Author', href: 'https://x.com/test/status/1', excerpt: 'Rattle',
+    media: [{ kind: 'image' as const, url: 'https://pbs.twimg.com/media/pic.jpg?name=small' }, { kind: 'video' as const, index: 2 }] }
+  try {
+    expect(sourceBlocks([item])).toHaveLength(2)
+    expect(images).not.toHaveBeenCalled()
+    expect(videos).not.toHaveBeenCalled()
+    const blocks = await downloadSourceBlocks([item], '/notes/test.md', { signal: new AbortController().signal, progress: vi.fn() })
+    expect(images.mock.calls[0][1]).toBe('https://pbs.twimg.com/media/pic.jpg?name=orig')
+    expect(videos.mock.calls[0][1]).toBe(item.href + '/video/2')
+    const markdown = serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content: blocks }))
+    for (const path of [item.href, 'assets/pic.jpg', 'assets/poster.jpg', 'assets/clip.mp4']) expect(markdown).toContain(path)
+    expect(markdown).not.toContain('twimg')
+  } finally { images.mockRestore(); videos.mockRestore() }
+})
+
+it('translates only the requested passage with a separate GPT thread', async () => {
+  let receive: (event: AiEvent) => void
+  const mocks = [
+    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock' }]),
+    vi.spyOn(ai, 'newThread').mockResolvedValue('translate'),
+    vi.spyOn(ai, 'events').mockImplementation(async handler => { receive = handler; return () => {} }),
+    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined),
+    vi.spyOn(ai, 'start').mockImplementation(async () => {
+      receive({ method: 'item/completed', params: { threadId: 'translate', turnId: 'turn',
+        item: { id: 'msg', type: 'agentMessage', text: JSON.stringify({ text: '资料' }) } } })
+      receive({ method: 'turn/completed', params: { threadId: 'translate', turn: { id: 'turn', status: 'completed' } } })
+      return 'turn'
+    }),
+  ]
+  try {
+    expect(await translateSource('Research', new AbortController().signal)).toBe('资料')
+    expect(ai.newThread).toHaveBeenCalledWith('translation')
+    expect(ai.start).toHaveBeenCalledWith('translate', 'Research', 'mock', undefined, { purpose: 'translation' })
+    expect(ai.closeThread).toHaveBeenCalledWith('translate')
+  } finally { mocks.forEach(mock => mock.mockRestore()) }
 })

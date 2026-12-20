@@ -3,7 +3,8 @@ import type { BrowserBounds } from './browser'
 
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
-export type Source = { title: string; href: string; excerpt: string; truncated?: boolean }
+export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
+export type Source = { title: string; href: string; excerpt: string; truncated?: boolean; media?: SourceMedia[]; translation?: string }
 export type SearchItem = Source & { site: Site; keyword: string }
 
 export function postLink(text: string) {
@@ -59,7 +60,11 @@ export function saveSearches(entries: RecentSearch[]) {
 export const siteSearch = {
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
-  detail: (href: string) => invoke<string | null>('site_detail', { href }),
+  detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media'> | null> => {
+    const raw = await invoke<string | null>('site_detail', { href })
+    return raw ? JSON.parse(raw) : null
+  },
+  stream: (link: string) => invoke<string>('x_stream_url', { link }),
   frame: (bounds?: BrowserBounds, site?: Site | 'login') => invoke('site_search_frame', { bounds, site }),
   poll: (site: Site | 'login') => invoke<string | null>('site_results', { site }),
   advance: async (site: Site) => {
@@ -68,16 +73,67 @@ export const siteSearch = {
   },
 }
 
+export const sourceKey = (item: Source) => postLink(item.href) ?? item.href
+
+// Never load arbitrary URLs, cookies embedded in URLs, or page-local blob URLs.
+export function mediaUrl(site: Site, value: unknown, video = false) {
+  if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return
+  if (site === 'x') {
+    if (url.hostname !== (video ? 'video.twimg.com' : 'pbs.twimg.com')) return
+    if (!video && !/^\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\//.test(url.pathname)) return
+  } else if (!url.hostname.endsWith('.zhimg.com') && !(video && url.hostname.endsWith('.zhihu.com'))) return
+  return url.href
+}
+
+export function sourceMedia(site: Site, values: unknown): SourceMedia[] {
+  if (!Array.isArray(values)) return []
+  const result: SourceMedia[] = []
+  const seen = new Set<string>()
+  for (const media of values.slice(0, 20)) {
+    if (media?.kind === 'image') {
+      const url = mediaUrl(site, media.url)
+      if (url && !seen.has(url)) {
+        seen.add(url)
+        result.push({ kind: 'image', url })
+      }
+    } else if (media?.kind === 'video') {
+      const index = media.index
+      if (!Number.isInteger(index) || index < 1 || index > 20 || seen.has(String(index))) continue
+      seen.add(String(index))
+      result.push({ kind: 'video', index, poster: mediaUrl(site, media.poster), stream: mediaUrl(site, media.stream, true) })
+    }
+  }
+  return result
+}
+
+export function videoLink(item: Source, video: Extract<SourceMedia, { kind: 'video' }>) {
+  return item.href + '/video/' + video.index
+}
+
+// A Zhihu stream may be signed, absent on the card, or expired in a saved result.
+export async function resolveSourceVideo(item: SearchItem, media: Extract<SourceMedia, { kind: 'video' }>) {
+  if (item.site === 'x') {
+    if (media.stream) return media.stream
+    return mediaUrl('x', await siteSearch.stream(videoLink(item, media)), true)
+  }
+  if (media.stream) return media.stream
+  const result = await siteSearch.detail(item.href)
+  const fresh = sourceMedia(item.site, result?.media).find(m => m.kind === 'video' && m.index === media.index)
+  if (fresh?.kind === 'video') return fresh.stream
+}
+
 // Treat page output as untrusted text. Only canonical post, answer and article links
 // may become links in a document. No HTML or tracking parameters are imported.
 export function sources(site: Site, items: Source[]) {
   const unique = new Map<string, Source>()
-  for (const item of items.slice(0, 40)) {
+  for (const item of items.slice(0, 120)) {
     if (typeof item?.href !== 'string' || !URL.canParse(item.href)) continue
     const url = new URL(item.href)
     const valid = site === 'x'
       ? url.origin === 'https://x.com' && /^\/\w+\/status\/\d+$/.test(url.pathname)
-      : (url.origin === 'https://www.zhihu.com' && /^\/question\/\d+(\/answer\/\d+)?$/.test(url.pathname))
+      : (url.origin === 'https://www.zhihu.com' && /^\/(?:question\/\d+(?:\/answer\/\d+)?|zvideo\/\d+)$/.test(url.pathname))
         || (url.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(url.pathname))
     if (!valid) continue
     const href = url.origin + url.pathname
@@ -86,7 +142,10 @@ export function sources(site: Site, items: Source[]) {
     const excerpt = raw.replace(/\s*(?:显示更多|展开阅读全文|阅读全文|Show more|Read more)\s*$/i, '').trim().slice(0, 250000)
     const truncated = item.truncated === true || excerpt !== raw
     const title = clean(item.title).slice(0, 250)
-    if (title || excerpt) unique.set(href, { href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}) })
+    const media = sourceMedia(site, item.media)
+    if (title || excerpt || media.length) unique.set(href, {
+      href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}), ...(media.length ? { media } : {}),
+    })
   }
   return [...unique.values()]
 }

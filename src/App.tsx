@@ -10,7 +10,7 @@ import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import SourceSearch from './ui/SourceSearch'
-import { appendSourceNotes, sourceBlocks } from './core/sourceNotes'
+import { appendSourceNotes, downloadSourceBlocks, sourceBlocks } from './core/sourceNotes'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -2015,13 +2015,22 @@ export default function App() {
           <Show when={searching()}>
             <SourceSearch onClose={toggleSearch}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))}
-              onInsert={(items) => {
+              onInsert={async (items, job) => {
                 const editor = handle?.editor
+                const document = path()
                 if (loading() || developmentPreparing) return false
-                if (editor?.isEditable && path() && /\.(md|markdown)$/i.test(path()!) && !gallery()?.layout()) {
-                  return editor.chain().focus().insertContentAt(editor.state.selection.to, sourceBlocks(items)).run()
+                if (editor?.isEditable && document && /\.(md|markdown)$/i.test(document) && !gallery()?.layout()) {
+                  const { doc, selection } = editor.state
+                  const blocks = job
+                    ? await downloadSourceBlocks(items, document, job, documentImageReferences(doc))
+                    : sourceBlocks(items)
+                  if (job?.signal.aborted || loading() || developmentPreparing || path() !== document ||
+                    handle?.editor !== editor || !editor.isEditable || editor.state.doc !== doc) return false
+                  const inserted = editor.chain().focus().insertContentAt(selection.to, blocks).run()
+                  if (job) refreshWorkspace()
+                  return inserted
                 }
-                return appendSourceNotes(items, workspace()?.root).then(paths => {
+                return appendSourceNotes(items, workspace()?.root, new Date(), job).then(paths => {
                   refreshWorkspace()
                   return paths
                 })

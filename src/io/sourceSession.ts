@@ -1,4 +1,5 @@
-import { postLink, siteSearch, sources, type SearchItem, type Site, type Source } from './siteSearch'
+import { mergeSource } from './sourceStore'
+import { postLink, siteSearch, sourceKey, sources, type SearchItem, type Site, type Source } from './siteSearch'
 
 export const PAGE_SIZE = 20
 export type Issue = 'timeout' | 'error' | 'login'
@@ -6,6 +7,7 @@ export type SearchSnapshot = {
   rows: SearchItem[]
   busy: boolean
   more: boolean
+  cached?: number
   issues: { site: Site; kind: Issue }[]
 }
 
@@ -21,10 +23,12 @@ type Stream = {
 
 // Streams have separate cursors and deadlines. Published rows never move, even
 // if a second platform finishes signing in after a page has been displayed.
-export function sourceSession(keyword: string, sites: Site[], publish: (state: SearchSnapshot) => void) {
+export function sourceSession(keyword: string, sites: Site[], publish: (state: SearchSnapshot) => void,
+  previous: SearchItem[] = [], save?: (items: SearchItem[]) => void) {
+  const cached = new Map(previous.map(item => [sourceKey(item), item]))
   const link = postLink(keyword)
   const streams: Stream[] = sites.map(site => ({ site, queue: [], started: false, done: false, loading: false, stalled: 0 }))
-  const seen = new Set<string>()
+  const seen = new Map<string, SearchItem>()
   const rows: SearchItem[] = []
   let goal = PAGE_SIZE
   let closed = false
@@ -46,20 +50,34 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
     const needed = available.filter(s => !s.done && rows.length < goal &&
       count(s) < quota)
     for (const s of needed) if (!s.loading) void pull(s, quota)
+    const shown = new Set(rows.map(sourceKey))
+    const history = previous.filter(item => !shown.has(sourceKey(item)))
     publish({
-      rows: rows.slice(), busy: streams.some(s => s.loading),
+      rows: rows.concat(history), cached: history.length, busy: streams.some(s => s.loading),
       more: available.some(s => s.queue.length || !s.done),
       issues: streams.flatMap(s => s.issue ? [{ site: s.site, kind: s.issue }] : []),
     })
   }
 
   function collect(s: Stream, items: Source[]) {
+    const batch: SearchItem[] = []
     for (const item of sources(s.site, items)) {
-      const key = postLink(item.href) || item.href
-      if (seen.has(key)) continue
-      seen.add(key)
-      s.queue.push({ ...item, site: s.site, keyword: link ? 'X ' + link.split('/').pop() : keyword })
+      const key = sourceKey(item)
+      // Lazy media can appear after the text on a later poll of the same card.
+      const earlier = seen.get(key)
+      if (earlier && (earlier.media?.length ?? 0) >= (item.media?.length ?? 0)
+        && !(earlier.truncated && !item.truncated) && earlier.excerpt.length >= item.excerpt.length) continue
+      const row = mergeSource(earlier ?? cached.get(key), {
+        ...item, site: s.site, keyword: link ? 'X ' + link.split('/').pop() : keyword,
+      })
+      seen.set(key, row)
+      batch.push(row)
+      if (earlier) {
+        const list = s.queue.includes(earlier) ? s.queue : rows
+        list[list.indexOf(earlier)] = row
+      } else s.queue.push(row)
     }
+    if (batch.length) save?.(batch)
   }
 
   async function pull(s: Stream, quota: number) {
@@ -123,8 +141,8 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
 
   return {
     start: update,
-    next() {
-      if (rows.length >= goal) goal += PAGE_SIZE
+    next(page = goal / PAGE_SIZE) {
+      goal = Math.max(goal, (page + 1) * PAGE_SIZE)
       update()
     },
     retry(site: Site) {

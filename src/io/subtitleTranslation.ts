@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { ai, type AiModel } from './ai'
+import { translateBatch, translationModel } from './translation'
 import type { Track } from '../core/subtitleTimeline'
 
 // Only count complete line objects from the structured response. The final
@@ -18,54 +18,8 @@ function streamedLines(prefix: string, offset: number, size: number) {
   } catch { return 0 } // A brace can also be part of an unfinished subtitle string.
 }
 
-async function translateBatch(text: string, model: AiModel, signal: AbortSignal, onLine: (prefix: string) => void) {
-  const thread = await ai.newThread('subtitles')
-  let turn: string | undefined
-  let output = ''
-  let prefix = ''
-  let itemId: string | undefined
-  let unsubscribe: (() => void) | undefined
-  const result = Promise.withResolvers<string>()
-  void result.promise.catch(() => {}) // Cancellation may arrive before turn/start returns.
-  const abort = () => result.reject(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  try {
-    signal.throwIfAborted()
-    unsubscribe = await ai.events(event => {
-      if (event.method === 'disconnected') return result.reject(new Error(t('GPT disconnected')))
-      if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
-      if (event.method === 'turn/started') turn = event.params.turn.id
-      if (event.method === 'item/agentMessage/delta' && !signal.aborted) {
-        if (itemId !== event.params.itemId) {
-          itemId = event.params.itemId
-          prefix = ''
-        }
-        prefix += event.params.delta
-        if (event.params.delta.includes('}')) onLine(prefix)
-      }
-      if (event.method === 'item/completed' && event.params.item.type === 'agentMessage' &&
-          event.params.item.phase !== 'commentary') output = event.params.item.text
-      if (event.method === 'turn/completed') {
-        if (event.params.turn.status === 'completed') result.resolve(output)
-        else result.reject(new Error(event.params.turn.error?.message ?? t('Translation interrupted')))
-      }
-    })
-    signal.throwIfAborted()
-    turn = await ai.start(thread, text, model.model, model.defaultReasoningEffort, { purpose: 'subtitles' })
-    return JSON.parse(await result.promise).lines as { id: number; text: string }[]
-  } finally {
-    signal.removeEventListener('abort', abort)
-    unsubscribe?.()
-    if (turn && signal.aborted) await ai.stop(thread, turn).catch(() => {})
-    await ai.closeThread(thread).catch(() => {})
-  }
-}
-
 export async function translateTrack(track: Track, signal: AbortSignal, progress: (count: number) => void) {
-  const models = await ai.models()
-  const preferred = localStorage.getItem('onebox.ai.model')
-  const model = models.find(m => m.model === preferred) ?? models.find(m => m.isDefault) ?? models[0]
-  if (!model) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
+  const model = await translationModel()
   const { language, cues } = track
   const target = language === 'en' ? 'zh' : 'en'
   const translated = cues.map(c => ({ ...c }))
@@ -75,7 +29,7 @@ export async function translateTrack(track: Track, signal: AbortSignal, progress
     const lines = cues.slice(offset, offset + size).map((c, i) => ({ id: offset + i, text: c[language] }))
     const context = translated.slice(Math.max(0, offset - 3), offset).map(({ en, zh }) => ({ en, zh }))
     let reported = 0
-    const result = await translateBatch(JSON.stringify({ target, context, lines }), model, signal, prefix => {
+    const { lines: result } = await translateBatch('subtitles', JSON.stringify({ target, context, lines }), model, signal, prefix => {
       const count = streamedLines(prefix, offset, lines.length)
       if (count > reported) {
         reported = count

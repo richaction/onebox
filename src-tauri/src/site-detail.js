@@ -1,7 +1,7 @@
 // Read only the target post or answer. Never import the comments, sidebar or forms.
 (() => {
   const path = location.pathname
-  let body
+  let body, root
   if (location.origin === 'https://x.com') {
     const id = path.match(/^\/\w+\/status\/(\d+)$/)?.[1]
     if (!id) return null
@@ -9,10 +9,18 @@
     const card = cards.find(node => [...node.querySelectorAll('a[href*="/status/"]')].some(link =>
       link.origin === location.origin && link.pathname.endsWith('/status/' + id)
       && link.closest('[role="article"], article') === node))
-    body = card?.querySelector('[data-testid="tweetText"], [lang][dir]')
+    root = card
+    if (card?.querySelector('[data-testid="tweet-text-show-more-link"]')) return null
+    body = card?.querySelector('[data-testid="tweetText"]') || card?.querySelector('[lang][dir]')
   } else if (location.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(path)) {
     body = document.querySelector('.Post-RichTextContainer .RichText, .Post-RichText, .Post-RichTextContainer')
   } else if (location.origin === 'https://www.zhihu.com') {
+    if (/^\/zvideo\/\d+$/.test(path)) {
+      const video = document.querySelector('main video, .ZVideo video, .ZVideoItem video')
+      if (!video) return null
+      const media = mediaFor(video.parentElement, false)
+      return media.some(item => item.stream) ? JSON.stringify({ excerpt: '', media }) : null
+    }
     const id = path.match(/^\/question\/\d+\/answer\/(\d+)$/)?.[1]
     if (!id) return null
     const answer = [...document.querySelectorAll('.AnswerItem')].find(node =>
@@ -23,5 +31,5 @@
   }
   const text = (body?.innerText || body?.textContent || '').trim()
   if (!text || text.length > 250000 || /(?:显示更多|展开阅读全文|Show more|Read more)$/i.test(text)) return null
-  return text
+  return JSON.stringify({ excerpt: text, media: mediaFor(root || body, !!root) })
 })()

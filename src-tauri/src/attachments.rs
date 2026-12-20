@@ -1380,10 +1380,14 @@ impl onebox_video::Task for MediaProbe {
 
 #[tauri::command]
 pub(crate) async fn public_x_post(link: String) -> Result<serde_json::Value, String> {
-    let (title, excerpt, href) = tokio::task::spawn_blocking(move || {
-        onebox_video::public_x_post(&link, &MediaProbe::default())
-    }).await.map_err(|e| e.to_string())??;
-    Ok(serde_json::json!({ "title": title, "excerpt": excerpt, "href": href }))
+    tokio::task::spawn_blocking(move || onebox_video::public_x_post(&link, &MediaProbe::default()))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn x_stream_url(link: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || onebox_video::x_stream_url(&link, &MediaProbe::default()))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

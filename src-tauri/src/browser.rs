@@ -406,13 +406,13 @@ mod platform {
                 if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
             });
             let script = NSString::from_str(if detail.is_some() {
-                include_str!("site-detail.js")
+                concat!("(mediaFor => (", include_str!("site-detail.js"), "))(", include_str!("site-media.js"), ")")
             } else if view.login {
                 r#"document.documentElement?.hasAttribute('data-onebox-resume') ? '{"status":"connected"}' : null"#
             } else if advance {
                 include_str!("site-scroll.js")
             } else {
-                include_str!("site-search.js")
+                concat!("(mediaFor => (", include_str!("site-search.js"), "))(", include_str!("site-media.js"), ")")
             });
             unsafe { view.web.evaluateJavaScript_completionHandler(&script, Some(&handler)) };
         })).await?;
@@ -573,6 +573,7 @@ fn source_url(href: &str) -> Result<Url, String> {
     let valid = match (url.host_str(), path.as_slice()) {
         (Some("x.com"), [user, "status", id]) => number(id) && !user.is_empty()
             && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        (Some("www.zhihu.com"), ["zvideo", id]) => number(id),
         (Some("www.zhihu.com"), ["question", question, "answer", id]) => number(question) && number(id),
         (Some("zhuanlan.zhihu.com"), ["p", id]) => number(id),
         _ => false,

@@ -78,6 +78,12 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 | Text, audio, and video | Preview UTF-8, UTF-16, and GB18030 text and play media such as MP4 and WAV |
 | Archives | Browse ZIP, TAR.GZ, and 7Z archives, preview supported entries, or save individual files to disk |
 
+### Search sources
+
+- Search X or Zhihu, or paste an X post link. Repeat a search to see saved results first, followed by updates from the sites. Matching keywords are highlighted.
+- **Temporary preview.** View images and video posters in the results. Video streams load when you press play. Choose **Insert into Markdown** to download media into the document’s `assets` folder and insert relative links alongside the original text and source link.
+- **Translation and storage.** Choose **Translate to Chinese with GPT** to send the post text to GPT. The translation is for reading only. Search results, media references, and translations are stored locally. Clear them under **Recent searches** without affecting imported attachments.
+
 ### AI writing sidebar
 
 - **Edit inline.** Select text or a block and choose **AI → Edit inline** from the context menu. Enter your revision request in the document.

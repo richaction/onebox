@@ -182,6 +182,7 @@ pub fn run() {
             attachments::x_post_photos,
             attachments::video_cover,
             attachments::public_x_post,
+            attachments::x_stream_url,
             attachments::cancel_media_import,
             staging::stage_images,
             staging::retry_staged,

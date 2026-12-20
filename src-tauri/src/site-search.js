@@ -1,4 +1,4 @@
-// Run only inside the dedicated search view. Return plain text and permalinks,
+// Run only inside the dedicated search view. Return plain text, preview references and permalinks,
 // never page HTML, input values, authentication data or third-party frames.
 (() => {
   const x = location.origin === 'https://x.com'
@@ -19,27 +19,32 @@
       // X also renders role=article cards without test IDs or a time element.
       // Only use the card's own permalink, never one from a quoted post.
       if (node.parentElement?.closest('article, [role="article"]')) continue
-      const links = [...node.querySelectorAll('a[href*="/status/"]')]
-      const link = links.find(a => a.closest('article, [role="article"]') === node
-        && a.origin === location.origin && /^\/\w+\/status\/\d+\/?$/.test(a.pathname))
+      const links = [...node.querySelectorAll('a[href*="/status/"]')].filter(a =>
+        a.closest('article, [role="article"]') === node && a.origin === location.origin && /^\/\w+\/status\/\d+\/?$/.test(a.pathname))
+      const link = links.find(a => a.querySelector('time')) || links[0]
       if (!link) continue
       const handle = link.pathname.split('/')[1]
       const name = text(node.querySelector('[data-testid="User-Name"]') || node.querySelector('a [dir="auto"]:not([lang])'))
       const title = name.includes('@') ? name : [name, '@' + handle].filter(Boolean).join(' ')
       const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
       const excerpt = text(body)
-      const truncated = !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
+      const media = mediaFor(node, true)
+      const truncated = excerpt.length > 250000 || /(?:…|\.\.\.)$/.test(excerpt) || !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
         [...node.querySelectorAll('button, [role="button"]')].some(el => /^(?:显示更多|Show more)$/i.test(text(el)))
-      if (name || excerpt) items.push({ title, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
+      if (name || excerpt || media.length) items.push({ title, media, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
     } else {
       const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
       if (!link) continue
       const title = text(node.querySelector('.ContentItem-title, h2'))
       const excerpt = text(node.querySelector('.RichText, .RichContent-inner'))
+      const media = mediaFor(node, false)
+      if (/^\/zvideo\/\d+$/.test(link.pathname) && !media.some(item => item.kind === 'video')) {
+        media.push({ kind: 'video', index: 1, poster: node.querySelector('img')?.src })
+      }
       const truncated = /\/answer\/|\/p\//.test(link.pathname)
-      if (title || excerpt) items.push({ title, excerpt: excerpt.slice(0, 1600), truncated, href: link.href })
+      if (title || excerpt || media.length) items.push({ title, media, excerpt: excerpt.slice(0, 250000), truncated: truncated || excerpt.length > 250000, href: link.href })
     }
-    if (items.length >= 40) break
+    if (items.length >= 120) break
   }
   if (items.length) return JSON.stringify({ status: 'ready', items, paged: true })
   if (find('[data-testid="loginButton"], input[autocomplete="username"], .SignFlow, .SignContainer, .AppHeader-login, img[alt="二维码"]'))

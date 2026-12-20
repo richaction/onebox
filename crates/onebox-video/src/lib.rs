@@ -461,15 +461,30 @@ fn douyin_source(
 }
 
 /// A public post lookup sends only the validated ID, never a user's session.
-pub fn public_x_post(link: &str, task: &dyn Task) -> Result<(String, String, String), String> {
+pub fn public_x_post(link: &str, task: &dyn Task) -> Result<Value, String> {
     let url = share_url(link)?;
     let (id, _) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
     x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| {
         let author = post["user"]["screen_name"].as_str().ok_or("拿不到帖子作者")?;
-        let text = post["text"].as_str().ok_or("拿不到帖子正文")?;
-        Ok((format!("@{author}"), text.to_owned(), format!("https://x.com/{author}/status/{id}")))
+        let media = x::post_previews(post);
+        let text = post["text"].as_str().unwrap_or_default();
+        if text.is_empty() && media.is_empty() {
+            return Err("拿不到帖子正文".into());
+        }
+        Ok(serde_json::json!({
+            "title": format!("@{author}"), "excerpt": text, "media": media,
+            "href": format!("https://x.com/{author}/status/{id}")
+        }))
     })
+}
+
+/// Resolve fresh public playback metadata on demand, without staging video bytes.
+pub fn x_stream_url(link: &str, task: &dyn Task) -> Result<String, String> {
+    let url = share_url(link)?;
+    let (id, index) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    Ok(x::video_source(id, index, &mut file, task)?.media.into())
 }
 
 /// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.

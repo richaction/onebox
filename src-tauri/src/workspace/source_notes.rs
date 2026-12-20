@@ -1,6 +1,7 @@
 use super::{active_roots, selected_path, workspace_preference, FILE_OPERATION};
 use std::{fs, io::Write, path::{Path, PathBuf}};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_fs::FsExt;
 
 fn filename(date: &str, keyword: &str) -> Result<String, String> {
     let keyword = keyword.trim();
@@ -33,6 +34,8 @@ fn append(folder: &Path, date: &str, keyword: &str, content: &str) -> Result<Pat
         options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }
     let mut file = options.open(&path).map_err(|e| e.to_string())?;
+    // An empty append prepares the destination before importing relative attachments.
+    if content.is_empty() { return Ok(path); }
     let separator = if file.metadata().map_err(|e| e.to_string())?.len() == 0 { "" } else { "\n\n" };
     file.write_all(format!("{separator}{}\n", content.trim_end()).as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
@@ -59,7 +62,11 @@ pub(crate) async fn append_source_note(
             }
             dir
         };
-        append(&folder, &date, &keyword, &content)
+        let path = append(&folder, &date, &keyword, &content)?;
+        if content.is_empty() {
+            app.fs_scope().allow_file(&path).map_err(|e| e.to_string())?;
+        }
+        Ok(path)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -71,7 +78,10 @@ mod tests {
     fn appends_in_place_and_keeps_topics_and_days_separate() {
         let dir = tempfile::tempdir().unwrap();
         let write = |date, topic, text| append(dir.path(), date, topic, text).unwrap();
+        let prepared = write("2026-12-20", " Rattle ", "");
+        assert_eq!(fs::metadata(&prepared).unwrap().len(), 0);
         let first = write("2026-12-20", " Rattle ", "X post");
+        assert_eq!(write("2026-12-20", "Rattle", ""), first);
         assert_eq!(first, dir.path().join("2026-12-20_Rattle.md"));
         assert_eq!(first, write("2026-12-20", "Rattle", "知乎"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "X post\n\n\n知乎\n");

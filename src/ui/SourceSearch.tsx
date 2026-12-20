@@ -1,7 +1,10 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
-import { postLink, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, SITES, type SearchItem, type Site } from '../io/siteSearch'
+import { postLink, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
+import type { SourceDownload } from '../core/sourceNotes'
+import { sourceStore } from '../io/sourceStore'
+import { Highlight, SourcePreview, SourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
 import './sourceSearch.css'
 
@@ -20,7 +23,7 @@ function SourceMark(props: { site: Site }) {
 
 export default function SourceSearch(props: {
   onClose: () => void
-  onInsert: (items: SearchItem[]) => boolean | Promise<string[]>
+  onInsert: (items: SearchItem[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
 }) {
   const [sites, setSites] = createSignal(preferredSites())
@@ -33,6 +36,9 @@ export default function SourceSearch(props: {
   const [selected, setSelected] = createSignal<SearchItem[]>([])
   const [copyStatus, setCopyStatus] = createSignal('')
   const [notice, setNotice] = createSignal('')
+  const [storageError, setStorageError] = createSignal(typeof indexedDB === 'undefined')
+  const [progress, setProgress] = createSignal('')
+  let download: AbortController | undefined
   const [saving, setSaving] = createSignal(false)
   const [login, setLogin] = createSignal<Site>()
   const [original, setOriginal] = createSignal<string>()
@@ -63,6 +69,7 @@ export default function SourceSearch(props: {
   }
   onCleanup(() => {
     disposed = true
+    download?.abort()
     generation++
     loginId++
     clearTimeout(loginTimer)
@@ -79,14 +86,26 @@ export default function SourceSearch(props: {
     return () => { resize.disconnect(); window.removeEventListener('resize', place) }
   })
 
+  const storageFailed = () => setStorageError(true)
+  const store = (query: string, items: SearchItem[]) => {
+    if (typeof indexedDB !== 'undefined') void sourceStore.save(query, items).catch(storageFailed)
+  }
+  const forget = (entry?: RecentSearch) => {
+    setRecent(saveSearches(entry ? recent().filter(item => item !== entry) : []))
+    if (typeof indexedDB !== 'undefined') void sourceStore.clear(entry).catch(storageFailed)
+  }
   const display = (snapshot: SearchSnapshot) => {
     setResult(snapshot)
     const index = Math.min(requested, Math.max(0, Math.ceil(snapshot.rows.length / PAGE_SIZE) - 1))
     const batch = snapshot.rows.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
-    if (!batch.includes(active()!)) {
-      setOriginal(undefined)
-      setActive(batch[0])
-      if (list) list.scrollTop = 0
+    const current = active()
+    if (!current || !batch.includes(current)) {
+      const refreshed = current && batch.find(row => sourceKey(row) === sourceKey(current))
+      if (!refreshed) {
+        setOriginal(undefined)
+        if (list) list.scrollTop = 0
+      }
+      setActive(refreshed ?? batch[0])
     }
     setPage(index)
     setItems(batch)
@@ -94,7 +113,7 @@ export default function SourceSearch(props: {
   const turnPage = (index: number) => {
     requested = index
     display(result())
-    if (result().rows.length < (index + 1) * PAGE_SIZE && result().more) session?.next()
+    if (result().more) session?.next(index)
   }
   const reset = () => {
     generation++
@@ -128,7 +147,9 @@ export default function SourceSearch(props: {
     setResult({ ...blank, busy: true })
     await closed
     if (id !== generation) return
-    session = sourceSession(submitted, targets, display)
+    const previous = typeof indexedDB === 'undefined' ? [] : await sourceStore.load(entry).catch(() => { storageFailed(); return [] })
+    if (id !== generation) return
+    session = sourceSession(entry.query, targets, display, previous, rows => store(entry.query, rows))
     session.start()
   }
   const resume = async (site: Site) => {
@@ -159,9 +180,14 @@ export default function SourceSearch(props: {
     if (!item.truncated) return Promise.resolve(item)
     const cached = expanded.get(item)
     if (cached) return cached
-    const pending = siteSearch.detail(item.href).then(text => {
-      if (!text?.trim() || text.trim().length < item.excerpt.length) throw new Error()
-      return { ...item, excerpt: text.trim(), truncated: false }
+    const id = generation
+    const pending = siteSearch.detail(item.href).then(result => {
+      const text = result?.excerpt?.trim()
+      if (!text || text.length < item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length) throw new Error()
+      const media = sourceMedia(item.site, result?.media)
+      const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media }
+      if (!disposed && id === generation) store(item.keyword, [full])
+      return full
     }).catch(() => {
       expanded.delete(item)
       return item
@@ -190,23 +216,27 @@ export default function SourceSearch(props: {
   }
   const insert = async (entries: SearchItem[]) => {
     if (saving()) return
+    const controller = download = new AbortController()
     setSaving(true)
+    setProgress('')
     setNotice('')
     try {
       const full = entries.some(item => item.truncated) ? await Promise.all(entries.map(expand)) : entries
-      if (disposed) return
+      if (disposed || controller.signal.aborted) return
       if (full.some(item => item.truncated)) {
         setNotice(t('Could not load the full text. Open the original or retry.'))
         return
       }
-      const saved = props.onInsert(full)
+      const saved = await (full.some(item => item.media?.length)
+        ? props.onInsert(full, { signal: controller.signal, progress: setProgress })
+        : props.onInsert(full))
       if (saved === true) return props.onClose()
       if (!saved) throw new Error()
-      const paths = await saved
-      setSelected(current => current.filter(item => !entries.some(entry => entry.href === item.href)))
-      setNotice(t('Saved to {0}', paths.join(' · ')))
-    } catch { setNotice(t('Could not save')) }
-    finally { setSaving(false) }
+      setSelected(current => current.filter(item => !entries.some(entry => sourceKey(entry) === sourceKey(item))))
+      setNotice(t('Saved to {0}', saved.join(' · ')))
+    } catch (reason) {
+      if (!controller.signal.aborted) setNotice((reason instanceof Error ? reason.message : String(reason)) || t('Could not save'))
+    } finally { setSaving(false); download = undefined }
   }
   return <section class="source-panel" aria-label={t('Search sources')} data-activate-on-release>
     <header class="sources-heading">
@@ -232,12 +262,14 @@ export default function SourceSearch(props: {
             <Show when={sites().includes(site)}><span aria-hidden="true">✓ </span></Show>{label(site)}
           </button>
         }</For>
+        <Show when={result().cached}><small class="source-cached">{t('{0} saved results', result().cached!)}</small></Show>
       </div>
+      <Show when={storageError()}><small role="alert">{t('Local search storage unavailable')}</small></Show>
       <Show when={result() === blank && recent().length}>
         <section class="source-recent" aria-label={t('Recent searches')}>
           <header>
             <span>{t('Recent searches')}</span>
-            <button onClick={() => setRecent(saveSearches([]))}>{t('Clear')}</button>
+            <button onClick={() => forget()} title={t('Clear searches and saved results')}>{t('Clear')}</button>
           </header>
           <div class="source-recent-list">
             <For each={recent()}>{entry =>
@@ -254,7 +286,7 @@ export default function SourceSearch(props: {
                   <small>{entry.sites.map(label).join(' · ')}</small>
                 </button>
                 <button aria-label={t('Remove {0} from {1} search history', entry.query, entry.sites.map(label).join(' · '))}
-                  onClick={() => setRecent(saveSearches(recent().filter(item => item !== entry)))}>×</button>
+                  onClick={() => forget(entry)}>×</button>
               </div>
             }</For>
           </div>
@@ -292,14 +324,16 @@ export default function SourceSearch(props: {
         <div class="source-list" ref={list}>
           <For each={items()}>{item =>
             <div class="source-row" data-active={active()?.href === item.href ? 'true' : 'false'}>
-              <input type="checkbox" aria-label={item.title} checked={selected().some(row => row.href === item.href)}
+              <input type="checkbox" aria-label={item.title} checked={selected().some(row => sourceKey(row) === sourceKey(item))}
                 onChange={event => {
                   setCopyStatus('')
                   setSelected(rows => event.currentTarget.checked
-                    ? [...rows, item] : rows.filter(row => row.href !== item.href))
+                    ? [...rows, item] : rows.filter(row => sourceKey(row) !== sourceKey(item)))
                 }} />
               <button onClick={() => { setOriginal(undefined); setActive(item) }}>
-                <SourceMark site={item.site} /><strong>{item.title}</strong><span>{item.excerpt}</span>
+                <div class="source-meta"><strong>{item.title}</strong><SourceMark site={item.site} /></div>
+                <span><Highlight text={item.excerpt.slice(0, 500)} query={submitted} /></span>
+                <Show when={item.media?.length}><small>{item.media?.some(m => m.kind === 'video') ? t('Video') : t('Image')} · {item.media?.length}</small></Show>
               </button>
             </div>
           }</For>
@@ -308,12 +342,19 @@ export default function SourceSearch(props: {
           <Show when={detail()} keyed>{item =>
             <article class="source-detail">
               <div class="source-tools">
-                <SourceMark site={item.site} />
+                <h2>{item.title}</h2>
                 <button onClick={() => setOriginal(item.href)}>{t('View original')}</button>
                 <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
+                <SourceMark site={item.site} />
               </div>
-              <h2>{item.title}</h2>
-              <p>{item.excerpt}</p>
+              <p><Highlight text={item.excerpt} query={submitted} /></p>
+              <Show when={!reading() && !item.truncated}>
+                <SourceTranslation item={item} save={translation => {
+                  item.translation = translation
+                  store(submitted, [item])
+                }} />
+              </Show>
+              <SourcePreview item={item} />
               <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
               <Show when={!reading() && item.truncated}>
                 <button onClick={() => void read(active())}>{t('Could not load. Retry')}</button>
@@ -348,7 +389,10 @@ export default function SourceSearch(props: {
       </footer>
     </Show>
     <Show when={saving() || notice()}>
-      <div class="source-save-status" role="status">{saving() ? t('Saving…') : notice()}</div>
+      <div class="source-save-status" role="status">
+        {saving() ? progress() || t('Saving…') : notice()}
+        <Show when={saving()}><button onClick={() => download?.abort()}>{t('Cancel')}</button></Show>
+      </div>
     </Show>
     <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); void closeLogin() }}>
       <div class="source-actions">
