@@ -188,6 +188,9 @@ export default function SourceSearch(props: {
         <strong>{site() === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
         <button onClick={() => run(site())}>{t('Done')}</button>
       </div>
+      <Show when={site() === 'x'}>
+        <p class="source-login-help">{t('Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.')}</p>
+      </Show>
       <div class="source-login-page" ref={page} />
     </dialog>
   </section>

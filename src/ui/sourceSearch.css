@@ -85,6 +85,13 @@
 }
 .source-login[open] { display: flex; flex-direction: column; }
 .source-login::backdrop { background: var(--ob-dialog-scrim); }
+.source-login-help {
+  margin: 0;
+  padding: 0 18px 10px;
+  color: var(--ob-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .source-login-page { flex: 1; }
 @container (width < 560px) {
   .source-results { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; }

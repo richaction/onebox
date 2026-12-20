@@ -35,6 +35,22 @@ it('reads rendered post text and article titles but never imports form values or
   expect(snapshot('', 'https://www.zhihu.com/search')).toBeNull()
 })
 
+it('removes unsupported SSO controls only on X sign-in, including late-rendered buttons', () => {
+  const page = document.createElement('div')
+  page.innerHTML = `<button>使用手机继续</button><button aria-label="通过 Google 继续"><span>G</span></button>
+    <iframe src="https://accounts.google.com/gsi/button"></iframe><input autocomplete="username"><button>继续</button>`
+  const login = new URL('https://x.com/i/jf/onboarding/web?mode=login')
+  const visible = () => [...page.querySelectorAll<HTMLElement>('button, iframe, input, [role=button]')]
+    .filter(node => node.style.display !== 'none').map(node => node.textContent || node.tagName)
+  read(page, new URL('https://www.zhihu.com/signin'))
+  expect(visible()).toContain('G')
+  read(page, login)
+  expect(visible()).toEqual(['使用手机继续', 'INPUT', '继续'])
+  page.insertAdjacentHTML('beforeend', '<div role="button">使用 Apple 继续</div>')
+  read(page, login)
+  expect(visible()).toEqual(['使用手机继续', 'INPUT', '继续'])
+})
+
 it('only shows the login dialog on request, resumes the query, and collects across sites', async () => {
   const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
   const frame = vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)

@@ -470,6 +470,7 @@ export const zhCN = {
   'Keywords': '关键词',
   'Search': '搜索',
   'Search X or Zhihu, or paste an X post link': '搜索 X、知乎，或粘贴 X 帖子链接',
+  'Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.': '请用 X 绑定的邮箱、用户名或手机号登录。通过 Google 或 Apple 注册且没有 X 密码？可在 X 选择「忘记密码」设置。',
   'Scan with Zhihu': '用知乎 App 扫码',
   'Copy selected sources': '复制所选资料',
   'Sign in on {0}': '登录{0}',
