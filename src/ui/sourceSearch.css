@@ -68,7 +68,6 @@
 .source-panel .source-repeat { flex: 1; min-width: 0; gap: 10px; height: 36px; padding: 0 8px; }
 .source-repeat svg { width: 14px; flex: none; }
 .source-repeat span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text); }
-.source-repeat small { font-size: 12px; }
 .source-tabs button:disabled { cursor: default; }
 .source-tabs button span { color: var(--ob-text-secondary); }
 .source-issues, .source-issue, .source-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }

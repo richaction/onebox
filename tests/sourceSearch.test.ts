@@ -293,7 +293,9 @@ it('remembers submitted searches across visits and can replay, remove and clear 
     ])
     dispose()
     dispose = mount()
-    expect(host.querySelectorAll('.source-repeat')).toHaveLength(3)
+    const history = [...host.querySelectorAll<HTMLButtonElement>('.source-repeat')]
+    expect(history.map(button => button.textContent)).toEqual(['https://x.com/i/status/20', '笔记', '笔记'])
+    expect(history[2].title).toBe('笔记 · X')
     expect(host.querySelector('.source-results')).toBeNull()
     click('.source-recent-row:nth-child(2) .source-repeat')
     await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(4))

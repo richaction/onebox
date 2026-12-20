@@ -338,7 +338,7 @@ export default function SourceSearch(props: {
           <div class="source-recent-list">
             <For each={recent()}>{entry =>
               <div class="source-recent-row">
-                <button class="source-repeat" title={entry.query} onClick={() => {
+                <button class="source-repeat" title={[entry.query, ...entry.sites.map(label)].join(' · ')} onClick={() => {
                   setQuery(entry.query)
                   choose(entry.sites)
                   void run(entry.sites, entry.query)
@@ -347,7 +347,6 @@ export default function SourceSearch(props: {
                     <circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" />
                   </svg>
                   <span>{entry.query}</span>
-                  <small>{entry.sites.map(label).join(' · ')}</small>
                 </button>
                 <button aria-label={t('Remove {0} from {1} search history', entry.query, entry.sites.map(label).join(' · '))}
                   onClick={() => forget(entry)}>×</button>
