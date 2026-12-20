@@ -13,7 +13,7 @@ import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
-import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
+import { mediaTargetAt, type MenuPanel, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   endOfDocument, type CommandItem, type MenuItem,
@@ -51,7 +51,7 @@ interface Popup {
 }
 
 
-type Submenu = MenuItem & { children: readonly Action[] }
+type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
@@ -229,7 +229,7 @@ export default function EditorShell(props: {
   const submenuView = createMemo(() => {
     const open = submenu()
     if (!open) return
-    return { label: open.menu.label, items: children(), active: open.active }
+    return { label: open.menu.label, items: children(), active: open.active, panel: open.menu.panel, close: closeMenu }
   })
   const mediaActions = (media: MediaTarget) => {
     const { kind, href, openPreview, snapshot, pos } = media
@@ -237,6 +237,9 @@ export default function EditorShell(props: {
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
     if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
       actions.push(copyMediaAction)
+    }
+    if (kind === 'video' && media.captions) {
+      actions.push({ label: t('Captions'), search: '', icon: 'CC', children: [], panel: media.captions })
     }
     if (kind === 'video' && pos !== undefined && handle?.editor.isEditable) {
       const block = handle.editor.state.doc.nodeAt(pos)
@@ -883,6 +886,30 @@ export default function EditorShell(props: {
       if (!currentPopup?.media || event.defaultPrevented || editor.view.composing || event.isComposing) return
       if (event.key === 'Tab') {
         closeMenu()
+        return
+      }
+      const selected = items()[highlighted()]?.item
+      if (event.key === 'ArrowRight' && selected && 'children' in selected) {
+        event.preventDefault()
+        event.stopPropagation()
+        openSubmenu(selected)
+        return
+      }
+      if (submenu()?.menu.panel && ['Escape', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+          setSubmenu(undefined)
+          return
+        }
+        const options = [...popupElement?.querySelectorAll<HTMLButtonElement>('.video-cc-menu button:enabled') ?? []]
+        const index = options.findIndex(el => el.classList.contains('highlighted'))
+        if (event.key === 'Enter') options[Math.max(0, index)]?.click()
+        else if (options.length) {
+          const next = event.key === 'ArrowDown' ? (index + 1) % options.length : (index < 1 ? options.length : index) - 1
+          options.forEach((el, i) => el.classList.toggle('highlighted', i === next))
+          options[next].scrollIntoView({ block: 'nearest' })
+        }
         return
       }
       // Read the menu navigation here while leaving focus and the editor selection in place.

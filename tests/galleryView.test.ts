@@ -32,7 +32,8 @@ function mount(markdown: string, slot?: HTMLElement,
 it('separates video covers and photos, and previews a pasted video link without importing it', async () => {
   const file = album + '\n\n[![Clip](poster.png)](clip.mp4 "onebox-video")'
   const { host, order, markdown } = mount(file, undefined, { onInsertFiles: vi.fn() })
-  await vi.waitFor(() => expect(host.querySelector('.gallery-video-title')?.textContent).toBe('Clip'))
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  expect(host.querySelector('.gallery-video-title, .gallery-video[title]')).toBeNull()
   expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
   expect(host.querySelectorAll('.gallery-section-title')).toHaveLength(2)
   const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/cover.jpg')
@@ -384,6 +385,20 @@ it('switches a saved video to a silent looping image, and back, without changing
   await vi.waitFor(() => expect(loop.getAttribute('src')).toBe('assets/old.mp4'))
   expect(loop.autoplay && loop.loop && loop.muted && loop.playsInline).toBe(true)
   expect(loop.controls).toBe(false)
+  let paused = false
+  Object.defineProperty(loop, 'paused', { get: () => paused })
+  const pause = vi.spyOn(loop, 'pause').mockImplementation(() => { paused = true; loop.dispatchEvent(new Event('pause')) })
+  const play = vi.spyOn(loop, 'play').mockImplementation(async () => { paused = false; loop.dispatchEvent(new Event('play')) })
+  loop.dispatchEvent(new Event('play'))
+  const toggle = tiles()[3].querySelector<HTMLButtonElement>('.motion-toggle')!
+  expect(toggle.getAttribute('aria-label')).toBe('暂停动图')
+  toggle.click()
+  expect(pause).toHaveBeenCalledTimes(1)
+  expect(toggle.getAttribute('aria-label')).toBe('播放动图')
+  toggle.click()
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog.rich-preview-dialog')).toBeNull()
+  expect(tiles()[3].querySelector('input, [role=slider], video[controls]')).toBeNull()
   expect(host.querySelector('.gallery-videos, .gallery-video-cover')).toBeNull()
   expect(markdown()).toContain(clip.replace('onebox-video', 'onebox-animation'))
   tiles()[3].click()
@@ -414,5 +429,30 @@ it('imports an X GIF from Add Images as an MP4 in the photo grid', async () => {
   await vi.waitFor(() => expect(tiles()).toHaveLength(4), { timeout: 2000 })
   expect(download).toHaveBeenCalledTimes(1)
   expect(host.querySelector('.gallery-video')).toBeNull()
-  expect(markdown()).toContain('[![old world](assets/loop.jpg)](assets/loop.mp4 "onebox-animation")')
+  expect(markdown()).toContain('[![](assets/loop.jpg)](assets/loop.mp4 "onebox-animation")')
+  expect(tiles()[3].querySelector('figcaption')).toBeNull()
+})
+
+it.each(['video', 'animation'])('keeps %s captions opt-in, editable and removable', async mode => {
+  const original = '[![X text](cover.jpg)](file.mp4 "onebox-' + mode + ' width=55")'
+  const { host, markdown } = mount('<!--onebox:gallery-->\n\n' + original)
+  const tile = () => host.querySelector<HTMLElement>(mode === 'video' ? '.gallery-video' : '.gallery-tile')!
+  const caption = () => tile().querySelector('figcaption, .gallery-video-title')?.textContent
+  await vi.waitFor(() => expect(tile()).toBeTruthy())
+  expect(caption()).toBeUndefined()
+  expect(markdown()).toContain(original)
+  const set = async (text: string) => {
+    tile().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const action = () => [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent?.includes('文案'))
+    await vi.waitFor(() => expect(action()).toBeTruthy())
+    action()!.click()
+    const dialog = document.querySelector<HTMLDialogElement>('.gallery-caption[open]')!
+    dialog.querySelector('input')!.value = text
+    dialog.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+    await vi.waitFor(() => expect(caption()).toBe(text || undefined))
+  }
+  await set('我的文案')
+  expect(markdown()).toContain('[![我的文案](cover.jpg)](file.mp4 "onebox-' + mode + ' caption width=55")')
+  await set('')
+  expect(markdown()).toContain('[![](cover.jpg)](file.mp4 "onebox-' + mode + ' width=55")')
 })

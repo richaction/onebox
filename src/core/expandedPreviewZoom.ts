@@ -205,6 +205,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   const readyAt = performance.now()
   let drag: { id: number; pointerType: string; time: number; x: number; y: number; active: boolean } | undefined
   viewport.onpointerdown = (event) => {
+    if (event.target instanceof Element && event.target.closest('button')) return
     // A trackpad press can arrive after its release opened the modal in WKWebView.
     if (event.defaultPrevented || event.button !== 0 || !event.isPrimary || event.timeStamp < readyAt) return
     try { viewport.setPointerCapture(event.pointerId) }
@@ -246,6 +247,13 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   viewport.onpointerup = (event) => {
     if (drag?.id !== event.pointerId) return
     if (drag.active) dragTo(event)
+    else if (media instanceof HTMLVideoElement) {
+      const rect = media.getBoundingClientRect()
+      if (event.clientX >= rect.left && event.clientX <= rect.right &&
+          event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        content.querySelector<HTMLButtonElement>('.motion-toggle')?.click()
+      }
+    }
     endDrag(event)
   }
   viewport.onpointercancel = viewport.onlostpointercapture = endDrag
@@ -270,6 +278,11 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
       diagram = undefined
       media.removeEventListener('load', useNaturalSize)
       media.removeEventListener('loadedmetadata', useNaturalSize)
+      if (media instanceof HTMLVideoElement) {
+        media.pause()
+        media.removeAttribute('src')
+        media.load()
+      }
     },
   }
 }

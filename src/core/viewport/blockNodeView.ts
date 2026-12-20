@@ -53,7 +53,7 @@ export function createBlockNodeView(
     if (next.sameMarkup(current)) {
       const before = markedVideo(current)
       const after = markedVideo(next)
-      return before ? !!after && before.href === after.href && before.poster === after.poster && before.name === after.name && before.animated === after.animated
+      return before ? !!after && before.href === after.href && before.poster === after.poster && before.name === after.name && before.animated === after.animated && before.caption === after.caption
         : !after
     }
     return !!chart && next.hasMarkup(current.type, { ...current.attrs, language: next.attrs.language }, current.marks) &&

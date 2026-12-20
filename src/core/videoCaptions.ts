@@ -1,3 +1,4 @@
+import type { VideoActions } from './attachmentLinks'
 import { t } from '../i18n'
 import { activeCue, type Language, type Track } from './subtitleTimeline'
 import { editCaption } from './captionEdit'
@@ -7,7 +8,7 @@ import './videoCaptions.css'
 type Mode = 'off' | 'zh' | 'en' | 'both'
 
 export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path: string, href: string,
-  mediaActions?: { exportVideo?: () => void }) {
+  mediaActions?: VideoActions) {
   const doc = card.ownerDocument
   const top = doc.createElement('div')
   top.className = 'video-letterbox'
@@ -20,16 +21,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   zh.lang = 'zh-CN'
   en.lang = 'en'
   panel.append(zh, en)
-  const cc = doc.createElement('button')
-  cc.type = 'button'
-  cc.className = 'video-cc'
-  cc.textContent = 'CC'
-  cc.setAttribute('aria-label', t('Captions'))
-  cc.setAttribute('aria-expanded', 'false')
   const menu = doc.createElement('div')
   menu.className = 'video-cc-menu'
+  menu.setAttribute('aria-label', t('Captions'))
   menu.hidden = panel.hidden = top.hidden = true
-  card.append(panel, cc, menu)
+  card.append(panel, menu)
   let track: Track | undefined
   let mode: Mode = 'off'
   let shift = 0
@@ -65,67 +61,102 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     mode = value
     top.hidden = panel.hidden = mode === 'off'
     panel.dataset.mode = value
-    cc.dataset.active = String(!panel.hidden)
     paint(media.currentTime, true)
     sync()
   }
-  const toggle = (open: boolean) => {
-    menu.hidden = !open
-    cc.setAttribute('aria-expanded', String(open))
-  }
+  let closeEditorMenu: (() => void) | undefined
+  let disposed = false
+  let exporting = false
+  const preview = doc.createElement('div')
+  preview.className = 'video-preview-menu block-menu'
+  const captions = doc.createElement('button')
+  captions.type = 'button'
+  captions.className = 'block-menu-item'
+  captions.textContent = t('Captions')
+  captions.setAttribute('aria-haspopup', 'menu')
   const exportItem = doc.createElement('button')
   exportItem.type = 'button'
-  exportItem.className = 'video-export-item'
+  exportItem.className = 'block-menu-item'
   exportItem.textContent = t('Export')
-  let disposed = false
+  const close = () => {
+    menu.hidden = true
+    preview.remove()
+    closeEditorMenu?.()
+  }
   const canExport = () => !disposed && !busy && !editing
   function exportVideo() {
-    exportItem.remove()
     if (!canExport()) return
-    toggle(false)
+    close()
     media.pause()
     void job.start({ kind: 'export', mode: mode === 'off' ? 'both' : mode, shift })
   }
   function updateExportAction() {
-    const available = canExport()
-    if (mediaActions) mediaActions.exportVideo = available ? exportVideo : undefined
-    if (!available) exportItem.remove()
+    if (mediaActions) {
+      mediaActions.exportVideo = canExport() ? exportVideo : undefined
+      mediaActions.captions = editing || exporting ? undefined : (host, dismiss) => {
+        if (disposed) return () => {}
+        closeEditorMenu = dismiss
+        host.append(menu)
+        menu.hidden = false
+        return () => {
+          closeEditorMenu = undefined
+          menu.hidden = true
+          menu.querySelector('.highlighted')?.classList.remove('highlighted')
+          if (!disposed) card.append(menu)
+        }
+      }
+    }
+    exportItem.disabled = !canExport()
   }
-  // Expanded gallery previews live in a dialog outside the editor's block menu.
-  function openExportMenu(event: MouseEvent) {
-    if (!canExport() || !(event.target instanceof Element) || event.target.closest('button, textarea, .video-cc-menu')) return
+  // Expanded previews live inside a modal, outside the editor's block menu.
+  function openPreviewMenu(event: MouseEvent) {
+    if (disposed || editing || exporting || !(event.target instanceof Element) ||
+        event.target.closest('button, textarea, .video-cc-menu')) return
     event.preventDefault()
     event.stopPropagation()
-    toggle(false)
-    card.append(exportItem)
+    close()
+    preview.replaceChildren(captions)
+    if (canExport()) preview.append(exportItem)
+    card.append(preview)
+    captions.setAttribute('aria-expanded', 'false')
     const rect = card.getBoundingClientRect()
-    exportItem.style.left = Math.max(0, Math.min(event.clientX - rect.left, rect.width - exportItem.offsetWidth)) + 'px'
-    exportItem.style.top = Math.max(0, Math.min(event.clientY - rect.top, rect.height - exportItem.offsetHeight)) + 'px'
-    exportItem.focus({ preventScroll: true })
+    const x = Math.max(0, Math.min(event.clientX - rect.left, rect.width - preview.offsetWidth))
+    const y = Math.max(0, Math.min(event.clientY - rect.top, rect.height - preview.offsetHeight))
+    preview.style.left = x + 'px'
+    preview.style.top = y + 'px'
+    captions.onclick = captions.onpointerenter = () => {
+      menu.hidden = false
+      captions.setAttribute('aria-expanded', 'true')
+      const room = doc.documentElement.clientWidth - rect.left
+      const right = x + preview.offsetWidth
+      const left = right + menu.offsetWidth <= room ? right : x - menu.offsetWidth
+      menu.style.left = Math.max(4 - rect.left, Math.min(left, room - menu.offsetWidth - 4)) + 'px'
+      menu.style.top = Math.max(4 - rect.top, Math.min(y, doc.documentElement.clientHeight - rect.top - menu.offsetHeight - 4)) + 'px'
+    }
+    captions.focus({ preventScroll: true })
   }
-  exportItem.onmousedown = event => event.preventDefault()
+  exportItem.onpointerenter = () => {
+    menu.hidden = true
+    captions.setAttribute('aria-expanded', 'false')
+  }
   exportItem.onclick = exportVideo
-  // The player can regain focus as WebKit finishes the secondary click.
-  exportItem.onkeydown = event => { if (event.key === 'Tab') exportItem.remove() }
-  if (!mediaActions) card.addEventListener('contextmenu', openExportMenu, true)
   const outside = (e: Event) => {
-    if (exportItem.parentNode && !e.composedPath().includes(exportItem)) exportItem.remove()
-    if (!menu.hidden && !e.composedPath().includes(menu) && !e.composedPath().includes(cc)) toggle(false)
+    if (preview.parentNode && !e.composedPath().includes(preview) && !e.composedPath().includes(menu)) close()
   }
-  doc.addEventListener('pointerdown', outside, true)
-  cc.onclick = () => toggle(!!menu.hidden)
+  if (!mediaActions) {
+    card.addEventListener('contextmenu', openPreviewMenu, true)
+    doc.addEventListener('pointerdown', outside, true)
+  }
   function edit(language: Language, offset?: number) {
     const cue = previous
     if (!track || !cue?.[language] || editing || busy) return
     media.pause()
-    toggle(false)
-    cc.disabled = true
+    close()
     editing = editCaption(panel, cue, track.language, language, text => job.edit(cue, text), () => {
       if (!editing) return
       editing()
       editing = undefined
       updateExportAction()
-      cc.disabled = false
       paint(media.currentTime, true)
     }, offset)
     updateExportAction()
@@ -150,13 +181,16 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     }
   }
   const escape = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && exportItem.parentNode) {
+    if (!preview.parentNode) return
+    if (e.key === 'Escape' || e.key === 'Tab') {
       e.preventDefault()
       e.stopPropagation()
-      exportItem.remove()
-      return
+      close()
+    } else if (e.key === 'ArrowRight' && e.target === captions) {
+      e.preventDefault()
+      captions.click()
+      menu.querySelector('button')?.focus()
     }
-    if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); toggle(false); cc.focus() }
   }
   card.addEventListener('keydown', escape)
   const picker = doc.createElement('input')
@@ -171,6 +205,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     const item = doc.createElement('button')
     item.type = 'button'
     item.textContent = label
+    item.dataset.activateOnRelease = ''
     if (selected !== undefined) item.setAttribute('aria-pressed', String(selected))
     item.onclick = action
     menu.append(item)
@@ -205,10 +240,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     const next = state.track
     const changed = next !== track
     busy = !!state.progress
+    exporting = state.videoExport === 'active'
     updateExportAction()
-    cc.disabled = !!editing || state.videoExport === 'active'
-    cc.textContent = state.progress && !state.videoExport ? '…' : 'CC'
-    cc.title = state.progress ?? t('Captions')
     if (state.progress) {
       status.textContent = state.progress
       meter.setAttribute('aria-label', state.progress)
@@ -228,7 +261,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     dismiss()
     menu.replaceChildren()
     if (state.videoExport) {
-      toggle(false)
+      close()
       progressRow.classList.add('video-export-status')
       progressRow.dataset.state = state.videoExport
       stop.disabled = false
@@ -249,7 +282,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
         button(options[key], () => {
           select(key)
           for (const el of menu.querySelectorAll('[aria-pressed]')) el.setAttribute('aria-pressed', String(el.textContent === options[key]))
-          toggle(false)
+          close()
         }, key === mode)
       }
       const offset = doc.createElement('div')
@@ -286,16 +319,18 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     job.destroy()
     track = undefined
     dismiss()
-    if (mediaActions) mediaActions.exportVideo = undefined
-    exportItem.remove()
-    card.removeEventListener('contextmenu', openExportMenu, true)
+    if (mediaActions) {
+      mediaActions.exportVideo = undefined
+      mediaActions.captions = undefined
+    }
+    close()
+    card.removeEventListener('contextmenu', openPreviewMenu, true)
     doc.removeEventListener('pointerdown', outside, true)
     card.removeEventListener('keydown', escape)
     for (const name of events) media.removeEventListener(name, sync)
     if (frame !== undefined) media.cancelVideoFrameCallback(frame)
     top.remove()
     panel.remove()
-    cc.remove()
     menu.remove()
   }
 }

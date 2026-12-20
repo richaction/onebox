@@ -36,7 +36,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  let current: { id: string; path: string; append: boolean; animated?: boolean; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string } | undefined
+  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
+  let current: ImportJob | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
   let running = false
@@ -213,7 +214,9 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           if (sequence === attempt) message.textContent = t('Converting to MP4 ') + Math.floor(fraction * 100) + '%'
         }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress)
         job.animated = video.animated
-        job.content = [videoParagraph(video)]
+        job.content = [videoParagraph({
+          ...video, caption: !!job.caption, name: job.caption || (video.poster ? '' : video.name),
+        })]
       }
       await minimumFeedback
       if (sequence === attempt && !await insertChecked() && sequence === attempt) pending(false)
@@ -271,7 +274,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const source = documentPath()
     if (current || !source || !editor.isEditable) return false
     const range = target === 'end' ? endOfDocument(editor.state.doc) : target
-    const job = { id: crypto.randomUUID(), path: source, append: target === 'end', text, local: undefined as string | undefined, cachedStage: undefined as string | undefined }
+    const job: ImportJob = { id: crypto.randomUUID(), path: source, append: target === 'end', text }
     current = job
     notice = ''
     card.replaceChildren()
@@ -307,11 +310,21 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     /** A multi-image link recognized below; confirming it opens the picking tray. */
     let trayFor: string | undefined
     let initialIndex: number | null = 0
+    const caption = dialogField({ label: t('Caption (optional)'), icon: 'type', placeholder: t('Leave blank to hide') })
+    const extra = document.createElement('details')
+    extra.className = 'media-caption-option'
+    const summary = document.createElement('summary')
+    summary.textContent = t('Add caption')
+    extra.append(summary, caption.field)
+    extra.ontoggle = () => { if (extra.open) caption.input.focus() }
+    caption.input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const submit = (value: string) => {
       if (current !== job || input.disabled || confirm.disabled) return
       const link = job.local ? undefined : sharedHttpsLink(value)
       if (!job.local && !link) { setError(t('No HTTPS URL found. Check the link and try again.')); input.focus(); return }
       if (isArticle && !xPostLink(link!)) { setError(t('Paste a post link from x.com or twitter.com')); input.focus(); return }
+      job.caption = caption.input.value.trim()
+      caption.input.disabled = true
       original.remove()
       input.disabled = true
       local.disabled = true
@@ -340,6 +353,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     }
     const recognize = (delay: number, retry = true) => {
       showType(label)
+      extra.hidden = isImage && !xMotionCandidate(sharedHttpsLink(input.value))
       const id = ++probe
       preview?.clear()
       clearTimeout(timer)
@@ -476,6 +490,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (isArticle) body.append(field)
     else if (preview) body.append(field, preview.element, separator, local)
     else body.append(field, separator, local)
+    if (!isArticle) body.append(extra)
     footer.append(dialogButton(t('Cancel'), finish), all, confirm)
     recognize(0)
     picker.oncancel = event => { event.preventDefault(); finish() }

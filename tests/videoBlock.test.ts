@@ -371,3 +371,14 @@ it('round-trips a high-fidelity MP4 animation without the video skin or captions
   expect(mount!.querySelector('video-player, video-skin, .video-cc')).toBeNull()
   expect(markdown()).toBe(doc)
 })
+
+it.each(['video', 'animation'])('shows only explicitly saved captions when reopening %s Markdown', mode => {
+  const doc = '[![](assets/cover.jpg)](assets/movie.mp4 "onebox-' + mode + '")' +
+    '\n\n[![夏日](assets/cover.jpg)](assets/movie.mp4 "onebox-' + mode + ' caption width=60")'
+  const editor = open(doc)
+  const visible = new Set<number>()
+  editor.state.doc.forEach((_node, pos) => visible.add(pos))
+  editor.view.dispatch(editor.state.tr.setMeta(visibilityKey, { visible }))
+  expect([...mount!.querySelectorAll('.document-video > figcaption')].map(el => el.textContent)).toEqual(['夏日'])
+  expect(markdown()).toBe(doc)
+})

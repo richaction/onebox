@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import type { MenuPanel } from '../core/attachmentLinks'
 import type { MenuItem } from '../core/blockCommands'
 import { headingToward, type Point } from '../core/menuAim'
 import BlockMenuIcon from './BlockMenuIcon'
@@ -25,7 +26,7 @@ export default function BlockMenu(props: {
     items: { item: MenuItem; index: number; applied: boolean; current: boolean }[]
   }[]
   active: number
-  submenu?: { label: string; items: readonly MenuItem[]; active: number }
+  submenu?: { label: string; items: readonly MenuItem[]; active: number; panel?: MenuPanel; close: () => void }
   keyboardHighlight: boolean
   isPressing: () => boolean
   onHighlight: (index: number) => void
@@ -130,6 +131,9 @@ export default function BlockMenu(props: {
   createEffect(() => props.keyboardHighlight ? { groups: props.groups, active: props.active } : undefined, (highlight) => {
     if (highlight) keepVisible(results, highlight.active)
   })
+  createEffect(() => props.submenu?.panel, panel => {
+    if (panel && children) return panel(children, () => props.submenu?.close())
+  })
   createEffect(() => props.submenu, (submenu) => {
     if (submenu && children) keepVisible(children, submenu.active)
   })
@@ -215,7 +219,7 @@ export default function BlockMenu(props: {
           <div class="block-menu block-menu-submenu" ref={(box) => { submenuBox = box }}
             data-side={layout().submenuSide} data-above={layout().openUp}>
             <div class="block-menu-results" ref={(list) => { children = list }}
-              id={`${props.id}-submenu`} role="listbox" aria-label={submenu().label}>
+              id={`${props.id}-submenu`} role={submenu().panel ? 'menu' : 'listbox'} aria-label={submenu().label}>
               <For each={submenu().items}>{(item, index) => (
                 <button type="button" role="option" tabindex={-1} id={`${props.id}-submenu-${index()}`}
                    class={['block-menu-item', { highlighted: index() === submenu().active }]}

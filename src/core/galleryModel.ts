@@ -51,7 +51,7 @@ export function galleryItems(doc: Node): GalleryItem[] {
     }
     const asset = markedVideo(node)
     if (asset?.animated) {
-      items.push({ kind: 'image', key: key('a:' + asset.href), pos: pos + 1, src: asset.href, alt: asset.name, animation: asset })
+      items.push({ kind: 'image', key: key('a:' + asset.href), pos: pos + 1, src: asset.href, alt: asset.caption ? asset.name : '', animation: asset })
       return
     }
     if (asset) {

@@ -95,7 +95,9 @@ it('shows an indeterminate recognition bar, then advances with complete translat
   } })
   try {
     await vi.waitFor(() => expect(bar()).toBeNull())
-    card.querySelector<HTMLButtonElement>('.video-cc')!.click()
+    expect(card.querySelector('.video-cc')).toBeNull()
+    card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
+    card.querySelector<HTMLButtonElement>('.video-preview-menu button')!.click()
     card.querySelector<HTMLButtonElement>('.video-cc-menu button')!.click()
     await vi.waitFor(() => expect(bar()?.getAttribute('aria-label')).toContain('Qwen'))
     expect(bar()?.hasAttribute('value')).toBe(false)
@@ -153,6 +155,15 @@ it('offers export in the editor video context menu and surfaces failures on the 
     afterUiEvent(() => card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', {
       bubbles: true, cancelable: true, button: 2, clientX: 140, clientY: 90,
     })))
+    expect(card.querySelector('.video-cc')).toBeNull()
+    const captions = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
+      .find(button => button.textContent?.includes('字幕'))
+    expect(captions).toBeTruthy()
+    afterUiEvent(() => captions!.click())
+    await vi.waitFor(() => expect(document.querySelector('.block-menu-submenu .video-cc-menu')?.textContent).toContain('关闭字幕'))
+    const offset = document.querySelectorAll<HTMLButtonElement>('.block-menu-submenu .video-cc-offset button')
+    afterUiEvent(() => offset[1].click())
+    expect(document.querySelector('.block-menu-submenu .video-cc-offset')?.textContent).toContain('+100 ms')
     const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
       .find(button => button.textContent?.trim() === '导出')
     expect(item).toBeTruthy()
@@ -181,11 +192,13 @@ it('exports from the preview context menu with the current CC selection, timing 
   const button = (text: string) => Array.from(card.querySelectorAll('button')).find(b => b.textContent === text)!
   try {
     await vi.waitFor(() => expect(button('English')).toBeTruthy())
-    button('CC').click()
+    card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
+    button('字幕').click()
     button('English').click()
-    button('CC').click()
+    card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
+    button('字幕').click()
     button('+').click()
-    expect(button('导出')).toBeUndefined()
+    expect(card.querySelector('.video-cc')).toBeNull()
     card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
     button('导出').dispatchEvent(new FocusEvent('blur'))
     button('导出').click()
@@ -273,7 +286,8 @@ it('renders both languages below the frame and clears the panel on seek and dest
   const actions: { exportVideo?: () => void } = {}
   const destroy = attachCaptions(card, video, 'a.md', 'a.mp4', actions)
   try {
-    await vi.waitFor(() => expect(card.querySelector('.video-cc')!.textContent).toBe('CC'))
+    await vi.waitFor(() => expect(card.querySelector('.video-captions')?.getAttribute('data-mode')).toBe('both'))
+    expect(card.querySelector('.video-cc')).toBeNull()
     const panel = card.querySelector<HTMLElement>('.video-captions')!
     const top = card.querySelector<HTMLElement>('.video-letterbox')!
     expect(top.nextElementSibling).toBe(video)
