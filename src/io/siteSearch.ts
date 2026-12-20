@@ -17,13 +17,17 @@ export const siteSearch = {
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
   frame: (bounds?: BrowserBounds) => invoke('site_search_frame', { bounds }),
   poll: () => invoke<string | null>('site_results'),
+  advance: async () => {
+    const raw = await invoke<string | null>('site_results', { advance: true })
+    return !!(raw && JSON.parse(raw).moved)
+  },
 }
 
 // Treat page output as untrusted text. Only canonical post, answer and article links
 // may become links in a document. No HTML or tracking parameters are imported.
 export function sources(site: Site, items: Source[]) {
   const unique = new Map<string, Source>()
-  for (const item of items.slice(0, 20)) {
+  for (const item of items.slice(0, 40)) {
     if (typeof item?.href !== 'string' || !URL.canParse(item.href)) continue
     const url = new URL(item.href)
     const valid = site === 'x'

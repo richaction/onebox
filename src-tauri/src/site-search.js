@@ -6,41 +6,42 @@
   const state = status => JSON.stringify({ status })
   const find = selector => document.querySelector(selector)
   if (/^\/(signin|login|i\/flow\/login|i\/jf\/onboarding\/web)(\/|$)/.test(location.pathname)) {
-    // X's Google and Apple buttons open an external OAuth popup. The scoped
-    // login view cannot complete those flows. Recheck on each poll as X
-    // mounts the provider buttons asynchronously. Leave X's own form intact.
-    if (x) {
-      for (const button of document.querySelectorAll('button, [role="button"]')) {
-        const label = button.getAttribute('aria-label') || button.textContent || ''
-        if (/Google|Apple/i.test(label) && !button.querySelector('input')) {
-          button.style.setProperty('display', 'none', 'important')
-        }
-      }
-      for (const frame of document.querySelectorAll('iframe[src^="https://accounts.google.com/gsi/"]')) {
-        frame.style.setProperty('display', 'none', 'important')
-      }
-    }
     return state('login')
   }
-  if (location.pathname !== '/search') {
-    if (x ? find('[data-testid="SideNav_AccountSwitcher_Button"]') : find('.AppHeader-profile, .AppHeader-userInfo .Avatar'))
-      return state('connected')
-    return null
-  }
+  if (location.pathname !== '/search') return null
   const text = node => (node?.textContent ?? '').trim().slice(0, 1600)
   const items = []
-  const nodes = document.querySelectorAll(x ? 'article[data-testid="tweet"]' : '.SearchResult-Card .ContentItem, .List-item .ContentItem')
+  const nodes = document.querySelectorAll(x ? 'article, [role="article"]' : '.SearchResult-Card .ContentItem, .List-item .ContentItem')
   for (const node of nodes) {
-    const link = node.querySelector(x ? 'a[href*="/status/"]:has(time)' : 'h2 a[href], .ContentItem-title a[href]')
-    if (!link) continue
-    const title = text(node.querySelector(x ? '[data-testid="User-Name"]' : '.ContentItem-title, h2'))
-    const excerpt = text(node.querySelector(x ? '[data-testid="tweetText"]' : '.RichText, .RichContent-inner'))
-    if (title || excerpt) items.push({ title, excerpt, href: link.href })
-    if (items.length >= 20) break
+    // Zhihu keeps earlier pages mounted. Skip cards far above this viewport.
+    if (!x && node.getBoundingClientRect().bottom < -window.innerHeight) continue
+    if (x) {
+      // X also renders role=article cards without test IDs or a time element.
+      // Only use the card's own permalink, never one from a quoted post.
+      if (node.parentElement?.closest('article, [role="article"]')) continue
+      const links = [...node.querySelectorAll('a[href*="/status/"]')]
+      const link = links.find(a => a.closest('article, [role="article"]') === node
+        && a.origin === location.origin && /^\/\w+\/status\/\d+\/?$/.test(a.pathname))
+      if (!link) continue
+      const handle = link.pathname.split('/')[1]
+      const name = text(node.querySelector('[data-testid="User-Name"]') || node.querySelector('a [dir="auto"]:not([lang])'))
+      const title = name.includes('@') ? name : [name, '@' + handle].filter(Boolean).join(' ')
+      const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
+      const excerpt = text(body)
+      if (name || excerpt) items.push({ title, excerpt, href: link.origin + link.pathname.replace(/\/$/, '') })
+    } else {
+      const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
+      if (!link) continue
+      const title = text(node.querySelector('.ContentItem-title, h2'))
+      const excerpt = text(node.querySelector('.RichText, .RichContent-inner'))
+      if (title || excerpt) items.push({ title, excerpt, href: link.href })
+    }
+    if (items.length >= 40) break
   }
-  if (items.length) return JSON.stringify({ status: 'ready', items })
+  if (items.length) return JSON.stringify({ status: 'ready', items, paged: true })
   if (find('[data-testid="loginButton"], input[autocomplete="username"], .SignFlow, .SignContainer, .AppHeader-login, img[alt="二维码"]'))
     return state('login')
+  if (find('[data-testid="error-detail"], [data-testid="retry"]')) return state('error')
   if (find('[data-testid="emptyState"], .EmptyState') && /未搜索到|没有找到|暂无搜索结果|No results|未找到|没有结果/i.test(document.body.innerText))
     return state('empty')
   return null

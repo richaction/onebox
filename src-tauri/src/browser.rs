@@ -72,7 +72,7 @@ mod platform {
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
         WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
-        WKWindowFeatures,
+        WKAudiovisualMediaTypes, WKUserScript, WKUserScriptInjectionTime, WKWindowFeatures,
     };
     use std::cell::RefCell;
     use tauri::{AppHandle, Manager, Url};
@@ -81,6 +81,7 @@ mod platform {
     struct View {
         web: Retained<WKWebView>,
         _delegate: Retained<Delegate>,
+        login: bool,
     }
 
     thread_local! {
@@ -279,8 +280,8 @@ mod platform {
         receive.await.map_err(|_| "主线程任务被取消".to_owned())
     }
 
-    // Search gets a separate view with the same website store. Only sign-in is attached
-    // to the window. Never navigate the reader or expose the login page to the editor.
+    // Login and search share a website store. Keep the results view outside the
+    // visible area. A detached WKWebView doesn't lay out X's virtualized feed.
     fn clear_search() {
         SEARCH.with(|slot| {
             if let Some(view) = slot.take() {
@@ -299,20 +300,34 @@ mod platform {
             clear_search();
             let (parent, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
             let rect = login.map(|b| frame(&parent, b))
-                .unwrap_or_else(|| NSRect::new(NSPoint::new(0., 0.), NSSize::new(1100., 900.)));
+                .unwrap_or_else(|| NSRect::new(NSPoint::new(-1100., 0.), NSSize::new(1100., 1800.)));
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            // Leave proxyConfigurations unset. Login and search use the same
+            // system proxy rules (including PAC and exceptions) and site store.
             unsafe { config.setWebsiteDataStore(&data_store(mtm)) };
+            if login.is_some() {
+                let source = NSString::from_str(include_str!("site-login.js"));
+                unsafe {
+                    let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                        WKUserScript::alloc(mtm), &source, WKUserScriptInjectionTime::AtDocumentStart, true,
+                    );
+                    config.userContentController().addUserScript(&script);
+                }
+            } else {
+                unsafe { config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All) };
+            }
             let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect, &config) };
             let delegate = Delegate::new(mtm, app.clone(), super::own_origin(&app), url.host_str().map(String::from));
             unsafe {
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             }
-            if login.is_some() {
-                parent.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
+            if login.is_none() {
+                unsafe { let _: () = msg_send![&*web, setAccessibilityHidden: true]; }
             }
+            parent.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
             load(&web, &url);
-            SEARCH.with(|slot| slot.replace(Some(View { web, _delegate: delegate })));
+            SEARCH.with(|slot| slot.replace(Some(View { web, _delegate: delegate, login: login.is_some() })));
             Ok(())
         }).await?
     }
@@ -321,7 +336,7 @@ mod platform {
         on_main(app, move |_| {
             let Some(bounds) = bounds else { return clear_search() };
             SEARCH.with(|slot| {
-                if let Some(view) = slot.borrow().as_ref() {
+                if let Some(view) = slot.borrow().as_ref().filter(|view| view.login) {
                     if let Some(parent) = unsafe { view.web.superview() } {
                         view.web.setFrame(frame(&parent, bounds));
                     }
@@ -330,21 +345,28 @@ mod platform {
         }).await
     }
 
-    pub async fn results(app: &AppHandle) -> Result<Option<String>, String> {
+    pub async fn results(app: &AppHandle, advance: bool) -> Result<Option<String>, String> {
         let (send, receive) = oneshot::channel();
         on_main(app, move |_| SEARCH.with(|slot| {
             let view = slot.borrow();
             let Some(view) = view.as_ref() else { return };
-            if unsafe { view.web.isLoading() } { return }
+            // The DOM can be ready while unrelated subresources are still loading.
+            let login = view.login;
             let send = RefCell::new(Some(send));
             let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {
                 let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string());
                 if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
             });
-            let script = NSString::from_str(include_str!("site-search.js"));
+            let script = NSString::from_str(if login {
+                r#"document.documentElement?.hasAttribute('data-onebox-resume') ? '{"status":"connected"}' : null"#
+            } else if advance {
+                include_str!("site-scroll.js")
+            } else {
+                include_str!("site-search.js")
+            });
             unsafe { view.web.evaluateJavaScript_completionHandler(&script, Some(&handler)) };
         })).await?;
-        Ok(receive.await.unwrap_or(None))
+        Ok(tokio::time::timeout(std::time::Duration::from_secs(3), receive).await.ok().and_then(Result::ok).flatten())
     }
 
     pub async fn open(app: &AppHandle, url: Url, bounds: Bounds, own: Url) -> Result<(), String> {
@@ -373,7 +395,7 @@ mod platform {
             // Above the editor, inside the same content view.
             content.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
             load(&web, &url);
-            VIEW.with(|view| *view.borrow_mut() = Some(View { web, _delegate: delegate }));
+            VIEW.with(|view| *view.borrow_mut() = Some(View { web, _delegate: delegate, login: false }));
             Ok(())
         })
         .await?
@@ -495,11 +517,11 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
 }
 
 #[tauri::command]
-pub async fn site_results(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn site_results(app: AppHandle, advance: Option<bool>) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
-    return platform::results(&app).await;
+    return platform::results(&app, advance.unwrap_or(false)).await;
     #[cfg(not(target_os = "macos"))]
-    { let _ = app; Ok(None) }
+    { let _ = (app, advance); Ok(None) }
 }
 
 #[tauri::command]
