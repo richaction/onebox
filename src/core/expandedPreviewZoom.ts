@@ -65,6 +65,13 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   viewport.setAttribute('aria-description', t('Pan with the arrow keys'))
 
   function useNaturalSize() {
+    if (media instanceof HTMLVideoElement) {
+      if (media.videoWidth && media.videoHeight) {
+        content.style.setProperty('--preview-media-base', `${media.videoWidth}px`)
+        content.style.setProperty('--preview-media-ratio', String(media.videoWidth / media.videoHeight))
+      }
+      return
+    }
     if (!(media instanceof HTMLImageElement || media instanceof SVGSVGElement)) return
     const width = media instanceof HTMLImageElement ? media.naturalWidth || Number(media.getAttribute('width')) : media.viewBox.baseVal.width
     const height = media instanceof HTMLImageElement ? media.naturalHeight || Number(media.getAttribute('height')) : media.viewBox.baseVal.height
@@ -73,6 +80,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   }
   useNaturalSize()
   if (media instanceof HTMLImageElement) media.addEventListener('load', useNaturalSize)
+  if (media instanceof HTMLVideoElement) media.addEventListener('loadedmetadata', useNaturalSize)
 
   function measure() {
     const bounds = viewport.getBoundingClientRect()
@@ -261,6 +269,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
       diagram?.destroy()
       diagram = undefined
       media.removeEventListener('load', useNaturalSize)
+      media.removeEventListener('loadedmetadata', useNaturalSize)
     },
   }
 }

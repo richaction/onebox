@@ -23,6 +23,7 @@ const MAX_PAGE: u64 = 5 * 1024 * 1024;
 const MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36";
 
 pub struct Media {
+    pub animated_gif: bool,
     pub video: NamedTempFile,
     pub extension: &'static str,
     pub title: String,
@@ -291,6 +292,7 @@ fn work_id(url: &Url) -> Option<String> {
 
 #[derive(Clone)]
 struct Source {
+    animated_gif: bool,
     media: Url,
     title: String,
     cover: Option<Url>,
@@ -326,6 +328,7 @@ fn find_work(value: &Value, id: &str) -> Option<Source> {
             .find_map(|k| media_url(&video[*k]))
             {
                 return Some(Source {
+                    animated_gif: false,
                     media,
                     title: value["desc"]
                         .as_str()
@@ -506,6 +509,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
             .decode_utf8_lossy()
             .into_owned();
         Source {
+            animated_gif: url.host_str() == Some("video.twimg.com") && url.path().starts_with("/tweet_video/"),
             media: url,
             title,
             cover: None,
@@ -552,6 +556,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
         return Err("已取消".into());
     }
     Ok(Media {
+        animated_gif: source.animated_gif,
         video: file,
         extension,
         title: source.title,
@@ -620,9 +625,10 @@ mod tests {
         )
         .unwrap();
         println!(
-            "{} · {} · {} bytes",
+            "{} · {} · animated={} · {} bytes",
             media.title,
             media.extension,
+            media.animated_gif,
             media.video.as_file().metadata().unwrap().len()
         );
         if let Ok(path) = std::env::var("ONEBOX_TEST_VIDEO_OUTPUT") {

@@ -357,3 +357,17 @@ it.each([true, false])('opens the video asset only on a modified click (editable
   expect(playbackClick).toHaveBeenCalledOnce()
   expect(markdown()).toBe(`前文\n\n${VIDEO}`)
 })
+
+it('round-trips a high-fidelity MP4 animation without the video skin or captions', async () => {
+  const doc = VIDEO.replace('onebox-video', 'onebox-animation width=65')
+  const editor = open(doc)
+  const asset = markedVideo(editor.state.doc.firstChild!)!
+  expect(asset.animated).toBe(true)
+  expect(asset.widthPercent).toBe(65)
+  expect(editor.schema.nodeFromJSON(videoParagraph(asset)).eq(editor.state.doc.firstChild!)).toBe(true)
+  await vi.waitFor(() => expect(mount!.querySelector('video.motion-image')).toBeTruthy())
+  const loop = mount!.querySelector<HTMLVideoElement>('video.motion-image')!
+  expect(loop.muted && loop.loop && loop.autoplay && loop.playsInline).toBe(true)
+  expect(mount!.querySelector('video-player, video-skin, .video-cc')).toBeNull()
+  expect(markdown()).toBe(doc)
+})

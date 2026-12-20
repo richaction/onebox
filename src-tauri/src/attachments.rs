@@ -1129,6 +1129,7 @@ mod tests {
 
 #[derive(Serialize)]
 pub(crate) struct VideoAttachment {
+    animated: bool,
     href: String,
     name: String,
     poster: Option<String>,
@@ -1276,6 +1277,7 @@ pub(crate) async fn import_video(
         };
         let poster = video_thumbnail(&base, &base.join(&attachment.href)).map(|v| v.href);
         Ok(VideoAttachment {
+            animated: false,
             href: attachment.href,
             name: source
                 .file_name()
@@ -1323,6 +1325,7 @@ pub(crate) async fn download_video(
                 .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
                 .map(|v| v.href);
             Ok(VideoAttachment {
+                animated: media.animated_gif,
                 href: attachment.href,
                 name: media.title,
                 poster,

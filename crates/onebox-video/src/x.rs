@@ -257,6 +257,7 @@ fn video(value: &Value, selected: Option<usize>) -> Result<Source, String> {
         .collect::<Vec<_>>()
         .join(" ");
     Ok(Source {
+        animated_gif: media["type"] == "animated_gif",
         media: url,
         title: if title.is_empty() {
             "X 视频".into()
@@ -336,6 +337,7 @@ mod tests {
             selected: Some(1),
             created,
             source: Source {
+                animated_gif: false,
                 media: Url::parse("https://video.twimg.com/a.mp4").unwrap(),
                 title: String::new(),
                 cover: Some(Url::parse("https://pbs.twimg.com/a.jpg").unwrap()),
@@ -385,9 +387,11 @@ mod tests {
         let (id, index) = post(&url, "video").unwrap().unwrap();
         assert_eq!(id, "42");
         let source = video(&tweet, index).unwrap();
+        assert!(!source.animated_gif);
         assert_eq!(source.media.path(), "/high.mp4");
         assert_eq!(source.cover.unwrap().path(), "/thumb.jpg");
         assert_eq!(video(&tweet, None).unwrap().media.path(), "/high.mp4");
+        assert!(video(&tweet, Some(3)).unwrap().animated_gif);
         assert_eq!(video(&tweet, Some(3)).unwrap().media.path(), "/anim.mp4");
         assert!(video(&tweet, Some(1)).is_err());
         assert!(video(&tweet, Some(4)).is_err());

@@ -367,3 +367,52 @@ it('copies the original gallery image from the menu or the current preview page'
   dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true }))
   expect(copy).toHaveBeenLastCalledWith({ kind: 'image', href: 'b.png' })
 })
+
+it('switches a saved video to a silent looping image, and back, without changing its files', async () => {
+  const clip = '[![old world](assets/cover.jpg)](assets/old.mp4 "onebox-video width=64")'
+  const { host, markdown, tiles } = mount(album + '\n\n' + clip)
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  const menu = async (target: Element, label: string) => {
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const option = () => [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent?.trim() === label)
+    await vi.waitFor(() => expect(option()).toBeTruthy())
+    option()!.click()
+  }
+  await menu(host.querySelector('.gallery-video')!, '显示为动图')
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4))
+  const loop = host.querySelector<HTMLVideoElement>('.gallery-tile video')!
+  await vi.waitFor(() => expect(loop.getAttribute('src')).toBe('assets/old.mp4'))
+  expect(loop.autoplay && loop.loop && loop.muted && loop.playsInline).toBe(true)
+  expect(loop.controls).toBe(false)
+  expect(host.querySelector('.gallery-videos, .gallery-video-cover')).toBeNull()
+  expect(markdown()).toContain(clip.replace('onebox-video', 'onebox-animation'))
+  tiles()[3].click()
+  await vi.waitFor(() => expect(document.querySelector('dialog.rich-preview-dialog video.motion-image')).toBeTruthy())
+  document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!.close()
+  await menu(tiles()[3], '显示为视频')
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  expect(markdown()).toContain(clip)
+})
+
+it('imports an X GIF from Add Images as an MP4 in the photo grid', async () => {
+  const { host, markdown, tiles } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/tweet_video_thumb/loop.jpg')
+  vi.spyOn(desktopAttachments, 'stageImages').mockResolvedValue(0)
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({
+    animated: true, href: 'assets/loop.mp4', poster: 'assets/loop.jpg', name: 'old world',
+  })
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent?.includes('添加图片'))!.click())
+  const picker = document.querySelector<HTMLDialogElement>('.image-picker[open]')!
+  const input = picker.querySelector('input')!
+  input.value = 'https://x.com/example/status/42/video/1'
+  input.dispatchEvent(new Event('input'))
+  await vi.waitFor(() => expect(picker.querySelector('.ob-dialog-title')!.textContent).toContain('动图'))
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4), { timeout: 2000 })
+  expect(download).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('.gallery-video')).toBeNull()
+  expect(markdown()).toContain('[![old world](assets/loop.jpg)](assets/loop.mp4 "onebox-animation")')
+})

@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import { changeGallery, galleryAction, galleryImageCount } from '../core/imageGallery'
 import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
-import { sharedVideoLink } from '../core/video'
+import { markedVideo, sharedVideoLink, toggleAnimation } from '../core/video'
 import { clipboardFiles, pastedImageSources } from '../core/pastedImages'
 import { pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
@@ -53,7 +53,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[] }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'export' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -238,6 +238,11 @@ export default function EditorShell(props: {
     if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
       actions.push(copyMediaAction)
     }
+    if (kind === 'video' && pos !== undefined && handle?.editor.isEditable) {
+      const block = handle.editor.state.doc.nodeAt(pos)
+      const animated = block && markedVideo(block)?.animated
+      actions.push({ label: animated ? t('Show as video') : t('Show as animated image'), search: '', icon: '↻', mediaAction: 'animation' })
+    }
     if (media.kind === 'video' && media.exportVideo) actions.push(exportVideoAction)
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
@@ -251,6 +256,10 @@ export default function EditorShell(props: {
     if (!current) return []
     if (current.media) {
       const labels = { image: t('Image'), video: t('Video'), mermaid: 'Mermaid', echarts: 'ECharts', math: t('Equation') }
+      if (current.media.kind === 'video' && current.media.pos !== undefined) {
+        const block = handle?.editor.state.doc.nodeAt(current.media.pos)
+        if (block && markedVideo(block)?.animated) labels.video = t('Animated image')
+      }
       const actions = mediaActions(current.media)
       const gallery = galleryMenuItem(current)
       if (gallery) actions.unshift(gallery)
@@ -481,6 +490,8 @@ export default function EditorShell(props: {
       const { kind, href, pos, openPreview, snapshot } = current.media
       if (item.mediaAction === 'remove') {
         if (pos !== undefined) removeMediaReference(editor.view, pos)
+      } else if (item.mediaAction === 'animation') {
+        if (pos !== undefined) toggleAnimation(editor.view, pos)
       } else if (item.mediaAction === 'export') {
         if (current.media.kind === 'video') current.media.exportVideo?.()
       } else if (item.mediaAction === 'open') {
@@ -993,7 +1004,7 @@ export default function EditorShell(props: {
             onPasteLink={text => pasteLink(text, 'end')}
             resolveVideo={props.resolveVideo}
             onAddVideo={props.resolveVideo && props.imageContext ? () => videoImport?.begin('end') : undefined}
-            onCopyImage={props.onCopyMedia ? href => props.onCopyMedia?.({ kind: 'image', href }) : undefined}
+            onCopyMedia={props.onCopyMedia}
             onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>

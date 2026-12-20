@@ -9,7 +9,7 @@ import { galleryImageCount } from './imageGallery'
 import { markedVideo, type VideoAttachment } from './video'
 
 export type GalleryItem =
-  | { kind: 'image'; key: string; pos: number; src: string; alt: string }
+  | { kind: 'image'; key: string; pos: number; src: string; alt: string; animation?: VideoAttachment }
   | { kind: 'video'; key: string; pos: number; asset: VideoAttachment }
   | { kind: 'heading'; key: string; pos: number; text: string; level: number }
   | { kind: 'text'; key: string; pos: number; text: string }
@@ -50,6 +50,10 @@ export function galleryItems(doc: Node): GalleryItem[] {
       return
     }
     const asset = markedVideo(node)
+    if (asset?.animated) {
+      items.push({ kind: 'image', key: key('a:' + asset.href), pos: pos + 1, src: asset.href, alt: asset.name, animation: asset })
+      return
+    }
     if (asset) {
       items.push({ kind: 'video', key: key('v:' + asset.href), pos, asset })
       return
@@ -89,7 +93,10 @@ export function imageShare(doc: Node) {
     if (node.type.name === 'heading' || node.type.name === 'horizontalRule') return
     if (node.type.name === 'paragraph' && !node.textContent.trim() && !node.childCount) return
     blocks++
-    if (imageParagraph(node)) {
+    if (markedVideo(node)?.animated) {
+      imageBlocks++
+      images++
+    } else if (imageParagraph(node)) {
       imageBlocks++
       node.forEach(child => { if (child.type.name === 'image') images++ })
     }
@@ -122,11 +129,14 @@ export function moveImage(state: EditorState, from: number, to: number, after: b
   const { doc, schema } = state
   const image = doc.nodeAt(from)
   const target = doc.nodeAt(to)
-  if (from === to || image?.type.name !== 'image' || target?.type.name !== 'image') return
+  if (from === to || !image || !target) return
+  const motion = markedVideo(doc.resolve(from).parent)?.animated
+  if (!motion && image.type.name !== 'image') return
+  if (!markedVideo(doc.resolve(to).parent)?.animated && target.type.name !== 'image') return
   const tr = state.tr
   const $to = doc.resolve(to)
   const separator = () => schema.text('\n')
-  if (galleryImageCount($to.parent)) {
+  if (!motion && galleryImageCount($to.parent)) {
     if (after) tr.insert(to + target.nodeSize, [separator(), image])
     else tr.insert(to, [image, separator()])
   } else {

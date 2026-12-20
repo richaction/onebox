@@ -14,7 +14,7 @@ import type { ImageAsset, WatchImage } from './imageAssetCache'
 
 export { OWN_INPUT_ATTRIBUTE }
 
-export interface VideoAttachment { href: string; name: string; poster?: string | null; widthPercent?: number | null }
+export interface VideoAttachment { animated?: boolean; href: string; name: string; poster?: string | null; widthPercent?: number | null }
 
 /** Played as they are by WebKit. */
 const NATIVE_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm']
@@ -27,13 +27,40 @@ export function isVideoFile(path: string) {
   const dot = name.lastIndexOf('.')
   return dot > 0 && VIDEO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase())
 }
-const videoTitle = 'onebox-video'
-const videoTitlePattern = /^onebox-video(?: width=(\d{2,3}(?:\.\d{1,2})?))?$/u
+const videoTitlePattern = /^onebox-(?:video|animation)(?: width=(\d{2,3}(?:\.\d{1,2})?))?$/u
 const videoLink = (node: Node) => node.marks.find(mark => mark.type.name === 'link' && videoTitlePattern.test(mark.attrs.title))
-const videoLinkTitle = (width: number | null) => width === null ? videoTitle : `${videoTitle} width=${width}`
+const videoLinkTitle = (width: number | null, animated = false) =>
+  (animated ? 'onebox-animation' : 'onebox-video') + (width === null ? '' : ` width=${width}`)
+
+export function toggleAnimation(view: EditorView, pos: number) {
+  const { state } = view
+  const block = state.doc.nodeAt(pos)
+  const asset = block && markedVideo(block)
+  if (!view.editable || !asset) return
+  const child = block!.firstChild!
+  const mark = videoLink(child)!
+  const from = pos + 1
+  const to = from + child.nodeSize
+  const title = videoLinkTitle(asset.widthPercent ?? null, !asset.animated)
+  view.dispatch(closeHistory(state.tr.removeMark(from, to, mark)
+    .addMark(from, to, mark.type.create({ ...mark.attrs, title }))))
+}
+
+/** Keep the original MP4 bytes. Playback behaves like an animated image. */
+export function animationElement(doc: Document, name: string) {
+  const media = doc.createElement('video')
+  media.className = 'motion-image'
+  media.defaultMuted = media.muted = true
+  media.autoplay = media.loop = media.playsInline = true
+  media.disablePictureInPicture = true
+  media.draggable = false
+  media.setAttribute('role', 'img')
+  media.setAttribute('aria-label', name || t('Animated image'))
+  return media
+}
 
 export function videoParagraph(asset: VideoAttachment): JSONContent {
-  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent)) } }]
+  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent), asset.animated) } }]
   const child = asset.poster
     ? { type: 'image', attrs: { src: asset.poster, alt: asset.name }, marks }
     : { type: 'text', text: asset.name || t('Video'), marks }
@@ -46,8 +73,9 @@ export function markedVideo(node: Node): VideoAttachment | undefined {
   const mark = videoLink(child)
   if (!mark || !isRelativeResource(mark.attrs.href)) return
   const widthPercent = imageWidthPercent(Number(videoTitlePattern.exec(mark.attrs.title)?.[1]))
-  if (child.isText) return { href: mark.attrs.href, name: child.textContent, widthPercent }
-  if (child.type.name === 'image') return { href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src, widthPercent }
+  const mode = mark.attrs.title.startsWith('onebox-animation') ? { animated: true } : {}
+  if (child.isText) return { ...mode, href: mark.attrs.href, name: child.textContent, widthPercent }
+  if (child.type.name === 'image') return { ...mode, href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src, widthPercent }
 }
 
 /**
@@ -181,7 +209,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   }
   const handles = bindResizeHandles(card, {
     className: 'editor-video-resize',
-    label: t('Video'),
+    label: asset.animated ? t('Animated image') : t('Video'),
     min: minImageWidth,
     max: maxImageWidth,
     // Resizable while playing too: the width changes in place and the player keeps going.
@@ -208,7 +236,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
       const from = pos + 1
       const to = from + child.nodeSize
       const tr = view.state.tr.removeMark(from, to, mark)
-        .addMark(from, to, mark.type.create({ ...mark.attrs, title: videoLinkTitle(width) }))
+        .addMark(from, to, mark.type.create({ ...mark.attrs, title: videoLinkTitle(width, asset.animated) }))
       view.dispatch(closeHistory(tr))
     },
   })
@@ -247,6 +275,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   if (editor) registerMediaTarget(card, actions, editor.getPos)
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
+  if (asset.animated) frame.classList.add('animation-frame')
   // Keeps the layout and shows the cover until the player is ready (or after it fails).
   const cover = doc.createElement('div')
   cover.className = 'video-cover'
@@ -283,7 +312,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     releaseCaptions?.()
     releaseCaptions = undefined
     if (video) {
-      video.onerror = video.onloadedmetadata = null
+      video.onerror = video.onloadedmetadata = video.onplaying = null
       video.onplay = video.onpause = video.onended = null
       video.pause()
       video.removeAttribute('src')
@@ -305,6 +334,23 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     setStatus()
     slowTimer = setTimeout(() => { status.textContent = t('Loading video…') }, 400)
     try {
+      if (asset.animated) {
+        const url = await resolve(asset.href)
+        if (!alive || current !== attempt) return
+        const media = animationElement(doc, asset.name)
+        media.onloadedmetadata = () => fit(media.videoWidth, media.videoHeight)
+        media.onplaying = () => {
+          if (media !== video) return
+          cover.hidden = true
+          setStatus()
+        }
+        media.onerror = () => { if (media === video) fail() }
+        player = video = media
+        frame.prepend(media)
+        media.src = url
+        setStatus()
+        return
+      }
       const [url] = await Promise.all([resolve(asset.href), loadPlayer()])
       if (!alive || current !== attempt) return
       const element = doc.createElement('video-player')

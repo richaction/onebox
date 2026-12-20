@@ -3100,7 +3100,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   overflow-wrap: anywhere;
 }
 
-.rich-preview-dialog-content > :is(svg, img, .rich-preview-chart) {
+.rich-preview-dialog-content > :is(svg, img, .motion-image, .rich-preview-chart) {
   display: block;
   margin-inline: auto;
   block-size: auto;
@@ -3111,7 +3111,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 
 .rich-preview-dialog-content[data-zoomable] { will-change: transform; }
 
-.rich-preview-dialog-content[data-zoomable] > :is(svg, img, .rich-preview-chart) {
+.rich-preview-dialog-content[data-zoomable] > :is(svg, img, .motion-image, .rich-preview-chart) {
   --fit-height: max(0px, calc(100dvh - var(--preview-bar-size, 34px) - 2 * var(--preview-inset)));
   inline-size: min(100%, var(--preview-media-base, 100%), calc(var(--fit-height) * var(--preview-media-ratio, 1)));
   max-inline-size: none !important;
@@ -3640,6 +3640,9 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   background: var(--ob-bg-hover); cursor: zoom-in; outline: none;
   user-select: none; -webkit-user-select: none;
 }
+.animation-frame { background: transparent; }
+.motion-image { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.gallery-view[data-layout="portrait"] .gallery-tile:has(.motion-image) { aspect-ratio: var(--ratio, 1); align-self: start; }
 .gallery-tile > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .gallery-tile:focus-visible { box-shadow: 0 0 0 2px var(--ob-accent); }
 .gallery-grid[data-sortable] .gallery-tile { cursor: grab; }

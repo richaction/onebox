@@ -62,7 +62,7 @@ pub(super) fn normalize(value: &Value, id: &str) -> Option<Value> {
                 "photo" => {
                     Some(json!({"type": "photo", "media_url_https": without_query(&item["url"])?}))
                 }
-                kind @ ("video" | "gif") => {
+                kind @ ("video" | "gif" | "animated_gif") => {
                     let mut variants = item["variants"].as_array().cloned().unwrap_or_default();
                     // The v2 response also lists MP4 and HLS renditions under formats.
                     for format in item["formats"].as_array().into_iter().flatten() {
@@ -78,7 +78,7 @@ pub(super) fn normalize(value: &Value, id: &str) -> Option<Value> {
                         variants.push(json!({"content_type": "video/mp4", "url": item["url"]}));
                     }
                     Some(json!({
-                        "type": if kind == "gif" { "animated_gif" } else { "video" },
+                        "type": if kind == "video" { "video" } else { "animated_gif" },
                         "media_url_https": item["thumbnail_url"],
                         "video_info": {"variants": variants},
                     }))

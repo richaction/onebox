@@ -7,7 +7,7 @@ import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
 import { blockInsertionRange, endOfDocument, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
-import { IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
+import { explicitXMedia, IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { xArticleContent, xArticleImages } from '../core/xArticle'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
@@ -17,6 +17,14 @@ import { imagePickerPreview } from './imagePickerPreview'
 interface Anchor extends Range { id: string }
 type MediaKind = 'image' | 'video' | 'article'
 const minimumFeedbackMs = 400
+
+// A shared X animation uses the same /video/n URL as a regular video.
+function xMotionCandidate(link?: string) {
+  if (!link) return false
+  const url = new URL(link)
+  return explicitXMedia(url) === 'video' ||
+    (url.hostname === 'video.twimg.com' && url.pathname.startsWith('/tweet_video/'))
+}
 
 const button = (label: string, action: () => void, primary = false) =>
   dialogButton(label, action, primary ? 'primary' : 'secondary')
@@ -28,7 +36,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  let current: { id: string; path: string; append: boolean; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string } | undefined
+  let current: { id: string; path: string; append: boolean; animated?: boolean; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string } | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
   let running = false
@@ -129,7 +137,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         if (!editor.state.doc.attrs.gallery) editor.view.focus()
         else if (append) requestAnimationFrame(() => {
           if (surface.isConnected && !editor.isDestroyed && path === documentPath() && editor.state.doc.attrs.gallery) {
-            const grid = (isImage || asLink) && surface.querySelector('.gallery-grid')
+            const grid = (isImage || job.animated || asLink) && surface.querySelector('.gallery-grid')
             if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
             else surface.scrollTop = surface.scrollHeight
           }
@@ -188,7 +196,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           job.images = xArticleImages(article)
           notice = article.skipped ? t('Inserted. ') + article.skipped + t(' sections could not be recognized and were kept as plain text or skipped.') : ''
         }
-      } else if (isImage) {
+      } else if (isImage && !xMotionCandidate(job.text)) {
         job.checkedDoc = editor.state.doc
         const refs = documentImageReferences(job.checkedDoc)
         const cachedStage = job.cachedStage
@@ -204,6 +212,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         const video = job.local ? await desktopAttachments.localVideo(job.path, job.local, job.id, (fraction) => {
           if (sequence === attempt) message.textContent = t('Converting to MP4 ') + Math.floor(fraction * 100) + '%'
         }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress)
+        job.animated = video.animated
         job.content = [videoParagraph(video)]
       }
       await minimumFeedback
@@ -308,7 +317,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       local.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
       // A direct-link preview contains the original; X previews use a smaller CDN rendition.
-      if (isImage && link && !xPhotoPost(link)) job.cachedStage = preview?.takeReady()
+      if (isImage && link && !xPhotoPost(link) && !xMotionCandidate(link)) job.cachedStage = preview?.takeReady()
       job.text = link
       void start()
     }
@@ -325,7 +334,12 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     all.style.display = 'none'
     let probe = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    const showType = (type: string) => {
+      header.querySelector('.ob-dialog-title')!.textContent = t('Insert {0}', type)
+      field.querySelector('.ob-field-label')!.textContent = t('{0} URL', type)
+    }
     const recognize = (delay: number, retry = true) => {
+      showType(label)
       const id = ++probe
       preview?.clear()
       clearTimeout(timer)
@@ -337,7 +351,11 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const link = sharedHttpsLink(input.value)
       original.hidden = !link
       if (!preview || !link) return
-      if (!isImage) {
+      if (!isImage || xMotionCandidate(link)) {
+        if (new URL(link).hostname === 'video.twimg.com' && xMotionCandidate(link)) {
+          showType(t('Animated image'))
+          return
+        }
         if (!xPostLink(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
         const active = () => id === probe && current === job && !input.disabled
         const failed = (message: string, detail = '') => {
@@ -366,6 +384,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
             const cover = await desktopAttachments.videoCover(link)
             if (!active()) return
             if (!cover) return failed(t('No video cover available'))
+            if (new URL(cover).pathname.startsWith('/tweet_video_thumb/')) showType(t('Animated image'))
+            else showType(t('Video'))
             preview.load(cover, undefined, (step, detail) =>
               failed(step === 'download' ? t('Cover download failed') : t('Could not display cover'), detail))
           } catch (error) {
