@@ -57,6 +57,15 @@
 .source-field button:disabled { opacity: .4; cursor: default; }
 .source-tabs { margin-top: 9px; color: var(--ob-text-secondary); }
 .source-tabs button[aria-pressed="true"] { background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
+.source-recent { margin-top: 20px; color: var(--ob-text-secondary); }
+.source-recent header, .source-recent-row, .source-repeat { display: flex; align-items: center; }
+.source-recent header { justify-content: space-between; padding-left: 8px; font-size: 12px; }
+.source-recent-list { max-height: min(222px, 36vh); overflow-y: auto; overscroll-behavior: contain; }
+.source-recent-row { gap: 2px; }
+.source-panel .source-repeat { flex: 1; min-width: 0; gap: 10px; height: 36px; padding: 0 8px; }
+.source-repeat svg { width: 14px; flex: none; }
+.source-repeat span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text); }
+.source-repeat small { font-size: 12px; }
 .source-connect { margin-inline-start: auto; }
 .source-notice { display: grid; justify-items: center; gap: 14px; margin-top: 12vh; }
 .source-notice small { padding: 0 20px; text-align: center; color: var(--ob-text-secondary); font-size: 12px; }

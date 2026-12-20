@@ -477,6 +477,8 @@ export const zhCN = {
   'X may restrict accounts for automated access. You can paste a public post link without signing in.': 'X 可能限制自动访问的账号。粘贴公开帖子链接可免登录读取。',
   'Searching…': '正在搜索…',
   'Result pages': '搜索结果分页',
+  'Recent searches': '最近搜索',
+  'Remove {0} from {1} search history': '从{1}搜索记录中删除「{0}」',
   'Previous page': '上一页',
   'Next page': '下一页',
   'Page {0}': '第 {0} 页',

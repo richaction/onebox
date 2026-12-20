@@ -12,6 +12,28 @@ export function postLink(text: string) {
   if (match) return 'https://x.com/i/status/' + match[1]
 }
 
+export type RecentSearch = { site: Site; query: string }
+const historyKey = 'onebox.sourceSearch.recent'
+const historyLimit = 20
+
+export function recentSearches(): RecentSearch[] {
+  try {
+    const entries = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
+    if (!Array.isArray(entries)) return []
+    return entries.filter(entry => (entry?.site === 'x' || entry?.site === 'zhihu')
+      && typeof entry.query === 'string' && entry.query.trim()).slice(0, historyLimit)
+  } catch { return [] }
+}
+
+export function saveSearches(entries: RecentSearch[]) {
+  const recent = entries.slice(0, historyLimit)
+  try {
+    if (recent.length) localStorage.setItem(historyKey, JSON.stringify(recent))
+    else localStorage.removeItem(historyKey)
+  } catch { /* Keep the current session usable when storage is unavailable. */ }
+  return recent
+}
+
 export const siteSearch = {
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),

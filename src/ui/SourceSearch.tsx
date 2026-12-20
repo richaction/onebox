@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
-import { postLink, siteSearch, sources, type Site, type Source } from '../io/siteSearch'
+import { postLink, recentSearches, saveSearches, siteSearch, sources, type RecentSearch, type Site, type Source } from '../io/siteSearch'
 import './sourceSearch.css'
 
 const PAGE_SIZE = 20
@@ -13,13 +13,14 @@ export default function SourceSearch(props: {
 }) {
   const [site, setSite] = createSignal<Site>('x')
   const [query, setQuery] = createSignal('')
+  const [recent, setRecent] = createSignal(recentSearches())
   const [state, setState] = createSignal<State>('idle')
   const [items, setItems] = createSignal<Source[]>([])
   const [active, setActive] = createSignal<Source>()
   const [selected, setSelected] = createSignal<Source[]>([])
   const [copyStatus, setCopyStatus] = createSignal('')
   const [insertFailed, setInsertFailed] = createSignal(false)
-  const label = () => site() === 'x' ? 'X' : t('Zhihu')
+  const label = (target = site()) => target === 'x' ? 'X' : t('Zhihu')
   let input!: HTMLInputElement
   let dialog!: HTMLDialogElement
   let loginPage!: HTMLDivElement
@@ -68,10 +69,11 @@ export default function SourceSearch(props: {
     setPage(index)
     setItems(batch)
   }
-  const run = async (target: Site, login = false, next?: number) => {
+  const run = async (target: Site, options: { login?: boolean; next?: number; keyword?: string } = {}) => {
+    const { login = false, next, keyword = query() } = options
     const continuing = next !== undefined
     const index = next ?? 0
-    const text = query().trim()
+    const text = keyword.trim()
     const link = !continuing && !login && postLink(text)
     const cleared = stop(!continuing)
     const id = generation
@@ -88,6 +90,12 @@ export default function SourceSearch(props: {
       setActive(undefined)
       setState('idle')
       if (!text && !login) { input.focus(); return }
+      if (!login) {
+        // Store only the query and platform. Drop tracking parameters on X links.
+        const entry: RecentSearch = { site: link ? 'x' : target, query: link || text }
+        setRecent(saveSearches([entry, ...recent().filter(item =>
+          item.site !== entry.site || item.query !== entry.query)]))
+      }
     }
     if (login) dialog.showModal()
     setState('busy')
@@ -161,7 +169,7 @@ export default function SourceSearch(props: {
       setState('ready')
     } else {
       display(index)
-      void run(site(), false, index)
+      void run(site(), { next: index })
     }
   }
   const cancel = () => {
@@ -191,13 +199,42 @@ export default function SourceSearch(props: {
           <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
         </svg>
         <input type="search" ref={input} value={query()} aria-label={t('Keywords')} placeholder={t('Search X or Zhihu, or paste an X post link')}
-          onInput={event => setQuery(event.currentTarget.value)} />
+          onInput={event => {
+            setQuery(event.currentTarget.value)
+            if (!event.currentTarget.value && state() !== 'idle') void run(site(), { keyword: '' })
+          }} />
         <button type="submit" disabled={!query().trim()}>{t('Search')}</button>
       </form>
       <div class="source-tabs">
         <button aria-pressed={site() === 'x' ? 'true' : 'false'} onClick={() => run('x')}>X</button>
         <button aria-pressed={site() === 'zhihu' ? 'true' : 'false'} onClick={() => run('zhihu')}>{t('Zhihu')}</button>
       </div>
+      <Show when={state() === 'idle' && recent().length}>
+        <section class="source-recent" aria-label={t('Recent searches')}>
+          <header>
+            <span>{t('Recent searches')}</span>
+            <button onClick={() => setRecent(saveSearches([]))}>{t('Clear')}</button>
+          </header>
+          <div class="source-recent-list">
+            <For each={recent()}>{entry =>
+              <div class="source-recent-row">
+                <button class="source-repeat" title={entry.query} onClick={() => {
+                  setQuery(entry.query)
+                  void run(entry.site, { keyword: entry.query })
+                }}>
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+                    <circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" />
+                  </svg>
+                  <span>{entry.query}</span>
+                  <small>{label(entry.site)}</small>
+                </button>
+                <button aria-label={t('Remove {0} from {1} search history', entry.query, label(entry.site))}
+                  onClick={() => setRecent(saveSearches(recent().filter(item => item !== entry)))}>×</button>
+              </div>
+            }</For>
+          </div>
+        </section>
+      </Show>
     </div>
     <Show when={state() !== 'idle' && !items().length}>
       <div class="source-notice" role="status">
@@ -208,7 +245,7 @@ export default function SourceSearch(props: {
           <Show when={site() === 'x'}>
             <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
           </Show>
-          <button onClick={() => run(site(), true)}>{t('Sign in on {0}', label())}</button>
+          <button onClick={() => run(site(), { login: true })}>{t('Sign in on {0}', label())}</button>
         </Show>
         <Show when={state() === 'busy'}><button onClick={cancel}>{t('Cancel')}</button></Show>
         <Show when={state() === 'error' || state() === 'timeout'}><button onClick={() => run(site())}>{t('Retry')}</button></Show>
@@ -261,7 +298,7 @@ export default function SourceSearch(props: {
           <button onClick={() => turnPage(loadingPage())}>{t('Retry')}</button>
         </Show>
         <Show when={state() === 'login'}>
-          <button onClick={() => run(site(), true)}>{t('Sign in on {0}', label())}</button>
+          <button onClick={() => run(site(), { login: true })}>{t('Sign in on {0}', label())}</button>
         </Show>
       </nav>
     </Show>

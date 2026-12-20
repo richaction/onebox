@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterUiEvent } from './uiEvents'
-import { postLink, siteSearch, sources } from '../src/io/siteSearch'
+import { postLink, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
 import SourceSearch from '../src/ui/SourceSearch'
 
 const code = readFileSync(new URL('../src-tauri/src/site-search.js', import.meta.url), 'utf8')
@@ -229,4 +229,71 @@ it('pages by 20 unique posts, keeps overflow and cross-page selections, and reus
     host.remove()
     for (const mock of [start, frame, advance, poll]) mock.mockRestore()
   }
+})
+
+it('remembers submitted searches across visits and can replay, remove and clear them', async () => {
+  const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  const frame = vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  const poll = vi.spyOn(siteSearch, 'poll').mockResolvedValue('{"status":"empty"}')
+  const post = vi.spyOn(siteSearch, 'post').mockResolvedValue({
+    title: 'Temporary result', href: 'https://x.com/user/status/20', excerpt: 'Temporary excerpt',
+  })
+  const host = document.createElement('div')
+  document.body.append(host)
+  const mount = () => render(() => createComponent(SourceSearch, { onClose() {}, onInsert: () => true }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  const enter = (text: string) => afterUiEvent(() => {
+    const input = host.querySelector<HTMLInputElement>('input[type=search]')!
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  saveSearches([])
+  let dispose = mount()
+  try {
+    enter('  笔记  ')
+    expect(recentSearches()).toEqual([])
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    click('.source-tabs button:last-child')
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+    enter('笔记')
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(3))
+    enter('https://x.com/user/status/20?s=123')
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(recentSearches()).toEqual([
+      { site: 'x', query: 'https://x.com/i/status/20' },
+      { site: 'zhihu', query: '笔记' },
+      { site: 'x', query: '笔记' },
+    ])
+    dispose()
+    dispose = mount()
+    expect(host.querySelectorAll('.source-repeat')).toHaveLength(3)
+    expect(host.querySelector('.source-results')).toBeNull()
+    click('.source-recent-row:nth-child(2) .source-repeat')
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(4))
+    expect(start).toHaveBeenLastCalledWith('zhihu', '笔记', undefined)
+    expect(recentSearches()[0]).toEqual({ site: 'zhihu', query: '笔记' })
+    enter('')
+    click('.source-recent-row > button:last-child')
+    expect(recentSearches()).toHaveLength(2)
+    click('.source-recent header button')
+    expect(recentSearches()).toEqual([])
+    expect(host.querySelector('.source-recent')).toBeNull()
+    expect(start).toHaveBeenCalledTimes(4)
+  } finally {
+    dispose()
+    host.remove()
+    saveSearches([])
+    for (const mock of [start, frame, poll, post]) mock.mockRestore()
+  }
+})
+
+it('limits local history to the 20 most recent searches', () => {
+  try {
+    saveSearches(Array.from({ length: 25 }, (_, i) => ({ site: 'x', query: String(i) })))
+    expect(recentSearches()).toHaveLength(20)
+    expect(recentSearches().at(-1)?.query).toBe('19')
+  } finally { saveSearches([]) }
 })
