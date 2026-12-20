@@ -25,6 +25,7 @@ onebox-video = { path = "../crates/onebox-video" }
 open = "5"
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

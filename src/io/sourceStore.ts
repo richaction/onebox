@@ -1,29 +1,9 @@
-import { postLink, sourceKey, type RecentSearch, type SearchItem } from './siteSearch'
+import { invoke } from './invoke'
+import { postLink, sourceKey, sourceMedia, type RecentSearch, type SearchItem } from './siteSearch'
 
 // One record per permalink. A post may be discovered by multiple searches.
 type RecordRow = { id: string; searches: string[]; created: number; item: SearchItem }
 const key = (query: string) => query.trim().toLowerCase()
-
-function transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => () => T) {
-  return new Promise<T>((resolve, reject) => {
-    const request = indexedDB.open('onebox.sources', 1)
-    request.onupgradeneeded = () => {
-      const store = request.result.createObjectStore('posts', { keyPath: 'id' })
-      store.createIndex('searches', 'searches', { multiEntry: true })
-    }
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const db = request.result
-      try {
-        const tx = db.transaction('posts', mode)
-        tx.onabort = () => reject(tx.error)
-        const result = run(tx.objectStore('posts'))
-        tx.oncomplete = () => resolve(result())
-      } catch (error) { reject(error) }
-      finally { db.close() }
-    }
-  })
-}
 
 export function mergeSource(previous: SearchItem | undefined, incoming: SearchItem): SearchItem {
   if (!previous) return incoming
@@ -52,53 +32,85 @@ function metadata(item: SearchItem): SearchItem {
     : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster) }) }
 }
 
+const batchSize = 40
+const legacyName = 'onebox.sources'
+const write = (rows: RecordRow[]) => invoke('source_store', { request: { action: 'save', rows } })
+
+// Read the old WebView cache in bounded batches. Replaying a batch is safe because
+// the native tables key posts by permalink and associations by (term, post).
+async function migrateLegacy() {
+  if (typeof indexedDB === 'undefined') return
+  const db = await new Promise<IDBDatabase | undefined>((resolve, reject) => {
+    const open = indexedDB.open(legacyName)
+    open.onupgradeneeded = () => { open.transaction!.abort(); resolve(undefined) }
+    open.onerror = event => { event.preventDefault(); reject(open.error) }
+    open.onsuccess = () => resolve(open.result)
+  })
+  if (!db) return
+  try {
+    if (!db.objectStoreNames.contains('posts')) return
+    let after: IDBKeyRange | undefined
+    for (;;) {
+      const rows = await new Promise<RecordRow[]>((resolve, reject) => {
+        const read = db.transaction('posts').objectStore('posts').getAll(after, batchSize)
+        read.onerror = () => reject(read.error)
+        read.onsuccess = () => resolve(read.result)
+      })
+      if (!rows.length) break
+      await write(rows.map(row => ({ ...row, item: metadata(row.item) })))
+      if (rows.length < batchSize) break
+      after = IDBKeyRange.lowerBound(rows[rows.length - 1].id, true)
+    }
+    // Clear only the migrated store, and only after every SQLite transaction commits.
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('posts', 'readwrite')
+      tx.onabort = () => reject(tx.error)
+      tx.oncomplete = () => resolve()
+      tx.objectStore('posts').clear()
+    })
+  } finally { db.close() }
+}
+
+// Keep reads, writes and history removal in UI order despite asynchronous IPC.
+let migrated = false
+let queue = Promise.resolve()
+function ordered<T>(run: () => Promise<T>) {
+  const result = queue.then(async () => {
+    if (!migrated) {
+      await migrateLegacy()
+      migrated = true
+    }
+    return run()
+  })
+  queue = result.then(() => {}, () => {})
+  return result
+}
+
+const filter = ({ query, sites }: RecentSearch) => ({ query: key(query), sites, link: postLink(query) })
+
 export const sourceStore = {
-  load({ query, sites }: RecentSearch) {
-    const link = postLink(query)
-    const keyword = link ? 'X ' + link.split('/').pop() : query
-    return transaction('readonly', store => {
-      const request = store.index('searches').getAll(key(query))
-      return () => (request.result as RecordRow[]).filter(row => sites.includes(row.item.site))
-        .sort((a, b) => b.created - a.created).map(row => ({ ...row.item, keyword }))
+  load(entry: RecentSearch, offset = 0): Promise<{ items: SearchItem[]; more: boolean }> {
+    const search = filter(entry)
+    const keyword = search.link ? 'X ' + search.link.split('/').pop() : entry.query
+    return ordered(async () => {
+      const rows = await invoke<SearchItem[]>('source_store', {
+        request: { action: 'load', search, offset, limit: batchSize + 1 },
+      })
+      const items = rows.slice(0, batchSize).map(row => ({
+        ...row, keyword, translation: row.translation ?? undefined,
+        media: row.media ? sourceMedia(row.site, row.media) : undefined,
+      }))
+      return { items, more: rows.length > batchSize }
     })
   },
   save(query: string, items: SearchItem[]) {
-    const term = key(query)
-    const now = Date.now()
-    return transaction('readwrite', store => {
-      for (const incoming of items) {
-        const id = sourceKey(incoming)
-        const request = store.get(id)
-        request.onsuccess = () => {
-          const old = request.result as RecordRow | undefined
-          const item = metadata(mergeSource(old?.item, incoming))
-          const searches = [...new Set([...(old?.searches ?? []), term])]
-          if (old && old.searches.length === searches.length && JSON.stringify(old.item) === JSON.stringify(item)) return
-          store.put({ id, searches, created: old?.created ?? now, item })
-        }
-      }
-      return () => undefined
-    })
+    const created = Date.now()
+    const rows = items.map(item => ({
+      id: sourceKey(item), searches: [key(query)], created, item: metadata(item),
+    }))
+    return ordered(() => write(rows))
   },
-  clear(search?: RecentSearch) {
-    return transaction('readwrite', store => {
-      if (!search) store.clear()
-      else {
-        const term = key(search.query)
-        const request = store.index('searches').openCursor(term)
-        request.onsuccess = () => {
-          const cursor = request.result
-          if (!cursor) return
-          const row = cursor.value as RecordRow
-          if (search.sites.includes(row.item.site)) {
-            row.searches = row.searches.filter(q => q !== term)
-            if (row.searches.length) cursor.update(row)
-            else cursor.delete()
-          }
-          cursor.continue()
-        }
-      }
-      return () => undefined
-    })
+  clear(entry?: RecentSearch) {
+    return ordered(() => invoke('source_store', { request: { action: 'clear', search: entry && filter(entry) } }))
   },
 }

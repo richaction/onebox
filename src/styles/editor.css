@@ -1474,6 +1474,7 @@ body {
   margin: 0 auto;
 }
 
+.source-prose,
 .editor-mount .ProseMirror {
   /* Lists, tables and task boxes follow the body text's leading. */
   --ob-line-height: var(--ob-paragraph-line-height);
@@ -1659,6 +1660,7 @@ body {
   user-select: none;
 }
 
+.source-prose > p,
 .ProseMirror :where(.onebox-block, .viewport-group, blockquote) > p:where(:not([data-standalone-image], [data-display-math])) {
   margin-block: 0;
   padding-block: var(--ob-paragraph-inset);
@@ -1745,6 +1747,7 @@ body {
   font-weight: 600;
 }
 
+.source-prose a,
 .ProseMirror a {
   color: inherit;
   text-decoration: underline;
@@ -1760,6 +1763,7 @@ body {
 [data-follow-link] .ProseMirror .editor-image[data-image-href],
 [data-follow-link] .ProseMirror .editor-image[data-image-href] > img { cursor: pointer; }
 
+.source-prose a:hover,
 .ProseMirror a:hover {
   text-decoration-color: currentColor;
 }
@@ -1845,6 +1849,7 @@ body {
 }
 
 /* 引用保留 Notion 式边线，让正文、嵌套引用与代码有清楚的层次。 */
+.source-prose blockquote,
 .ProseMirror blockquote {
   margin: 0.55em 0;
   padding: 0.65em 0.85em 0.65em var(--ob-quote-indent);

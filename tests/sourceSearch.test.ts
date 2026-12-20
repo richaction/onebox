@@ -7,7 +7,7 @@ import { sideBrowser } from '../src/io/browser'
 import { desktopAttachments } from '../src/io/tauri'
 import { ai, type AiEvent } from '../src/io/ai'
 import { translateSource } from '../src/io/translation'
-import { mergeSource } from '../src/io/sourceStore'
+import { mergeSource, sourceStore } from '../src/io/sourceStore'
 import { downloadSourceBlocks, sourceBlocks } from '../src/core/sourceNotes'
 import { serializeMarkdownForFile } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
@@ -402,7 +402,8 @@ it('expands a truncated card, opens its original in the shared browser, and inse
     })
     click('.source-tabs button:last-child')
     click('button[type=submit]')
-    await vi.waitFor(() => expect(host.querySelector('.source-detail p')?.textContent).toBe(text))
+    await vi.waitFor(() => expect([...host.querySelectorAll('.source-detail .source-prose > p')]
+      .map(p => p.textContent)).toEqual(text.split('\n\n')))
     expect(recentSearches()).toEqual([{ sites: ['x', 'zhihu'], query: 'Rattle' }])
     expect(host.textContent).not.toContain('显示更多')
     expect(sideBrowser.open).not.toHaveBeenCalled()
@@ -457,6 +458,44 @@ it('keeps mixed media in order, omitting quoted posts, avatar images and untrust
   const [answer] = sources('zhihu', zh.items)
   expect(answer.excerpt).toHaveLength(2000)
   expect(answer.media?.map(media => media.kind)).toEqual(['image', 'video'])
+})
+
+it('searches saved sources without opening sites or requesting previews and pages through the local index', async () => {
+  const rows = Array.from({ length: 43 }, (_, i) => ({
+    site: 'x' as const, title: 'Entry ' + i, keyword: 'Solana', href: 'https://x.com/author/status/' + i,
+    excerpt: 'Rattle…', truncated: true, media: [{ kind: 'image' as const, url: 'https://pbs.twimg.com/media/demo.jpg' }],
+  }))
+  const load = vi.spyOn(sourceStore, 'load').mockImplementation(async (_, offset = 0) =>
+    ({ items: rows.slice(offset, offset + 40), more: offset === 0 }))
+  const online = [vi.spyOn(siteSearch, 'start'), vi.spyOn(siteSearch, 'post'), vi.spyOn(siteSearch, 'detail')]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(SourceSearch, { onInsert: () => true, onClose() {} }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  try {
+    click('.source-local input')
+    afterUiEvent(() => {
+      const input = host.querySelector<HTMLInputElement>('input[type=search]')!
+      input.value = 'Rattle'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(20))
+    expect(host.querySelector('.source-detail img')).toBeNull()
+    expect(host.querySelector('.source-detail mark')?.textContent).toBe('Rattle')
+    expect(recentSearches()).toHaveLength(0)
+    click('.source-pages button:last-child')
+    await vi.waitFor(() => expect(host.querySelector('.source-pages button:last-child')?.textContent).toBe('下一页'))
+    expect(load).toHaveBeenLastCalledWith({ query: 'Rattle', sites: ['x'] }, 40)
+    click('.source-pages button:last-child')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(3))
+    for (const action of online) expect(action).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    host.remove()
+    load.mockRestore()
+    for (const action of online) action.mockRestore()
+  }
 })
 
 it('refreshes saved posts by ID, preserves full text and discards translations of edited posts', async () => {
@@ -523,4 +562,41 @@ it('translates only the requested passage with a separate GPT thread', async () 
     expect(ai.start).toHaveBeenCalledWith('translate', 'Research', 'mock', undefined, { purpose: 'translation' })
     expect(ai.closeThread).toHaveBeenCalledWith('translate')
   } finally { mocks.forEach(mock => mock.mockRestore()) }
+})
+
+it('recovers missing X media through the public post resolver without preloading a video', async () => {
+  const cards = snapshot(`<article><a href="https://x.com/user/status/456"><time>1h</time></a>
+    <div data-testid="tweetText">News</div><div data-testid="tweetPhoto"></div></article>`, 'https://x.com/search')
+  const href = 'https://x.com/user/status/456'
+  const post = vi.spyOn(siteSearch, 'post').mockResolvedValue({
+    href, title: 'Author', excerpt: 'News',
+    media: [{ kind: 'image', url: 'https://pbs.twimg.com/media/photo.jpg' },
+      { kind: 'video', index: 2, poster: 'https://pbs.twimg.com/media/cover.jpg' }],
+  })
+  const stream = vi.spyOn(siteSearch, 'stream').mockResolvedValue('https://video.twimg.com/test.mp4')
+  const mocks = [post, stream, vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'poll').mockResolvedValue(JSON.stringify({ ...cards, paged: false }))]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(SourceSearch, { onInsert: () => true, onClose() {} }), host)
+  try {
+    afterUiEvent(() => {
+      const input = host.querySelector<HTMLInputElement>('input')!
+      input.value = 'News'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click())
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-media img')).toHaveLength(2))
+    expect(post).toHaveBeenCalledWith(href)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(stream).not.toHaveBeenCalled()
+    expect(host.querySelector('video')).toBeNull()
+    expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('photo.jpg')
+    expect(host.querySelector('.source-video img')?.getAttribute('src')).toContain('cover.jpg')
+  } finally {
+    dispose()
+    host.remove()
+    for (const mock of mocks) mock.mockRestore()
+  }
 })

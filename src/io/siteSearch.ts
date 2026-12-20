@@ -4,7 +4,7 @@ import type { BrowserBounds } from './browser'
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
 export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
-export type Source = { title: string; href: string; excerpt: string; truncated?: boolean; media?: SourceMedia[]; translation?: string }
+export type Source = { title: string; href: string; excerpt: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string }
 export type SearchItem = Source & { site: Site; keyword: string }
 
 export function postLink(text: string) {
@@ -143,7 +143,9 @@ export function sources(site: Site, items: Source[]) {
     const truncated = item.truncated === true || excerpt !== raw
     const title = clean(item.title).slice(0, 250)
     const media = sourceMedia(site, item.media)
+    const missing = site === 'x' && !media.length && (item.missingMedia === true || (Array.isArray(item.media) && item.media.length))
     if (title || excerpt || media.length) unique.set(href, {
+      ...(missing ? { missingMedia: true } : {}),
       href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}), ...(media.length ? { media } : {}),
     })
   }

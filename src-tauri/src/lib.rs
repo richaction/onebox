@@ -11,6 +11,7 @@ mod export;
 mod markdown;
 mod md_images;
 mod pdf;
+mod source_store;
 mod staging;
 mod subtitle_plugins;
 mod subtitles;
@@ -212,6 +213,7 @@ pub fn run() {
             browser::browser_reload,
             browser::browser_close,
             browser::site_search,
+            source_store::source_store,
             browser::site_results,
             browser::site_detail,
             browser::site_search_frame,

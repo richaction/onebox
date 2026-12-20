@@ -8,6 +8,7 @@ export type SearchSnapshot = {
   busy: boolean
   more: boolean
   cached?: number
+  moreCached?: boolean
   issues: { site: Site; kind: Issue }[]
 }
 
@@ -24,8 +25,10 @@ type Stream = {
 // Streams have separate cursors and deadlines. Published rows never move, even
 // if a second platform finishes signing in after a page has been displayed.
 export function sourceSession(keyword: string, sites: Site[], publish: (state: SearchSnapshot) => void,
-  previous: SearchItem[] = [], save?: (items: SearchItem[]) => void) {
+  previous: SearchItem[] = [], save?: (items: SearchItem[]) => void,
+  loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>) {
   const cached = new Map(previous.map(item => [sourceKey(item), item]))
+  let loadingCache = false
   const link = postLink(keyword)
   const streams: Stream[] = sites.map(site => ({ site, queue: [], started: false, done: false, loading: false, stalled: 0 }))
   const seen = new Map<string, SearchItem>()
@@ -51,10 +54,21 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
       count(s) < quota)
     for (const s of needed) if (!s.loading) void pull(s, quota)
     const shown = new Set(rows.map(sourceKey))
-    const history = previous.filter(item => !shown.has(sourceKey(item)))
+    const history = [...cached.values()].filter(item => !shown.has(sourceKey(item)))
+    if (loadMore && !loadingCache && rows.length + history.length <= goal) {
+      loadingCache = true
+      void loadMore().then(batch => {
+        for (const item of batch.items) cached.set(sourceKey(item), item)
+        if (!batch.more) loadMore = undefined
+      }).catch(() => { loadMore = undefined }).finally(() => {
+        loadingCache = false
+        update()
+      })
+    }
     publish({
-      rows: rows.concat(history), cached: history.length, busy: streams.some(s => s.loading),
-      more: available.some(s => s.queue.length || !s.done),
+      rows: rows.concat(history), cached: history.length, moreCached: !!loadMore,
+      busy: loadingCache || streams.some(s => s.loading),
+      more: !!loadMore || available.some(s => s.queue.length || !s.done),
       issues: streams.flatMap(s => s.issue ? [{ site: s.site, kind: s.issue }] : []),
     })
   }
@@ -154,7 +168,7 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
     },
     close() {
       closed = true
-      return siteSearch.frame().catch(() => {})
+      return streams.length ? siteSearch.frame().catch(() => {}) : Promise.resolve()
     },
   }
 }

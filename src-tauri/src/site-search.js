@@ -29,9 +29,11 @@
       const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
       const excerpt = text(body)
       const media = mediaFor(node, true)
+      const missingMedia = !media.length && [...node.querySelectorAll('[data-testid="tweetPhoto"],[data-testid="videoComponent"],a[href*="/photo/"],a[href*="/video/"]')]
+        .some(el => el.closest('article, [role="article"]') === node && !el.closest('[data-testid="quoteTweet"]'))
       const truncated = excerpt.length > 250000 || /(?:…|\.\.\.)$/.test(excerpt) || !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
         [...node.querySelectorAll('button, [role="button"]')].some(el => /^(?:显示更多|Show more)$/i.test(text(el)))
-      if (name || excerpt || media.length) items.push({ title, media, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
+      if (name || excerpt || media.length || missingMedia) items.push({ title, media, missingMedia, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
     } else {
       const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
       if (!link) continue

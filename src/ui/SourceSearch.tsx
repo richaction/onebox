@@ -4,12 +4,18 @@ import { postLink, preferredSites, recentSearches, rememberSites, saveSearches, 
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
-import { Highlight, SourcePreview, SourceTranslation } from './SourcePreview'
+import { Highlight, sourceSnippet, SourceBody, SourcePreview, SourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
 import './sourceSearch.css'
 
 const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
+
+function mediaLabel(item: SearchItem) {
+  const images = item.media?.filter(media => media.kind === 'image').length ?? 0
+  const videos = (item.media?.length ?? 0) - images
+  return [images && t('Image') + ' × ' + images, videos && t('Video') + ' × ' + videos].filter(Boolean).join(' · ')
+}
 
 function SourceMark(props: { site: Site }) {
   return <small class="source-mark" title={label(props.site)}>
@@ -36,7 +42,9 @@ export default function SourceSearch(props: {
   const [selected, setSelected] = createSignal<SearchItem[]>([])
   const [copyStatus, setCopyStatus] = createSignal('')
   const [notice, setNotice] = createSignal('')
-  const [storageError, setStorageError] = createSignal(typeof indexedDB === 'undefined')
+  const [storageError, setStorageError] = createSignal(false)
+  const [localOnly, setLocalOnly] = createSignal(false)
+  const [showMedia, setShowMedia] = createSignal(false)
   const [progress, setProgress] = createSignal('')
   let download: AbortController | undefined
   const [saving, setSaving] = createSignal(false)
@@ -88,11 +96,11 @@ export default function SourceSearch(props: {
 
   const storageFailed = () => setStorageError(true)
   const store = (query: string, items: SearchItem[]) => {
-    if (typeof indexedDB !== 'undefined') void sourceStore.save(query, items).catch(storageFailed)
+    void sourceStore.save(query, items).catch(storageFailed)
   }
   const forget = (entry?: RecentSearch) => {
     setRecent(saveSearches(entry ? recent().filter(item => item !== entry) : []))
-    if (typeof indexedDB !== 'undefined') void sourceStore.clear(entry).catch(storageFailed)
+    void sourceStore.clear(entry).catch(storageFailed)
   }
   const display = (snapshot: SearchSnapshot) => {
     setResult(snapshot)
@@ -142,14 +150,28 @@ export default function SourceSearch(props: {
     const id = generation
     submitted = link || keyword
     const entry = { sites: targets, query: submitted }
-    setRecent(saveSearches([entry, ...recent().filter(item =>
+    const local = localOnly()
+    setStorageError(false)
+    if (!local) setRecent(saveSearches([entry, ...recent().filter(item =>
       item.sites.join() !== targets.join() || item.query !== entry.query)]))
     setResult({ ...blank, busy: true })
     await closed
     if (id !== generation) return
-    const previous = typeof indexedDB === 'undefined' ? [] : await sourceStore.load(entry).catch(() => { storageFailed(); return [] })
+    let offset = 0
+    const load = async () => {
+      try {
+        const batch = await sourceStore.load(entry, offset)
+        offset += batch.items.length
+        return batch
+      } catch {
+        if (id === generation) storageFailed()
+        return { items: [], more: false }
+      }
+    }
+    const previous = await load()
     if (id !== generation) return
-    session = sourceSession(entry.query, targets, display, previous, rows => store(entry.query, rows))
+    session = sourceSession(entry.query, local ? [] : targets, display, previous.items,
+      rows => store(entry.query, rows), previous.more ? load : undefined)
     session.start()
   }
   const resume = async (site: Site) => {
@@ -176,17 +198,43 @@ export default function SourceSearch(props: {
     } catch { if (loginId === id) void closeLogin() }
   }
 
+  // Share one public lookup between failed images and missing video posters.
+  const fallback = new WeakMap<SearchItem, ReturnType<typeof siteSearch.post>>()
+  const publicPost = (item: SearchItem) => {
+    const pending = fallback.get(item)
+    if (pending) return pending
+    const lookup = siteSearch.post(item.href).catch(error => { fallback.delete(item); throw error })
+    fallback.set(item, lookup)
+    return lookup
+  }
+  const refreshMedia = async (item: SearchItem) => {
+    if (item.site !== 'x') return []
+    const id = generation
+    const post = await publicPost(item).catch(() => undefined)
+    const media = sourceMedia('x', post?.media)
+    if (media.length && !disposed && id === generation && media.length >= (item.media?.length ?? 0)) {
+      item.media = media
+      item.missingMedia = false
+      store(submitted, [item])
+    }
+    return media
+  }
   const expand = (item: SearchItem) => {
-    if (!item.truncated) return Promise.resolve(item)
+    if (!item.truncated) {
+      if (item.missingMedia && !item.media?.length) return refreshMedia(item).then(() => ({ ...item }))
+      return Promise.resolve(item)
+    }
     const cached = expanded.get(item)
     if (cached) return cached
     const id = generation
-    const pending = siteSearch.detail(item.href).then(result => {
+    const pending = siteSearch.detail(item.href).catch(() => null).then(async result => {
+      if (!result?.excerpt && item.site === 'x') result = await publicPost(item)
       const text = result?.excerpt?.trim()
       if (!text || text.length < item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length) throw new Error()
       const media = sourceMedia(item.site, result?.media)
       const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media }
-      if (!disposed && id === generation) store(item.keyword, [full])
+      if (full.missingMedia && !full.media?.length) await refreshMedia(full)
+      if (!disposed && id === generation) store(submitted, [full])
       return full
     }).catch(() => {
       expanded.delete(item)
@@ -196,20 +244,23 @@ export default function SourceSearch(props: {
     return pending
   }
   let readId = 0
-  const read = async (item?: SearchItem) => {
+  const read = async (item?: SearchItem, fetch = true) => {
     const id = ++readId
     setDetail(item)
-    setReading(!!item?.truncated)
-    if (!item?.truncated) return
+    setReading(fetch && !!(item?.truncated || item?.missingMedia))
+    if (!fetch || (!item?.truncated && !item?.missingMedia)) return
     const full = await expand(item)
     if (id !== readId || disposed) return
     setDetail(full)
     setReading(false)
   }
-  createEffect(active, item => { void read(item) })
+  createEffect(active, item => {
+    setShowMedia(!localOnly())
+    void read(item, !localOnly())
+  })
   const copy = async () => {
     try {
-      const full = await Promise.all(selected().map(expand))
+      const full = localOnly() ? selected() : await Promise.all(selected().map(expand))
       await navigator.clipboard.writeText(full.map(row => [row.title, row.excerpt, row.href].join('\n')).join('\n\n'))
       setCopyStatus(t('Copied.'))
     } catch { setCopyStatus(t('Copy failed.')) }
@@ -221,7 +272,7 @@ export default function SourceSearch(props: {
     setProgress('')
     setNotice('')
     try {
-      const full = entries.some(item => item.truncated) ? await Promise.all(entries.map(expand)) : entries
+      const full = entries.some(item => item.truncated || item.missingMedia) ? await Promise.all(entries.map(expand)) : entries
       if (disposed || controller.signal.aborted) return
       if (full.some(item => item.truncated)) {
         setNotice(t('Could not load the full text. Open the original or retry.'))
@@ -240,7 +291,11 @@ export default function SourceSearch(props: {
   }
   return <section class="source-panel" aria-label={t('Search sources')} data-activate-on-release>
     <header class="sources-heading">
-      <button type="button" onClick={props.onClose} aria-label={t('Back')} title={t('Back')}>‹</button>
+      <button type="button" onClick={props.onClose} aria-label={t('Back')} title={t('Back')}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M10.5 3 5.5 8l5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
       <strong>{t('Search sources')}</strong>
     </header>
     <div class="source-controls">
@@ -255,14 +310,23 @@ export default function SourceSearch(props: {
           }} />
         <button type="submit" disabled={!query().trim()}>{t('Search')}</button>
       </form>
-      <div class="source-tabs">
-        <For each={SITES}>{site =>
-          <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
-            disabled={sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
-            <Show when={sites().includes(site)}><span aria-hidden="true">✓ </span></Show>{label(site)}
-          </button>
-        }</For>
-        <Show when={result().cached}><small class="source-cached">{t('{0} saved results', result().cached!)}</small></Show>
+      <div class="source-filters">
+        <div class="source-tabs">
+          <For each={SITES}>{site =>
+            <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
+              disabled={sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
+              <Show when={sites().includes(site)}><span aria-hidden="true">✓ </span></Show>{label(site)}
+            </button>
+          }</For>
+        </div>
+        <label class="source-local">
+          <input type="checkbox" checked={localOnly()} disabled={saving()} onChange={event => {
+            setLocalOnly(event.currentTarget.checked)
+            void reset()
+          }} />
+          {t('Search locally only')}
+        </label>
+        <Show when={result().cached}><small class="source-cached">{t('{0} saved results', result().cached! + (result().moreCached ? '+' : ''))}</small></Show>
       </div>
       <Show when={storageError()}><small role="alert">{t('Local search storage unavailable')}</small></Show>
       <Show when={result() === blank && recent().length}>
@@ -332,8 +396,8 @@ export default function SourceSearch(props: {
                 }} />
               <button onClick={() => { setOriginal(undefined); setActive(item) }}>
                 <div class="source-meta"><strong>{item.title}</strong><SourceMark site={item.site} /></div>
-                <span><Highlight text={item.excerpt.slice(0, 500)} query={submitted} /></span>
-                <Show when={item.media?.length}><small>{item.media?.some(m => m.kind === 'video') ? t('Video') : t('Image')} · {item.media?.length}</small></Show>
+                <span><Highlight text={sourceSnippet(item, submitted)} query={submitted} /></span>
+                <Show when={item.media?.length}><small>{mediaLabel(item)}</small></Show>
               </button>
             </div>
           }</For>
@@ -341,25 +405,36 @@ export default function SourceSearch(props: {
         <Show when={original()} keyed fallback={
           <Show when={detail()} keyed>{item =>
             <article class="source-detail">
-              <div class="source-tools">
-                <h2>{item.title}</h2>
-                <button onClick={() => setOriginal(item.href)}>{t('View original')}</button>
-                <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
-                <SourceMark site={item.site} />
+              <div class="source-page">
+                <div class="source-tools">
+                  <h2>{item.title}</h2>
+                  <button title={item.href} onClick={() => setOriginal(item.href)}>{t('View original')}</button>
+                  <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
+                  <SourceMark site={item.site} />
+                </div>
+                <SourceBody text={item.excerpt} query={submitted} open={setOriginal} />
+                <Show when={!reading() && !item.truncated}>
+                  <SourceTranslation item={item} query={submitted} save={translation => {
+                    item.translation = translation
+                    store(submitted, [item])
+                  }} />
+                </Show>
+                <Show when={showMedia()} fallback={
+                  <Show when={item.media?.length || item.missingMedia}>
+                    <button class="source-load-media" onClick={() => {
+                      setShowMedia(true)
+                      if (!item.media?.length) void read(item)
+                    }}>{t('Load online preview')}</button>
+                  </Show>
+                }><SourcePreview item={item} refresh={() => refreshMedia(item)} /></Show>
+                <Show when={showMedia() && !reading() && item.missingMedia && !item.media?.length}>
+                  <button onClick={() => { fallback.delete(item); void read(item) }}>{t('Retry')}</button>
+                </Show>
+                <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
+                <Show when={!reading() && item.truncated}>
+                  <button onClick={() => void read(active())}>{localOnly() ? t('Load full text online') : t('Could not load. Retry')}</button>
+                </Show>
               </div>
-              <p><Highlight text={item.excerpt} query={submitted} /></p>
-              <Show when={!reading() && !item.truncated}>
-                <SourceTranslation item={item} save={translation => {
-                  item.translation = translation
-                  store(submitted, [item])
-                }} />
-              </Show>
-              <SourcePreview item={item} />
-              <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
-              <Show when={!reading() && item.truncated}>
-                <button onClick={() => void read(active())}>{t('Could not load. Retry')}</button>
-              </Show>
-              <button class="source-link" onClick={() => setOriginal(item.href)}>{item.href}</button>
             </article>
           }</Show>
         }>{url => <BrowserPanel request={{ url, id: 1 }} onClose={() => setOriginal(undefined)}
