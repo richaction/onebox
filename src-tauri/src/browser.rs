@@ -86,7 +86,10 @@ mod platform {
 
     thread_local! {
         // Main-thread only: AppKit objects never leave the main thread.
-        static SEARCH: RefCell<Option<View>> = const { RefCell::new(None) };
+        static DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
+        static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
+        static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     }
 
@@ -282,8 +285,19 @@ mod platform {
 
     // Login and search share a website store. Keep the results view outside the
     // visible area. A detached WKWebView doesn't lay out X's virtualized feed.
-    fn clear_search() {
-        SEARCH.with(|slot| {
+    type Slot = &'static std::thread::LocalKey<RefCell<Option<View>>>;
+
+    fn source_slot(site: &str) -> Result<Slot, String> {
+        match site {
+            "x" => Ok(&X_RESULTS),
+            "zhihu" => Ok(&ZHIHU_RESULTS),
+            "login" => Ok(&LOGIN),
+            _ => Err("未知搜索来源".into()),
+        }
+    }
+
+    fn clear_search(slot: Slot) {
+        slot.with(|slot| {
             if let Some(view) = slot.take() {
                 unsafe {
                     view.web.setNavigationDelegate(None);
@@ -295,9 +309,9 @@ mod platform {
         });
     }
 
-    pub async fn search(app: AppHandle, url: Url, login: Option<Bounds>) -> Result<(), String> {
+    async fn load_source(app: AppHandle, url: Url, login: Option<Bounds>, slot: Slot) -> Result<(), String> {
         on_main(&app.clone(), move |mtm| {
-            clear_search();
+            clear_search(slot);
             let (parent, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
             let rect = login.map(|b| frame(&parent, b))
                 .unwrap_or_else(|| NSRect::new(NSPoint::new(-1100., 0.), NSSize::new(1100., 1800.)));
@@ -327,15 +341,24 @@ mod platform {
             }
             parent.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
             load(&web, &url);
-            SEARCH.with(|slot| slot.replace(Some(View { web, _delegate: delegate, login: login.is_some() })));
+            slot.with(|slot| slot.replace(Some(View { web, _delegate: delegate, login: login.is_some() })));
             Ok(())
         }).await?
     }
 
-    pub async fn search_frame(app: &AppHandle, bounds: Option<Bounds>) -> Result<(), String> {
+    pub async fn search(app: AppHandle, site: &str, url: Url, login: Option<Bounds>) -> Result<(), String> {
+        load_source(app, url, login, if login.is_some() { &LOGIN } else { source_slot(site)? }).await
+    }
+
+    pub async fn search_frame(app: &AppHandle, bounds: Option<Bounds>, site: Option<String>) -> Result<(), String> {
+        let target = site.as_deref().map(source_slot).transpose()?;
         on_main(app, move |_| {
-            let Some(bounds) = bounds else { return clear_search() };
-            SEARCH.with(|slot| {
+            let Some(bounds) = bounds else {
+                if let Some(slot) = target { return clear_search(slot) }
+                for slot in [&X_RESULTS, &ZHIHU_RESULTS, &LOGIN] { clear_search(slot) }
+                return;
+            };
+            LOGIN.with(|slot| {
                 if let Some(view) = slot.borrow().as_ref().filter(|view| view.login) {
                     if let Some(parent) = unsafe { view.web.superview() } {
                         view.web.setFrame(frame(&parent, bounds));
@@ -345,19 +368,46 @@ mod platform {
         }).await
     }
 
-    pub async fn results(app: &AppHandle, advance: bool) -> Result<Option<String>, String> {
+    // One short-lived reader uses the same cookie store without navigating
+    // the result list, losing its scroll position or replacing the side browser.
+    pub async fn detail(app: AppHandle, url: Url) -> Result<Option<String>, String> {
+        static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _lock = READER.lock().await;
+        load_source(app.clone(), url.clone(), None, &DETAIL).await?;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(9), async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                if let Some(text) = evaluate(&app, &DETAIL, false, Some(url.clone())).await? {
+                    return Ok(Some(text));
+                }
+            }
+        }).await.unwrap_or(Ok(None));
+        on_main(&app, |_| clear_search(&DETAIL)).await?;
+        result
+    }
+
+    pub async fn results(app: &AppHandle, site: &str, advance: bool) -> Result<Option<String>, String> {
+        evaluate(app, source_slot(site)?, advance, None).await
+    }
+
+    async fn evaluate(app: &AppHandle, slot: Slot, advance: bool, detail: Option<Url>) -> Result<Option<String>, String> {
         let (send, receive) = oneshot::channel();
-        on_main(app, move |_| SEARCH.with(|slot| {
+        on_main(app, move |_| slot.with(|slot| {
             let view = slot.borrow();
             let Some(view) = view.as_ref() else { return };
             // The DOM can be ready while unrelated subresources are still loading.
-            let login = view.login;
+            if let Some(expected) = &detail {
+                let Some(current) = url_of(unsafe { view.web.URL() }) else { return };
+                if current.origin() != expected.origin() || current.path() != expected.path() { return }
+            }
             let send = RefCell::new(Some(send));
             let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {
                 let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string());
                 if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
             });
-            let script = NSString::from_str(if login {
+            let script = NSString::from_str(if detail.is_some() {
+                include_str!("site-detail.js")
+            } else if view.login {
                 r#"document.documentElement?.hasAttribute('data-onebox-resume') ? '{"status":"connected"}' : null"#
             } else if advance {
                 include_str!("site-scroll.js")
@@ -510,26 +560,54 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
         };
         let mut url = parse(address)?;
         if login.is_none() { url.query_pairs_mut().append_pair("q", query.trim()); }
-        return platform::search(app, url, login).await;
+        return platform::search(app, &site, url, login).await;
     }
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, site, query, login); Err("当前平台不支持站内搜索".into()) }
 }
 
-#[tauri::command]
-pub async fn site_results(app: AppHandle, advance: Option<bool>) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
-    return platform::results(&app, advance.unwrap_or(false)).await;
-    #[cfg(not(target_os = "macos"))]
-    { let _ = (app, advance); Ok(None) }
+fn source_url(href: &str) -> Result<Url, String> {
+    let url = parse(href)?;
+    let path = url.path().split('/').skip(1).collect::<Vec<_>>();
+    let number = |s: &str| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit());
+    let valid = match (url.host_str(), path.as_slice()) {
+        (Some("x.com"), [user, "status", id]) => number(id) && !user.is_empty()
+            && user.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        (Some("www.zhihu.com"), ["question", question, "answer", id]) => number(question) && number(id),
+        (Some("zhuanlan.zhihu.com"), ["p", id]) => number(id),
+        _ => false,
+    };
+    if valid && url.scheme() == "https" && url.port().is_none() && url.username().is_empty()
+        && url.password().is_none() && url.query().is_none() && url.fragment().is_none() {
+        Ok(url)
+    } else {
+        Err("无效的资料链接".into())
+    }
 }
 
 #[tauri::command]
-pub async fn site_search_frame(app: AppHandle, bounds: Option<Bounds>) -> Result<(), String> {
+pub async fn site_detail(app: AppHandle, href: String) -> Result<Option<String>, String> {
+    let url = source_url(&href)?;
     #[cfg(target_os = "macos")]
-    return platform::search_frame(&app, bounds).await;
+    return platform::detail(app, url).await;
     #[cfg(not(target_os = "macos"))]
-    { let _ = (app, bounds); Ok(()) }
+    { let _ = (app, url); Ok(None) }
+}
+
+#[tauri::command]
+pub async fn site_results(app: AppHandle, site: String, advance: Option<bool>) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    return platform::results(&app, &site, advance.unwrap_or(false)).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, site, advance); Ok(None) }
+}
+
+#[tauri::command]
+pub async fn site_search_frame(app: AppHandle, bounds: Option<Bounds>, site: Option<String>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return platform::search_frame(&app, bounds, site).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, bounds, site); Ok(()) }
 }
 
 #[cfg(test)]
@@ -548,6 +626,17 @@ mod tests {
         assert!(!web("mailto:someone@example.com"));
         let packaged = Url::parse("tauri://localhost").unwrap();
         assert!(web_address(&Url::parse("http://localhost:1420/").unwrap(), &packaged));
+    }
+
+    #[test]
+    fn only_reads_direct_source_permalinks() {
+        for valid in ["https://x.com/a/status/3", "https://www.zhihu.com/question/1/answer/2", "https://zhuanlan.zhihu.com/p/42"] {
+            assert!(source_url(valid).is_ok());
+        }
+        for denied in ["https://x.com/home", "https://x.com.fake/a/status/3", "http://x.com/a/status/3",
+            "https://user@x.com/a/status/3", "https://x.com/a/status/3?token=a", "https://www.zhihu.com/question/2"] {
+            assert!(source_url(denied).is_err());
+        }
     }
 
     #[test]

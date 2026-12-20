@@ -10,6 +10,7 @@ import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import SourceSearch from './ui/SourceSearch'
+import { appendSourceNotes, sourceBlocks } from './core/sourceNotes'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -2013,15 +2014,17 @@ export default function App() {
         <div class="editor-content">
           <Show when={searching()}>
             <SourceSearch onClose={toggleSearch}
+              onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))}
               onInsert={(items) => {
                 const editor = handle?.editor
-                if (!editor?.isEditable || loading() || gallery()?.layout()) return false
-                return editor.chain().focus().insertContentAt(editor.state.selection.to, items.map(item => ({
-                  type: 'paragraph', content: [
-                    { type: 'text', text: item.title, marks: [{ type: 'link', attrs: { href: item.href } }] },
-                    ...(item.excerpt ? [{ type: 'text', text: ' · ' + item.excerpt }] : []),
-                  ],
-                }))).run()
+                if (loading() || developmentPreparing) return false
+                if (editor?.isEditable && path() && /\.(md|markdown)$/i.test(path()!) && !gallery()?.layout()) {
+                  return editor.chain().focus().insertContentAt(editor.state.selection.to, sourceBlocks(items)).run()
+                }
+                return appendSourceNotes(items, workspace()?.root).then(paths => {
+                  refreshWorkspace()
+                  return paths
+                })
               }} />
           </Show>
           <div inert={searching() || !!selectionPreview()}

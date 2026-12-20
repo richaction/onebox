@@ -9,7 +9,7 @@
     return state('login')
   }
   if (location.pathname !== '/search') return null
-  const text = node => (node?.textContent ?? '').trim().slice(0, 1600)
+  const text = node => (node?.innerText || node?.textContent || '').trim()
   const items = []
   const nodes = document.querySelectorAll(x ? 'article, [role="article"]' : '.SearchResult-Card .ContentItem, .List-item .ContentItem')
   for (const node of nodes) {
@@ -28,13 +28,16 @@
       const title = name.includes('@') ? name : [name, '@' + handle].filter(Boolean).join(' ')
       const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
       const excerpt = text(body)
-      if (name || excerpt) items.push({ title, excerpt, href: link.origin + link.pathname.replace(/\/$/, '') })
+      const truncated = !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
+        [...node.querySelectorAll('button, [role="button"]')].some(el => /^(?:显示更多|Show more)$/i.test(text(el)))
+      if (name || excerpt) items.push({ title, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
     } else {
       const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
       if (!link) continue
       const title = text(node.querySelector('.ContentItem-title, h2'))
       const excerpt = text(node.querySelector('.RichText, .RichContent-inner'))
-      if (title || excerpt) items.push({ title, excerpt, href: link.href })
+      const truncated = /\/answer\/|\/p\//.test(link.pathname)
+      if (title || excerpt) items.push({ title, excerpt: excerpt.slice(0, 1600), truncated, href: link.href })
     }
     if (items.length >= 40) break
   }

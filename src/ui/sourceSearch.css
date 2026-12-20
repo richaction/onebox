@@ -66,6 +66,19 @@
 .source-repeat svg { width: 14px; flex: none; }
 .source-repeat span { flex: 1; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text); }
 .source-repeat small { font-size: 12px; }
+.source-tabs button:disabled { cursor: default; }
+.source-tabs button span { color: var(--ob-text-secondary); }
+.source-issues, .source-issue, .source-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.source-issues { padding: 0 12px 8px; color: var(--ob-text-secondary); }
+.source-issues button { color: var(--ob-text); background: var(--ob-bg-hover); }
+.source-row small { color: var(--ob-text-secondary); font-weight: normal; margin-right: 7px; }
+.source-tools { margin-bottom: 14px; font-size: 12px; }
+.source-tools small { margin-right: auto; }
+.source-tools button { background: var(--ob-bg-hover); }
+.source-tools button:disabled, .source-actions button:disabled { opacity: .5; cursor: default; }
+.source-panel .source-link { display: block; padding: 4px 0; font-size: 12px; color: var(--ob-text-secondary); text-align: start; overflow-wrap: anywhere; max-width: 100%; }
+.source-panel .source-link:hover { text-decoration: underline; }
+.source-save-status { padding: 10px 14px; text-align: center; overflow-wrap: anywhere; }
 .source-connect { margin-inline-start: auto; }
 .source-notice { display: grid; justify-items: center; gap: 14px; margin-top: 12vh; }
 .source-notice small { padding: 0 20px; text-align: center; color: var(--ob-text-secondary); font-size: 12px; }

@@ -1,0 +1,27 @@
+// Read only the target post or answer. Never import the comments, sidebar or forms.
+(() => {
+  const path = location.pathname
+  let body
+  if (location.origin === 'https://x.com') {
+    const id = path.match(/^\/\w+\/status\/(\d+)$/)?.[1]
+    if (!id) return null
+    const cards = [...document.querySelectorAll('[role="article"], article')]
+    const card = cards.find(node => [...node.querySelectorAll('a[href*="/status/"]')].some(link =>
+      link.origin === location.origin && link.pathname.endsWith('/status/' + id)
+      && link.closest('[role="article"], article') === node))
+    body = card?.querySelector('[data-testid="tweetText"], [lang][dir]')
+  } else if (location.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(path)) {
+    body = document.querySelector('.Post-RichTextContainer .RichText, .Post-RichText, .Post-RichTextContainer')
+  } else if (location.origin === 'https://www.zhihu.com') {
+    const id = path.match(/^\/question\/\d+\/answer\/(\d+)$/)?.[1]
+    if (!id) return null
+    const answer = [...document.querySelectorAll('.AnswerItem')].find(node =>
+      node.getAttribute('data-zop')?.includes('"itemId":' + id + ',') ||
+      [...node.querySelectorAll('meta[itemprop="url"], a[href*="/answer/"]')].some(link =>
+        (link.content || link.href || '').split('?')[0].endsWith('/answer/' + id)))
+    body = answer?.querySelector('.RichContent-inner .RichText, .RichContent-inner')
+  }
+  const text = (body?.innerText || body?.textContent || '').trim()
+  if (!text || text.length > 250000 || /(?:显示更多|展开阅读全文|Show more|Read more)$/i.test(text)) return null
+  return text
+})()

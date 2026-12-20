@@ -1,10 +1,20 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
+import { sourceSession, type SearchSnapshot } from '../src/io/sourceSession'
+import { sideBrowser } from '../src/io/browser'
+import { sourceBlocks } from '../src/core/sourceNotes'
+import { serializeMarkdownForFile } from '../src/core/markdown'
+import { schema } from '../src/core/schema'
 import { afterUiEvent } from './uiEvents'
 import { postLink, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
 import SourceSearch from '../src/ui/SourceSearch'
+
+afterEach(() => {
+  localStorage.removeItem('onebox.sourceSearch.sites')
+  localStorage.removeItem('onebox.sourceSearch.recent')
+})
 
 const code = readFileSync(new URL('../src-tauri/src/site-search.js', import.meta.url), 'utf8')
 const read = new Function('document', 'location', 'return ' + code.trimStart().slice(code.indexOf('(() =>')))
@@ -31,7 +41,7 @@ it('reads rendered post text and article titles but never imports form values or
   const zh = snapshot(`<div class="SearchResult-Card"><div class="ContentItem">
     <h2><a href="https://www.zhihu.com/question/42/answer/14?ref=1">回答</a></h2>
     <div class="RichText">实际内容</div></div></div>`, 'https://www.zhihu.com/search')
-  expect(sources('zhihu', zh.items)).toEqual([{ title: '回答', excerpt: '实际内容', href: 'https://www.zhihu.com/question/42/answer/14' }])
+  expect(sources('zhihu', zh.items)).toEqual([{ title: '回答', excerpt: '实际内容', truncated: true, href: 'https://www.zhihu.com/question/42/answer/14' }])
   expect(snapshot('<input value="private">', 'https://x.com/i/jf/onboarding/web')).toEqual({ status: 'login' })
   expect(snapshot('<div class="SignFlow"></div>', 'https://www.zhihu.com/search')).toEqual({ status: 'login' })
   expect(snapshot('', 'https://www.zhihu.com/search')).toBeNull()
@@ -104,7 +114,9 @@ it('only shows the login dialog on request, resumes the query, and collects acro
     expect(start).toHaveBeenNthCalledWith(3, 'x', '笔记 #AI', undefined)
     expect(host.querySelector('dialog[open]')).toBeNull()
     click('.source-row input')
-    click('.source-tabs [aria-pressed="false"]')
+    click('.source-tabs button:last-child')
+    click('.source-tabs button:first-child')
+    click('button[type=submit]')
     await vi.waitFor(() => expect(host.querySelector('.source-row')?.textContent).toContain('Two'))
     expect(host.querySelector('.source-detail h2')?.textContent).toBe('Two')
     click('.source-row input')
@@ -149,7 +161,7 @@ it('lets users cancel or retry even when WebKit never calls back', async () => {
     await vi.advanceTimersByTimeAsync(18001)
     afterUiEvent(() => {})
     expect(poll).toHaveBeenCalledTimes(1)
-    expect(host.querySelector('.source-notice')?.textContent).toContain('搜索超时')
+    expect(host.textContent).toContain('搜索超时')
     click('.source-notice button')
     await vi.advanceTimersByTimeAsync(10)
     expect(start).toHaveBeenCalledTimes(2)
@@ -255,6 +267,8 @@ it('remembers submitted searches across visits and can replay, remove and clear 
     click('button[type=submit]')
     await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
     click('.source-tabs button:last-child')
+    click('.source-tabs button:first-child')
+    click('button[type=submit]')
     await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
     enter('笔记')
     click('button[type=submit]')
@@ -263,9 +277,9 @@ it('remembers submitted searches across visits and can replay, remove and clear 
     click('button[type=submit]')
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(recentSearches()).toEqual([
-      { site: 'x', query: 'https://x.com/i/status/20' },
-      { site: 'zhihu', query: '笔记' },
-      { site: 'x', query: '笔记' },
+      { sites: ['x'], query: 'https://x.com/i/status/20' },
+      { sites: ['zhihu'], query: '笔记' },
+      { sites: ['x'], query: '笔记' },
     ])
     dispose()
     dispose = mount()
@@ -274,7 +288,7 @@ it('remembers submitted searches across visits and can replay, remove and clear 
     click('.source-recent-row:nth-child(2) .source-repeat')
     await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(4))
     expect(start).toHaveBeenLastCalledWith('zhihu', '笔记', undefined)
-    expect(recentSearches()[0]).toEqual({ site: 'zhihu', query: '笔记' })
+    expect(recentSearches()[0]).toEqual({ sites: ['zhihu'], query: '笔记' })
     enter('')
     click('.source-recent-row > button:last-child')
     expect(recentSearches()).toHaveLength(2)
@@ -292,8 +306,121 @@ it('remembers submitted searches across visits and can replay, remove and clear 
 
 it('limits local history to the 20 most recent searches', () => {
   try {
-    saveSearches(Array.from({ length: 25 }, (_, i) => ({ site: 'x', query: String(i) })))
+    saveSearches(Array.from({ length: 25 }, (_, i) => ({ sites: ['x'], query: String(i) })))
     expect(recentSearches()).toHaveLength(20)
     expect(recentSearches().at(-1)?.query).toBe('19')
   } finally { saveSearches([]) }
+})
+
+it('mixes two independent sources into 20-result pages with stable overflow', async () => {
+  const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  const frame = vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  const poll = vi.spyOn(siteSearch, 'poll').mockImplementation(async site => JSON.stringify({
+    status: 'ready', items: Array.from({ length: 20 }, (_, i) => ({
+      title: site + String(i), href: site === 'x' ? 'https://x.com/user/status/' + i : 'https://zhuanlan.zhihu.com/p/' + i,
+    })),
+  }))
+  let latest!: SearchSnapshot
+  const session = sourceSession('Rattle', ['x', 'zhihu'], snapshot => { latest = snapshot })
+  try {
+    session.start()
+    expect(start).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(latest.busy).toBe(false))
+    expect(latest.rows).toHaveLength(20)
+    expect(latest.rows.filter(item => item.site === 'zhihu')).toHaveLength(10)
+    const first = latest.rows
+    session.next()
+    expect(latest.rows).toHaveLength(40)
+    expect(latest.rows.slice(0, 20)).toEqual(first)
+    expect(latest.more).toBe(false)
+    expect(poll).toHaveBeenCalledTimes(2)
+  } finally {
+    await session.close()
+    for (const mock of [start, frame, poll]) mock.mockRestore()
+  }
+})
+
+it('keeps other sources usable when one needs login and only retries that source', async () => {
+  const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  const frame = vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  const poll = vi.spyOn(siteSearch, 'poll')
+    .mockResolvedValueOnce('{"status":"login"}')
+    .mockResolvedValueOnce('{"status":"ready","items":[{"title":"Answer","href":"https://zhuanlan.zhihu.com/p/22"}]}')
+    .mockResolvedValueOnce('{"status":"ready","items":[{"title":"Post","href":"https://x.com/a/status/42"}]}')
+  let latest!: SearchSnapshot
+  const session = sourceSession('Rattle', ['x', 'zhihu'], snapshot => { latest = snapshot })
+  try {
+    session.start()
+    await vi.waitFor(() => expect(latest.busy).toBe(false))
+    expect(latest.issues).toEqual([{ site: 'x', kind: 'login' }])
+    expect(latest.rows.map(r => r.title)).toEqual(['Answer'])
+    session.retry('x')
+    await vi.waitFor(() => expect(latest.busy).toBe(false))
+    expect(latest.rows.map(r => r.title)).toEqual(['Answer', 'Post'])
+    expect(start.mock.calls.map(call => call[0])).toEqual(['x', 'zhihu', 'x'])
+  } finally {
+    await session.close()
+    for (const mock of [start, frame, poll]) mock.mockRestore()
+  }
+})
+
+it('expands a truncated card, opens its original in the shared browser, and inserts the expanded text', async () => {
+  const href = 'https://x.com/example/status/42'
+  const text = 'First paragraph\n\n' + '细节'.repeat(900)
+  const onInsert = vi.fn(async () => ['/workspace/2026-12-20_Rattle.md'])
+  const detail = vi.spyOn(siteSearch, 'detail').mockResolvedValue(text)
+  const mocks = [
+    detail, vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined),
+    vi.spyOn(siteSearch, 'poll').mockImplementation(async site => JSON.stringify(site === 'x'
+      ? { status: 'ready', items: [{ href, title: 'Author', excerpt: 'First paragraph 显示更多' }] }
+      : { status: 'empty' })),
+    vi.spyOn(sideBrowser, 'open').mockResolvedValue(undefined),
+    vi.spyOn(sideBrowser, 'bounds').mockResolvedValue(undefined),
+    vi.spyOn(sideBrowser, 'visible').mockResolvedValue(undefined),
+    vi.spyOn(sideBrowser, 'events').mockResolvedValue(() => {}),
+  ]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const dispose = render(() => createComponent(SourceSearch, { onInsert, onClose() {} }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  try {
+    const input = host.querySelector<HTMLInputElement>('input')!
+    afterUiEvent(() => {
+      input.value = 'Rattle'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    click('.source-tabs button:last-child')
+    click('button[type=submit]')
+    await vi.waitFor(() => expect(host.querySelector('.source-detail p')?.textContent).toBe(text))
+    expect(recentSearches()).toEqual([{ sites: ['x', 'zhihu'], query: 'Rattle' }])
+    expect(host.textContent).not.toContain('显示更多')
+    expect(sideBrowser.open).not.toHaveBeenCalled()
+    click('.source-tools button')
+    await vi.waitFor(() => expect(sideBrowser.open).toHaveBeenCalledWith(href, expect.anything()))
+    click('.browser-toolbar button:last-child')
+    click('.source-tools button:last-child')
+    await vi.waitFor(() => expect(host.textContent).toContain('2026-12-20_Rattle.md'))
+    expect(onInsert).toHaveBeenCalledWith([expect.objectContaining({ keyword: 'Rattle', excerpt: text, href })])
+    expect(detail).toHaveBeenCalledTimes(1)
+  } finally {
+    dispose()
+    host.remove()
+    for (const mock of mocks) mock.mockRestore()
+  }
+})
+
+it('extracts just the requested original and renders full source paragraphs with their link', () => {
+  const detailCode = readFileSync(new URL('../src-tauri/src/site-detail.js', import.meta.url), 'utf8')
+  const extract = new Function('document', 'location', 'return ' + detailCode.slice(detailCode.indexOf('(() =>')))
+  const page = document.implementation.createHTMLDocument('')
+  const href = 'https://x.com/u/status/22'
+  page.body.innerHTML = '<article><a href="https://x.com/other/status/9"></a><div lang="en" dir="auto">reply</div></article>' +
+    '<article><a href="' + href + '"></a><div lang="en" dir="auto">Full content</div></article>'
+  expect(extract(page, new URL(href))).toBe('Full content')
+  expect(extract(page, new URL('https://x.com/u/status/3'))).toBeNull()
+  const content = sourceBlocks([{ title: 'Test', site: 'x', href, keyword: 'rattle', excerpt: 'First\n\nSecond' }])
+  const markdown = serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content }))
+  expect(markdown).toContain('[Test](' + href + ')')
+  expect(markdown).toContain('First\n\nSecond')
 })

@@ -1,44 +1,63 @@
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
-import { postLink, recentSearches, saveSearches, siteSearch, sources, type RecentSearch, type Site, type Source } from '../io/siteSearch'
+import { postLink, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, SITES, type SearchItem, type Site } from '../io/siteSearch'
+import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
+import BrowserPanel from './BrowserPanel'
 import './sourceSearch.css'
 
-const PAGE_SIZE = 20
-
-type State = 'idle' | 'busy' | 'login' | 'ready' | 'empty' | 'timeout' | 'error'
+const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
+const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
 export default function SourceSearch(props: {
   onClose: () => void
-  onInsert: (items: Source[]) => boolean
+  onInsert: (items: SearchItem[]) => boolean | Promise<string[]>
+  onExternal?: (url: string) => void
 }) {
-  const [site, setSite] = createSignal<Site>('x')
+  const [sites, setSites] = createSignal(preferredSites())
   const [query, setQuery] = createSignal('')
   const [recent, setRecent] = createSignal(recentSearches())
-  const [state, setState] = createSignal<State>('idle')
-  const [items, setItems] = createSignal<Source[]>([])
-  const [active, setActive] = createSignal<Source>()
-  const [selected, setSelected] = createSignal<Source[]>([])
+  const [result, setResult] = createSignal(blank)
+  const [page, setPage] = createSignal(0)
+  const [items, setItems] = createSignal<SearchItem[]>([])
+  const [active, setActive] = createSignal<SearchItem>()
+  const [selected, setSelected] = createSignal<SearchItem[]>([])
   const [copyStatus, setCopyStatus] = createSignal('')
-  const [insertFailed, setInsertFailed] = createSignal(false)
-  const label = (target = site()) => target === 'x' ? 'X' : t('Zhihu')
+  const [notice, setNotice] = createSignal('')
+  const [saving, setSaving] = createSignal(false)
+  const [login, setLogin] = createSignal<Site>()
+  const [original, setOriginal] = createSignal<string>()
+  const [detail, setDetail] = createSignal<SearchItem>()
+  const [reading, setReading] = createSignal(false)
+  const expanded = new WeakMap<SearchItem, Promise<SearchItem>>()
   let input!: HTMLInputElement
   let dialog!: HTMLDialogElement
   let loginPage!: HTMLDivElement
+  let list: HTMLDivElement | undefined
+  let session: ReturnType<typeof sourceSession> | undefined
+  let disposed = false
   let generation = 0
-  let timer: ReturnType<typeof setTimeout>
-  let deadline: ReturnType<typeof setTimeout>
+  let requested = 0
+  let loginId = 0
+  let loginTimer: ReturnType<typeof setTimeout>
+  let submitted = ''
   const bounds = () => {
     const { x, y, width, height } = loginPage.getBoundingClientRect()
     return { x, y, width, height }
   }
-  const stop = (release = true) => {
-    generation++
-    clearTimeout(timer)
-    clearTimeout(deadline)
+  const closeLogin = () => {
+    loginId++
+    clearTimeout(loginTimer)
     if (dialog?.open) dialog.close()
-    if (release) return siteSearch.frame().catch(() => {})
+    setLogin(undefined)
+    return siteSearch.frame(undefined, 'login').catch(() => {})
   }
-  onCleanup(() => { void stop() })
+  onCleanup(() => {
+    disposed = true
+    generation++
+    loginId++
+    clearTimeout(loginTimer)
+    void session?.close()
+  })
   onSettled(() => {
     input.focus()
     const place = () => {
@@ -50,166 +69,161 @@ export default function SourceSearch(props: {
     return () => { resize.disconnect(); window.removeEventListener('resize', place) }
   })
 
-  // Keep only this search's rows. X removes old cards while scrolling, so
-  // cache by post ID and keep any overflow for the next page.
-  const rows: Source[] = []
-  const seen = new Set<string>()
-  const [page, setPage] = createSignal(0)
-  const [ended, setEnded] = createSignal(false)
-  const [paged, setPaged] = createSignal(false)
-  const [loadingPage, setLoadingPage] = createSignal(0)
-  let list: HTMLDivElement | undefined
-  const display = (index: number) => {
-    const batch = rows.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
-    if (!batch.length) return
-    if (index !== page() || !active()) {
+  const display = (snapshot: SearchSnapshot) => {
+    setResult(snapshot)
+    const index = Math.min(requested, Math.max(0, Math.ceil(snapshot.rows.length / PAGE_SIZE) - 1))
+    const batch = snapshot.rows.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
+    if (!batch.includes(active()!)) {
+      setOriginal(undefined)
       setActive(batch[0])
       if (list) list.scrollTop = 0
     }
     setPage(index)
     setItems(batch)
   }
-  const run = async (target: Site, options: { login?: boolean; next?: number; keyword?: string } = {}) => {
-    const { login = false, next, keyword = query() } = options
-    const continuing = next !== undefined
-    const index = next ?? 0
-    const text = keyword.trim()
-    const link = !continuing && !login && postLink(text)
-    const cleared = stop(!continuing)
-    const id = generation
-    setLoadingPage(index)
+  const turnPage = (index: number) => {
+    requested = index
+    display(result())
+    if (result().rows.length < (index + 1) * PAGE_SIZE && result().more) session?.next()
+  }
+  const reset = () => {
+    generation++
+    const closed = session?.close()
+    session = undefined
+    requested = 0
+    display(blank)
+    setNotice('')
     setCopyStatus('')
-    if (!continuing) {
-      rows.length = 0
-      seen.clear()
-      setPage(0)
-      setPaged(false)
-      setEnded(false)
-      setSite(link ? 'x' : target)
-      setItems([])
-      setActive(undefined)
-      setState('idle')
-      if (!text && !login) { input.focus(); return }
-      if (!login) {
-        // Store only the query and platform. Drop tracking parameters on X links.
-        const entry: RecentSearch = { site: link ? 'x' : target, query: link || text }
-        setRecent(saveSearches([entry, ...recent().filter(item =>
-          item.site !== entry.site || item.query !== entry.query)]))
-      }
-    }
-    if (login) dialog.showModal()
-    setState('busy')
-    const finish = (status: State, release = true) => {
-      if (id !== generation) return
-      void stop(release)
-      setState(status)
-    }
-    const fail = (status: 'timeout' | 'error' = 'error') => finish(status, !rows.length)
-    // Cover stalled commands as well as empty polls. Signing in is user-paced.
-    if (!login) deadline = setTimeout(() => fail('timeout'), 18000)
-    await cleared
-    if (generation !== id) return
-    if (link) {
-      try {
-        const post = await siteSearch.post(link)
-        if (generation !== id) return
-        rows.push(...sources('x', [post]))
-        display(0)
-        finish(rows.length ? 'ready' : 'error')
-      } catch { fail() }
-      return
-    }
-    let stalled = 0
+    return closed
+  }
+  const choose = (values: Site[]) => {
+    setSites(values)
+    rememberSites(values)
+  }
+  const toggle = (site: Site) => {
+    const next = SITES.filter(value => value === site ? !sites().includes(value) : sites().includes(value))
+    if (next.length) choose(next)
+  }
+  const run = async (values = sites(), text = query()) => {
+    const keyword = text.trim()
+    if (!keyword) return
+    const link = postLink(keyword)
+    const targets: Site[] = link ? ['x'] : values
+    const closed = reset()
+    const id = generation
+    submitted = link || keyword
+    const entry = { sites: targets, query: submitted }
+    setRecent(saveSearches([entry, ...recent().filter(item =>
+      item.sites.join() !== targets.join() || item.query !== entry.query)]))
+    setResult({ ...blank, busy: true })
+    await closed
+    if (id !== generation) return
+    session = sourceSession(submitted, targets, display)
+    session.start()
+  }
+  const resume = async (site: Site) => {
+    const current = session
+    await closeLogin()
+    if (session === current) current?.retry(site)
+  }
+  const connect = async (site: Site) => {
+    const id = ++loginId
+    setLogin(site)
+    dialog.showModal()
     const poll = async () => {
-      if (generation !== id) return
+      if (loginId !== id) return
       try {
-        const raw = await siteSearch.poll()
-        if (generation !== id) return
-        const result = raw && JSON.parse(raw)
-        if (login) {
-          if (result?.status === 'connected') return void run(target)
-        } else if (result?.status === 'ready') {
-          const before = rows.length
-          for (const row of sources(target, result.items)) {
-            const key = postLink(row.href) || row.href
-            if (seen.has(key)) continue
-            seen.add(key)
-            rows.push(row)
-          }
-          if (rows.length !== before) display(index)
-          if (!rows.length) return fail()
-          setPaged(!!result.paged)
-          if (!result.paged) return finish('ready')
-          if (rows.length >= (index + 1) * PAGE_SIZE) return finish('ready', false)
-          const moved = await siteSearch.advance()
-          if (generation !== id) return
-          stalled = moved || rows.length > before ? 0 : stalled + 1
-          if (stalled >= 8) {
-            setEnded(true)
-            return finish('ready')
-          }
-        } else if (result?.status === 'empty' && rows.length) {
-          setEnded(true)
-          return finish('ready')
-        } else if (result?.status === 'login' || result?.status === 'empty') {
-          return finish(result.status)
-        } else if (result?.status === 'error') return fail()
-        timer = setTimeout(poll, login ? 250 : 450)
-      } catch { fail() }
+        const raw = await siteSearch.poll('login')
+        if (loginId !== id) return
+        if (raw && JSON.parse(raw).status === 'connected') return void resume(site)
+        loginTimer = setTimeout(poll, 300)
+      } catch { if (loginId === id) void closeLogin() }
     }
     try {
-      if (!continuing) await siteSearch.start(target, text, login ? bounds() : undefined)
+      await siteSearch.start(site, submitted, bounds())
       await poll()
-    } catch { fail() }
+    } catch { if (loginId === id) void closeLogin() }
   }
-  const turnPage = (index: number) => {
-    if (index < 0 || state() === 'busy') return
-    if (ended() || rows.length >= (index + 1) * PAGE_SIZE) {
-      display(index)
-      setState('ready')
-    } else {
-      display(index)
-      void run(site(), { next: index })
-    }
+
+  const expand = (item: SearchItem) => {
+    if (!item.truncated) return Promise.resolve(item)
+    const cached = expanded.get(item)
+    if (cached) return cached
+    const pending = siteSearch.detail(item.href).then(text => {
+      if (!text?.trim() || text.trim().length < item.excerpt.length) throw new Error()
+      return { ...item, excerpt: text.trim(), truncated: false }
+    }).catch(() => {
+      expanded.delete(item)
+      return item
+    })
+    expanded.set(item, pending)
+    return pending
   }
-  const cancel = () => {
-    setState(dialog.open ? 'login' : rows.length ? 'ready' : 'idle')
-    void stop(!rows.length)
+  let readId = 0
+  const read = async (item?: SearchItem) => {
+    const id = ++readId
+    setDetail(item)
+    setReading(!!item?.truncated)
+    if (!item?.truncated) return
+    const full = await expand(item)
+    if (id !== readId || disposed) return
+    setDetail(full)
+    setReading(false)
   }
+  createEffect(active, item => { void read(item) })
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(selected().map(row => [row.title, row.excerpt, row.href].join('\n')).join('\n\n'))
+      const full = await Promise.all(selected().map(expand))
+      await navigator.clipboard.writeText(full.map(row => [row.title, row.excerpt, row.href].join('\n')).join('\n\n'))
       setCopyStatus(t('Copied.'))
     } catch { setCopyStatus(t('Copy failed.')) }
   }
-  const insert = () => {
-    const success = props.onInsert(selected())
-    setInsertFailed(!success)
-    if (success) props.onClose()
+  const insert = async (entries: SearchItem[]) => {
+    if (saving()) return
+    setSaving(true)
+    setNotice('')
+    try {
+      const full = entries.some(item => item.truncated) ? await Promise.all(entries.map(expand)) : entries
+      if (disposed) return
+      if (full.some(item => item.truncated)) {
+        setNotice(t('Could not load the full text. Open the original or retry.'))
+        return
+      }
+      const saved = props.onInsert(full)
+      if (saved === true) return props.onClose()
+      if (!saved) throw new Error()
+      const paths = await saved
+      setSelected(current => current.filter(item => !entries.some(entry => entry.href === item.href)))
+      setNotice(t('Saved to {0}', paths.join(' · ')))
+    } catch { setNotice(t('Could not save')) }
+    finally { setSaving(false) }
   }
-
   return <section class="source-panel" aria-label={t('Search sources')} data-activate-on-release>
     <header class="sources-heading">
       <button type="button" onClick={props.onClose} aria-label={t('Back')} title={t('Back')}>‹</button>
       <strong>{t('Search sources')}</strong>
     </header>
     <div class="source-controls">
-      <form class="source-field" onSubmit={event => { event.preventDefault(); void run(site()) }}>
+      <form class="source-field" onSubmit={event => { event.preventDefault(); void run() }}>
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
           <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
         </svg>
         <input type="search" ref={input} value={query()} aria-label={t('Keywords')} placeholder={t('Search X or Zhihu, or paste an X post link')}
           onInput={event => {
             setQuery(event.currentTarget.value)
-            if (!event.currentTarget.value && state() !== 'idle') void run(site(), { keyword: '' })
+            if (!event.currentTarget.value && result() !== blank) void reset()
           }} />
         <button type="submit" disabled={!query().trim()}>{t('Search')}</button>
       </form>
       <div class="source-tabs">
-        <button aria-pressed={site() === 'x' ? 'true' : 'false'} onClick={() => run('x')}>X</button>
-        <button aria-pressed={site() === 'zhihu' ? 'true' : 'false'} onClick={() => run('zhihu')}>{t('Zhihu')}</button>
+        <For each={SITES}>{site =>
+          <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
+            disabled={sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
+            <Show when={sites().includes(site)}><span aria-hidden="true">✓ </span></Show>{label(site)}
+          </button>
+        }</For>
       </div>
-      <Show when={state() === 'idle' && recent().length}>
+      <Show when={result() === blank && recent().length}>
         <section class="source-recent" aria-label={t('Recent searches')}>
           <header>
             <span>{t('Recent searches')}</span>
@@ -220,15 +234,16 @@ export default function SourceSearch(props: {
               <div class="source-recent-row">
                 <button class="source-repeat" title={entry.query} onClick={() => {
                   setQuery(entry.query)
-                  void run(entry.site, { keyword: entry.query })
+                  choose(entry.sites)
+                  void run(entry.sites, entry.query)
                 }}>
                   <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
                     <circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" />
                   </svg>
                   <span>{entry.query}</span>
-                  <small>{label(entry.site)}</small>
+                  <small>{entry.sites.map(label).join(' · ')}</small>
                 </button>
-                <button aria-label={t('Remove {0} from {1} search history', entry.query, label(entry.site))}
+                <button aria-label={t('Remove {0} from {1} search history', entry.query, entry.sites.map(label).join(' · '))}
                   onClick={() => setRecent(saveSearches(recent().filter(item => item !== entry)))}>×</button>
               </div>
             }</For>
@@ -236,19 +251,30 @@ export default function SourceSearch(props: {
         </section>
       </Show>
     </div>
-    <Show when={state() !== 'idle' && !items().length}>
+    <Show when={result() !== blank && !items().length && (result().busy || !result().issues.length)}>
       <div class="source-notice" role="status">
-        <strong>{state() === 'busy' ? t('Searching…') : state() === 'login' ? t('Sign in to view results.')
-          : state() === 'timeout' ? t('Search timed out. Check your network or system proxy and try again.')
-          : state() === 'empty' ? t('No matches found.') : t('Could not read results.')}</strong>
-        <Show when={state() === 'login'}>
-          <Show when={site() === 'x'}>
-            <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
-          </Show>
-          <button onClick={() => run(site(), { login: true })}>{t('Sign in on {0}', label())}</button>
+        <Show when={result().busy}>
+          <strong>{t('Searching…')}</strong>
+          <button onClick={() => void reset()}>{t('Cancel')}</button>
         </Show>
-        <Show when={state() === 'busy'}><button onClick={cancel}>{t('Cancel')}</button></Show>
-        <Show when={state() === 'error' || state() === 'timeout'}><button onClick={() => run(site())}>{t('Retry')}</button></Show>
+        <Show when={!result().busy && !result().issues.length}><strong>{t('No matches found.')}</strong></Show>
+      </div>
+    </Show>
+    <Show when={result().issues.length}>
+      <div class={items().length ? 'source-issues' : 'source-notice'} role="status">
+        <For each={result().issues}>{issue =>
+          <div class="source-issue">
+            <Show when={issue.kind === 'login'} fallback={<>
+              <span>{label(issue.site)} · {issue.kind === 'timeout' ? t('Search timed out.') : t('Could not read results.')}</span>
+              <button onClick={() => session?.retry(issue.site)}>{t('Retry')}</button>
+            </>}>
+              <Show when={!items().length && issue.site === 'x'}>
+                <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
+              </Show>
+              <button onClick={() => void connect(issue.site)}>{t('Sign in on {0}', label(issue.site))}</button>
+            </Show>
+          </div>
+        }</For>
       </div>
     </Show>
     <Show when={items().length}>
@@ -262,62 +288,65 @@ export default function SourceSearch(props: {
                   setSelected(rows => event.currentTarget.checked
                     ? [...rows, item] : rows.filter(row => row.href !== item.href))
                 }} />
-              <button onClick={() => setActive(item)}>
-                <strong>{item.title}</strong><span>{item.excerpt}</span>
+              <button onClick={() => { setOriginal(undefined); setActive(item) }}>
+                <small>{label(item.site)}</small><strong>{item.title}</strong><span>{item.excerpt}</span>
               </button>
             </div>
           }</For>
         </div>
-        <Show when={active()} keyed>{item =>
-          <article class="source-detail">
-            <small>{label()}</small>
-            <h2>{item.title}</h2>
-            <p>{item.excerpt}</p>
-            <small>{item.href}</small>
-          </article>
-        }</Show>
+        <Show when={original()} keyed fallback={
+          <Show when={detail()} keyed>{item =>
+            <article class="source-detail">
+              <div class="source-tools">
+                <small>{label(item.site)}</small>
+                <button onClick={() => setOriginal(item.href)}>{t('View original')}</button>
+                <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into Markdown')}</button>
+              </div>
+              <h2>{item.title}</h2>
+              <p>{item.excerpt}</p>
+              <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
+              <Show when={!reading() && item.truncated}>
+                <button onClick={() => void read(active())}>{t('Could not load. Retry')}</button>
+              </Show>
+              <button class="source-link" onClick={() => setOriginal(item.href)}>{item.href}</button>
+            </article>
+          }</Show>
+        }>{url => <BrowserPanel request={{ url, id: 1 }} onClose={() => setOriginal(undefined)}
+            onExternal={href => props.onExternal?.(href)} onSource={() => setOriginal(undefined)} />}</Show>
       </div>
     </Show>
-    <Show when={paged() && items().length}>
+    <Show when={items().length && (result().busy || result().more || page() > 0 || result().rows.length > PAGE_SIZE)}>
       <nav class="source-pages" aria-label={t('Result pages')}>
-        <button disabled={page() === 0 || state() === 'busy' || state() === 'login'}
+        <button disabled={page() === 0 || result().busy}
           onClick={() => turnPage(page() - 1)}>{t('Previous page')}</button>
         <span aria-live="polite">{t('Page {0}', page() + 1)} · {page() * PAGE_SIZE + 1}–{page() * PAGE_SIZE + items().length}</span>
-        <Show when={state() === 'busy'}>
+        <Show when={result().busy} fallback={
+          <button disabled={!result().more && (page() + 1) * PAGE_SIZE >= result().rows.length}
+            onClick={() => turnPage(page() + (items().length === PAGE_SIZE ? 1 : 0))}>{t('Next page')}</button>
+        }>
           <span>{t('Searching…')}</span>
-          <button onClick={cancel}>{t('Cancel')}</button>
-        </Show>
-        <Show when={state() === 'ready'}>
-          <button disabled={ended() && (page() + 1) * PAGE_SIZE >= rows.length}
-            onClick={() => turnPage(page() + (items().length === PAGE_SIZE ? 1 : 0))}>
-            {items().length < PAGE_SIZE && !ended() ? t('Load more') : t('Next page')}
-          </button>
-        </Show>
-        <Show when={state() === 'timeout' || state() === 'error'}>
-          <span>{state() === 'timeout' ? t('Search timed out.') : t('Could not read results.')}</span>
-          <button onClick={() => turnPage(loadingPage())}>{t('Retry')}</button>
-        </Show>
-        <Show when={state() === 'login'}>
-          <button onClick={() => run(site(), { login: true })}>{t('Sign in on {0}', label())}</button>
+          <button onClick={() => void reset()}>{t('Cancel')}</button>
         </Show>
       </nav>
     </Show>
     <Show when={selected().length}>
       <footer class="source-actions">
-        <button onClick={() => { setSelected([]); setInsertFailed(false) }}>{t('Cancel')}</button>
+        <button onClick={() => { setSelected([]); setNotice('') }}>{t('Cancel')}</button>
         <button onClick={copy}>{t('Copy selected sources')}</button>
         <span role="status">{copyStatus()}</span>
-        <button class="source-connect" onClick={insert}>{t('Insert selected ({0})', selected().length)}</button>
+        <button class="source-connect" disabled={saving()} onClick={() => void insert(selected())}>{t('Insert selected ({0})', selected().length)}</button>
       </footer>
-      <Show when={insertFailed()}><p role="alert">{t('Switch to an editable document to insert sources.')}</p></Show>
     </Show>
-    <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); cancel() }}>
+    <Show when={saving() || notice()}>
+      <div class="source-save-status" role="status">{saving() ? t('Saving…') : notice()}</div>
+    </Show>
+    <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); void closeLogin() }}>
       <div class="source-actions">
-        <button onClick={cancel}>{t('Cancel')}</button>
-        <strong>{site() === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
-        <button onClick={() => run(site())}>{t('Done')}</button>
+        <button onClick={() => void closeLogin()}>{t('Cancel')}</button>
+        <strong>{login() === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
+        <button onClick={() => login() && void resume(login()!)}>{t('Done')}</button>
       </div>
-      <Show when={site() === 'x'}>
+      <Show when={login() === 'x'}>
         <p class="source-login-help">{t('Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.')}</p>
       </Show>
       <div class="source-login-page" ref={loginPage} />
