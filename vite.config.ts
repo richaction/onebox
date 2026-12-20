@@ -1,12 +1,33 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileViewerRenderers } from '@file-viewer/vite-plugin'
-import { defineConfig } from 'vite'
+import { defineConfig, send } from 'vite'
 import type { Plugin } from 'vite'
 import solid from '@solidjs/vite-plugin'
 import { codeLanguageIds } from './src/core/codeLanguages.ts'
 import { developmentBridge } from './scripts/dev-bridge.mjs'
 import pkg from './package.json' with { type: 'json' }
+
+const previewDir = `node_modules/.onebox-preview/${pkg.dependencies['@file-viewer/web-full']}`
+
+// The viewer plugin serves manifests, vendor files and WASM in dev, but
+// the classic scripts also need to be served unchanged outside public/.
+function servePreviewScripts(): Plugin {
+  return {
+    name: 'onebox-serve-preview-scripts',
+    configureServer({ config, middlewares }) {
+      const directory = resolve(config.root, previewDir, 'file-viewer')
+      middlewares.use('/file-viewer', (req, res, next) => {
+        const path = req.url?.split('?')[0]
+        if (!path || !/^\/(?:flyfish-file-viewer-web-full\.iife|renderers\/(?:assets\/)?[\w.-]+)\.js$/u.test(path)) return next()
+        // The 'js' alias would append large inline source maps to these bundles.
+        readFile(resolve(directory, path.slice(1)))
+          .then(script => send(req, res, script, 'text/javascript', {}))
+          .catch(next)
+      })
+    },
+  }
+}
 
 function trimPreviewAssets(): Plugin {
   let previewAssets: string
@@ -53,8 +74,9 @@ export default defineConfig({
     solid(), developmentBridge(),
     fileViewerRenderers({
       inject: false,
-      copyAssets: { publicDir: `node_modules/.onebox-preview/${pkg.dependencies['@file-viewer/web-full']}` },
+      copyAssets: { publicDir: previewDir },
     }),
+    servePreviewScripts(),
     trimPreviewAssets(),
   ],
   clearScreen: false,
