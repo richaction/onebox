@@ -3029,7 +3029,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview-step:is(:hover, :focus-visible):not(:disabled) { background: var(--ob-bg-hover); color: var(--ob-text); }
 .rich-preview-step:disabled { opacity: .3; cursor: default; }
 
-.rich-preview-close {
+:is(.rich-preview-close, .rich-preview-dialog-bar > .motion-toggle) {
   display: grid;
   flex: none;
   place-items: center;
@@ -3043,11 +3043,11 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   cursor: pointer;
 }
 
-.rich-preview-close:is(:hover, :focus-visible) {
+:is(.rich-preview-close, .rich-preview-dialog-bar > .motion-toggle):is(:hover, :focus-visible) {
   background: var(--preview-control-hover);
 }
 
-.rich-preview-close:focus-visible {
+:is(.rich-preview-close, .rich-preview-dialog-bar > .motion-toggle):focus-visible {
   outline: 2px solid var(--ob-text-secondary);
   outline-offset: -3px;
 }
@@ -3645,8 +3645,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   user-select: none; -webkit-user-select: none;
 }
 .animation-frame { background: transparent; cursor: pointer; }
-.rich-preview-dialog-content:has(> .motion-image) { position: relative; }
-.motion-toggle {
+:where(.animation-frame, .gallery-tile) > .motion-toggle {
   position: absolute; z-index: 1; bottom: 8px; left: 8px;
   width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
   display: grid; place-items: center; cursor: pointer; background: rgb(20 20 20 / .68);
@@ -3662,11 +3661,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 :is(.animation-frame, .gallery-tile):hover > .motion-toggle,
 .motion-toggle:is([data-paused=true], :focus-visible) { opacity: 1; }
-.rich-preview-dialog-content > .motion-toggle {
-  top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: 40px; height: 40px;
-}
-.rich-preview-dialog-content > .motion-toggle[data-paused=false]:not(:focus-visible) { pointer-events: none; }
 .gallery-tile:has(.motion-toggle) figcaption { padding-left: 42px; pointer-events: none; }
 .motion-image { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .gallery-view[data-layout="portrait"] .gallery-tile:has(.motion-image) { aspect-ratio: var(--ratio, 1); align-self: start; }

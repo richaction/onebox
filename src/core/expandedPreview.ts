@@ -55,6 +55,7 @@ export function showExpandedPreview(
   let dispose: (() => void) | void
   let navigation: ReturnType<typeof enableExpandedPreviewZoom> | undefined
   const release = () => {
+    navigation?.playback?.remove()
     navigation?.toolbar.remove()
     navigation?.destroy()
     navigation = undefined
@@ -86,6 +87,10 @@ export function showExpandedPreview(
     const media = content.firstElementChild
     if (media instanceof SVGSVGElement || media instanceof HTMLElement) {
       navigation = enableExpandedPreviewZoom(viewport, content, media)
+      if (navigation.playback) {
+        navigation.playback.dataset.activateOnRelease = ''
+        bar.insertBefore(navigation.playback, close)
+      }
       bar.insertBefore(navigation.toolbar, close)
     }
     if (!navigation) {
@@ -166,7 +171,15 @@ export function showExpandedPreview(
       pager.onCopy(index)
       return
     }
-    if (event.altKey || event.ctrlKey || event.metaKey || navigation?.zoomed()) return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === ' ' && navigation?.playback && !event.shiftKey && !event.isComposing) {
+      if (event.target instanceof HTMLButtonElement && event.target !== navigation.playback) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) navigation.playback.click()
+      return
+    }
+    if (navigation?.zoomed()) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     event.stopPropagation()

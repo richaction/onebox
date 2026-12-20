@@ -34,6 +34,7 @@ function clampOffset(offset: number, start: number, size: number, viewportSize: 
 }
 
 export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLElement, media: PreviewMedia) {
+  const playback = media instanceof HTMLVideoElement ? content.querySelector<HTMLButtonElement>(':scope > .motion-toggle') : null
   const toolbar = viewport.ownerDocument.createElement('div')
   toolbar.className = 'rich-preview-zoom-tools'
   toolbar.setAttribute('role', 'group')
@@ -247,11 +248,11 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   viewport.onpointerup = (event) => {
     if (drag?.id !== event.pointerId) return
     if (drag.active) dragTo(event)
-    else if (media instanceof HTMLVideoElement) {
+    else if (playback) {
       const rect = media.getBoundingClientRect()
       if (event.clientX >= rect.left && event.clientX <= rect.right &&
           event.clientY >= rect.top && event.clientY <= rect.bottom) {
-        content.querySelector<HTMLButtonElement>('.motion-toggle')?.click()
+        playback.click()
       }
     }
     endDrag(event)
@@ -259,7 +260,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   viewport.onpointercancel = viewport.onlostpointercapture = endDrag
 
   return {
-    toolbar,
+    toolbar, playback,
     /** Magnified past the default fit, so the arrow keys pan rather than page. */
     zoomed: () => scale > 1,
     destroy() {

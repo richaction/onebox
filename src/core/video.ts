@@ -66,7 +66,8 @@ export function motionToggle(media: HTMLVideoElement) {
   button.className = 'motion-toggle'
   const sync = () => {
     button.dataset.paused = String(media.paused)
-    button.setAttribute('aria-label', media.paused ? t('Play animation') : t('Pause animation'))
+    button.title = media.paused ? t('Play animation') : t('Pause animation')
+    button.setAttribute('aria-label', button.title)
   }
   media.addEventListener('play', sync)
   media.addEventListener('pause', sync)

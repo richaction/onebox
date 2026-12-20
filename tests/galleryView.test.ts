@@ -409,6 +409,34 @@ it('switches a saved video to a silent looping image, and back, without changing
   expect(markdown()).toContain(clip)
 })
 
+it('keeps animation playback in the preview bar and removes it on static images', async () => {
+  const { tiles } = mount(album + '\n\n[![loop](cover.jpg)](loop.mp4 "onebox-animation")')
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4))
+  tiles()[3].click()
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!
+  const toggle = () => dialog.querySelector<HTMLButtonElement>('.rich-preview-dialog-bar .motion-toggle')
+  await vi.waitFor(() => expect(toggle()).toBeTruthy())
+  const media = dialog.querySelector<HTMLVideoElement>('video.motion-image')!
+  expect(dialog.querySelector('.rich-preview-dialog-content button, video[controls], [role=slider]')).toBeNull()
+  let paused = false
+  Object.defineProperty(media, 'paused', { get: () => paused })
+  vi.spyOn(media, 'pause').mockImplementation(() => { paused = true; media.dispatchEvent(new Event('pause')) })
+  vi.spyOn(media, 'play').mockImplementation(async () => { paused = false; media.dispatchEvent(new Event('play')) })
+  media.dispatchEvent(new Event('play'))
+  expect(toggle()!.title).toBe('暂停动图')
+  toggle()!.click()
+  expect(media.paused).toBe(true)
+  expect(toggle()!.title).toBe('播放动图')
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+  expect(media.paused).toBe(false)
+  expect(toggle()!.title).toBe('暂停动图')
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+  await vi.waitFor(() => expect(dialog.querySelector('.rich-preview-dialog-content img')).toBeTruthy())
+  expect(toggle()).toBeNull()
+  expect(media.paused).toBe(true)
+  dialog.close()
+})
+
 it('imports an X GIF from Add Images as an MP4 in the photo grid', async () => {
   const { host, markdown, tiles } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
