@@ -9,6 +9,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
+import SourceSearch from './ui/SourceSearch'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -144,9 +145,11 @@ export default function App() {
   const [sidebarVisible, setSidebarVisible] = createSignal(restored?.sidebarVisible ?? true)
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
+  const [searching, setSearching] = createSignal(false)
   // The side browser: a page opened from a document link, with the link's text while it still exists.
   const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
   createEffect(() => [path(), loading(), preview()] as const, () => {
+    setSearching(false)
     setWechat(undefined)
     // The page stays when the document changes; it no longer points back into this document.
     setBrowser((current) => current && { request: current.request })
@@ -308,6 +311,10 @@ export default function App() {
     })
   }
   const sideBrowserAvailable = mac
+  const toggleSearch = () => {
+    if (browser()) closeBrowser()
+    setSearching(open => !open)
+  }
   let browserRequests = 0
   /** Opens a web page in the side browser; `from` is the document link it came from, if any. */
   const openBrowser = (url: string, from?: number) => {
@@ -1011,6 +1018,7 @@ export default function App() {
   }
 
   const openWorkspaceEntry = (entry: WorkspaceEntry) => {
+    setSearching(false)
     const current = workspace()
     if (!current) return
     if (entry.path !== activeFile()) setLinkHistory([])
@@ -1656,6 +1664,10 @@ export default function App() {
 
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
+    if (searching()) {
+      if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) setSearching(false)
+      return
+    }
     if (event.key === 'Escape' && loading()) {
       event.preventDefault()
       cancelLoad = true
@@ -1975,6 +1987,16 @@ export default function App() {
             title={`${sidebarLabel()}（${mac ? '⌘' : 'Ctrl+'}\\）`} onClick={toggleSidebar}>
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
+          <Show when={sideBrowserAvailable && !preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion()}>
+            <button type="button" class="source-search-toggle" data-activate-on-release
+              aria-expanded={searching() ? 'true' : 'false'} title={t('Search sources')}
+              onClick={toggleSearch}>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+              </svg>
+              {t('Search sources')}
+            </button>
+          </Show>
         </header>
       </Show>
       <div class="editor-layout">
@@ -1989,8 +2011,21 @@ export default function App() {
           </div>
         </Show>
         <div class="editor-content">
-          <div inert={!!selectionPreview()}
-            class={['editor-current-content', { 'editor-current-content-covered': !!selectionPreview() }]}>
+          <Show when={searching()}>
+            <SourceSearch onClose={toggleSearch}
+              onInsert={(items) => {
+                const editor = handle?.editor
+                if (!editor?.isEditable || loading() || gallery()?.layout()) return false
+                return editor.chain().focus().insertContentAt(editor.state.selection.to, items.map(item => ({
+                  type: 'paragraph', content: [
+                    { type: 'text', text: item.title, marks: [{ type: 'link', attrs: { href: item.href } }] },
+                    ...(item.excerpt ? [{ type: 'text', text: ' · ' + item.excerpt }] : []),
+                  ],
+                }))).run()
+              }} />
+          </Show>
+          <div inert={searching() || !!selectionPreview()}
+            class={['editor-current-content', { 'editor-current-content-covered': searching() || !!selectionPreview() }]}>
             <div class="editor-document" inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
               <div class="editor-document-main">
@@ -2101,7 +2136,7 @@ export default function App() {
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? t('Loading') : saving() ? t('Saving') : workspaceMoving() ? t('Moving') : workspaceImporting() ? t('Importing') : activeFile() && (preview() || readonly()) ? t('Read-only') : ''}</span>
         <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
-        <Show when={(!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
+        <Show when={!searching() && (!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
           <span class="document-word-count" title={t('Counts individual Chinese characters and English words')}>{wordCount().read().toLocaleString(locale)} {t('words')}</span>
         </Show>
         <Show when={desktop}>

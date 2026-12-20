@@ -85,12 +85,14 @@ mod platform {
 
     thread_local! {
         // Main-thread only: AppKit objects never leave the main thread.
+        static SEARCH: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     }
 
     struct Ivars {
         app: AppHandle,
         own: Url,
+        search_host: Option<String>,
     }
 
     fn url_of(url: Option<Retained<NSURL>>) -> Option<Url> {
@@ -119,6 +121,15 @@ mod platform {
                     decide.call((WKNavigationActionPolicy::Cancel,));
                     return;
                 };
+                if let Some(host) = &self.ivars().search_host {
+                    // Never let a different origin replace the site named by the login dialog.
+                    if unsafe { action.targetFrame() }.is_none_or(|f| unsafe { f.isMainFrame() }) {
+                        let allowed = url.scheme() == "https" && url.host_str() == Some(host)
+                            && url.port().is_none() && unsafe { action.targetFrame() }.is_some();
+                        decide.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+                        return;
+                    }
+                }
                 if matches!(url.scheme(), "about" | "blob" | "data") {
                     decide.call((WKNavigationActionPolicy::Allow,));
                 } else if web_address(&url, &self.ivars().own) {
@@ -130,7 +141,7 @@ mod platform {
                         decide.call((WKNavigationActionPolicy::Allow,));
                     }
                 } else {
-                    if !matches!(url.scheme(), "http" | "https") {
+                    if self.ivars().search_host.is_none() && !matches!(url.scheme(), "http" | "https") {
                         hand_to_system(&url);
                     }
                     decide.call((WKNavigationActionPolicy::Cancel,));
@@ -144,7 +155,7 @@ mod platform {
                     decide.call((WKNavigationResponsePolicy::Allow,));
                 } else {
                     if let Some(url) = url_of(unsafe { response.response().URL() }) {
-                        hand_to_system(&url);
+                        if self.ivars().search_host.is_none() { hand_to_system(&url); }
                     }
                     decide.call((WKNavigationResponsePolicy::Cancel,));
                 }
@@ -152,6 +163,7 @@ mod platform {
 
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+                if self.ivars().search_host.is_some() { return; }
                 if let Some(url) = url_of(unsafe { web.URL() }) {
                     emit(&self.ivars().app, BrowserEvent::Loading { url: url.to_string() });
                 }
@@ -176,6 +188,7 @@ mod platform {
         unsafe impl WKUIDelegate for Delegate {
             #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
             fn create(&self, web: &WKWebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WKWebView {
+                if self.ivars().search_host.is_some() { return std::ptr::null_mut(); }
                 // window.open() and target=_blank: load here instead of opening a window.
                 if let Some(url) = url_of(unsafe { action.request().URL() }) {
                     if web_address(&url, &self.ivars().own) {
@@ -189,13 +202,14 @@ mod platform {
     );
 
     impl Delegate {
-        fn new(mtm: MainThreadMarker, app: AppHandle, own: Url) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(Ivars { app, own });
+        fn new(mtm: MainThreadMarker, app: AppHandle, own: Url, search_host: Option<String>) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Ivars { app, own, search_host });
             unsafe { msg_send![super(this), init] }
         }
 
         /// Loading stopped (finished or failed): report where the page is and its title.
         fn settle(&self, web: &WKWebView) {
+            if self.ivars().search_host.is_some() { return; }
             let app = &self.ivars().app;
             if let Some(url) = url_of(unsafe { web.URL() }) {
                 emit(app, BrowserEvent::Loaded { url: url.to_string() });
@@ -265,6 +279,74 @@ mod platform {
         receive.await.map_err(|_| "主线程任务被取消".to_owned())
     }
 
+    // Search gets a separate view with the same website store. Only sign-in is attached
+    // to the window. Never navigate the reader or expose the login page to the editor.
+    fn clear_search() {
+        SEARCH.with(|slot| {
+            if let Some(view) = slot.take() {
+                unsafe {
+                    view.web.setNavigationDelegate(None);
+                    view.web.setUIDelegate(None);
+                    view.web.stopLoading();
+                    view.web.removeFromSuperview();
+                }
+            }
+        });
+    }
+
+    pub async fn search(app: AppHandle, url: Url, login: Option<Bounds>) -> Result<(), String> {
+        on_main(&app.clone(), move |mtm| {
+            clear_search();
+            let (parent, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
+            let rect = login.map(|b| frame(&parent, b))
+                .unwrap_or_else(|| NSRect::new(NSPoint::new(0., 0.), NSSize::new(1100., 900.)));
+            let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            unsafe { config.setWebsiteDataStore(&data_store(mtm)) };
+            let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect, &config) };
+            let delegate = Delegate::new(mtm, app.clone(), super::own_origin(&app), url.host_str().map(String::from));
+            unsafe {
+                web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            }
+            if login.is_some() {
+                parent.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
+            }
+            load(&web, &url);
+            SEARCH.with(|slot| slot.replace(Some(View { web, _delegate: delegate })));
+            Ok(())
+        }).await?
+    }
+
+    pub async fn search_frame(app: &AppHandle, bounds: Option<Bounds>) -> Result<(), String> {
+        on_main(app, move |_| {
+            let Some(bounds) = bounds else { return clear_search() };
+            SEARCH.with(|slot| {
+                if let Some(view) = slot.borrow().as_ref() {
+                    if let Some(parent) = unsafe { view.web.superview() } {
+                        view.web.setFrame(frame(&parent, bounds));
+                    }
+                }
+            });
+        }).await
+    }
+
+    pub async fn results(app: &AppHandle) -> Result<Option<String>, String> {
+        let (send, receive) = oneshot::channel();
+        on_main(app, move |_| SEARCH.with(|slot| {
+            let view = slot.borrow();
+            let Some(view) = view.as_ref() else { return };
+            if unsafe { view.web.isLoading() } { return }
+            let send = RefCell::new(Some(send));
+            let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {
+                let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string());
+                if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
+            });
+            let script = NSString::from_str(include_str!("site-search.js"));
+            unsafe { view.web.evaluateJavaScript_completionHandler(&script, Some(&handler)) };
+        })).await?;
+        Ok(receive.await.unwrap_or(None))
+    }
+
     pub async fn open(app: &AppHandle, url: Url, bounds: Bounds, own: Url) -> Result<(), String> {
         let app = app.clone();
         on_main(&app.clone(), move |mtm| {
@@ -283,7 +365,7 @@ mod platform {
             let web = unsafe {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame(&content, bounds), &configuration)
             };
-            let delegate = Delegate::new(mtm, app.clone(), own);
+            let delegate = Delegate::new(mtm, app.clone(), own, None);
             unsafe {
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -391,6 +473,41 @@ pub async fn browser_reload(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn browser_close(app: AppHandle) -> Result<(), String> {
     platform::close(&app).await
+}
+
+#[tauri::command]
+pub async fn site_search(app: AppHandle, site: String, query: String, login: Option<Bounds>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let address = match (site.as_str(), login.is_some()) {
+            ("x", true) => "https://x.com/i/flow/login",
+            ("zhihu", true) => "https://www.zhihu.com/signin",
+            ("x", false) => "https://x.com/search",
+            ("zhihu", false) => "https://www.zhihu.com/search?type=content",
+            _ => return Err("未知搜索来源".into()),
+        };
+        let mut url = parse(address)?;
+        if login.is_none() { url.query_pairs_mut().append_pair("q", query.trim()); }
+        return platform::search(app, url, login).await;
+    }
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, site, query, login); Err("当前平台不支持站内搜索".into()) }
+}
+
+#[tauri::command]
+pub async fn site_results(app: AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    return platform::results(&app).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(None) }
+}
+
+#[tauri::command]
+pub async fn site_search_frame(app: AppHandle, bounds: Option<Bounds>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return platform::search_frame(&app, bounds).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, bounds); Ok(()) }
 }
 
 #[cfg(test)]

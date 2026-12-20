@@ -457,6 +457,18 @@ fn douyin_source(
     Ok((source, referer))
 }
 
+/// A public post lookup sends only the validated ID, never a user's session.
+pub fn public_x_post(link: &str, task: &dyn Task) -> Result<(String, String, String), String> {
+    let url = share_url(link)?;
+    let (id, _) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| {
+        let author = post["user"]["screen_name"].as_str().ok_or("拿不到帖子作者")?;
+        let text = post["text"].as_str().ok_or("拿不到帖子正文")?;
+        Ok((format!("@{author}"), text.to_owned(), format!("https://x.com/{author}/status/{id}")))
+    })
+}
+
 /// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.
 pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String> {
     let url = share_url(text)?;
