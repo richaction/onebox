@@ -24,8 +24,7 @@ it('plays a document video in a Video.js player and recovers from a load error',
   })
   await vi.waitFor(() => expect(preview.dom.querySelector('video-player')?.getAttribute('poster')).toBe('asset://localhost/assets/cover.png'))
   expect(preview.dom.hasAttribute(OWN_INPUT_ATTRIBUTE)).toBe(true)
-  // Fullscreen, picture-in-picture and casting are left out of the editor's player, including their
-  // shortcuts. Without the double-click fullscreen gesture a click on the picture plays or pauses at once.
+  // Keep playback inline, including keyboard and double-click gestures.
   await vi.waitFor(() => {
     const skin = preview.dom.querySelector('video-skin')!
     const root = skin.shadowRoot ?? skin
@@ -36,6 +35,9 @@ it('plays a document video in a Video.js player and recovers from a load error',
     expect(root.querySelector<HTMLElement & { disabled: boolean }>('media-hotkey[keys="k"]')?.disabled).toBe(false)
     if (skin.shadowRoot) expect(skin.shadowRoot.querySelector('style[data-onebox-trim]')?.textContent).toContain(OMITTED_VIDEO_CONTROLS)
     for (const name of ['fullscreen', 'pip', 'airplay', 'cast']) expect(OMITTED_VIDEO_CONTROLS).toContain(`media-${name}-button`)
+    expect(root.querySelector('button.media-fullscreen-button')).toBeNull()
+    const fullscreen = root.querySelector('media-fullscreen-button')
+    if (fullscreen) expect(getComputedStyle(fullscreen).display).toBe('none')
   })
   // Playback keys belong to the player, not the editor.
   expect(preview.stopEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))).toBe(true)

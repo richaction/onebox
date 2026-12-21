@@ -1,3 +1,5 @@
+import { nativeMessage } from '../i18n/native'
+import { t } from '../i18n'
 // The image picking tray: every candidate image downloads into a private staging
 // folder and appears as a tile. The user ticks the ones to keep, may reorder them,
 // and chooses how to insert them. Unpicked images are discarded by the caller.
@@ -42,7 +44,7 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
       resolve(choice)
     }
     const { dialog: tray, body, footer } = createDialog({
-      className: 'image-tray', title: '挑选图片', description: '勾选要插入的图片，没有勾选的会被丢弃', onClose: () => done(),
+      className: 'image-tray', title: t('Choose images'), description: t('Select images to insert. Unselected images will be discarded.'), onClose: () => done(),
     })
 
     const tools = document.createElement('div')
@@ -50,18 +52,18 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
     const status = document.createElement('span')
     status.className = 'image-tray-status'
     status.setAttribute('role', 'status')
-    status.textContent = '正在读取图片列表…'
+    status.textContent = t('Loading image list…')
     const setAll = (pick: (tile: Tile) => boolean) => { for (const tile of tiles) tile.checked = pick(tile); render() }
     tools.append(
-      dialogButton('全选', () => setAll(() => true)),
-      dialogButton('清空', () => setAll(() => false)),
-      dialogButton('反选', () => setAll(tile => !tile.checked)),
+      dialogButton(t('Select all'), () => setAll(() => true)),
+      dialogButton(t('Clear'), () => setAll(() => false)),
+      dialogButton(t('Invert selection'), () => setAll(tile => !tile.checked)),
       status,
     )
     const list = document.createElement('div')
     list.className = 'image-tray-grid'
     list.setAttribute('role', 'group')
-    list.setAttribute('aria-label', '候选图片')
+    list.setAttribute('aria-label', t('Candidate images'))
     const preview = document.createElement('div')
     preview.className = 'image-tray-preview'
     preview.hidden = true
@@ -70,22 +72,22 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
     const mode = document.createElement('div')
     mode.className = 'image-tray-mode'
     mode.setAttribute('role', 'radiogroup')
-    mode.setAttribute('aria-label', '插入方式')
+    mode.setAttribute('aria-label', t('Insert as'))
     const modeButton = (label: string, value: boolean) => {
       const el = dialogButton(label, () => { grid = value; render() })
       el.setAttribute('role', 'radio')
       return el
     }
-    const single = modeButton('逐张插入', false)
-    const grouped = modeButton('组合为网格', true)
+    const single = modeButton(t('Individual images'), false)
+    const grouped = modeButton(t('Combine into grid'), true)
     mode.append(single, grouped)
-    const confirm = dialogButton('插入', () => {
+    const confirm = dialogButton(t('Insert'), () => {
       const picks = order.filter(index => tiles[index].checked && tiles[index].state === 'ready')
       if (picks.length) done({ picks, grid })
     }, 'primary')
     const spacer = document.createElement('span')
     spacer.className = 'image-tray-spacer'
-    footer.append(mode, spacer, dialogButton('取消', () => done()), confirm)
+    footer.append(mode, spacer, dialogButton(t('Cancel'), () => done()), confirm)
 
     function render() {
       const picked = tiles.filter(tile => tile.checked)
@@ -93,10 +95,10 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
       const loading = tiles.filter(tile => tile.state === 'loading').length
       const failed = tiles.filter(tile => tile.state === 'failed').length
       if (total) {
-        status.textContent = '已选 ' + picked.length + ' / ' + total + ' · ' + size(picked.reduce((sum, tile) => sum + tile.bytes, 0))
-          + (loading ? ' · 还有 ' + loading + ' 张在下载' : '') + (failed ? ' · ' + failed + ' 张失败' : '')
+        status.textContent = t('Selected ') + picked.length + ' / ' + total + ' · ' + size(picked.reduce((sum, tile) => sum + tile.bytes, 0))
+          + (loading ? t(' · ') + loading + t(' downloading') : '') + (failed ? ' · ' + failed + t(' failed') : '')
       }
-      confirm.textContent = picked.length ? '插入 ' + picked.length + ' 张' : '插入'
+      confirm.textContent = picked.length ? t('Insert ({0})', picked.length) : t('Insert')
       confirm.disabled = !picked.length || picked.some(tile => tile.state !== 'ready')
       single.setAttribute('aria-checked', String(!grid))
       grouped.setAttribute('aria-checked', String(grid))
@@ -119,7 +121,7 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
       check.className = 'image-tray-check'
       check.setAttribute('aria-hidden', 'true')
       el.append(check, number)
-      el.setAttribute('aria-label', '第 ' + (index + 1) + ' 张')
+      el.setAttribute('aria-label', t('Image {0}', index + 1))
       const tile: Tile = { index, state: 'loading', checked: index === options.initialIndex, bytes: 0, el }
       el.onclick = () => { tile.checked = !tile.checked; render() }
       el.ondblclick = () => { if (tile.state === 'ready') showPreview(index) }
@@ -156,11 +158,11 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
         tile.el.prepend(img)
       } else if (event.type === 'failed') {
         tile.state = 'failed'
-        tile.error = event.error
-        tile.el.title = event.error
+        tile.error = nativeMessage(event.error)
+        tile.el.title = tile.error
         const retry = document.createElement('span')
         retry.className = 'image-tray-error'
-        retry.textContent = '下载失败 · 点击重试'
+        retry.textContent = t('Download failed · Click to retry')
         tile.el.prepend(retry)
       }
     }
@@ -200,10 +202,10 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
       previewAt = index
       const img = document.createElement('img')
       img.src = desktopAttachments.stagedUrl(tile.path)
-      img.alt = '第 ' + (index + 1) + ' 张'
+      img.alt = t('Image {0}', index + 1)
       const caption = document.createElement('span')
       const shown = order.filter(i => tiles[i].state === 'ready')
-      caption.textContent = (shown.indexOf(index) + 1) + ' / ' + shown.length + ' · ←/→ 切换，Esc 返回'
+      caption.textContent = (shown.indexOf(index) + 1) + ' / ' + shown.length + t(' · ←/→ to navigate, Esc to return')
       preview.replaceChildren(img, caption)
       preview.hidden = false
       preview.onclick = () => hidePreview()
@@ -234,7 +236,7 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
     tray.showModal()
     render()
     desktopAttachments.stageImages(options.text, options.id, true, onEvent).then(count => {
-      if (!settled && !count) status.textContent = '这个链接没有可下载的图片'
+      if (!settled && !count) status.textContent = t('No downloadable images at this URL')
     }, error => {
       if (!settled) status.textContent = String(error instanceof Error ? error.message : error)
     })

@@ -1,8 +1,10 @@
+import { t } from '../i18n'
+import { nativeMessage } from '../i18n/native'
 import { showExpandedPreview } from '../core/expandedPreview'
 import { desktopAttachments } from '../io/tauri'
 
 /** Keep a preview file private until discarded or handed off to the insertion job. */
-function stageImage(url: string, show: (asset: string) => void, failed: () => void) {
+function stageImage(url: string, show: (asset: string) => void, failed: (reason: string) => void) {
   const id = crypto.randomUUID()
   let active = true
   let ready = false
@@ -15,10 +17,10 @@ function stageImage(url: string, show: (asset: string) => void, failed: () => vo
         if (event.type === 'item') {
           ready = true
           show(desktopAttachments.stagedUrl(event.path))
-        } else if (event.type === 'failed') failed()
+        } else if (event.type === 'failed') failed(nativeMessage(event.error))
       })
-    } catch {
-      if (active) failed()
+    } catch (error) {
+      if (active) failed(error instanceof Error ? error.message : String(error))
     } finally {
       // Cancellation may have arrived before the native stage was created.
       if (discarded) discard()
@@ -40,7 +42,7 @@ function stageImage(url: string, show: (asset: string) => void, failed: () => vo
   }
 }
 
-export function imagePickerPreview() {
+export function imagePickerPreview(alt = t('Preview of image to insert')) {
   const element = document.createElement('div')
   element.className = 'image-picker-preview'
   element.setAttribute('role', 'status')
@@ -54,16 +56,16 @@ export function imagePickerPreview() {
     stage = undefined
     element.replaceChildren()
   }
-  const unavailable = () => { element.textContent = '暂时无法预览，可继续尝试插入' }
-  const show = (url: string, largeUrl?: string) => {
+  const unavailable = () => { element.textContent = t('Preview unavailable. You can still try inserting.') }
+  const show = (url: string, largeUrl?: string, onError = unavailable) => {
     const trigger = document.createElement('button')
     trigger.type = 'button'
-    trigger.title = '放大预览'
-    trigger.setAttribute('aria-label', '放大预览图片')
+    trigger.title = t('Enlarge preview')
+    trigger.setAttribute('aria-label', t('Enlarge image preview'))
     trigger.setAttribute('aria-haspopup', 'dialog')
     const image = document.createElement('img')
-    image.alt = '待插入图片的预览'
-    image.onerror = () => { if (element.contains(image)) unavailable() }
+    image.alt = alt
+    image.onerror = () => { if (element.contains(image)) onError() }
     image.src = url
     trigger.append(image)
     trigger.onclick = () => {
@@ -97,9 +99,9 @@ export function imagePickerPreview() {
     }
     element.replaceChildren(trigger)
   }
-  const load = (url: string, largeUrl?: string) => {
-    element.textContent = '正在加载预览…'
-    stage = stageImage(url, asset => show(asset, largeUrl), unavailable)
+  const load = (url: string, largeUrl?: string, failed: (step: 'download' | 'display', reason?: string) => void = unavailable) => {
+    element.textContent = t('Loading preview…')
+    stage = stageImage(url, asset => show(asset, largeUrl, () => failed('display')), reason => failed('download', reason))
   }
   return { element, clear, show, load, takeReady: () => stage?.takeReady(), unavailable }
 }

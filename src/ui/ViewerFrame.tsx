@@ -1,4 +1,6 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
+import { convertFileSrc } from '@tauri-apps/api/core'
+import { invoke } from '../io/invoke'
 import { save } from '@tauri-apps/plugin-dialog'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type WorkspaceEntry } from '../io/tauri'
@@ -22,7 +24,7 @@ export default function ViewerFrame(props: {
 }) {
   const name = props.entry.name
   const supported = !unsupportedPreview.test(name)
-  const unavailableMessage = props.unavailableMessage ?? '无法预览此文件。可以使用「打开方式」。'
+  const unavailableMessage = props.unavailableMessage ?? t('Cannot preview this file. Try Open with.')
   let frame!: HTMLIFrameElement
   const [loading, setLoading] = createSignal(supported)
   const [visible, setVisible] = createSignal(false)
@@ -46,7 +48,7 @@ export default function ViewerFrame(props: {
       props.onSettled?.(false)
       return
     }
-    const timeout = setTimeout(() => finish('预览未能加载'), 30000)
+    const timeout = setTimeout(() => finish(t('Preview failed to load')), 30000)
     const finish = (message = '') => {
       clearTimeout(timeout)
       setLoading(false)
@@ -112,7 +114,7 @@ export default function ViewerFrame(props: {
       url = convertFileSrc(path)
       send()
     }).catch((error: unknown) => {
-      if (!disposed) finish(typeof error === 'string' ? error : '无法读取此文件')
+      if (!disposed) finish(typeof error === 'string' ? error : t('Cannot read this file'))
     })
     return () => {
       disposed = true
@@ -124,11 +126,11 @@ export default function ViewerFrame(props: {
   return (
     <div class={['preview-surface', { 'preview-surface-text': /\.txt$/iu.test(props.entry.name) }]}>
       <Show when={supported}>
-        <iframe ref={frame} title={`只读预览：${name}`}
+        <iframe ref={frame} title={t('Read-only preview: {0}', name)}
           class={{ 'preview-frame-ready': visible() }} inert={!visible()}
           src={`${import.meta.env.BASE_URL}preview-frame.html`} sandbox="allow-scripts allow-same-origin" />
       </Show>
-      <Show when={loading()}><PreviewLoading label="正在打开预览…" /></Show>
+      <Show when={loading()}><PreviewLoading label={t('Opening preview…')} /></Show>
       <Show when={error()}>
         <div class="preview-status" role="status">
           <p>{error()}</p>

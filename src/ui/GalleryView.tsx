@@ -1,8 +1,10 @@
+import { t } from '../i18n'
 // Gallery mode: the open document as a photo grid. Every edit made here is a
 // transaction on the same editor, so undo, autosave and conflict detection apply.
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { bindGalleryPaste } from './galleryPaste'
 import { bindGalleryDrag } from './galleryDrag'
 import { Portal } from '@solidjs/web'
 import { galleryItems, moveImage, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
@@ -10,9 +12,12 @@ import type { GalleryLayout } from '../core/markdown'
 import type { ImageAsset, WatchImage } from '../core/imageAssetCache'
 import { removeMediaReference } from '../core/editorCaret'
 import { showExpandedPreview } from '../core/expandedPreview'
+import type { MediaResource } from '../core/attachmentLinks'
+import { animationElement, motionToggle, toggleAnimation, videoParagraph, videoPreview } from '../core/video'
 import { createDialog, dialogButton, dialogField } from './dialogKit'
 
 type ImageItem = Extract<GalleryItem, { kind: 'image' }>
+type VideoItem = Extract<GalleryItem, { kind: 'video' }>
 type HeadingItem = Extract<GalleryItem, { kind: 'heading' }>
 type TextItem = Extract<GalleryItem, { kind: 'text' }>
 type OtherItem = Extract<GalleryItem, { kind: 'other' }>
@@ -30,11 +35,16 @@ function savedSize(): Size {
 /** Resolves a document image to a displayable URL through the editor's image cache. */
 function useImage(src: () => string, context: () => string | null | undefined, watch?: WatchImage) {
   const [asset, setAsset] = createSignal<ImageAsset>()
+  let release: (() => void) | undefined
   createEffect(() => [src(), context()] as const, ([href, ctx]) => {
     if (!watch) return
-    setAsset(undefined)
-    return watch(href, ctx, next => setAsset(next))
+    // Subscribe first so even an over-budget thumbnail stays pinned across a rename.
+    // watch synchronously supplies the cached asset or clears it for a new folder.
+    const previous = release
+    release = watch(href, ctx, next => setAsset(next))
+    previous?.()
   })
+  onCleanup(() => release?.())
   return () => watch ? asset()?.url : src()
 }
 
@@ -47,6 +57,11 @@ export default function GalleryView(props: {
   watchImage?: WatchImage
   /** Opens the insert-image dialog at the end of the document. */
   onAddImage?: () => void
+  onAddVideo?: () => void
+  resolveVideo?: (href: string) => Promise<string>
+  onPasteFiles?: (files: File[]) => void
+  onPasteLink: (url: string) => boolean
+  onCopyMedia?: (media: MediaResource) => void
   /** Leaves gallery mode; with a position, selects that image in the editor. */
   onExit: (pos?: number) => void
   /** A slot in the document title bar for the gallery controls. */
@@ -54,6 +69,8 @@ export default function GalleryView(props: {
 }) {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
+  const videos = createMemo(() => items().filter((item): item is VideoItem => item.kind === 'video'))
+  const nonVideos = createMemo(() => items().filter(item => item.kind !== 'video'))
   const [size, setSize] = createSignal<Size>(savedSize())
   let grid!: HTMLDivElement
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
@@ -61,6 +78,7 @@ export default function GalleryView(props: {
   const [ratios, setRatios] = createSignal<Record<string, number>>({})
   const byKey = (key: string | undefined) => key === undefined ? undefined : images().find(item => item.key === key)
 
+  const copy = (item: ImageItem) => props.onCopyMedia?.({ kind: item.animation ? 'video' : 'image', href: item.src })
   const chooseSize = (value: Size) => {
     setSize(value)
     try { localStorage.setItem(sizeKey, value) } catch { /* Keep the session size. */ }
@@ -70,21 +88,32 @@ export default function GalleryView(props: {
   }
   const remove = (item: ImageItem) => {
     if (!props.editable) return
-    removeMediaReference(props.view, item.pos)
+    removeMediaReference(props.view, item.animation ? item.pos - 1 : item.pos)
   }
-  const editCaption = (item: ImageItem) => {
+  const captionOf = (item: ImageItem) => item.animation || !/\.(?:jpe?g|png|gif|webp|bmp|avif|svg|ico|apng)$/iu.test(item.alt) ? item.alt : ''
+  const editCaption = (item: ImageItem | VideoItem) => {
     if (!props.editable) return
-    const { dialog, body, footer } = createDialog({ className: 'gallery-caption', title: '编辑说明', onClose: () => dialog.close() })
-    const { field, input } = dialogField({ label: '图片说明', icon: 'type', placeholder: '描述这张图片', hint: '保存为 Markdown 图片的替代文字' })
-    input.value = item.alt
+    const { dialog, body, footer } = createDialog({ className: 'gallery-caption', title: t('Edit caption'), onClose: () => dialog.close() })
+    const asset = item.kind === 'video' ? item.asset : item.animation
+    const { field, input } = dialogField({ label: t('Caption (optional)'), icon: 'type', placeholder: t('Leave blank to hide') })
+    input.value = item.kind === 'image' ? captionOf(item) : item.asset.caption ? item.asset.name : ''
     const save = () => {
-      const current = byKey(item.key)
-      if (current) dispatch(setImageAlt(props.view.state, current.pos, input.value.trim()))
+      const current = items().find(entry => entry.key === item.key)
+      const text = input.value.trim()
+      const state = props.view.state
+      if (asset && current && text !== (asset.caption ? asset.name : '')) {
+        const pos = current.kind === 'video' ? current.pos : current.pos - 1
+        const block = state.doc.nodeAt(pos)
+        if (block) {
+          const next = videoParagraph({ ...asset, name: text, caption: !!text })
+          dispatch(state.tr.replaceWith(pos, pos + block.nodeSize, state.schema.nodeFromJSON(next)))
+        }
+      } else if (!asset && current) dispatch(setImageAlt(state, current.pos, text))
       dialog.close()
     }
     input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) save() }
     body.append(field)
-    footer.append(dialogButton('取消', () => dialog.close()), dialogButton('保存', save, 'primary'))
+    footer.append(dialogButton(t('Cancel'), () => dialog.close()), dialogButton(t('Save'), save, 'primary'))
     dialog.onclose = () => dialog.remove()
     document.body.append(dialog)
     dialog.showModal()
@@ -109,10 +138,18 @@ export default function GalleryView(props: {
     }, {
       index: start,
       count: list.length,
-      caption: index => list[index]?.alt ?? '',
+      caption: index => list[index] ? captionOf(list[index]) : '',
       onIndex: index => { current = index },
+      onCopy: props.onCopyMedia ? index => copy(list[index]) : undefined,
       show(index, target) {
         const item = list[index]
+        if (item.animation && props.resolveVideo) {
+          const media = animationElement(target.ownerDocument, item.alt)
+          return props.resolveVideo(item.src).then(url => {
+            media.src = url
+            target.append(media, motionToggle(media))
+          })
+        }
         const thumbnail = tileOf(item.key)?.querySelector('img')
         const image = new Image()
         image.src = thumbnail?.getAttribute('src') || item.src
@@ -130,17 +167,24 @@ export default function GalleryView(props: {
   }
 
   const onKey = (event: KeyboardEvent, item: ImageItem) => {
-    if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
+    if (event.target instanceof HTMLButtonElement) return
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c' && props.onCopyMedia) {
+      event.preventDefault()
+      copy(item)
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
       event.preventDefault()
       remove(item)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      props.onExit(item.pos)
+      props.onExit(item.animation ? item.pos - 1 : item.pos)
     } else if (event.key === ' ') {
       event.preventDefault()
       openPreview(item.key)
     }
   }
+  createEffect(() => props.editable && props.onPasteFiles, insert => {
+    if (insert) return bindGalleryPaste(grid, () => props.toolbarHost?.(), insert, props.onPasteLink)
+  })
   let drag: ReturnType<typeof bindGalleryDrag> | undefined
   createEffect(() => props.editable, editable => {
     if (!editable) return
@@ -170,18 +214,42 @@ export default function GalleryView(props: {
   /** One image tile; a component so each tile owns its image subscription. */
   function ImageTile(tile: { item: () => ImageItem }) {
     const image = tile.item
-    const url = useImage(() => image().src, props.context, props.watchImage)
+    const url = useImage(() => image().animation?.poster ?? image().src, props.context,
+      image().animation && !image().animation?.poster ? undefined : props.watchImage)
+    function Motion() {
+      const media = animationElement(document, image().alt)
+      media.preload = 'metadata'
+      media.onloadedmetadata = () => {
+        if (media.videoHeight) setRatios(r => ({ ...r, [image().key]: media.videoWidth / media.videoHeight }))
+      }
+      createEffect(() => url(), poster => {
+        if (poster && image().animation?.poster) media.poster = poster
+      })
+      createEffect(() => [image().src, props.context()] as const, ([src]) => {
+        let alive = true
+        void props.resolveVideo?.(src).then(value => {
+          if (alive) media.src = value
+        }).catch(() => { if (alive) media.title = t('Video missing or unsupported on this system') })
+        return () => {
+          alive = false
+          media.removeAttribute('src')
+          media.load()
+        }
+      })
+      return [media, motionToggle(media)]
+    }
     const ratio = () => ratios()[image().key] ?? 1
     return (
       <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={false}
-        title={props.editable ? '点击查看，拖动排序' : '点击查看'}
+        title={props.editable ? t('Click to view, drag to reorder') : t('Click to view')}
         style={{ '--ratio': ratio() }}
-        aria-label={image().alt || '图片'}
+        aria-label={image().alt || t('Image')}
         // A click previews straight away; there is no selection state.
         onClick={() => openPreview(image().key)}
         onKeyDown={event => onKey(event, image())}
         onContextMenu={event => { event.preventDefault(); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}>
-        <Show when={url()}>
+        <Show when={image().animation && props.resolveVideo}><Motion /></Show>
+        <Show when={url() && !(image().animation && props.resolveVideo)}>
           <img src={url()} alt={image().alt} decoding="async" loading="lazy" draggable={false}
             onLoad={event => {
               const img = event.currentTarget
@@ -191,45 +259,88 @@ export default function GalleryView(props: {
               }
             }} />
         </Show>
-        <Show when={image().alt}><figcaption>{image().alt}</figcaption></Show>
+        <Show when={captionOf(image())}><figcaption>{captionOf(image())}</figcaption></Show>
       </figure>
+    )
+  }
+
+  function VideoTile(tile: { item: () => VideoItem }) {
+    const asset = () => tile.item().asset
+    const open = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+      const resolve = props.resolveVideo
+      if (!resolve) return props.onExit(tile.item().pos)
+      if (closePreview) return
+      const trigger = event.currentTarget
+      closePreview = showExpandedPreview(trigger, 'video', content => {
+        const player = videoPreview(content.ownerDocument, asset(), resolve, {
+          document: props.context(), watchImage: props.watchImage,
+        })
+        content.append(player.dom)
+        return player.destroy
+      }, () => { closePreview = undefined })
+    }
+    function Poster() {
+      const url = useImage(() => asset().poster!, props.context, props.watchImage)
+      return <Show when={url()}><img src={url()} alt="" decoding="async" loading="lazy" draggable={false} /></Show>
+    }
+    return (
+      <button type="button" class="gallery-video" onClick={open} aria-label={asset().caption ? asset().name : t('Video')}
+        onContextMenu={event => {
+          if (!props.editable) return
+          event.preventDefault()
+          setMenu({ key: tile.item().key, x: event.clientX, y: event.clientY })
+        }}>
+        <span class="gallery-video-cover">
+          <Show when={asset().poster}><Poster /></Show>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 5a1 1 0 0 1 1.5-.86l12 7a1 1 0 0 1 0 1.72l-12 7A1 1 0 0 1 7 19Z" /></svg>
+        </span>
+        <Show when={asset().caption}><span class="gallery-video-title">{asset().name}</span></Show>
+      </button>
     )
   }
 
   /** The gallery controls; in the document title bar when a slot is given, else above the grid. */
   function Toolbar(bar: { inline?: boolean }) {
     return (
-      <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label="画廊">
-        <span class="gallery-count">画廊 · {images().length} 张</span>
-        <div class="gallery-segment" role="radiogroup" aria-label="排法">
+      <div class={['gallery-toolbar', { 'gallery-toolbar-inline': !!bar.inline }]} role="toolbar" aria-label={t('Gallery')}>
+        <span class="gallery-count">{videos().length ? t('Gallery') : t('Gallery · {0}', images().length)}</span>
+        <Show when={images().length || !videos().length}>
+        <div class="gallery-segment" role="radiogroup" aria-label={t('Layout')}>
           <button type="button" role="radio" aria-checked={props.layout === 'portrait' ? 'true' : 'false'} disabled={!props.editable}
-            onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>竖屏</button>
+            onClick={() => dispatch(setGallery(props.view.state, 'portrait'))}>{t('Portrait')}</button>
           <button type="button" role="radio" aria-checked={props.layout === 'rows' ? 'true' : 'false'} disabled={!props.editable}
-            onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>原比例</button>
+            onClick={() => dispatch(setGallery(props.view.state, 'rows'))}>{t('Original ratio')}</button>
         </div>
-        <div class="gallery-segment" role="radiogroup" aria-label="大小">
+        </Show>
+        <div class="gallery-segment" role="radiogroup" aria-label={t('Size')}>
           <For each={['small', 'medium', 'large'] as const}>{value => (
             <button type="button" role="radio" aria-checked={size() === value ? 'true' : 'false'} onClick={() => chooseSize(value)}>
-              {{ small: '小', medium: '中', large: '大' }[value]}
+              {{ small: t('Small'), medium: t('Medium'), large: t('Large') }[value]}
             </button>
           )}</For>
         </div>
         <Show when={props.editable && props.onAddImage}>
-          <button type="button" class="gallery-action" onClick={() => props.onAddImage?.()}>＋ 添加图片</button>
+          <button type="button" class="gallery-action" title={t('You can also paste images (⌘V / Ctrl+V)')} onClick={() => props.onAddImage?.()}>{t('＋ Add images')}</button>
         </Show>
-        <button type="button" class="gallery-action" title="退出画廊模式（⌘⇧G）" onClick={() => props.onExit()}>退出</button>
+        <Show when={props.editable && props.onAddVideo}>
+          <button type="button" class="gallery-action" onClick={() => props.onAddVideo?.()}>{t('＋ Add video')}</button>
+        </Show>
+        <button type="button" class="gallery-action" title={t('Exit gallery mode (⌘⇧G)')} onClick={() => props.onExit()}>{t('Exit')}</button>
       </div>
     )
   }
 
   return (
     <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px' }}
-      aria-label="画廊">
+      aria-label={t('Gallery')}>
       <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
         <Portal mount={host()}><Toolbar /></Portal>
       )}</Show>
+      <Show when={images().length && videos().length}>
+        <h2 class="gallery-section-title">{t('Images')} <span>{images().length}</span></h2>
+      </Show>
       <div class="gallery-grid" ref={grid} data-sortable={props.editable ? '' : undefined}>
-        <For each={items()} keyed={item => item.key}>{(item) => (
+        <For each={nonVideos()} keyed={item => item.key}>{(item) => (
           <Switch fallback={<ImageTile item={item as () => ImageItem} />}>
             <Match when={item().kind === 'heading'}>
               <h2 class="gallery-heading" data-level={(item() as HeadingItem).level}>{(item() as HeadingItem).text}</h2>
@@ -239,26 +350,56 @@ export default function GalleryView(props: {
             </Match>
             <Match when={item().kind === 'other'}>
               <button type="button" class="gallery-other" onClick={() => props.onExit(item().pos)}>
-                此处有 1 个{(item() as OtherItem).label} · 在编辑器中查看
+                {t('Contains 1 ')}{(item() as OtherItem).label} {t('· View in editor')}
               </button>
             </Match>
           </Switch>
         )}</For>
         <span class="gallery-row-end" aria-hidden="true" />
       </div>
+      <Show when={videos().length}>
+        <h2 class="gallery-section-title">{t('Videos')} <span>{videos().length}</span></h2>
+        <div class="gallery-videos">
+          <For each={videos()} keyed={item => item.key}>{item => <VideoTile item={item} />}</For>
+        </div>
+      </Show>
       <Show when={menu()}>{(open) => {
         const item = () => byKey(open().key)
+        const video = () => videos().find(entry => entry.key === open().key)
+        const switchMode = () => {
+          const target = item()
+          const pos = target?.animation ? target.pos - 1 : video()?.pos
+          setMenu(undefined)
+          if (pos !== undefined && props.editable) toggleAnimation(props.view, pos)
+        }
         const act = (run: (target: ImageItem) => void) => () => { const target = item(); setMenu(undefined); if (target) run(target) }
         return (
           <Portal>
             <div class="gallery-menu block-menu" role="menu" style={{ left: open().x + 'px', top: open().y + 'px' }}>
-              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>查看</button>
-              <Show when={props.editable}>
-                <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>编辑说明</button>
+              <Show when={props.editable && (video() || item()?.animation)}>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={switchMode}>
+                  {video() ? t('Show as animated image') : t('Show as video')}
+                </button>
               </Show>
-              <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onExit(target.pos))}>在编辑器中定位</button>
-              <Show when={props.editable}>
-                <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>删除</button>
+              <Show when={props.editable && (video() || item()?.animation)}>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={() => {
+                  const target = video() ?? item()
+                  setMenu(undefined)
+                  if (target) editCaption(target)
+                }}>{(video()?.asset ?? item()?.animation)?.caption ? t('Edit caption') : t('Add caption')}</button>
+              </Show>
+              <Show when={item()}>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>{t('View item')}</button>
+                <Show when={props.onCopyMedia}>
+                  <button type="button" role="menuitem" class="block-menu-item" onClick={act(copy)}>{item()?.animation ? t('Copy') : t('Copy image')}</button>
+                </Show>
+                <Show when={props.editable && !item()?.animation}>
+                  <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>{t('Edit caption')}</button>
+                </Show>
+                <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onExit(target.animation ? target.pos - 1 : target.pos))}>{t('Reveal in editor')}</button>
+                <Show when={props.editable}>
+                  <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>{t('Delete')}</button>
+                </Show>
               </Show>
             </div>
           </Portal>

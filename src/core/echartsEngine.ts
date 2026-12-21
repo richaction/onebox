@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { init, registerMap, use, type EChartsCoreOption } from 'echarts/core'
 import {
   BarChart, BoxplotChart, CandlestickChart, EffectScatterChart, FunnelChart, GaugeChart, GraphChart,
@@ -36,7 +37,7 @@ export function chartConfiguration(option: EChartsCoreOption, mapName: string, d
   configuration.backgroundColor ??= dark ? '#172841' : '#f1f5ff'
   if (geoJSON) {
     if (typeof geoJSON !== 'object' || !('type' in geoJSON) || geoJSON.type !== 'FeatureCollection') {
-      throw new Error('地图需要内嵌的 GeoJSON FeatureCollection')
+      throw new Error(t('Maps require an embedded GeoJSON FeatureCollection'))
     }
     registerMap(mapName, geoJSON as Parameters<typeof registerMap>[1])
     const attachMap = (item: unknown) => item && typeof item === 'object' ? ({ ...item, map: mapName }) : item

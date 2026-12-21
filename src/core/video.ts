@@ -1,10 +1,11 @@
+import { t } from '../i18n'
 import { explicitXMedia, sharedHttpsLink } from './mediaLinks'
 import type { JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
 import { NodeSelection, Plugin, Selection, TextSelection } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
-import { isRelativeResource, registerMediaTarget } from './attachmentLinks'
+import { isRelativeResource, registerMediaTarget, type VideoActions } from './attachmentLinks'
 import { OWN_INPUT_ATTRIBUTE } from './buttonClickTolerance'
 import { imageWidthPercent, maxImageWidth, minImageWidth } from './markdownNodes'
 import { bindPreviewActivation, selectPreviewObject } from './previewActivation'
@@ -13,7 +14,7 @@ import type { ImageAsset, WatchImage } from './imageAssetCache'
 
 export { OWN_INPUT_ATTRIBUTE }
 
-export interface VideoAttachment { href: string; name: string; poster?: string | null; widthPercent?: number | null }
+export interface VideoAttachment { caption?: boolean; animated?: boolean; href: string; name: string; poster?: string | null; widthPercent?: number | null }
 
 /** Played as they are by WebKit. */
 const NATIVE_VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm']
@@ -26,16 +27,64 @@ export function isVideoFile(path: string) {
   const dot = name.lastIndexOf('.')
   return dot > 0 && VIDEO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase())
 }
-const videoTitle = 'onebox-video'
-const videoTitlePattern = /^onebox-video(?: width=(\d{2,3}(?:\.\d{1,2})?))?$/u
+const videoTitlePattern = /^onebox-(?:video|animation)(?: caption)?(?: width=(\d{2,3}(?:\.\d{1,2})?))?$/u
 const videoLink = (node: Node) => node.marks.find(mark => mark.type.name === 'link' && videoTitlePattern.test(mark.attrs.title))
-const videoLinkTitle = (width: number | null) => width === null ? videoTitle : `${videoTitle} width=${width}`
+const videoLinkTitle = (width: number | null, animated = false, caption = false) =>
+  (animated ? 'onebox-animation' : 'onebox-video') + (caption ? ' caption' : '') + (width === null ? '' : ` width=${width}`)
+
+export function toggleAnimation(view: EditorView, pos: number) {
+  const { state } = view
+  const block = state.doc.nodeAt(pos)
+  const asset = block && markedVideo(block)
+  if (!view.editable || !asset) return
+  const child = block!.firstChild!
+  const mark = videoLink(child)!
+  const from = pos + 1
+  const to = from + child.nodeSize
+  const title = videoLinkTitle(asset.widthPercent ?? null, !asset.animated, asset.caption)
+  view.dispatch(closeHistory(state.tr.removeMark(from, to, mark)
+    .addMark(from, to, mark.type.create({ ...mark.attrs, title }))))
+}
+
+/** Keep the original MP4 bytes. Playback behaves like an animated image. */
+export function animationElement(doc: Document, name: string) {
+  const media = doc.createElement('video')
+  media.className = 'motion-image'
+  media.defaultMuted = media.muted = true
+  media.autoplay = media.loop = media.playsInline = true
+  media.disablePictureInPicture = true
+  media.draggable = false
+  media.setAttribute('role', 'img')
+  media.setAttribute('aria-label', name || t('Animated image'))
+  return media
+}
+
+/** A single playback action, with no player skin, seeking or sound controls. */
+export function motionToggle(media: HTMLVideoElement) {
+  const button = media.ownerDocument.createElement('button')
+  button.type = 'button'
+  button.className = 'motion-toggle'
+  const sync = () => {
+    button.dataset.paused = String(media.paused)
+    button.title = media.paused ? t('Play animation') : t('Pause animation')
+    button.setAttribute('aria-label', button.title)
+  }
+  media.addEventListener('play', sync)
+  media.addEventListener('pause', sync)
+  button.onclick = event => {
+    event.stopPropagation()
+    if (media.paused) void media.play().catch(sync)
+    else media.pause()
+  }
+  sync()
+  return button
+}
 
 export function videoParagraph(asset: VideoAttachment): JSONContent {
-  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent)) } }]
+  const marks = [{ type: 'link', attrs: { href: asset.href, title: videoLinkTitle(imageWidthPercent(asset.widthPercent), asset.animated, asset.caption) } }]
   const child = asset.poster
     ? { type: 'image', attrs: { src: asset.poster, alt: asset.name }, marks }
-    : { type: 'text', text: asset.name || '视频', marks }
+    : { type: 'text', text: asset.name || t('Video'), marks }
   return { type: 'paragraph', content: [child] }
 }
 
@@ -45,8 +94,12 @@ export function markedVideo(node: Node): VideoAttachment | undefined {
   const mark = videoLink(child)
   if (!mark || !isRelativeResource(mark.attrs.href)) return
   const widthPercent = imageWidthPercent(Number(videoTitlePattern.exec(mark.attrs.title)?.[1]))
-  if (child.isText) return { href: mark.attrs.href, name: child.textContent, widthPercent }
-  if (child.type.name === 'image') return { href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src, widthPercent }
+  const mode = {
+    ...(mark.attrs.title.startsWith('onebox-animation') && { animated: true }),
+    ...(mark.attrs.title.includes(' caption') && { caption: true }),
+  }
+  if (child.isText) return { ...mode, href: mark.attrs.href, name: child.textContent, widthPercent }
+  if (child.type.name === 'image') return { ...mode, href: mark.attrs.href, name: child.attrs.alt, poster: child.attrs.src, widthPercent }
 }
 
 /**
@@ -109,7 +162,6 @@ export function sharedVideoLink(text: string, automatic = false): string | undef
   if (standalone && (explicitXMedia(url) === 'video' || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
 }
 
-// Not needed in the editor for now: fullscreen, picture-in-picture and casting (AirPlay / Google Cast).
 export const OMITTED_VIDEO_CONTROLS = 'media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button'
 const OMITTED_VIDEO_SHORTCUTS = [
   'media-hotkey[action="toggleFullscreen"]',
@@ -163,6 +215,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
     getPos,
     select: () => selectPreviewObject(view, getPos),
     preview: togglePlayback,
+    previewOnFirstClick: true,
     acceptsTap: (event) => !event.composedPath().some(target => target instanceof Element &&
       target.matches('button, input, media-controls-content, media-controls-group, media-error-dialog, .media-popup')),
   })
@@ -180,7 +233,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   }
   const handles = bindResizeHandles(card, {
     className: 'editor-video-resize',
-    label: '视频',
+    label: asset.animated ? t('Animated image') : t('Video'),
     min: minImageWidth,
     max: maxImageWidth,
     // Resizable while playing too: the width changes in place and the player keeps going.
@@ -207,7 +260,7 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
       const from = pos + 1
       const to = from + child.nodeSize
       const tr = view.state.tr.removeMark(from, to, mark)
-        .addMark(from, to, mark.type.create({ ...mark.attrs, title: videoLinkTitle(width) }))
+        .addMark(from, to, mark.type.create({ ...mark.attrs, title: videoLinkTitle(width, asset.animated, asset.caption) }))
       view.dispatch(closeHistory(tr))
     },
   })
@@ -232,7 +285,8 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
 }
 
 export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (href: string) => Promise<string>,
-  editor?: VideoEditor) {
+  context?: VideoEditor | Pick<VideoEditor, 'document' | 'watchImage'>) {
+  const editor = context && 'view' in context ? context : undefined
   // Keep the centered card separate from the surrounding document whitespace.
   const dom = doc.createElement('figure')
   dom.className = 'document-video'
@@ -241,9 +295,11 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const card = doc.createElement('div')
   card.className = 'video-card'
   card.dataset.videoHref = asset.href
-  if (editor) registerMediaTarget(card, { kind: 'video', href: asset.href }, editor.getPos)
+  const actions: { kind: 'video'; href: string } & VideoActions = { kind: 'video', href: asset.href }
+  if (editor) registerMediaTarget(card, actions, editor.getPos)
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
+  if (asset.animated) frame.classList.add('animation-frame')
   // Keeps the layout and shows the cover until the player is ready (or after it fails).
   const cover = doc.createElement('div')
   cover.className = 'video-cover'
@@ -253,11 +309,16 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const retry = doc.createElement('button')
   retry.type = 'button'
   retry.className = 'video-retry'
-  retry.textContent = '重试'
+  retry.textContent = t('Retry')
   retry.hidden = true
   frame.append(cover, status, retry)
   card.append(frame)
   dom.append(card)
+  if (asset.caption && asset.name && editor) {
+    const caption = doc.createElement('figcaption')
+    caption.textContent = asset.name
+    dom.append(caption)
+  }
 
   let alive = true
   let attempt = 0
@@ -280,19 +341,20 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     releaseCaptions?.()
     releaseCaptions = undefined
     if (video) {
-      video.onerror = video.onloadedmetadata = null
+      video.onerror = video.onloadedmetadata = video.onplaying = null
       video.onplay = video.onpause = video.onended = null
       video.pause()
       video.removeAttribute('src')
       video.load()
     }
+    frame.querySelector('.motion-toggle')?.remove()
     player.remove()
     player = video = undefined
     card.removeAttribute('data-playing')
   }
   const fail = () => {
     stop()
-    setStatus('视频缺失或当前系统无法播放')
+    setStatus(t('Video missing or unsupported on this system'))
     cover.hidden = false
     retry.hidden = false
   }
@@ -300,8 +362,26 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
     const current = ++attempt
     retry.hidden = true
     setStatus()
-    slowTimer = setTimeout(() => { status.textContent = '正在加载视频…' }, 400)
+    slowTimer = setTimeout(() => { status.textContent = t('Loading video…') }, 400)
     try {
+      if (asset.animated) {
+        const url = await resolve(asset.href)
+        if (!alive || current !== attempt) return
+        const media = animationElement(doc, asset.name)
+        media.onloadedmetadata = () => fit(media.videoWidth, media.videoHeight)
+        media.onplaying = () => {
+          if (media !== video) return
+          cover.hidden = true
+          setStatus()
+        }
+        media.onerror = () => { if (media === video) fail() }
+        player = video = media
+        frame.prepend(media)
+        frame.append(motionToggle(media))
+        media.src = url
+        setStatus()
+        return
+      }
       const [url] = await Promise.all([resolve(asset.href), loadPlayer()])
       if (!alive || current !== attempt) return
       const element = doc.createElement('video-player')
@@ -324,10 +404,11 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       trimVideoSkin(skin, () => alive && player === element, !!editor)
       // Assign the source after the player is connected so it observes the first load and its errors.
       media.src = url
-      const path = editor?.document
+      if (context && !editor) void media.play().catch(() => {})
+      const path = context?.document
       if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
-        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href)
-      }).catch(() => { if (video === media) setStatus('字幕组件加载失败') })
+        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href, editor ? actions : undefined)
+      }).catch(() => { if (video === media) setStatus(t('Could not load captions')) })
       cover.hidden = true
       setStatus()
     } catch {
@@ -362,16 +443,25 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   let releasePoster: (() => void) | undefined
   if (asset.poster) {
-    if (editor?.watchImage) releasePoster = editor.watchImage(asset.poster, editor.document, image => showPoster(image?.url, image))
+    if (context?.watchImage) releasePoster = context.watchImage(asset.poster, context.document, image => showPoster(image?.url, image))
     else void resolve(asset.poster).then(url => showPoster(url)).catch(() => {})
   }
-  void mount()
+  // Gallery cards use posters. Defer the hidden editor's player until the editor is visible.
+  let observer: ResizeObserver | undefined
+  if (editor?.view.state.doc.attrs.gallery && typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(() => {
+      if (!alive || !dom.clientWidth) return
+      observer?.disconnect()
+      void mount()
+    })
+    observer.observe(dom)
+  } else void mount()
 
   return {
     dom,
     updateContent: editing?.updateContent,
     // The player owns all input inside it, including Space and arrow keys for playback and seeking.
     stopEvent: (_event: Event) => true,
-    destroy() { alive = false; attempt++; setStatus(); editing?.destroy(); stop(); releasePoster?.() },
+    destroy() { alive = false; attempt++; observer?.disconnect(); setStatus(); editing?.destroy(); stop(); releasePoster?.() },
   }
 }

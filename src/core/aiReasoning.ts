@@ -1,9 +1,10 @@
+import { t } from '../i18n'
 import type { AiModel } from '../io/ai'
 
 export const reasoningTiers = [
-  { label: '低', values: ['low', 'minimal'] },
-  { label: '中', values: ['medium'] },
-  { label: '高', values: ['high', 'xhigh', 'max', 'ultra'] },
+  { label: t('Low'), values: ['low', 'minimal'] },
+  { label: t('Medium'), values: ['medium'] },
+  { label: t('High'), values: ['high', 'xhigh', 'max', 'ultra'] },
 ] as const
 
 type ReasoningTier = (typeof reasoningTiers)[number]

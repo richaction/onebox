@@ -30,3 +30,14 @@ it('keeps Sankey gradient stops paired with the corresponding nodes in the seria
   expect(Array.from(svg.querySelectorAll('stop'), stop => stop.getAttribute('stop-color'))).toEqual(['#E879F9', '#2DD4BF'])
   expect(svg.querySelector<SVGElement>('.link')?.style.mixBlendMode).toBe('normal')
 })
+
+it.each([false, true])('styles Mermaid 13 flowchart defaults without overriding authored colors (dark=%s)', dark => {
+  const svg = diagram('flowchart', `<g class="node default"><rect fill="var(--_mb)" stroke="var(--_nb)"/></g>
+    <g class="node"><rect fill="#abcdef" stroke="#123456"/></g>`)
+  styleMermaidDefaults(svg, dark)
+  const nodes = svg.querySelectorAll('rect')
+  expect(nodes[0].getAttribute('fill')).toBe(dark ? '#352238' : '#FDF4FF')
+  expect(nodes[0].getAttribute('stroke')).toBe('#E879F9')
+  expect(nodes[1].getAttribute('fill')).toBe('#abcdef')
+  expect(nodes[1].getAttribute('stroke')).toBe('#123456')
+})

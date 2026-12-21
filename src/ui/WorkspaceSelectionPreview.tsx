@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type WorkspaceEntry } from '../io/tauri'
@@ -6,22 +7,10 @@ import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { isImagePreview } from './previewImage'
 import type { WorkspaceSelection } from './WorkspaceSidebar'
 
-function ItemPreview(props: {
-  entry: WorkspaceEntry
-  root?: string
-  cut: boolean
-  onRemove: () => void
-  onOpen: (trigger: HTMLButtonElement) => void
-}) {
+export function FileThumbnail(props: { entry: WorkspaceEntry; root?: string }) {
   let thumbnail!: HTMLSpanElement
   const [source, setSource] = createSignal<string>()
   const image = () => isImagePreview(props.entry.name)
-  const kind = () => {
-    const dot = props.entry.name.lastIndexOf('.')
-    const extension = dot > 0 ? props.entry.name.slice(dot + 1).toUpperCase() : ''
-    return [extension, image() ? '图片' : '文件'].filter(Boolean).join(' ')
-  }
-
   onSettled(() => {
     if (!image()) return
     let disposed = false
@@ -44,6 +33,31 @@ function ItemPreview(props: {
     }
   })
 
+  return (
+    <span class="selection-preview-thumbnail" ref={thumbnail} aria-hidden="true">
+      <Show when={source()} fallback={
+        <WorkspaceEntryIcon name={props.entry.name} directory={props.entry.directory} />
+      }>
+        {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setSource(undefined)} />}
+      </Show>
+    </span>
+  )
+}
+
+function ItemPreview(props: {
+  entry: WorkspaceEntry
+  root?: string
+  cut: boolean
+  onRemove: () => void
+  onOpen: (trigger: HTMLButtonElement) => void
+}) {
+  const image = () => isImagePreview(props.entry.name)
+  const kind = () => {
+    const dot = props.entry.name.lastIndexOf('.')
+    const extension = dot > 0 ? props.entry.name.slice(dot + 1).toUpperCase() : ''
+    return [extension, image() ? t('Image') : t('File')].filter(Boolean).join(' ')
+  }
+
   const remove = (button: HTMLButtonElement) => {
     const item = button.parentElement
     const next = item?.nextElementSibling ?? item?.previousElementSibling
@@ -65,13 +79,7 @@ function ItemPreview(props: {
           if (event.ctrlKey || event.metaKey) remove(event.currentTarget)
           else if (!event.shiftKey) props.onOpen(event.currentTarget)
         }}>
-        <span class="selection-preview-thumbnail" ref={thumbnail} aria-hidden="true">
-          <Show when={source()} fallback={
-            <WorkspaceEntryIcon name={props.entry.name} directory={props.entry.directory} />
-          }>
-            {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setSource(undefined)} />}
-          </Show>
-        </span>
+        <FileThumbnail entry={props.entry} root={props.root} />
         <span class="selection-preview-description">
           <strong>{props.entry.name}</strong>
           <small>{kind()}</small>
@@ -97,19 +105,19 @@ export default function WorkspaceSelectionPreview(props: {
   createEffect(() => !!previewEntry(), (open) => { props.onFilePreviewOpenChange(open) })
   onCleanup(() => props.onFilePreviewOpenChange(false))
   return (
-    <section class="file-preview selection-preview" aria-label="多选预览"
+    <section class="file-preview selection-preview" aria-label={t('Selection preview')}
       onKeyDown={(event) => { if (!previewEntry()) props.selection.onKeyDown(event) }}>
       <header class="file-preview-toolbar selection-preview-toolbar" data-activate-on-release inert={!!previewEntry()}>
-        <strong role="status">已选中 {entries().length} 个文件</strong>
+        <strong role="status">{t('Files selected: {0}', entries().length)}</strong>
         <div class="selection-preview-message" role="status">{props.selection.message()}</div>
-        <div class="file-preview-actions" role="group" aria-label="选中项操作">
-          <button type="button" disabled={!props.selection.canCopy()} onClick={() => props.selection.copy(true)}>剪切</button>
-          <button type="button" disabled={!props.selection.canCopy()} onClick={() => props.selection.copy(false)}>复制</button>
+        <div class="file-preview-actions" role="group" aria-label={t('Selection options')}>
+          <button type="button" disabled={!props.selection.canCopy()} onClick={() => props.selection.copy(true)}>{t('Cut')}</button>
+          <button type="button" disabled={!props.selection.canCopy()} onClick={() => props.selection.copy(false)}>{t('Copy')}</button>
         </div>
       </header>
       <div class="preview-surface selection-preview-surface" inert={!!previewEntry()}
         onContextMenu={(event) => { if (event.ctrlKey) event.preventDefault() }}>
-        <ul class="selection-preview-items" aria-label="选中的项目">
+        <ul class="selection-preview-items" aria-label={t('Selected items')}>
           <For each={entries()}>{(entry) => (
             <ItemPreview entry={entry} root={props.folderFor?.(entry.path) ?? props.root} cut={props.selection.cutPaths().has(entry.path)}
               onRemove={() => props.selection.remove(entry.path)} onOpen={(trigger) => setPreview({ path: entry.path, trigger })} />

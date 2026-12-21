@@ -165,6 +165,23 @@ it('continues writing below a video that was just inserted', () => {
   expect(selection instanceof TextSelection && !markedVideo(selection.$from.parent)).toBe(true)
 })
 
+it('keeps a click in a subtitle field from refocusing the document after video selection', () => {
+  open(VIDEO)
+  const card = mount!.querySelector('.video-card')!
+  card.querySelector('.video-frame')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  expect(selectedVideo()).toBe(true)
+  const panel = card.appendChild(document.createElement('div'))
+  panel.className = 'video-captions'
+  const field = panel.appendChild(document.createElement('textarea'))
+  field.focus()
+  field.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0,
+  }))
+  expect(document.activeElement).toBe(field)
+  expect(selectedVideo()).toBe(true)
+  expect(markdown()).toBe(VIDEO)
+})
+
 it.each(['.document-video', '.video-card'])('keeps %s whitespace unselected and clears a direct selection', async (selector) => {
   const source = `前文\n\n${VIDEO}\n\n后文`
   open(source)
@@ -204,7 +221,7 @@ it.each([true, false])('clears selection at the edge of a video-only document (e
   expect(markdown()).toBe(VIDEO)
 })
 
-it('selects the picture on the first click and plays it on the next', async () => {
+it('selects and plays on the first click, then pauses on one click even after losing focus', async () => {
   open(`前文\n\n${VIDEO}`)
   const video = await vi.waitFor(() => {
     const video = mount!.querySelector('video')
@@ -212,6 +229,7 @@ it('selects the picture on the first click and plays it on the next', async () =
     return video!
   })
   const play = vi.spyOn(video, 'play').mockResolvedValue(undefined)
+  const pause = vi.spyOn(video, 'pause').mockImplementation(() => {})
   let paused = true
   let ended = false
   vi.spyOn(video, 'paused', 'get').mockImplementation(() => paused)
@@ -228,13 +246,18 @@ it('selects the picture on the first click and plays it on the next', async () =
   const click = () => frame.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
   click()
   expect(selectedVideo()).toBe(true)
-  expect(play).not.toHaveBeenCalled()
-  click()
   expect(play).toHaveBeenCalledOnce()
 
   paused = false
   video.dispatchEvent(new Event('play'))
   expect(card.hasAttribute('data-playing')).toBe(true)
+  handle!.editor.view.dom.blur()
+  const controls = frame.appendChild(document.createElement('media-controls-content'))
+  controls.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  controls.remove()
+  expect(pause).not.toHaveBeenCalled()
+  click()
+  expect(pause).toHaveBeenCalledOnce()
   // Resizing works while it plays, and playback carries on in the same player.
   const grip = card.querySelector('.editor-video-resize')!
   grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
@@ -333,4 +356,29 @@ it.each([true, false])('opens the video asset only on a modified click (editable
   expect(openResource).toHaveBeenCalledExactlyOnceWith('assets/v.mp4', expect.not.objectContaining({ external: true }))
   expect(playbackClick).toHaveBeenCalledOnce()
   expect(markdown()).toBe(`前文\n\n${VIDEO}`)
+})
+
+it('round-trips a high-fidelity MP4 animation without the video skin or captions', async () => {
+  const doc = VIDEO.replace('onebox-video', 'onebox-animation width=65')
+  const editor = open(doc)
+  const asset = markedVideo(editor.state.doc.firstChild!)!
+  expect(asset.animated).toBe(true)
+  expect(asset.widthPercent).toBe(65)
+  expect(editor.schema.nodeFromJSON(videoParagraph(asset)).eq(editor.state.doc.firstChild!)).toBe(true)
+  await vi.waitFor(() => expect(mount!.querySelector('video.motion-image')).toBeTruthy())
+  const loop = mount!.querySelector<HTMLVideoElement>('video.motion-image')!
+  expect(loop.muted && loop.loop && loop.autoplay && loop.playsInline).toBe(true)
+  expect(mount!.querySelector('video-player, video-skin, .video-cc')).toBeNull()
+  expect(markdown()).toBe(doc)
+})
+
+it.each(['video', 'animation'])('shows only explicitly saved captions when reopening %s Markdown', mode => {
+  const doc = '[![](assets/cover.jpg)](assets/movie.mp4 "onebox-' + mode + '")' +
+    '\n\n[![夏日](assets/cover.jpg)](assets/movie.mp4 "onebox-' + mode + ' caption width=60")'
+  const editor = open(doc)
+  const visible = new Set<number>()
+  editor.state.doc.forEach((_node, pos) => visible.add(pos))
+  editor.view.dispatch(editor.state.tr.setMeta(visibilityKey, { visible }))
+  expect([...mount!.querySelectorAll('.document-video > figcaption')].map(el => el.textContent)).toEqual(['夏日'])
+  expect(markdown()).toBe(doc)
 })

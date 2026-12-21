@@ -1,9 +1,12 @@
+import { t, locale } from '../i18n'
 import type { ViewerController, ViewerOptions, mountViewer } from '@file-viewer/web-full'
 import { enableButtonClickTolerance, reachesDragThreshold } from '../core/buttonClickTolerance'
 import { customizeArchivePreview } from './archivePreview'
 import { createImageZoom, imageFit, isImagePreview, type ImagePreviewState } from './previewImage'
 import './previewFrame.css'
 
+document.documentElement.lang = locale
+document.title = t('File preview')
 const disableButtonClickTolerance = enableButtonClickTolerance(document)
 import.meta.hot?.dispose(disableButtonClickTolerance)
 
@@ -186,7 +189,7 @@ const enablePdfOutlineResize = (pdf: HTMLElement) => {
   handle.dataset.pointerDragHandle = ''
   handle.tabIndex = 0
   handle.setAttribute('role', 'separator')
-  handle.setAttribute('aria-label', '调整目录宽度')
+  handle.setAttribute('aria-label', t('Resize outline'))
   handle.setAttribute('aria-orientation', 'vertical')
   content.append(handle)
 
@@ -247,7 +250,7 @@ const showArchiveSaveError = () => {
   const error = document.createElement('span')
   error.className = 'ob-archive-save-error'
   error.setAttribute('role', 'alert')
-  error.textContent = '保存失败'
+  error.textContent = t('Could not save')
   toolbar.append(error)
   setTimeout(() => error.remove(), 4000)
 }
@@ -356,7 +359,7 @@ window.addEventListener('message', (event: MessageEvent) => {
       autoRenderers: false,
       renderers: markdownRenderer,
       styleIsolation: 'none',
-      locale: 'zh-CN',
+      locale: locale === 'en' ? 'en-US' : locale,
       toolbar: false,
       search: false,
       ai: false,
@@ -379,10 +382,10 @@ window.addEventListener('message', (event: MessageEvent) => {
       // In read-only previews the used range determines when scrolling is needed.
       spreadsheet: { fillViewport: false },
       messages: {
-        'spreadsheet.state.rowsAndColumns': '共 {rows} 行 · {cols} 列',
-        'archive.stats.summary': '{count} 个文件 · {size}',
-        'archive.warning.encrypted': '此压缩包包含加密文件',
-        'archive.preview.downloadFile': '另存为…',
+        'spreadsheet.state.rowsAndColumns': t('{rows} rows · {cols} columns'),
+        'archive.stats.summary': t('{count} files · {size}'),
+        'archive.warning.encrypted': t('This archive contains encrypted files'),
+        'archive.preview.downloadFile': t('Save as…'),
       },
     },
     onStateChange: ({ ready, error, zoom }) => {

@@ -1,8 +1,9 @@
+import { t } from '../i18n'
 import { changeGallery, galleryAction, galleryImageCount } from '../core/imageGallery'
 import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
-import { sharedVideoLink } from '../core/video'
-import { pastedImageSources } from '../core/pastedImages'
+import { markedVideo, sharedVideoLink, toggleAnimation } from '../core/video'
+import { clipboardFiles, pastedImageSources } from '../core/pastedImages'
 import { pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
 import type { Range } from '@tiptap/core'
@@ -12,15 +13,15 @@ import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
 import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
-import { mediaTargetAt, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
+import { mediaTargetAt, type MenuPanel, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
-  type CommandItem, type MenuItem,
+  endOfDocument, type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
 import { linkPosition, type LinkPreviewOptions } from '../core/footnoteNavigation'
 import { linkRangeAt, type BrowserSource } from '../core/browserSource'
-import { bareUrlAt } from '../core/linkText'
+import { asWebAddress, bareUrlAt } from '../core/linkText'
 import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
@@ -45,29 +46,31 @@ interface Popup {
   inTable: boolean
   contextMenu?: { range?: Range; kind?: 'selection' | 'block'; link?: BrowserSource; bareUrl?: BrowserSource }
   media?: MediaTarget
+  videoScroll?: { top: number; left: number }
   selection: Selection
 }
 
 
-type Submenu = MenuItem & { children: readonly Action[] }
+type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
-const quoteAction: Action = { label: '发送到 AI 侧栏', search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
-const editAction: Action = { label: '正文编辑', search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
-const unlinkAction: Action = { label: '取消链接', search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
-const linkifyAction: Action = { label: '转为链接', search: '转为链接 网址 link', icon: '↗', linkify: true }
-const addLinkAction: Action = { label: '添加链接…', search: '添加链接 超链接 link', icon: '↗', addLink: true }
+const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
+const editAction: Action = { label: t('Edit inline'), search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
+const unlinkAction: Action = { label: t('Unlink'), search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
+const linkifyAction: Action = { label: t('Convert to link'), search: '转为链接 网址 link', icon: '↗', linkify: true }
+const addLinkAction: Action = { label: t('Add link…'), search: '添加链接 超链接 link', icon: '↗', addLink: true }
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
   ({ label: name, search: name, icon: symbol, mark }))
-const chartsAction: Submenu = { label: 'ECharts 图表', search: '数据图表 chart', icon: 'charts', children: chartCommands }
-const listsAction: Submenu = { label: '列表', search: 'list', icon: '☷', children: listCommands }
+const chartsAction: Submenu = { label: t('ECharts chart'), search: '数据图表 chart', icon: 'charts', children: chartCommands }
+const listsAction: Submenu = { label: t('List'), search: 'list', icon: '☷', children: listCommands }
 const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands, dividerCommand]
 const searchBlocks = [...blockCommands, dividerCommand]
-const openMediaAction: Action = { label: '打开', search: '', icon: '↗', mediaAction: 'open' }
-const copyMediaAction: Action = { label: '复制', search: '', icon: 'copy', mediaAction: 'copy' }
-const removeMediaAction: Action = { label: '删除', search: '', icon: 'trash', mediaAction: 'remove' }
+const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
+const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
+const exportVideoAction: Action = { label: t('Export'), search: '', icon: 'export', mediaAction: 'export' }
+const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
   return query.split(' ').every((word) => keys.includes(word))
@@ -77,20 +80,20 @@ const typedSlash = 'onebox-typed-slash'
 const contextMenuFormat = 'onebox:context-menu-format'
 
 const attachmentItems: readonly Action[] = [
-  { label: '超链', search: '超链接 链接 link url', icon: '↗', attachment: 'link' },
-  { label: '视频', search: '插入视频 video', icon: '▷', attachment: 'video' },
+  { label: t('Hyperlink'), search: '超链接 链接 link url', icon: '↗', attachment: 'link' },
+  { label: t('Video'), search: '插入视频 video', icon: '▷', attachment: 'video' },
   {
-    label: '图片', search: '插入图片 image photo', icon: '▧',
+    label: t('Image'), search: '插入图片 image photo', icon: '▧',
     attachment: 'image',
   },
   {
-    label: '附件', search: 'attachment file', icon: '▤',
+    label: t('Attachment'), search: 'attachment file', icon: '▤',
     attachment: 'file',
   },
-  { label: '文章', search: '插入文章 x 推特 twitter article 长文', icon: '≡', attachment: 'article' },
+  { label: t('Article'), search: '插入文章 x 推特 twitter article 长文', icon: '≡', attachment: 'article' },
 ]
 
-const insertOrder = ['图片', '视频', '表格', '超链', '文章']
+const insertOrder = [t('Image'), t('Video'), t('Table'), t('Hyperlink'), t('Article')]
 const commonInserts = [...insertCommands, ...attachmentItems].filter(item => insertOrder.includes(item.label))
   .sort((a, b) => insertOrder.indexOf(a.label) - insertOrder.indexOf(b.label))
 const otherInserts = insertCommands.filter(item => !insertOrder.includes(item.label))
@@ -116,7 +119,8 @@ export default function EditorShell(props: {
   onWordCount?: (count: () => number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
-  onInsertFiles?: (files: File[], range?: Range) => void
+  onInsertFiles?: (files: File[], range?: Range | 'end') => void
+  attachmentStatus?: string
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
   showSelectionToolbar?: boolean
@@ -185,6 +189,19 @@ export default function EditorShell(props: {
   const addGalleryImage = () => {
     imageImport?.begin('end')
   }
+  const pasteLink = (text: string, target: Range | 'end') => {
+    const image = pastedImageLink(text)
+    if (image && imageImport?.begin(target, image)) return true
+    const video = sharedVideoLink(text, true)
+    if (video && videoImport?.begin(target, video)) return true
+    const href = asWebAddress(text)
+    const editor = handle?.editor
+    if (!href || href !== text.trim() || !editor) return false
+    const link = { type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }
+    return target === 'end'
+      ? editor.commands.insertContentAt(endOfDocument(editor.state.doc), { type: 'paragraph', content: [link] }, { updateSelection: false })
+      : editor.commands.insertContentAt(target, link)
+  }
   props.onWordCount?.(() => summary()?.words ?? 0)
 
   const [popup, setPopup] = createSignal<Popup>()
@@ -212,26 +229,40 @@ export default function EditorShell(props: {
   const submenuView = createMemo(() => {
     const open = submenu()
     if (!open) return
-    return { label: open.menu.label, items: children(), active: open.active }
+    return { label: open.menu.label, items: children(), active: open.active, panel: open.menu.panel, close: closeMenu }
   })
-  const mediaActions = ({ kind, href, openPreview, snapshot, pos }: MediaTarget) => {
+  const mediaActions = (media: MediaTarget) => {
+    const { kind, href, openPreview, snapshot, pos } = media
     const actions: Action[] = []
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
     if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
       actions.push(copyMediaAction)
     }
+    if (kind === 'video' && media.captions) {
+      actions.push({ label: t('Captions'), search: '', icon: 'CC', children: [], panel: media.captions })
+    }
+    if (kind === 'video' && pos !== undefined && handle?.editor.isEditable) {
+      const block = handle.editor.state.doc.nodeAt(pos)
+      const animated = block && markedVideo(block)?.animated
+      actions.push({ label: animated ? t('Show as video') : t('Show as animated image'), search: '', icon: '↻', mediaAction: 'animation' })
+    }
+    if (media.kind === 'video' && media.exportVideo) actions.push(exportVideoAction)
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
   const galleryMenuItem = (current: Popup): Action | undefined => {
     if (!handle?.editor.isEditable || (current.media && current.media.kind !== 'image')) return
     const action = galleryAction(current.selection, current.media?.pos)
-    if (action) return { gallery: action.kind, label: action.kind === 'group' ? '组合为网格' : '拆分为单图', icon: '▦', search: '' }
+    if (action) return { gallery: action.kind, label: action.kind === 'group' ? t('Combine into grid') : t('Split into images'), icon: '▦', search: '' }
   }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
     if (current.media) {
-      const labels = { image: '图片', video: '视频', mermaid: 'Mermaid', echarts: 'ECharts', math: '公式' }
+      const labels = { image: t('Image'), video: t('Video'), mermaid: 'Mermaid', echarts: 'ECharts', math: t('Equation') }
+      if (current.media.kind === 'video' && current.media.pos !== undefined) {
+        const block = handle?.editor.state.doc.nodeAt(current.media.pos)
+        if (block && markedVideo(block)?.animated) labels.video = t('Animated image')
+      }
       const actions = mediaActions(current.media)
       const gallery = galleryMenuItem(current)
       if (gallery) actions.unshift(gallery)
@@ -240,24 +271,24 @@ export default function EditorShell(props: {
     }
     const search = commandQuery(current.trigger)
     const sections: [string, readonly Action[], ('inline' | 'bare')?][] = current.inTable
-      ? [['表格操作', tableCommands]]
+      ? [[t('Table actions'), tableCommands]]
       : [
-        ['转换区块', search ? searchBlocks : compactBlocks],
-        ['图表、公式与附件', [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
+        [t('Convert block'), search ? searchBlocks : compactBlocks],
+        [t('Charts, math and attachments'), [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
     const gallery = contextMenu && galleryMenuItem(current)
-    if (gallery) sections.unshift(['图片', [gallery]])
+    if (gallery) sections.unshift([t('Image'), [gallery]])
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
-      sections.unshift(['行内格式', formatActions, 'inline'])
+      sections.unshift([t('Inline formatting'), formatActions, 'inline'])
     }
     // Links lead the menu: unlink one, turn a typed address into one, or link the selected text.
     if (contextMenu && handle?.editor.isEditable) {
       const linkActions = contextMenu.link ? [unlinkAction] : contextMenu.bareUrl ? [linkifyAction]
         : contextMenu.kind === 'selection' && !selection.$from.parent.type.spec.code ? [addLinkAction] : []
       // After the inline formats when text is selected, otherwise at the top.
-      const formats = sections.findIndex(([label]) => label === '行内格式')
-      if (linkActions.length) sections.splice(formats + 1, 0, ['链接', linkActions])
+      const formats = sections.findIndex(([label]) => label === t('Inline formatting'))
+      if (linkActions.length) sections.splice(formats + 1, 0, [t('Link'), linkActions])
     }
     const actions = []
     if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
@@ -265,12 +296,12 @@ export default function EditorShell(props: {
     // The item labels already say AI, so the group has no heading.
     if (actions.length) sections.unshift(['AI', actions, 'bare'])
     if (contextMenu && !current.inTable && handle?.editor.isEditable) {
-      sections.push(['视图', [{ label: '画廊模式', search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
+      sections.push([t('View'), [{ label: t('Gallery mode'), search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
     }
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
-      sections.unshift(search ? ['插入', inserts] : ['插入', [{ label: '插入', search: '', icon: '＋', children: inserts }], 'bare'])
+      sections.unshift(search ? [t('Insert'), inserts] : [t('Insert'), [{ label: t('Insert'), search: '', icon: '＋', children: inserts }], 'bare'])
     }
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
@@ -462,6 +493,10 @@ export default function EditorShell(props: {
       const { kind, href, pos, openPreview, snapshot } = current.media
       if (item.mediaAction === 'remove') {
         if (pos !== undefined) removeMediaReference(editor.view, pos)
+      } else if (item.mediaAction === 'animation') {
+        if (pos !== undefined) toggleAnimation(editor.view, pos)
+      } else if (item.mediaAction === 'export') {
+        if (current.media.kind === 'video') current.media.exportVideo?.()
       } else if (item.mediaAction === 'open') {
         if (openPreview) openPreview()
         else if (href) props.openResource?.(href)
@@ -564,7 +599,7 @@ export default function EditorShell(props: {
       sourceInsert = undefined
       if (value?.trim()) insert(value)
       handle?.editor.view.focus()
-    }, label === 'LaTeX 源码' ? { rows: 8 } : undefined)
+    }, label === t('LaTeX source') ? { rows: 8 } : undefined)
   }
 
   onSettled(() => {
@@ -590,14 +625,7 @@ export default function EditorShell(props: {
       sideBrowser: props.sideBrowser,
       handlePaste(view, event, slice) {
         if (!props.onInsertFiles || !view.editable || !event.clipboardData) return false
-        const files = Array.from(event.clipboardData.files)
-        if (!files.length) {
-          for (const item of event.clipboardData.items ?? []) {
-            if (item.kind !== 'file') continue
-            const file = item.getAsFile()
-            if (file) files.push(file)
-          }
-        }
+        const files = clipboardFiles(event.clipboardData)
         const { from, to, $from } = view.state.selection
         if (!files.length) {
           if (props.onPasteImages) {
@@ -605,11 +633,9 @@ export default function EditorShell(props: {
             if (sources.size) { props.onPasteImages(slice, sources); return true }
           }
           const text = event.clipboardData.getData('text/plain')
-          if (from !== to || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return false
-          const image = pastedImageLink(text)
-          if (image) return !!imageImport?.begin({ from, to }, image)
-          const video = sharedVideoLink(text, true)
-          return !!video && !!videoImport?.begin({ from, to }, video)
+          if (!$from.parent.isTextblock || $from.parent.type.spec.code ||
+              (view.state.storedMarks ?? $from.marks()).some(mark => mark.type.spec.code)) return false
+          return pasteLink(text, { from, to })
         }
         props.onInsertFiles(files, { from, to })
         return true
@@ -734,6 +760,7 @@ export default function EditorShell(props: {
     }
     const openContextMenu = (event: MouseEvent) => {
       const { view } = editor
+      if (view.state.doc.attrs.gallery) return
       const target = event.target instanceof Element ? event.target : null
       if (view.composing ||
         (event.type !== 'contextmenu' && event.button !== 2 && !(event.button === 0 && event.ctrlKey)) ||
@@ -751,7 +778,8 @@ export default function EditorShell(props: {
       if (followsMediaPress) return
       if (hasMediaActions) {
         // Refocusing the editor can scroll its existing selection into view and dismiss the menu.
-        showMenu({ x, y, above: y, media, inTable: false })
+        const videoScroll = media.kind === 'video' ? { top: scrollRoot.scrollTop, left: scrollRoot.scrollLeft } : undefined
+        showMenu({ x, y, above: y, media, videoScroll, inTable: false })
         return
       }
       if (currentPopup?.contextMenu && currentPopup.x === x && currentPopup.y === y) return
@@ -860,6 +888,30 @@ export default function EditorShell(props: {
         closeMenu()
         return
       }
+      const selected = items()[highlighted()]?.item
+      if (event.key === 'ArrowRight' && selected && 'children' in selected) {
+        event.preventDefault()
+        event.stopPropagation()
+        openSubmenu(selected)
+        return
+      }
+      if (submenu()?.menu.panel && ['Escape', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+          setSubmenu(undefined)
+          return
+        }
+        const options = [...popupElement?.querySelectorAll<HTMLButtonElement>('.video-cc-menu button:enabled') ?? []]
+        const index = options.findIndex(el => el.classList.contains('highlighted'))
+        if (event.key === 'Enter') options[Math.max(0, index)]?.click()
+        else if (options.length) {
+          const next = event.key === 'ArrowDown' ? (index + 1) % options.length : (index < 1 ? options.length : index) - 1
+          options.forEach((el, i) => el.classList.toggle('highlighted', i === next))
+          options[next].scrollIntoView({ block: 'nearest' })
+        }
+        return
+      }
       // Read the menu navigation here while leaving focus and the editor selection in place.
       if (handleMenuNavigation(event.key)) {
         event.preventDefault()
@@ -871,7 +923,10 @@ export default function EditorShell(props: {
       selectionRects = undefined
       if (!menuPress.active(selectionElement) && !selectionElement?.contains(document.activeElement)) closeSelectionMenu()
     }
-    const closeOnScroll = () => {
+    const closeOnScroll = (event: Event) => {
+      // Captured player scrolls and queued scroll events need not move the document.
+      const origin = currentPopup?.videoScroll
+      if (origin && event.type === 'scroll' && origin.top === scrollRoot.scrollTop && origin.left === scrollRoot.scrollLeft) return
       cancelAnimationFrame(selectionFrame)
       if (currentPopup && !menuPress.active(popupElement)) closeMenu()
       updateLayout()
@@ -958,6 +1013,12 @@ export default function EditorShell(props: {
 
   return (
     <div class="editor-shell">
+      <Show when={props.attachmentStatus}>
+        <div class="attachment-status" role="status">
+          <span class="preview-spinner" aria-hidden="true" />
+          {props.attachmentStatus}
+        </div>
+      </Show>
       <div class="video-job-tray" ref={videoTray} />
       <div class="editor-scroll" ref={scrollRoot}
         onPointerMove={props.showSelectionToolbar ? hoverSelection : undefined}
@@ -966,6 +1027,11 @@ export default function EditorShell(props: {
         <Show when={gallery()}>{(layout) => (
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
             context={() => props.imageContext?.()} watchImage={handle!.watchImage}
+            onPasteFiles={props.onInsertFiles ? files => props.onInsertFiles?.(files, 'end') : undefined}
+            onPasteLink={text => pasteLink(text, 'end')}
+            resolveVideo={props.resolveVideo}
+            onAddVideo={props.resolveVideo && props.imageContext ? () => videoImport?.begin('end') : undefined}
+            onCopyMedia={props.onCopyMedia}
             onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>
@@ -981,7 +1047,7 @@ export default function EditorShell(props: {
                 const { selection } = current()
                 const editor = handle!.editor
                 closeSelectionMenu()
-                requestSource('LaTeX 源码', draft, (value) => {
+                requestSource(t('LaTeX source'), draft, (value) => {
                   if (!editor.isEditable || editor.state.doc !== selection.$from.doc) return
                   const formula = { type: 'math', attrs: { latex: value.trim(), display } }
                   editor.chain().command(({ tr }) => {
@@ -1001,7 +1067,7 @@ export default function EditorShell(props: {
       </Show>
       <Show when={popup()?.searchHint}>
         {(point) => <Portal><span class="editor-slash-search-hint" id={`${menuId}-search-hint`}
-          style={{ '--slash-hint-x': `${point().x}px`, top: `${point().y}px` }}>输入以搜索</span></Portal>}
+          style={{ '--slash-hint-x': `${point().x}px`, top: `${point().y}px` }}>{t('Type to search')}</span></Portal>}
       </Show>
       <Show when={popup()}>
         {(current) => (

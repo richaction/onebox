@@ -54,7 +54,7 @@ it('parses 50,000 values in the worker, samples dense lines, and rejects unsafe 
     await import('../src/core/chartData.worker')
     const data = Array.from({ length: 50_000 }, (_, index) => [index, Math.sin(index)])
     scope.onmessage({ data: { id: 1, source: JSON.stringify({ series: [{ type: 'line', data }] }) } })
-    const { option } = postMessage.mock.lastCall?.[0]
+    const { option } = postMessage.mock.lastCall![0]
     expect(option.series[0]).toMatchObject({ sampling: 'lttb', showSymbol: false })
     expect(option.series[0].data).toHaveLength(50_000)
     const chart = init(null, undefined, { renderer: 'svg', ssr: true, width: 640, height: 320 })

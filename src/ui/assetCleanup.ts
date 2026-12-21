@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { desktopWorkspace, type UnusedAsset } from '../io/tauri'
 import { createDialog, dialogButton, icon } from './dialogKit'
@@ -21,8 +22,8 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
     }
     const { dialog, body, footer } = createDialog({
       className: 'asset-cleanup',
-      title: '清理未引用附件',
-      description: '只列出此目录中未被已打开工作区的文档引用的 Onebox 附件。请核对其他位置是否仍在使用。',
+      title: t('Clean up unused attachments'),
+      description: t('These Onebox attachments have no references in any open workspace. Check whether you use them elsewhere.'),
       onClose: () => close(),
     })
     const location = document.createElement('div')
@@ -31,7 +32,7 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
     location.title = folder
     const status = document.createElement('div')
     status.setAttribute('role', 'status')
-    const cancel = dialogButton('取消', () => close())
+    const cancel = dialogButton(t('Cancel'), () => close())
     cancel.autofocus = true
     dialog.oncancel = event => { event.preventDefault(); close() }
 
@@ -39,20 +40,20 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
       moving = false
       status.textContent = error instanceof Error ? error.message : String(error)
       body.replaceChildren(location, status)
-      footer.replaceChildren(cancel, dialogButton('重新扫描', scan))
+      footer.replaceChildren(cancel, dialogButton(t('Rescan'), scan))
       cancel.disabled = false
     }
 
     async function scan() {
-      status.textContent = '正在检查所有已打开工作区的引用…'
+      status.textContent = t('Checking references across all open workspaces…')
       body.replaceChildren(location, status)
       footer.replaceChildren(cancel)
       try {
         const items = await desktopWorkspace.unusedAssets(folder)
         if (!dialog.open) return
         if (!items.length) {
-          status.textContent = '没有发现可清理的附件。'
-          footer.replaceChildren(dialogButton('完成', () => close()))
+          status.textContent = t('No attachments to clean up.')
+          footer.replaceChildren(dialogButton(t('Done'), () => close()))
           return
         }
         show(items)
@@ -67,7 +68,7 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
       const all = document.createElement('input')
       all.type = 'checkbox'
       const heading = document.createElement('label')
-      heading.append(all, '全选', status)
+      heading.append(all, t('Select all'), status)
       const rows = items.map(item => {
         const row = document.createElement('label')
         const checkbox = document.createElement('input')
@@ -98,15 +99,15 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
         return { item, checkbox }
       })
       const picked = () => rows.filter(row => row.checkbox.checked).map(row => row.item)
-      const confirm = dialogButton('移到废纸篓', async () => {
+      const confirm = dialogButton(t('Move to Trash'), async () => {
         const selected = picked()
         if (!selected.length || moving) return
         moving = true
         cancel.disabled = confirm.disabled = all.disabled = true
         for (const row of rows) row.checkbox.disabled = true
-        status.textContent = '正在复核引用…'
+        status.textContent = t('Rechecking references…')
         try {
-          if (!await save()) throw new Error('当前文档保存失败，已停止清理')
+          if (!await save()) throw new Error(t('Cleanup stopped because the current document could not be saved.'))
           const removed = await desktopWorkspace.unusedAssets(folder, selected)
           moving = false
           close(removed)
@@ -120,7 +121,7 @@ export function openAssetCleanup(root: string, folder: string, save: () => Promi
         all.indeterminate = !!selected.length && !all.checked
         confirm.disabled = !selected.length
         const summary = selected.length ? selected : items
-        status.textContent = (selected.length ? '已选 ' : '共 ') + summary.length + ' 个 · ' +
+        status.textContent = t(selected.length ? '{0} selected' : '{0} total', summary.length) + ' · ' +
           size(summary.reduce((sum, item) => sum + item.bytes, 0))
       }
       all.onchange = () => {

@@ -1,7 +1,7 @@
-//! Read a public X Article and normalize its Draft.js body into neutral blocks.
+//! Read a public X Article or long post and normalize its body into neutral blocks.
 //!
-//! The body comes from FxTwitter first and from X's guest GraphQL API as a fallback.
-//! Both return the same `content_state` shape: `blocks` plus an `entityMap` array.
+//! The body comes from FxTwitter first, with X's guest GraphQL API as a fallback.
+//! Articles have Draft.js blocks. Long posts (Note Tweets) have a separate full text.
 use super::{fetch, fetch_with, images, prefix, x, Extra, Task, MAX_PAGE};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
@@ -113,9 +113,45 @@ struct Parsed {
 }
 
 struct Source {
-    article: Value,
+    parsed: Parsed,
     author: Option<String>,
     published: Option<String>,
+}
+
+impl Source {
+    fn article(article: &Value, author: Option<String>, published: Option<String>) -> Result<Self, String> {
+        Ok(Self {
+            parsed: parse(article)?,
+            author,
+            published,
+        })
+    }
+
+    fn note(text: &Value, media: &Value, author: Option<String>, published: Option<String>) -> Result<Self, String> {
+        let text = text.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("未返回文章正文")?;
+        let mut blocks: Vec<_> = text.replace("\r\n", "\n").split("\n\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| Block::Paragraph(vec![Span { text: s.to_owned(), ..Default::default() }]))
+            .collect();
+        let mut images = Vec::new();
+        let mut skipped = 0;
+        for item in media.as_array().into_iter().flatten().take(x::MAX_MEDIA) {
+            if item["type"] != "photo" {
+                skipped += 1;
+                continue;
+            }
+            let url = item["media_url_https"].as_str().and_then(media_url)
+                .ok_or("X 返回了无效的图片地址")?;
+            blocks.push(Block::Image { index: images.len(), caption: None });
+            images.push(url);
+        }
+        Ok(Self {
+            parsed: Parsed { title: String::new(), cover: None, blocks, images, skipped },
+            author,
+            published,
+        })
+    }
 }
 
 /// Accepts only plain status links; explains the article, photo and video forms.
@@ -477,13 +513,16 @@ fn read_json(file: &mut NamedTempFile, what: &str) -> Result<Value, String> {
     serde_json::from_reader(file.as_file_mut()).map_err(|_| format!("无法解析{what}返回的数据"))
 }
 
-fn fxtwitter(id: &str, file: &mut NamedTempFile, task: &dyn Task) -> Result<Source, String> {
-    let url = Url::parse(&format!("https://api.fxtwitter.com/2/status/{id}")).unwrap();
-    fetch(url, None, file.as_file_mut(), MAX_PAGE, task, false)?;
-    let mut value = read_json(file, " FxTwitter ")?;
-    let status = &mut value["status"];
+fn fx_source(id: &str, value: &Value) -> Result<Source, String> {
+    let status = &value["status"];
     let author = status["author"]["screen_name"].as_str().map(str::to_owned);
-    let article = status["article"].take();
+    let article = &status["article"];
+    // A regular post's text may be only a teaser for a separate Article.
+    if article.is_null() && status["is_note_tweet"] == true {
+        let post = super::fxtwitter::normalize(value, id).ok_or("无法读取这条公开 X 帖子")?;
+        let published = status["created_timestamp"].as_i64().map(civil_date);
+        return Source::note(&status["text"], &post["mediaDetails"], author, published);
+    }
     if !article.is_object() {
         return Err("未返回文章正文".into());
     }
@@ -491,11 +530,7 @@ fn fxtwitter(id: &str, file: &mut NamedTempFile, task: &dyn Task) -> Result<Sour
         .as_str()
         .filter(|d| d.len() >= 10 && d.is_char_boundary(10))
         .map(|d| d[..10].to_owned());
-    Ok(Source {
-        article,
-        author,
-        published,
-    })
+    Source::article(article, author, published)
 }
 
 /// Days since 1970-01-01 → `YYYY-MM-DD` (Howard Hinnant's civil-from-days).
@@ -543,28 +578,37 @@ fn graphql(id: &str, file: &mut NamedTempFile, task: &dyn Task) -> Result<Source
         post: false,
     };
     fetch_with(url, None, &get, file.as_file_mut(), MAX_PAGE, task, false)?;
-    let mut value = read_json(file, " X 官方接口")?;
-    let mut result = value["data"]["tweetResult"]["result"].take();
+    graphql_source(id, &read_json(file, " X 官方接口")?)
+}
+
+fn graphql_source(id: &str, value: &Value) -> Result<Source, String> {
+    let mut result = &value["data"]["tweetResult"]["result"];
     if result["__typename"] == "TweetWithVisibilityResults" {
-        result = result["tweet"].take();
+        result = &result["tweet"];
+    }
+    if result["rest_id"] != id {
+        return Err("读取到的文章与帖子不一致，请稍后重试".into());
     }
     let user = &result["core"]["user_results"]["result"];
     let author = user["core"]["screen_name"]
         .as_str()
         .or(user["legacy"]["screen_name"].as_str())
         .map(str::to_owned);
-    let article = result["article"]["article_results"]["result"].take();
+    let article = &result["article"]["article_results"]["result"];
+    if result["article"].is_null() {
+        let note = &result["note_tweet"]["note_tweet_results"]["result"];
+        let media = &result["legacy"]["extended_entities"]["media"];
+        let published = id.parse::<u64>().ok().filter(|id| *id >= 1 << 22)
+            .map(|id| civil_date(((id >> 22) as i64 + 1_288_834_974_657) / 1000));
+        return Source::note(&note["text"], media, author, published);
+    }
     if !article["content_state"].is_object() {
         return Err("未返回文章正文".into());
     }
     let published = article["metadata"]["first_published_at_secs"]
         .as_i64()
         .map(civil_date);
-    Ok(Source {
-        article,
-        author,
-        published,
-    })
+    Source::article(article, author, published)
 }
 
 pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, String> {
@@ -572,47 +616,15 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, Stri
     let id = status_id(&url)?.to_owned();
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
-    let mut expected = None;
-    let mut author = None;
-    let mut published = None;
-    // Detect articles through X's own embed endpoint before any third party sees the id.
-    match x::metadata(&id, file.as_file_mut(), task) {
-        Ok(post) => {
-            let Some(rest_id) = post["article"]["rest_id"].as_str() else {
-                let media = post["mediaDetails"].as_array().is_some_and(|m| !m.is_empty());
-                return Err(if media {
-                    "这条帖子不是 X 文章。配图或视频请用「图片」「视频」插入".into()
-                } else {
-                    "这条帖子不是 X 文章".into()
-                });
-            };
-            expected = Some(rest_id.to_owned());
-            author = post["user"]["screen_name"].as_str().map(str::to_owned);
-            published = post["created_at"]
-                .as_str()
-                .filter(|d| d.len() >= 10 && d.is_char_boundary(10))
-                .map(|d| d[..10].to_owned());
+    let source = x::with_fallback(task, x::Provider::FxTwitter, |provider| match provider {
+        x::Provider::FxTwitter => {
+            let value = super::fxtwitter::fetch_post(&id, file.as_file_mut(), task)?;
+            fx_source(&id, &value)
         }
-        Err(error) if task.cancelled() => return Err(error),
-        Err(_) => {}
-    }
-    let source = match fxtwitter(&id, &mut file, task) {
-        Ok(source) => source,
-        Err(_) if task.cancelled() => return Err("已取消".into()),
-        Err(fx) => graphql(&id, &mut file, task).map_err(|official| {
-            if task.cancelled() {
-                "已取消".into()
-            } else {
-                format!("无法读取这篇 X 文章（FxTwitter：{fx}；X 官方接口：{official}）")
-            }
-        })?,
-    };
-    let article_id = key(&source.article["rest_id"]).or_else(|| key(&source.article["id"]));
-    if expected.is_some() && article_id != expected {
-        return Err("读取到的文章与帖子不一致，请稍后重试".into());
-    }
-    let parsed = parse(&source.article)?;
-    let author = author.or(source.author);
+        x::Provider::Official => graphql(&id, &mut file, task),
+    })?;
+    let parsed = source.parsed;
+    let author = source.author;
     let total = parsed.images.len();
     let mut images = Vec::with_capacity(total);
     for (i, url) in parsed.images.into_iter().enumerate() {
@@ -636,7 +648,7 @@ pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, Stri
             None => format!("https://x.com/i/status/{id}"),
         },
         author,
-        published: published.or(source.published),
+        published: source.published,
         cover: parsed.cover,
         blocks: parsed.blocks,
         images,
@@ -656,6 +668,31 @@ mod tests {
             text: text.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn long_posts_keep_paragraphs_and_photos_without_importing_teasers() {
+        let mut fx = json!({"status":{
+            "id":"42", "is_note_tweet":true, "text":"First\r\nline\r\n\r\nSecond",
+            "created_timestamp":1797761400,"author":{"screen_name":"writer"},
+            "media":{"all":[{"type":"photo","url":"https://pbs.twimg.com/media/pic.jpg"}]}
+        }});
+        let source = fx_source("42", &fx).unwrap();
+        assert_eq!(source.published.as_deref(),Some("2026-12-20"));
+        assert_eq!(source.author.as_deref(),Some("writer"));
+        assert!(source.parsed.title.is_empty());
+        assert_eq!(source.parsed.blocks, vec![
+            Block::Paragraph(vec![span("First\nline")]),
+            Block::Paragraph(vec![span("Second")]),
+            Block::Image {index:0,caption:None},
+        ]);
+        assert_eq!(source.parsed.images.len(), 1);
+        fx["status"]["is_note_tweet"] = json!(false);
+        assert!(fx_source("42", &fx).is_err());
+        let gql=json!({"data":{"tweetResult":{"result":{"rest_id":"42","note_tweet":{
+            "note_tweet_results":{"result":{"text":"Full text"}}}}}}});
+        assert_eq!(graphql_source("42",&gql).unwrap().parsed.blocks, vec![Block::Paragraph(vec![span("Full text")])]);
+        assert!(graphql_source("43",&gql).is_err());
     }
 
     #[test]
@@ -813,6 +850,11 @@ mod tests {
         let link = std::env::var("ONEBOX_TEST_X_ARTICLE")
             .unwrap_or("https://x.com/thedankoe/status/2012956603297964167".into());
         let article = download(&link, dir.path(), &task).unwrap();
+        if std::env::var_os("ONEBOX_TEST_X_ARTICLE").is_some() {
+            assert!(!article.blocks.is_empty());
+            println!("{} blocks, {} images, {:?}",article.blocks.len(),article.images.len(),article.published);
+            return;
+        }
         assert!(!article.title.is_empty());
         assert!(article.blocks.len() > 10);
         assert_eq!(article.images.len(), 4);
@@ -820,6 +862,6 @@ mod tests {
         let mut file = NamedTempFile::new_in(dir.path()).unwrap();
         let id = link.rsplit('/').next().unwrap();
         let official = graphql(id, &mut file, &task).unwrap();
-        assert!(parse(&official.article).unwrap().blocks.len() > 10);
+        assert!(official.parsed.blocks.len() > 10);
     }
 }

@@ -1,3 +1,4 @@
+import { locale, t } from '../i18n'
 import { Extension, InputRule, isNodeActive, type Editor, type JSONContent, type ChainedCommands } from '@tiptap/core'
 import { NodeSelection, Plugin, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
@@ -20,27 +21,27 @@ export interface CommandItem extends MenuItem {
 }
 
 export const paragraphCommand: CommandItem = {
-  label: '正文', search: 'text plain paragraph 文本', icon: 'T',
+  label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T',
   run: (chain) => chain.setParagraph(),
 }
 
 export const headingCommands = ([1, 2, 3, 4] as const).map((level): CommandItem => ({
-  label: `${'一二三四'[level - 1]}级标题`, search: `heading h${level} 标题${level}`,
+  label: t('Heading {0}', locale === 'zh-CN' ? '一二三四'[level - 1] : level), search: `heading h${level} 标题${level}`,
   icon: `H${level}`, headingLevel: level, shortcut: '#'.repeat(level),
   run: (chain) => chain.setHeading({ level }),
 }))
 
 export const listCommands: readonly CommandItem[] = [
   {
-    label: '无序列表', search: 'bullet list 项目符号', icon: '☷', shortcut: '-',
+    label: t('Bulleted list'), search: 'bullet list 项目符号', icon: '☷', shortcut: '-',
     run: (chain) => chain.toggleBulletList(),
   },
   {
-    label: '有序列表', search: 'num numbered ordered list', icon: '≡', shortcut: '1.',
+    label: t('Numbered list'), search: 'num numbered ordered list', icon: '≡', shortcut: '1.',
     run: (chain) => chain.toggleOrderedList(),
   },
   {
-    label: '任务列表', search: 'todo task checklist 待办 [] [ ]', icon: '☑', shortcut: '- [ ]',
+    label: t('Task list'), search: 'todo task checklist 待办 [] [ ]', icon: '☑', shortcut: '- [ ]',
     run: (chain) => chain.command(({ state, commands }) =>
       (isNodeActive(state, 'listItem') || commands.toggleBulletList()) &&
       commands.updateAttributes('listItem', { checked: false }),
@@ -50,11 +51,11 @@ export const listCommands: readonly CommandItem[] = [
 
 export const otherBlockCommands: readonly CommandItem[] = [
   {
-    label: '引用', search: 'quote blockquote', icon: '❝', shortcut: '>',
+    label: t('Blockquote'), search: 'quote blockquote', icon: '❝', shortcut: '>',
     run: (chain) => chain.toggleBlockquote(),
   },
   {
-    label: '代码块', search: 'code fence', icon: '‹/›', shortcut: '```',
+    label: t('Code block'), search: 'code fence', icon: '‹/›', shortcut: '```',
     run: (chain) => chain.toggleCodeBlock(),
   },
 ]
@@ -63,7 +64,7 @@ export const blockCommands = [paragraphCommand, ...headingCommands, ...listComma
 
 /** Listed with the block conversions in menus, but not a block type for the selection toolbar. */
 export const dividerCommand: CommandItem = {
-  label: '分割线', search: '分隔线 div divider rule', icon: '―', shortcut: '---',
+  label: t('Divider'), search: '分隔线 div divider rule', icon: '―', shortcut: '---',
   run: (chain) => chain.setHorizontalRule(),
 }
 
@@ -75,39 +76,39 @@ function insertFence(chain: ChainedCommands, language: string, source: string) {
 
 export const chartCommands: readonly CommandItem[] = chartTemplates.map(({ label, key, option }) => ({
   label, search: `图表 chart echarts ${key}`, icon: key,
-  source: { label: `ECharts ${label}源码`, initial: JSON.stringify(option, null, 2) },
+  source: { label: t('ECharts {0} source', label), initial: JSON.stringify(option, null, 2) },
   run: (chain, source = JSON.stringify(option, null, 2)) => insertFence(chain, 'echarts', source),
 }))
 
-const mermaidExample = 'flowchart LR\n  A[开始] --> B[处理] --> C[完成]'
+const mermaidExample = t('flowchart LR\n  A[Start] --> B[Process] --> C[Finish]')
 export const mermaidCommand: CommandItem = {
-  label: 'Mermaid 图', search: '流程图 时序 甘特 思维导图 diagram', icon: 'flowchart',
-  source: { label: 'Mermaid 源码', initial: mermaidExample },
+  label: t('Mermaid diagram'), search: '流程图 时序 甘特 思维导图 diagram', icon: 'flowchart',
+  source: { label: t('Mermaid source'), initial: mermaidExample },
   run: (chain, source = mermaidExample) => insertFence(chain, 'mermaid', unwrapMermaidFence(source) ?? source),
 }
 
 export const insertCommands: readonly CommandItem[] = [
   {
-    label: '公式', search: '公式 math latex katex', icon: '∑', shortcut: '$$',
-    source: { label: 'LaTeX 源码', initial: '' },
+    label: t('Equation'), search: '公式 math latex katex', icon: '∑', shortcut: '$$',
+    source: { label: t('LaTeX source'), initial: '' },
     run: (chain, source = '') => chain.insertContent({
       type: 'math', attrs: { display: true, latex: source.trim() },
     }),
   },
   {
-    label: '表格', search: 'table grid', icon: '▦',
+    label: t('Table'), search: 'table grid', icon: '▦',
     run: (chain) => chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }),
   },
 ]
 
 export const tableCommands: readonly CommandItem[] = [
-  { label: '向上插入行', search: 'insert row above', icon: '↑', run: (chain) => chain.addRowBefore() },
-  { label: '向下插入行', search: 'insert row below', icon: '↓', run: (chain) => chain.addRowAfter() },
-  { label: '向左插入列', search: 'insert column left', icon: '←', run: (chain) => chain.addColumnBefore() },
-  { label: '向右插入列', search: 'insert column right', icon: '→', run: (chain) => chain.addColumnAfter() },
-  { label: '删除行', search: 'delete row', icon: '−', run: (chain) => chain.deleteRow() },
-  { label: '删除列', search: 'delete column', icon: '−', run: (chain) => chain.deleteColumn() },
-  { label: '删除表格', search: 'delete table', icon: '×', run: (chain) => chain.deleteTable() },
+  { label: t('Insert row above'), search: 'insert row above', icon: '↑', run: (chain) => chain.addRowBefore() },
+  { label: t('Insert row below'), search: 'insert row below', icon: '↓', run: (chain) => chain.addRowAfter() },
+  { label: t('Insert column left'), search: 'insert column left', icon: '←', run: (chain) => chain.addColumnBefore() },
+  { label: t('Insert column right'), search: 'insert column right', icon: '→', run: (chain) => chain.addColumnAfter() },
+  { label: t('Delete row'), search: 'delete row', icon: '−', run: (chain) => chain.deleteRow() },
+  { label: t('Delete column'), search: 'delete column', icon: '−', run: (chain) => chain.deleteColumn() },
+  { label: t('Delete table'), search: 'delete table', icon: '×', run: (chain) => chain.deleteTable() },
 ]
 
 export function selectedBlock(selection: Selection) {
@@ -127,7 +128,7 @@ export function selectedBlock(selection: Selection) {
 
 export const blockEditCommands: readonly CommandItem[] = [
   {
-    label: '复制区块', search: 'duplicate block', icon: '⧉',
+    label: t('Duplicate block'), search: 'duplicate block', icon: '⧉',
     run: (chain) => chain.command(({ tr, dispatch }) => {
       const block = selectedBlock(tr.selection)
       if (!block) return false
@@ -136,7 +137,7 @@ export const blockEditCommands: readonly CommandItem[] = [
     }),
   },
   {
-    label: '删除区块', search: 'delete block', icon: '×',
+    label: t('Delete block'), search: 'delete block', icon: '×',
     run: (chain) => chain.command(({ tr, dispatch }) => {
       const block = selectedBlock(tr.selection)
       if (!block) return false
@@ -159,6 +160,11 @@ export function blockInsertionRange(doc: EditorState['doc'], range: { from: numb
   const before = parent.textBetween(0, $from.parentOffset, undefined, '￼')
   const spaces = before.length - before.trimEnd().length
   return spaces ? { from: range.from - spaces, to: range.to } : range
+}
+
+export function endOfDocument(doc: EditorState['doc']) {
+  const end = doc.content.size - (doc.lastChild?.type.name === 'viewportGroup' ? 1 : 0)
+  return { from: end, to: end }
 }
 
 export function insertAttachmentBlocks(editor: Editor, range: { from: number; to: number }, content: JSONContent[]) {

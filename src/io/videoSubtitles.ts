@@ -1,15 +1,22 @@
-import { invoke } from '@tauri-apps/api/core'
+import { t } from '../i18n'
+import { invoke } from './invoke'
+import { Channel } from '@tauri-apps/api/core'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
-import { parseSubtitle, segmentWords, subtitleVtt, type Track } from '../core/subtitleTimeline'
+import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
-type Action = 'qwen' | 'bilingual' | 'translate' | File
-type State = { track?: Track; progress?: string; error?: string }
+type VideoExport = { kind: 'export'; mode: 'en' | 'zh' | 'both'; shift: number }
+type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | VideoExport
+type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean; videoExport?: 'active' | 'done' | 'failed' | 'cancelled' }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
 const sessions = new Map<string, ReturnType<typeof session>>()
+
+export function subtitleOperationInProgress() {
+  return Array.from(sessions.values()).some(session => session.busy())
+}
 
 export function watchSubtitles(source: Source, listener: (state: State) => void) {
   const key = JSON.stringify(source)
@@ -20,12 +27,15 @@ export function watchSubtitles(source: Source, listener: (state: State) => void)
 
 function session(source: Source, release: () => void) {
   const listeners = new Set<(state: State) => void>()
-  let state: State = { progress: '读取字幕…' }
+  let state: State = { progress: t('Reading captions…') }
   let job: AbortController | undefined
+  let lastSaved: string | undefined
+  let readError: string | undefined
+  let saving = false
   function update(next: State) {
     state = next
     for (const fn of listeners) fn(state)
-    if (!listeners.size && !job) release()
+    if (!listeners.size && !job && !saving) release()
   }
   const message = (error: unknown) => error instanceof Error ? error.message : String(error)
   async function load() {
@@ -36,74 +46,137 @@ function session(source: Source, release: () => void) {
       if (!['zh', 'en'].includes(track.language) || !Array.isArray(track.cues) || !track.cues.length ||
           !track.cues.every((c, i) => c.start >= 0 && Number.isFinite(c.start) && Number.isFinite(c.end) &&
             c.end > c.start && (!i || c.start >= track.cues[i - 1].end) &&
-            typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error('字幕文件格式不正确')
+            typeof c.zh === 'string' && typeof c.en === 'string')) throw new Error(t('Invalid caption format'))
+      lastSaved = content
       update({ track })
-    } catch (e) { update({ error: message(e) }) }
+    } catch (e) {
+      readError = message(e)
+      update({ error: readError })
+    }
   }
   void load()
 
+  async function persist(next: Track) {
+    const content = JSON.stringify({ oneboxSubtitles: 1, ...next })
+    await invoke('video_subtitles', { ...source, content, expected: lastSaved })
+    lastSaved = content
+  }
+
+  async function edit(cue: Cue, text: Pick<Cue, 'zh' | 'en'>) {
+    if (state.progress || saving) throw new Error(t('Wait for the caption task to finish'))
+    const track = state.track
+    if (!track || !track.cues.includes(cue)) throw new Error(t('Captions changed. Edit again.'))
+    if (cue.zh === text.zh && cue.en === text.en) return
+    const next = { ...track, cues: track.cues.map(item => item === cue ? { ...item, zh: text.zh, en: text.en } : item) }
+    saving = true
+    try {
+      await persist(next)
+      update({ track: next, edited: true })
+    } finally {
+      saving = false
+      if (!listeners.size) release()
+    }
+  }
+
   async function start(action: Action) {
-    if (state.progress) return
+    if (state.progress || saving) return
     job = new AbortController()
     const { signal } = job
     let track = state.track
     let error: string | undefined
-    const progress = (progress: string) => update({ track, progress })
-    const persist = async (next: Track) => {
+    const exporting = typeof action !== 'string' && 'kind' in action
+    let videoExport: State['videoExport']
+    const progress = (progress: string, fraction?: number) => update({ track, progress, fraction, videoExport })
+    const saveTrack = async (next: Track) => {
       signal.throwIfAborted()
-      const content = JSON.stringify({ oneboxSubtitles: 1, ...next })
-      await invoke('video_subtitles', { ...source, content })
+      await persist(next)
+      track = next
     }
     try {
-      if (typeof action !== 'string') {
-        progress('导入字幕…')
-        if (action.size > 4 * 1024 * 1024) throw new Error('字幕文件超过 4 MB')
-        track = parseSubtitle(await action.text())
-        await persist(track)
+      if (exporting) {
+        videoExport = 'active'
+        if (!track && readError) throw new Error(readError)
+        progress(track ? t('Preparing captions…') : t('Exporting…'))
+        const cues = track ? exportCues(track, action.mode, action.shift) : null
+        if (cues && !cues.length) throw new Error(t('No usable captions found'))
+        const original = decodeURIComponent(source.href.split(/[?#]/, 1)[0]).split(/[/\\]/).at(-1)!
+        const filename = cues ? original.replace(/\.[^.]*$/, '') + '-subtitled.mp4' : original
+        const extension = filename.split('.').at(-1)!.toLowerCase()
+        const path = await save({
+          defaultPath: await join(await downloadDir(), filename),
+          filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+        })
+        if (!path || signal.aborted) { videoExport = undefined; return }
+        const id = 'export:' + crypto.randomUUID()
+        const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          const updates = new Channel<number>(fraction => {
+            if (job?.signal !== signal || signal.aborted) return
+            if (fraction >= 1) progress(t('Saving video…'), 1)
+            else progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
+          })
+          await invoke('export_video', { ...source, id, path, cues, updates })
+          videoExport = 'done'
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      } else if (typeof action !== 'string') {
+        progress(t('Importing captions…'))
+        if (action.size > 4 * 1024 * 1024) throw new Error(t('Caption file exceeds 4 MB'))
+        await saveTrack(parseSubtitle(await action.text()))
       } else if (action !== 'translate') {
         const id = 'subtitle:' + crypto.randomUUID()
-        const engine = 'qwen'
-        progress('检查字幕插件…')
-        const { ensurePlugin } = await import('../ui/subtitlePlugins')
+        progress(t('Checking caption plugins…'))
+        const { ensurePlugin, bilingualEngine } = await import('../ui/subtitlePlugins')
+        const engine = action === 'bilingual' ? await bilingualEngine() : action
         if (!await ensurePlugin(engine, signal)) return
         signal.throwIfAborted()
-        progress('Qwen 识别与对齐中…')
+        progress(engine === 'whisper' ? t('Transcribing with Whisper…') : t('Transcribing and aligning with Qwen…'))
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
         const data = await invoke<string>('transcribe_video', { ...source, id, engine })
         signal.removeEventListener('abort', cancel)
         signal.throwIfAborted()
-        track = segmentWords(JSON.parse(data).words)
         // Save the original first so a failed or cancelled translation is resumable.
-        await persist(track)
+        await saveTrack(engine === 'whisper' ? parseSubtitle(data) : segmentWords(JSON.parse(data).words))
       }
       if (track && (action === 'translate' || action === 'bilingual')) {
         signal.throwIfAborted()
         const total = track.cues.length
-        progress('GPT 翻译中…')
-        track = await translateTrack(track, signal, n => progress('GPT 翻译 ' + n + '/' + total))
-        await persist(track)
+        progress(t('Translating with GPT…'))
+        await saveTrack(await translateTrack(track, signal, n => progress(t('GPT translation {0}/{1}', n, total), n / total)))
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)
+      if (exporting) videoExport = signal.aborted ? 'cancelled' : 'failed'
     } finally {
       job = undefined
-      update({ track, error })
+      update({ track, error, videoExport })
     }
   }
   return {
+    busy: () => !!job || saving,
     watch(fn: (state: State) => void) {
       listeners.add(fn)
       fn(state)
       return {
-        start, cancel: () => job?.abort(),
+        start, edit, cancel: () => job?.abort(),
         destroy() {
           listeners.delete(fn)
-          if (!listeners.size && !job && !state.progress) release()
+          if (!listeners.size && !job && !saving && !state.progress) release()
         },
       }
     },
   }
+}
+
+export function exportCues(track: Track, mode: VideoExport['mode'], shift: number): Cue[] {
+  const delta = shift / 1000
+  return track.cues.map(cue => ({
+    start: Math.max(0, cue.start + delta), end: cue.end + delta,
+    zh: mode === 'en' ? '' : cue.zh, en: mode === 'zh' ? '' : cue.en,
+  })).filter(cue => cue.end > cue.start && (cue.zh || cue.en))
 }
 
 export async function exportSubtitles(track: Track, href: string) {

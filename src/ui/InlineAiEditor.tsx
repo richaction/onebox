@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
 import { decodeAiAnswer } from '../core/aiAnswer'
@@ -16,7 +17,7 @@ const actionPaths = {
 
 /** One line for the review bar. The only reference here is the selection, which has no visible number. */
 export function inlineSummary(answer: string) {
-  return answer.replace(/\s*\[1\]\s*/gu, '选区').replace(/\s+/gu, ' ').trim().slice(0, 160)
+  return answer.replace(/\s*\[1\]\s*/gu, t('Selection')).replace(/\s+/gu, ' ').trim().slice(0, 160)
 }
 
 function ActionIcon(props: { name: keyof typeof actionPaths }) {
@@ -57,7 +58,7 @@ export default function InlineAiEditor(props: {
     const { thread, turn } = current
     current.released = true
     const stop = interrupt && turn ? ai.stop(thread, turn).catch(() => {
-      if (!disposed && !job && !suggestion()) setMessage('停止请求未获确认。')
+      if (!disposed && !job && !suggestion()) setMessage(t('Stop request unconfirmed.'))
     }) : Promise.resolve()
     void stop.then(() => ai.closeThread(thread)).catch(() => {})
   }
@@ -68,7 +69,7 @@ export default function InlineAiEditor(props: {
     job = undefined
     if (current.turn) releaseJob(current, true)
     setWorking(false)
-    setMessage('已停止生成。')
+    setMessage(t('Generation stopped.'))
     queueMicrotask(() => { if (!disposed && !job) input.focus({ preventScroll: true }) })
   }
 
@@ -84,7 +85,7 @@ export default function InlineAiEditor(props: {
         setSignedOut(false)
         setMessage('')
         input.focus({ preventScroll: true })
-      } else fail(event.params.error || '登录失败，请重试。')
+      } else fail(event.params.error || t('Sign-in failed. Try again.'))
       return
     }
     const current = job
@@ -92,7 +93,7 @@ export default function InlineAiEditor(props: {
     if (event.method === 'disconnected') {
       job = undefined
       setWorking(false)
-      setMessage('AI 连接已断开，可以重试。')
+      setMessage(t('AI disconnected. Try again.'))
       return
     }
     if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== current.thread) return
@@ -112,24 +113,24 @@ export default function InlineAiEditor(props: {
     setWorking(false)
     releaseJob(current)
     if (event.params.turn.status !== 'completed') {
-      setMessage(event.params.turn.error?.message || '生成未完成，可以重试。')
+      setMessage(event.params.turn.error?.message || t('Generation incomplete. Try again.'))
       return
     }
     const raw = current.final ?? Array.from(current.chunks.values()).at(-1) ?? ''
     const { revision, answer } = decodeAiAnswer(raw)
     if (!revision || revision.reference !== 1 || (revision.placement !== 'below' && revision.markdown.trim() === props.reference.text.trim())) {
-      setMessage(revision?.reference === 1 ? '建议与原文相同。' : '没有收到针对选区的修改建议，可以调整要求后重试。')
+      setMessage(revision?.reference === 1 ? t('The suggestion matches the original.') : t('No edits suggested for this selection. Try adjusting your request.'))
       return
     }
     try {
       if (previewInlineAiRevision(props.editor, props.reference, revision)) {
-        setSummary(inlineSummary(answer) || '修改建议已就绪')
+        setSummary(inlineSummary(answer) || t('Suggestion ready'))
         setSuggestion(revision)
         schedule()
         return
       }
     } catch { /* Keep the original when the replacement cannot be previewed. */ }
-    setMessage('原文已变化或建议的结构不适合该选区，可以调整要求后重试。')
+    setMessage(t('The original changed or this edit does not fit the selection. Try adjusting your request.'))
   }
 
   const listen = () => listener ??= ai.events(receive).catch((error: unknown) => {
@@ -156,7 +157,7 @@ export default function InlineAiEditor(props: {
     const request = prompt().trim()
     if (!request || working() || signingIn() || signedOut()) return
     if (props.reference.shortened || !aiReferenceRange(props.editor, props.reference)) {
-      setMessage('选区过长或原文已变化，请重新选取。')
+      setMessage(t('The selection is too long or has changed. Select the text again.'))
       return
     }
     const current: EditJob = { chunks: new Map() }
@@ -172,13 +173,13 @@ export default function InlineAiEditor(props: {
       if (job !== current) return
       if (!account) {
         setSignedOut(true)
-        throw new Error('请先登录 ChatGPT。')
+        throw new Error(t('Sign in to ChatGPT first.'))
       }
       const models = await ai.models()
       if (job !== current) return
       const preferred = localStorage.getItem('onebox.ai.model')
       const model = models.find((option) => option.model === preferred) ?? models.find((option) => option.isDefault) ?? models[0]
-      if (!model) throw new Error('此账号暂无可用模型。')
+      if (!model) throw new Error(t('No models available for this account.'))
       const savedEffort = localStorage.getItem(`onebox.ai.effort.${model.model}`)
       const effort = resolveSavedReasoningEffort(model, savedEffort) ?? model.defaultReasoningEffort
       current.thread = await ai.newThread()
@@ -204,8 +205,8 @@ export default function InlineAiEditor(props: {
     if (!next) return
     try {
       if (applyAiRevision(props.editor, next, next.placement ?? 'replace', props.reference, 0)) props.close(true)
-      else setMessage('原文已变化或建议的结构不适合该选区。可重新生成或取消。')
-    } catch { setMessage('这条建议无法写入选区。') }
+      else setMessage(t('The original changed or the edit does not fit. Regenerate or cancel.'))
+    } catch { setMessage(t('Cannot apply the suggestion to this selection.')) }
   }
 
   function position() {
@@ -305,7 +306,7 @@ export default function InlineAiEditor(props: {
     clearAiSource(props.editor, props.reference.anchor)
   })
 
-  return <section class="editor-inline-ai" aria-label="在正文中使用 AI 编辑" ref={panel} data-activate-on-release
+  return <section class="editor-inline-ai" aria-label={t('Edit inline with AI')} ref={panel} data-activate-on-release
     style={{
       left: `${layout()?.left ?? 0}px`, top: `${layout()?.top ?? 0}px`, width: `${layout()?.width ?? 0}px`,
       visibility: layout() ? 'visible' : 'hidden',
@@ -328,7 +329,7 @@ export default function InlineAiEditor(props: {
           <path d="M12.8 4.5A5.9 5.9 0 1 1 5.1 2.9" />
         </svg>
       </Show>
-      <textarea ref={input} rows={1} maxlength={4000} aria-label="修改要求" placeholder="使用 AI 编辑…"
+      <textarea ref={input} rows={1} maxlength={4000} aria-label={t('Editing instructions')} placeholder={t('Edit with AI…')}
         hidden={working() || !!suggestion()} value={prompt()} onInput={(event) => setPrompt(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -336,31 +337,31 @@ export default function InlineAiEditor(props: {
             void send()
           }
         }} />
-      <Show when={working()}><span class="editor-inline-ai-status" role="status">正在工作…</span></Show>
+      <Show when={working()}><span class="editor-inline-ai-status" role="status">{t('Working…')}</span></Show>
       <Show when={suggestion()}>
         <span class="editor-inline-ai-summary" title={summary()}>{summary()}</span>
       </Show>
       <Show when={!working() && !suggestion() && !signedOut()}>
-        <button type="submit" class="editor-inline-ai-action editor-inline-ai-send" aria-label="发送修改要求"
-          title="发送修改要求" disabled={!prompt().trim()}><ActionIcon name="send" /></button>
+        <button type="submit" class="editor-inline-ai-action editor-inline-ai-send" aria-label={t('Send instructions')}
+          title={t('Send instructions')} disabled={!prompt().trim()}><ActionIcon name="send" /></button>
       </Show>
       <Show when={working() || suggestion()}>
         <button type="button" ref={(button) => { dismiss = button }}
           class={['editor-inline-ai-action editor-inline-ai-dismiss', { 'editor-inline-ai-stop': working() }]}
-          aria-label={working() ? '停止生成' : '撤销预览'} title={working() ? '停止生成' : '撤销预览'}
+          aria-label={working() ? t('Stop generating') : t('Undo preview')} title={working() ? t('Stop generating') : t('Undo preview')}
           onClick={() => working() ? stop() : props.close(true)}>
           <ActionIcon name={working() ? 'stop' : 'undo'} />
         </button>
       </Show>
       <Show when={suggestion()}>
-        <button type="button" class="editor-inline-ai-action editor-inline-ai-apply" aria-label="确认修改"
-          title="确认修改" onClick={apply}><ActionIcon name="confirm" /></button>
+        <button type="button" class="editor-inline-ai-action editor-inline-ai-apply" aria-label={t('Apply changes')}
+          title={t('Apply changes')} onClick={apply}><ActionIcon name="confirm" /></button>
       </Show>
     </form>
     <Show when={message()}><div class="editor-inline-ai-message" role="status">{message()}</div></Show>
     <Show when={signedOut()}><div class="editor-inline-ai-message">
       <button type="button" onClick={() => void signIn()} disabled={signingIn()}>
-        {signingIn() ? '请在浏览器完成登录…' : '使用 ChatGPT 登录'}
+        {signingIn() ? t('Finish signing in using your browser…') : t('Sign in with ChatGPT')}
       </button>
     </div></Show>
   </section>

@@ -11,8 +11,11 @@ export interface MediaResource {
   href: string
 }
 
+export type MenuPanel = (host: HTMLElement, close: () => void) => () => void
+export type VideoActions = { exportVideo?: () => void; captions?: MenuPanel }
+
 type MediaTargetData =
-  | { kind: MediaResource['kind']; href?: string; openPreview?: never; snapshot?: never }
+  | ({ kind: MediaResource['kind']; href?: string; openPreview?: never; snapshot?: never } & VideoActions)
   | { kind: 'mermaid' | 'echarts'; openPreview: () => void; snapshot: () => Promise<Blob>; href?: never }
   | { kind: 'math'; snapshot: () => Promise<Blob>; href?: never; openPreview?: never }
 

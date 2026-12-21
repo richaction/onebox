@@ -1,3 +1,4 @@
+import { t, locale } from '../i18n'
 import { createMemo, For, Show } from 'solid-js'
 import type { AiAccount, AiModel, AiUsage } from '../io/ai'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
@@ -9,7 +10,7 @@ function fastHint(description: string) {
   const speed = /(\d+(?:\.\d+)?)x speed/iu.exec(description)?.[1]
   const usage = /increased usage/iu.test(description)
   if (!speed) return description
-  return `Fast：${speed} 倍速度${usage ? '，用量消耗更多' : ''}`
+  return t('Fast: {0}× speed{1}', speed, usage ? t(', higher usage') : '')
 }
 
 function planName(plan: string) {
@@ -83,7 +84,7 @@ export default function AiComposerControls(props: {
   const quota = createMemo(() => quotaWindows(props.usage))
   const usageLabel = () => {
     const limiting = quota().limiting
-    return limiting ? `Codex 用量，${limiting.label}剩余 ${limiting.remaining}%` : 'Codex 用量'
+    return limiting ? t('Codex usage, {0} {1}% remaining', limiting.label, limiting.remaining) : t('Codex usage')
   }
   const effort = () => reasoningLabel(props.effort ?? props.model?.defaultReasoningEffort)
   const fastOption = () => fastTier(props.model)
@@ -95,13 +96,13 @@ export default function AiComposerControls(props: {
   const open = (menu: ComposerMenu) => props.onMenu(menu)
   const dismiss = (menu: ComposerMenu) => { if (props.menu === menu) props.onMenu(undefined) }
   const modelLabel = () => props.model?.displayName || props.model?.model
-    || (props.loadingAccount ? '连接中…' : props.account ? '选择模型' : '登录')
+    || (props.loadingAccount ? t('Connecting…') : props.account ? t('Choose model') : t('Sign in'))
   const signIn = (label: string) => <Show when={props.signingIn} fallback={
     <button class="ai-popup-option" type="button" disabled={props.loadingAccount || props.working}
       onClick={props.onSignIn}>{label}</button>
   }>
-    <p class="ai-popup-hint">请在浏览器完成 ChatGPT 登录</p>
-    <button class="ai-popup-option" type="button" disabled={!props.canCancelLogin} onClick={props.onCancelSignIn}>取消登录</button>
+    <p class="ai-popup-hint">{t('Finish signing in to ChatGPT in your browser')}</p>
+    <button class="ai-popup-option" type="button" disabled={!props.canCancelLogin} onClick={props.onCancelSignIn}>{t('Cancel sign-in')}</button>
   </Show>
 
   return (
@@ -109,44 +110,44 @@ export default function AiComposerControls(props: {
       <AiComposerMenu kind="usage" open={props.menu === 'usage'} label={usageLabel()}
         onToggle={() => toggle('usage')} onDismiss={() => dismiss('usage')}
         trigger={<Battery level={quota().limiting?.remaining} />}>
-        <section aria-label="用量详情">
-          <strong>Codex 用量</strong>
+        <section aria-label={t('Usage details')}>
+          <strong>{t('Codex usage')}</strong>
           <Show when={props.account} fallback={
-            <button class="ai-popup-option" type="button" onClick={() => open('model')}>登录后查看用量</button>
+            <button class="ai-popup-option" type="button" onClick={() => open('model')}>{t('Sign in to see usage')}</button>
           }>
             <For each={quota().windows}>
               {(window) => <div class="ai-quota">
                 <div>
                   <span>{window.label}</span>
                   <Show when={window.resetsAt}>
-                    {(timestamp) => <small>重置于 {new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(timestamp() * 1000)}</small>}
+                    {(timestamp) => <small>{t('Resets at')} {new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'short' }).format(timestamp() * 1000)}</small>}
                   </Show>
                 </div>
-                <span class="ai-quota-level"><Battery level={window.remaining} /> 剩余 {window.remaining}%</span>
+                <span class="ai-quota-level"><Battery level={window.remaining} /> {t('{0}% remaining', window.remaining)}</span>
               </div>}
             </For>
             <Show when={props.usageError}>
               <p class="ai-popup-error" role="status">{props.usageError}</p>
             </Show>
             <Show when={!quota().windows.length && !props.usageError}>
-              <p class="ai-popup-hint">{props.loadingUsage ? '正在读取用量…' : '暂无用量数据'}</p>
+              <p class="ai-popup-hint">{props.loadingUsage ? t('Loading usage…') : t('No usage data yet')}</p>
             </Show>
-            <button class="ai-popup-option" type="button" disabled={props.loadingUsage} onClick={props.onRefreshUsage}>刷新用量</button>
+            <button class="ai-popup-option" type="button" disabled={props.loadingUsage} onClick={props.onRefreshUsage}>{t('Refresh usage')}</button>
           </Show>
         </section>
       </AiComposerMenu>
       <AiComposerMenu kind="model" open={props.menu === 'model'}
-        label={`AI 模型，${modelLabel()}${effort() ? `，思考强度 ${effort()}` : ''}${fast() ? '，Fast 模式' : ''}`}
+        label={t('AI model, {0}{1}{2}', modelLabel(), effort() ? t(', reasoning effort {0}', effort()) : '', fast() ? t(', Fast mode') : '')}
         onToggle={() => toggle('model')} onDismiss={() => dismiss('model')}
         trigger={<><ModelLabel text={modelLabel()} model={props.model} fast={fast()} effort={props.model ? effort() : undefined} /><i aria-hidden="true" /></>}>
-        <section aria-label="模型与登录">
-          <Show when={props.account} keyed fallback={signIn('使用 ChatGPT 登录')}>
+        <section aria-label={t('Model and account')}>
+          <Show when={props.account} keyed fallback={signIn(t('Sign in with ChatGPT'))}>
             {(account) => <>
               <div class="ai-model-account">
                 <span title={account.email}>ChatGPT {planName(account.plan)}</span>
-                <button class="ai-subtle" type="button" disabled={props.working} onClick={props.onSignOut}>退出登录</button>
+                <button class="ai-subtle" type="button" disabled={props.working} onClick={props.onSignOut}>{t('Sign out')}</button>
               </div>
-              <div class="ai-model-options" aria-label="可用模型">
+              <div class="ai-model-options" aria-label={t('Available models')}>
                 <For each={props.models}>{(model) =>
                   <button class="ai-popup-option ai-model-option" type="button"
                     aria-pressed={model.model === props.model?.model ? 'true' : 'false'} disabled={props.working}
@@ -158,8 +159,8 @@ export default function AiComposerControls(props: {
               </div>
               <Show when={props.model && reasoningTiers.some((tier) => supportedReasoningEffort(props.model, tier))}>
                 <div class="ai-reasoning">
-                  <div class="ai-reasoning-label">思考强度</div>
-                  <div class="ai-effort-options" role="group" aria-label="思考强度">
+                  <div class="ai-reasoning-label">{t('Reasoning effort')}</div>
+                  <div class="ai-effort-options" role="group" aria-label={t('Reasoning effort')}>
                     <For each={reasoningTiers}>{(tier) => {
                       const option = () => supportedReasoningEffort(props.model, tier)
                       return <button class="ai-composer-trigger" type="button" aria-pressed={!!option() && effort() === tier.label ? 'true' : 'false'}
@@ -173,10 +174,10 @@ export default function AiComposerControls(props: {
               </Show>
               <Show when={fastOption()}>{(option) =>
                 <div class="ai-reasoning">
-                  <div class="ai-reasoning-label">速度</div>
-                  <div class="ai-effort-options ai-speed-options" role="group" aria-label="速度">
+                  <div class="ai-reasoning-label">{t('Speed')}</div>
+                  <div class="ai-effort-options ai-speed-options" role="group" aria-label={t('Speed')}>
                     <button class="ai-composer-trigger" type="button" aria-pressed={fast() ? 'false' : 'true'}
-                      disabled={props.working} onClick={() => props.onChooseFast(false)}>标准</button>
+                      disabled={props.working} onClick={() => props.onChooseFast(false)}>{t('Standard')}</button>
                     <button class="ai-composer-trigger" type="button" aria-pressed={fast() ? 'true' : 'false'}
                       disabled={props.working} title={option().description} onClick={() => props.onChooseFast(true)}>
                       <FastIcon />{option().name}
@@ -188,17 +189,17 @@ export default function AiComposerControls(props: {
                 </div>
               }</Show>
               <Show when={!props.models.length}>
-                <p class="ai-popup-hint">{props.loadingModels ? '正在加载模型…' : props.modelError || '此账号暂无可用模型'}</p>
+                <p class="ai-popup-hint">{props.loadingModels ? t('Loading models…') : props.modelError || t('No models available for this account')}</p>
                 <Show when={!props.loadingModels}>
-                  <button class="ai-popup-option" type="button" onClick={props.onRefreshModels}>重新加载模型</button>
-                  {signIn('重新授权 ChatGPT')}
+                  <button class="ai-popup-option" type="button" onClick={props.onRefreshModels}>{t('Reload models')}</button>
+                  {signIn(t('Reauthorize ChatGPT'))}
                 </Show>
               </Show>
             </>}
           </Show>
           <Show when={props.accountError}>
             <p class="ai-popup-error" role="status">{props.accountError}</p>
-            <button class="ai-popup-option" type="button" disabled={props.loadingAccount} onClick={props.onRefreshAccount}>重新检查登录</button>
+            <button class="ai-popup-option" type="button" disabled={props.loadingAccount} onClick={props.onRefreshAccount}>{t('Check sign-in again')}</button>
           </Show>
         </section>
       </AiComposerMenu>

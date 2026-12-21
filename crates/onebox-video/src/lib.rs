@@ -1,5 +1,6 @@
 //! Resolve shared media and stream it into caller-owned staging.
 pub mod article;
+mod fxtwitter;
 pub mod images;
 #[cfg(target_os = "macos")]
 mod public_player;
@@ -22,6 +23,7 @@ const MAX_PAGE: u64 = 5 * 1024 * 1024;
 const MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36";
 
 pub struct Media {
+    pub animated_gif: bool,
     pub video: NamedTempFile,
     pub extension: &'static str,
     pub title: String,
@@ -166,6 +168,10 @@ fn pin_public_host(easy: &mut Easy, host: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn http_error(status: u32) -> String {
+    format!("服务器返回 HTTP {status}")
+}
+
 fn fetch(
     url: Url,
     referer: Option<&str>,
@@ -251,7 +257,7 @@ fn fetch_with(
             continue;
         }
         if !(200..300).contains(&status) {
-            return Err(format!("服务器返回 HTTP {status}"));
+            return Err(http_error(status));
         }
         file.rewind().map_err(|e| e.to_string())?;
         return Ok(url);
@@ -284,7 +290,9 @@ fn work_id(url: &Url) -> Option<String> {
     ((8..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
+#[derive(Clone)]
 struct Source {
+    animated_gif: bool,
     media: Url,
     title: String,
     cover: Option<Url>,
@@ -320,6 +328,7 @@ fn find_work(value: &Value, id: &str) -> Option<Source> {
             .find_map(|k| media_url(&video[*k]))
             {
                 return Some(Source {
+                    animated_gif: false,
                     media,
                     title: value["desc"]
                         .as_str()
@@ -392,7 +401,12 @@ fn prefix(file: &mut File) -> Result<Vec<u8>, String> {
     file.rewind().map_err(|e| e.to_string())?;
     Ok(bytes)
 }
-fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, String), String> {
+fn douyin_source(
+    url: Url,
+    file: &mut File,
+    task: &dyn Task,
+    _allow_player: bool,
+) -> Result<(Source, String), String> {
     let mut page = String::new();
     let (id, visited) = if let Some(id) = work_id(&url) {
         (id, None)
@@ -434,7 +448,7 @@ fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, 
     }
     let mut referer = origin;
     #[cfg(target_os = "macos")]
-    if data.is_none() {
+    if _allow_player && data.is_none() {
         let player = format!("https://open.douyin.com/player/video?vid={id}");
         data = public_player::resolve(&player, task);
         referer = player;
@@ -446,16 +460,58 @@ fn douyin_source(url: Url, file: &mut File, task: &dyn Task) -> Result<(Source, 
     Ok((source, referer))
 }
 
+/// A public post lookup sends only the validated ID, never a user's session.
+pub fn public_x_post(link: &str, task: &dyn Task) -> Result<Value, String> {
+    let url = share_url(link)?;
+    let (id, _) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| {
+        let author = post["user"]["screen_name"].as_str().ok_or("拿不到帖子作者")?;
+        let media = x::post_previews(post);
+        let text = post["text"].as_str().unwrap_or_default();
+        if text.is_empty() && media.is_empty() {
+            return Err("拿不到帖子正文".into());
+        }
+        Ok(serde_json::json!({
+            "title": format!("@{author}"), "excerpt": text, "media": media,
+            "href": format!("https://x.com/{author}/status/{id}")
+        }))
+    })
+}
+
+/// Resolve fresh public playback metadata on demand, without staging video bytes.
+pub fn x_playback(link: &str, task: &dyn Task) -> Result<Value, String> {
+    let url = share_url(link)?;
+    let (id, index) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| x::playback(post, index))
+}
+
+/// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.
+pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String> {
+    let url = share_url(text)?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let cover = if let Some((id, index)) = x::post(&url, "video")? {
+        Some(x::preview_cover(id, index, &mut file, task)?)
+    } else if douyin(&url) {
+        douyin_source(url, &mut file, task, false)?.0.cover
+    } else {
+        None
+    };
+    Ok(cover.map(String::from))
+}
+
 pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
     let url = share_url(text)?;
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
     let mut referer = None;
-    let source = if let Some((id, index)) = x::post(&url, "video")? {
-        let post = x::metadata(id, file.as_file_mut(), task)?;
-        x::video(&post, index)?
+    let x_post = x::post(&url, "video")?;
+    let resolved_post = x_post.is_some();
+    let source = if let Some((id, index)) = x_post {
+        x::video_source(id, index, file.as_file_mut(), task)?
     } else if douyin(&url) {
-        let (source, origin) = douyin_source(url, file.as_file_mut(), task)?;
+        let (source, origin) = douyin_source(url, file.as_file_mut(), task, true)?;
         referer = Some(origin);
         source
     } else {
@@ -468,6 +524,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
             .decode_utf8_lossy()
             .into_owned();
         Source {
+            animated_gif: url.host_str() == Some("video.twimg.com") && url.path().starts_with("/tweet_video/"),
             media: url,
             title,
             cover: None,
@@ -480,7 +537,14 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
         MAX_VIDEO,
         task,
         true,
-    )?;
+    )
+    .map_err(|error| {
+        if resolved_post && error == http_error(403) {
+            "X 帖子已解析，视频服务器返回 HTTP 403".into()
+        } else {
+            error
+        }
+    })?;
     let extension = video_extension(&prefix(file.as_file_mut())?)
         .ok_or("返回内容不是可播放的 MP4、MOV 或 WebM 视频")?;
     let cover = source.cover.and_then(|url| {
@@ -507,6 +571,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
         return Err("已取消".into());
     }
     Ok(Media {
+        animated_gif: source.animated_gif,
         video: file,
         extension,
         title: source.title,
@@ -568,6 +633,10 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let sample = std::env::var("ONEBOX_TEST_VIDEO_URL").unwrap();
+        if x::post(&share_url(&sample).unwrap(), "video").unwrap().is_some() {
+            let preview = x_playback(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap();
+            println!("{} playback URLs, still={}", preview["urls"].as_array().unwrap().len(), preview["still"].is_string());
+        }
         let media = download(
             &sample,
             dir.path(),
@@ -575,9 +644,10 @@ mod tests {
         )
         .unwrap();
         println!(
-            "{} · {} · {} bytes",
+            "{} · {} · animated={} · {} bytes",
             media.title,
             media.extension,
+            media.animated_gif,
             media.video.as_file().metadata().unwrap().len()
         );
         if let Ok(path) = std::env::var("ONEBOX_TEST_VIDEO_OUTPUT") {

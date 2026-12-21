@@ -94,7 +94,7 @@ fn markdown_options() -> Options {
         | Options::ENABLE_MATH
 }
 
-fn url(url: &str) -> String {
+pub(crate) fn url(url: &str) -> String {
     utf8_percent_encode(url, URL_ENCODE).to_string()
 }
 

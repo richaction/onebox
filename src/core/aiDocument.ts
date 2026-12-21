@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { DOMSerializer, Fragment, Slice, type Node as DocumentNode } from '@tiptap/pm/model'
@@ -311,7 +312,7 @@ export function captureAiReference(editor: Editor, kind: 'selection' | 'block' |
   const anchor = track(tr, from, to)
   editor.view.dispatch(tr.setMeta('addToHistory', false))
   return {
-    label: kind === 'block' ? '当前区块' : '选中文字', anchor,
+    label: kind === 'block' ? t('Current block') : t('Selected text'), anchor,
     text: text.slice(0, REFERENCE_LIMIT),
     shortened: to - from > REFERENCE_LIMIT || text.length > REFERENCE_LIMIT ? true : undefined,
   }

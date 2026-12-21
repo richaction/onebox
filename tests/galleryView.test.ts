@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import EditorShell, { type GalleryControl } from '../src/ui/EditorShell'
 import type { EditorHandle } from '../src/core/editor'
 import { desktopAttachments } from '../src/io/tauri'
+import { endOfDocument, insertAttachmentBlocks } from '../src/core/blockCommands'
 import { afterUiEvent } from './uiEvents'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null, save: async () => null }))
@@ -13,12 +14,13 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 
 const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
 
-function mount(markdown: string, slot?: HTMLElement) {
+function mount(markdown: string, slot?: HTMLElement,
+  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia'> = {}) {
   const host = document.body.appendChild(document.createElement('div'))
   let handle!: EditorHandle
   let control: GalleryControl | undefined
   const dispose = render(() => createComponent(EditorShell, {
-    markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), resolveVideo: async href => href, imageContext: () => '/vault/album.md',
+    ...clipboard, markdown, onReady: (value) => { handle = value }, onUpdate: vi.fn(), resolveVideo: async href => href, imageContext: () => '/vault/album.md',
     onGallery: (value) => { control = value }, galleryTools: slot && (() => slot),
   }), host)
   cleanup = () => { dispose(); host.remove() }
@@ -26,6 +28,66 @@ function mount(markdown: string, slot?: HTMLElement) {
   const order = () => tiles().map(tile => tile.querySelector('img')?.getAttribute('src'))
   return { host, handle, control: () => control!, tiles, order, markdown: () => handle.toMarkdown() }
 }
+
+it('separates video covers and photos, and previews a pasted video link without importing it', async () => {
+  const file = album + '\n\n[![Clip](poster.png)](clip.mp4 "onebox-video")'
+  const { host, order, markdown } = mount(file, undefined, { onInsertFiles: vi.fn() })
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  expect(host.querySelector('.gallery-video-title, .gallery-video[title]')).toBeNull()
+  expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
+  expect(host.querySelectorAll('.gallery-section-title')).toHaveLength(2)
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/cover.jpg')
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo')
+  vi.spyOn(desktopAttachments, 'stagedUrl').mockReturnValue('asset://cover.jpg')
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  vi.spyOn(desktopAttachments, 'stageImages').mockImplementation(async (_url, _id, _all, emit) => {
+    emit({ type: 'item', index: 0, path: '/tmp/cover.jpg', bytes: 100 })
+    return 1
+  })
+  const url = 'https://x.com/example/status/42/video/1'
+  const data = new DataTransfer()
+  data.setData('text/plain', url)
+  const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })
+  host.querySelector('.gallery-video')!.dispatchEvent(event)
+  expect(event.defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(document.querySelector('.video-picker .image-picker-preview img')?.getAttribute('src')).toBe('asset://cover.jpg'))
+  expect(cover).toHaveBeenCalledWith(url)
+  expect(download).not.toHaveBeenCalled()
+  expect(markdown().trim()).toBe(file)
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  document.querySelector<HTMLButtonElement>('.video-picker .media-link-original')!.click()
+  expect(markdown().trim()).toBe(file + '\n\n<' + url + '>')
+  expect(download).not.toHaveBeenCalled()
+})
+
+it('pastes ordinary URLs as links and offers media links in the middle of a paragraph', async () => {
+  const { host, handle, markdown } = mount('AB', undefined, { onInsertFiles: vi.fn() })
+  await vi.waitFor(() => expect(host.querySelector('.ProseMirror')).toBeTruthy())
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const paste = (url: string) => {
+    handle.editor.commands.setTextSelection(2)
+    const data = new DataTransfer()
+    data.setData('text/plain', url)
+    handle.editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  }
+  paste('https://example.org/page')
+  expect(markdown().trim()).toBe('A<https://example.org/page>B')
+  expect(document.querySelector('dialog[open]')).toBeNull()
+  paste('https://example.org/clip.mp4')
+  document.querySelector<HTMLButtonElement>('.video-picker .media-link-original')!.click()
+  expect(markdown().trim()).toBe('A<https://example.org/clip.mp4><https://example.org/page>B')
+})
+
+it('shows only the video collection in video-only files', async () => {
+  const { host } = mount('<!--onebox:gallery-->\n\n[Clip](clip.mp4 "onebox-video")')
+  await vi.waitFor(() => expect(host.querySelectorAll('.gallery-video')).toHaveLength(1))
+  expect(host.querySelectorAll('.gallery-section-title')).toHaveLength(1)
+  host.querySelector<HTMLButtonElement>('.gallery-video')!.click()
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog[open]')!
+  expect(dialog.querySelector('.video-card')?.getAttribute('data-video-href')).toBe('clip.mp4')
+  dialog.close()
+  await vi.waitFor(() => expect(dialog.isConnected).toBe(false))
+})
 
 it('opens a gallery file as a photo grid and keeps the editor mounted but hidden', async () => {
   const { host, tiles, order } = mount(album)
@@ -234,4 +296,191 @@ it('enables the gallery controls once the editor turns editable again after load
   afterUiEvent(() => handle.editor.setEditable(true, false))
   expect(layoutButtons().some(button => button.disabled)).toBe(false)
   expect(addImage()).toBeTruthy()
+})
+
+function pasteTo(target: EventTarget, files: File[], itemsOnly = false) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: {
+    files: itemsOnly ? [] : files, items: files.map(file => ({ kind: 'file', getAsFile: () => file })),
+    getData: () => '',
+  } })
+  afterUiEvent(() => target.dispatchEvent(event))
+  return event.defaultPrevented
+}
+
+it('pastes image files in order at the end of a grouped gallery as a single undo step', async () => {
+  const insert = vi.fn((files: File[], range: unknown) => {
+    expect(range).toBe('end')
+    const { editor } = handle
+    insertAttachmentBlocks(editor, endOfDocument(editor.state.doc), files.map(file => ({
+      type: 'paragraph', content: [{ type: 'image', attrs: { src: 'assets/' + file.name } }],
+    })))
+  })
+  const { handle, tiles, order, markdown } = mount(album, undefined, { onInsertFiles: insert })
+  handle.loadBlocks(handle.editor.state.doc.toJSON().content, true, { gallery: 'portrait' })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const before = markdown()
+  const images = [new File(['png'], 'one.png', { type: 'image/png' }), new File(['jpg'], 'two.jpg')]
+  expect(pasteTo(document.body, [...images, new File(['file'], 'a.txt')])).toBe(true)
+  expect(insert).toHaveBeenCalledWith(images, 'end')
+  await vi.waitFor(() => expect(order()).toEqual(['a.png', 'b.png', 'c.png', 'assets/one.png', 'assets/two.jpg']))
+  expect(markdown().indexOf('一段说明')).toBeLessThan(markdown().indexOf('assets/one.png'))
+  expect(handle.editor.state.doc.lastChild?.type.name).toBe('viewportGroup')
+  afterUiEvent(() => handle.editor.commands.undo())
+  expect(markdown()).toBe(before)
+})
+
+it('receives WebKit image items on paste and leaves inputs, dialogs and other panels alone', async () => {
+  const insert = vi.fn()
+  const { host, tiles, control } = mount(album, undefined, { onInsertFiles: insert })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const files = [new File(['image'], 'clipboard', { type: 'image/png' })]
+  const tile = tiles()[0]
+  tile.focus()
+  tile.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', metaKey: true, bubbles: true }))
+  expect(pasteTo(document.activeElement!, files, true)).toBe(true)
+  expect(insert).toHaveBeenCalledWith(files, 'end')
+  await vi.waitFor(() => expect(document.activeElement).toBe(tile))
+  const input = host.appendChild(document.createElement('input'))
+  expect(pasteTo(input, files)).toBe(false)
+  expect(pasteTo(host.appendChild(document.createElement('button')), files)).toBe(false)
+  const dialog = host.appendChild(document.createElement('dialog'))
+  dialog.showModal()
+  expect(pasteTo(document.body, files)).toBe(false)
+  dialog.close()
+  expect(pasteTo(tile, [])).toBe(false)
+  afterUiEvent(() => control().toggle())
+  expect(pasteTo(document.body, files)).toBe(false)
+  expect(insert).toHaveBeenCalledOnce()
+})
+
+it('copies the original gallery image from the menu or the current preview page', async () => {
+  const copy = vi.fn()
+  const { tiles } = mount(album, undefined, { onCopyMedia: copy })
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const button = [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent === '复制图片')
+  afterUiEvent(() => button!.click())
+  expect(copy).toHaveBeenCalledWith({ kind: 'image', href: 'a.png' })
+  afterUiEvent(() => tiles()[0].click())
+  const dialog = document.querySelector('dialog.rich-preview-dialog')!
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true }))
+  expect(copy).toHaveBeenLastCalledWith({ kind: 'image', href: 'b.png' })
+})
+
+it('switches a saved video to a silent looping image, and back, without changing its files', async () => {
+  const clip = '[![old world](assets/cover.jpg)](assets/old.mp4 "onebox-video width=64")'
+  const { host, markdown, tiles } = mount(album + '\n\n' + clip)
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  const menu = async (target: Element, label: string) => {
+    target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const option = () => [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent?.trim() === label)
+    await vi.waitFor(() => expect(option()).toBeTruthy())
+    option()!.click()
+  }
+  await menu(host.querySelector('.gallery-video')!, '显示为动图')
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4))
+  const loop = host.querySelector<HTMLVideoElement>('.gallery-tile video')!
+  await vi.waitFor(() => expect(loop.getAttribute('src')).toBe('assets/old.mp4'))
+  expect(loop.autoplay && loop.loop && loop.muted && loop.playsInline).toBe(true)
+  expect(loop.controls).toBe(false)
+  let paused = false
+  Object.defineProperty(loop, 'paused', { get: () => paused })
+  const pause = vi.spyOn(loop, 'pause').mockImplementation(() => { paused = true; loop.dispatchEvent(new Event('pause')) })
+  const play = vi.spyOn(loop, 'play').mockImplementation(async () => { paused = false; loop.dispatchEvent(new Event('play')) })
+  loop.dispatchEvent(new Event('play'))
+  const toggle = tiles()[3].querySelector<HTMLButtonElement>('.motion-toggle')!
+  expect(toggle.getAttribute('aria-label')).toBe('暂停动图')
+  toggle.click()
+  expect(pause).toHaveBeenCalledTimes(1)
+  expect(toggle.getAttribute('aria-label')).toBe('播放动图')
+  toggle.click()
+  expect(play).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('dialog.rich-preview-dialog')).toBeNull()
+  expect(tiles()[3].querySelector('input, [role=slider], video[controls]')).toBeNull()
+  expect(host.querySelector('.gallery-videos, .gallery-video-cover')).toBeNull()
+  expect(markdown()).toContain(clip.replace('onebox-video', 'onebox-animation'))
+  tiles()[3].click()
+  await vi.waitFor(() => expect(document.querySelector('dialog.rich-preview-dialog video.motion-image')).toBeTruthy())
+  document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!.close()
+  await menu(tiles()[3], '显示为视频')
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  expect(markdown()).toContain(clip)
+})
+
+it('keeps animation playback in the preview bar and removes it on static images', async () => {
+  const { tiles } = mount(album + '\n\n[![loop](cover.jpg)](loop.mp4 "onebox-animation")')
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4))
+  tiles()[3].click()
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!
+  const toggle = () => dialog.querySelector<HTMLButtonElement>('.rich-preview-dialog-bar .motion-toggle')
+  await vi.waitFor(() => expect(toggle()).toBeTruthy())
+  const media = dialog.querySelector<HTMLVideoElement>('video.motion-image')!
+  expect(dialog.querySelector('.rich-preview-dialog-content button, video[controls], [role=slider]')).toBeNull()
+  let paused = false
+  Object.defineProperty(media, 'paused', { get: () => paused })
+  vi.spyOn(media, 'pause').mockImplementation(() => { paused = true; media.dispatchEvent(new Event('pause')) })
+  vi.spyOn(media, 'play').mockImplementation(async () => { paused = false; media.dispatchEvent(new Event('play')) })
+  media.dispatchEvent(new Event('play'))
+  expect(toggle()!.title).toBe('暂停动图')
+  toggle()!.click()
+  expect(media.paused).toBe(true)
+  expect(toggle()!.title).toBe('播放动图')
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+  expect(media.paused).toBe(false)
+  expect(toggle()!.title).toBe('暂停动图')
+  dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' }))
+  await vi.waitFor(() => expect(dialog.querySelector('.rich-preview-dialog-content img')).toBeTruthy())
+  expect(toggle()).toBeNull()
+  expect(media.paused).toBe(true)
+  dialog.close()
+})
+
+it('imports an X GIF from Add Images as an MP4 in the photo grid', async () => {
+  const { host, markdown, tiles } = mount(album)
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  vi.spyOn(host.querySelector('.editor-scroll')!, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://pbs.twimg.com/tweet_video_thumb/loop.jpg')
+  vi.spyOn(desktopAttachments, 'stageImages').mockResolvedValue(0)
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({
+    animated: true, href: 'assets/loop.mp4', poster: 'assets/loop.jpg', name: 'old world',
+  })
+  afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent?.includes('添加图片'))!.click())
+  const picker = document.querySelector<HTMLDialogElement>('.image-picker[open]')!
+  const input = picker.querySelector('input')!
+  input.value = 'https://x.com/example/status/42/video/1'
+  input.dispatchEvent(new Event('input'))
+  await vi.waitFor(() => expect(picker.querySelector('.ob-dialog-title')!.textContent).toContain('动图'))
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  await vi.waitFor(() => expect(tiles()).toHaveLength(4), { timeout: 2000 })
+  expect(download).toHaveBeenCalledTimes(1)
+  expect(host.querySelector('.gallery-video')).toBeNull()
+  expect(markdown()).toContain('[![](assets/loop.jpg)](assets/loop.mp4 "onebox-animation")')
+  expect(tiles()[3].querySelector('figcaption')).toBeNull()
+})
+
+it.each(['video', 'animation'])('keeps %s captions opt-in, editable and removable', async mode => {
+  const original = '[![X text](cover.jpg)](file.mp4 "onebox-' + mode + ' width=55")'
+  const { host, markdown } = mount('<!--onebox:gallery-->\n\n' + original)
+  const tile = () => host.querySelector<HTMLElement>(mode === 'video' ? '.gallery-video' : '.gallery-tile')!
+  const caption = () => tile().querySelector('figcaption, .gallery-video-title')?.textContent
+  await vi.waitFor(() => expect(tile()).toBeTruthy())
+  expect(caption()).toBeUndefined()
+  expect(markdown()).toContain(original)
+  const set = async (text: string) => {
+    tile().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const action = () => [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent?.includes('文案'))
+    await vi.waitFor(() => expect(action()).toBeTruthy())
+    action()!.click()
+    const dialog = document.querySelector<HTMLDialogElement>('.gallery-caption[open]')!
+    dialog.querySelector('input')!.value = text
+    dialog.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+    await vi.waitFor(() => expect(caption()).toBe(text || undefined))
+  }
+  await set('我的文案')
+  expect(markdown()).toContain('[![我的文案](cover.jpg)](file.mp4 "onebox-' + mode + ' caption width=55")')
+  await set('')
+  expect(markdown()).toContain('[![](cover.jpg)](file.mp4 "onebox-' + mode + ' width=55")')
 })

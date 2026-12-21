@@ -1,6 +1,8 @@
+import { t } from '../i18n'
 import type { VideoAttachment } from '../core/video'
 import type { XArticle } from '../core/xArticle'
-import { Channel, convertFileSrc, invoke, Resource } from '@tauri-apps/api/core'
+import { Channel, convertFileSrc, Resource } from '@tauri-apps/api/core'
+import { invoke } from './invoke'
 import type { JSONContent } from '@tiptap/core'
 import type { ImageReferences, MediaResource, RelativeReference } from '../core/attachmentLinks'
 import type { WebLinkPreview } from '../core/footnoteNavigation'
@@ -69,7 +71,6 @@ export interface WorkspaceEntry {
 }
 
 export interface WorkspaceRoot {
-  demo?: string | null
   folders?: string[]
   root: string
   entries: WorkspaceEntry[]
@@ -95,8 +96,27 @@ export interface FileApplications {
   defaultIcon: string | null
 }
 
+export interface AssetSource {
+  document: string
+  href: string
+}
+
+export interface AssetReport {
+  roots: string[]
+  documents: number
+  issues: string[]
+  assets: Record<string, { version: string | null; size: number; sources: AssetSource[] }>
+}
+
+export interface AssetCandidate {
+  path: string
+  version: string
+}
+
 export const desktopWorkspace = {
-  openDemo: () => invoke<WorkspaceRoot>('open_demo_workspace'),
+  checkAssets: () => invoke<AssetReport>('check_workspace_assets'),
+  trashUnused: (roots: string[], items: AssetCandidate[]) =>
+    invoke<{ removed: string[]; error: string | null }>('trash_unused_assets', { roots, items }),
   selectRoot: (path: string) => invoke<WorkspaceRoot>('select_workspace_root', { path }),
   restoreRoot: () => invoke<WorkspaceRoot | null>('restore_workspace_root'),
   updateFolder: (root: string, path: string, remove: boolean) =>
@@ -182,6 +202,7 @@ export const desktopAttachments = {
     invoke<Attachment[]>('download_images', { document, text, id, references, updates: new Channel(onProgress) }),
   downloadXArticle: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
     invoke<XArticle>('download_x_article', { document, text, id, references, updates: new Channel(onProgress) }),
+  videoCover: (text: string) => invoke<string | null>('video_cover', { text }),
   /** Photo count of an X post link, or null for other links. `selected` is the `/photo/n` number. */
   xPostPhotos: (text: string) => invoke<{ total: number; selected: number | null; initialIndex: number | null; thumbnail?: string | null } | null>('x_post_photos', { text }),
   /** Downloads a link's images into a private staging folder for the picking tray; resolves to the count. */
@@ -204,7 +225,7 @@ export const desktopAttachments = {
     invoke<Attachment>('import_attachment', { document, source, references }),
   async importFile(document: string, file: File, references: ImageReferences) {
     if ((file.type.startsWith('image/') || imageMimes[file.name.split('.').pop()?.toLowerCase() ?? '']) && file.size > 32 * 1024 * 1024) {
-      throw new Error('单张原图超过 32 MiB，请先缩小再插入')
+      throw new Error(t('Image exceeds 32 MiB. Reduce its size before inserting.'))
     }
     const metadata = new TextEncoder().encode(JSON.stringify(references))
     const bytes = new Uint8Array(metadata.byteLength + file.size)
@@ -212,7 +233,7 @@ export const desktopAttachments = {
     bytes.set(new Uint8Array(await file.arrayBuffer()), metadata.byteLength)
     const imageExtension = Object.keys(imageMimes).find((extension) => imageMimes[extension] === file.type)
     const hasImageExtension = !!imageMimes[file.name.split('.').at(-1)?.toLowerCase() ?? ''] && file.name.includes('.')
-    const name = imageExtension && !hasImageExtension ? `${file.name || '图片'}.${imageExtension}` : file.name
+    const name = imageExtension && !hasImageExtension ? `${file.name || t('Image')}.${imageExtension}` : file.name
     return invoke<Attachment>('import_inline_attachment', bytes, {
       headers: {
         'x-onebox-document': encodeURIComponent(document),

@@ -1,11 +1,12 @@
+import { t } from '../i18n'
 import { createSignal, onSettled } from 'solid-js'
 import { reachesDragThreshold } from '../core/buttonClickTolerance'
 
 const minimum = 180
 const maximum = 460
 const sidebarSettings = {
-  workspace: { key: 'onebox:workspace-width', initialWidth: 252, label: '调整侧栏宽度', controls: 'workspace-sidebar' },
-  ai: { key: 'onebox:ai-sidebar-width', initialWidth: 306, label: '调整 AI 侧栏宽度', controls: 'onebox-ai-sidebar' },
+  workspace: { key: 'onebox:workspace-width', initialWidth: 252, label: t('Resize sidebar'), controls: 'workspace-sidebar' },
+  ai: { key: 'onebox:ai-sidebar-width', initialWidth: 306, label: t('Resize AI sidebar'), controls: 'onebox-ai-sidebar' },
 }
 type Sidebar = keyof typeof sidebarSettings
 

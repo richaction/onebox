@@ -1,13 +1,13 @@
+import { t } from '../i18n'
 import type { Editor, JSONContent, Range } from '@tiptap/core'
-import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { open } from '@tauri-apps/plugin-dialog'
 import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
-import { blockInsertionRange, insertAttachmentBlocks } from '../core/blockCommands'
+import { blockInsertionRange, endOfDocument, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
-import { IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
+import { explicitXMedia, IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { xArticleContent, xArticleImages } from '../core/xArticle'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
@@ -18,9 +18,12 @@ interface Anchor extends Range { id: string }
 type MediaKind = 'image' | 'video' | 'article'
 const minimumFeedbackMs = 400
 
-function endOfDocument(doc: Node): Range {
-  const end = doc.content.size - (doc.lastChild?.type.name === 'viewportGroup' ? 1 : 0)
-  return { from: end, to: end }
+// A shared X animation uses the same /video/n URL as a regular video.
+function xMotionCandidate(link?: string) {
+  if (!link) return false
+  const url = new URL(link)
+  return explicitXMedia(url) === 'video' ||
+    (url.hostname === 'video.twimg.com' && url.pathname.startsWith('/tweet_video/'))
 }
 
 const button = (label: string, action: () => void, primary = false) =>
@@ -30,10 +33,11 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const key = new PluginKey<Anchor | null>('onebox-' + kind + '-import')
   const isImage = kind === 'image'
   const isArticle = kind === 'article'
-  const label = isImage ? '图片' : isArticle ? '文章' : '视频'
+  const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  let current: { id: string; path: string; append: boolean; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string } | undefined
+  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
+  let current: ImportJob | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
   let running = false
@@ -86,20 +90,22 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     dialog?.close()
     card.remove()
   }
-  const cancel = button('取消', finish)
+  const cancel = button(t('Cancel'), finish)
   const show = (text: string, state: 'busy' | 'ready' | 'error', ...actions: HTMLButtonElement[]) => {
     message.textContent = text
     card.dataset.state = state
     const footer = dialog?.open ? dialog.querySelector<HTMLElement>('.ob-dialog-footer') : null
+    if (footer) footer.dataset.state = state
     const target = footer ?? card
-    target.replaceChildren(...(state === 'busy' ? [spinner] : []), message, ...actions, cancel)
+    const buttons = footer && state === 'error' ? [cancel, ...actions.reverse()] : [...actions, cancel]
+    target.replaceChildren(...(state === 'busy' ? [spinner] : []), message, ...buttons)
     if (!footer && (editor.state.doc.attrs.gallery || !key.getState(editor.state))) tray.append(card)
   }
   /** A dismissible tray notice after the job has finished. */
   const note = (text: string) => {
     message.textContent = text
     card.dataset.state = 'ready'
-    card.replaceChildren(message, button('知道了', () => { if (!current) card.remove() }, true))
+    card.replaceChildren(message, button(t('Got it'), () => { if (!current) card.remove() }, true))
     tray.append(card)
     setTimeout(() => { if (!current) card.remove() }, 8000)
   }
@@ -127,14 +133,16 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       const ok = Array.isArray(content) ? isArticle
         ? editor.chain().insertContentAt(blockInsertionRange(editor.state.doc, range), content).run()
         : insertAttachmentBlocks(editor, range, content)
-        : editor.commands.insertContentAt(range, content, { updateSelection: false })
+        : editor.commands.insertContentAt(range, append ? { type: 'paragraph', content: [content] } : content, { updateSelection: false })
       if (ok) {
         const message = !asLink && notice
         finish()
         if (!editor.state.doc.attrs.gallery) editor.view.focus()
         else if (append) requestAnimationFrame(() => {
           if (surface.isConnected && !editor.isDestroyed && path === documentPath() && editor.state.doc.attrs.gallery) {
-            surface.scrollTop = surface.scrollHeight
+            const grid = (isImage || job.animated || asLink) && surface.querySelector('.gallery-grid')
+            if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
+            else surface.scrollTop = surface.scrollHeight
           }
         })
         if (message) note(message)
@@ -156,11 +164,11 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   }
   const pending = (asLink: boolean) => {
     dialog?.close()
-    const name = current?.path.split('/').at(-1) ?? '原文档'
+    const name = current?.path.split('/').at(-1) ?? t('Original document')
     const append = current?.append || (isImage && !asLink)
-    show(asLink ? '请选择链接的插入位置' : label + '已就绪，待插入', 'ready', button(append ? '追加到末尾' : '插入到光标处', async () => {
+    show(asLink ? t('Choose where to insert the link') : t('{0} ready to insert', label), 'ready', button(append ? t('Append to end') : t('Insert at cursor'), async () => {
       try {
-        if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = '请打开「' + name + '」' + (append ? '' : '或同目录的可编辑文档')
+        if (!(asLink ? insert(true, true) : await insertChecked(true))) message.textContent = append ? t('Open “{0}”', name) : t('Open “{0}” or an editable document in the same folder', name)
       } catch (error) { message.textContent = String(error) }
     }, true))
   }
@@ -169,16 +177,16 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (!job || running) return
     running = true
     const attempt = ++sequence
-    show(job.local ? '正在导入本地' + label + '…' : isArticle ? '正在读取文章…' : '正在解析' + label + '链接…', 'busy')
+    show(job.local ? t('Importing local {0}…', label) : isArticle ? t('Loading article…') : t('Resolving {0} link…', label), 'busy')
     const minimumFeedback = new Promise<void>(resolve => setTimeout(resolve, minimumFeedbackMs))
     let step = ''
     const progress = ({ bytes, total, step: next }: DownloadProgress) => {
       if (sequence !== attempt) return
       if (next) {
-        step = '正在下载配图 ' + next[0] + '/' + next[1]
+        step = t('Downloading article images ') + next[0] + '/' + next[1]
         message.textContent = step
       } else if (bytes > 0) message.textContent = (step ? step + ' · ' : '') + (total
-        ? (step ? '' : '正在下载 ') + Math.floor(bytes * 100 / total) + '%' : '已下载 ' + (bytes / 1048576).toFixed(1) + ' MB')
+        ? (step ? '' : t('Downloading ')) + Math.floor(bytes * 100 / total) + '%' : t('Downloaded ') + (bytes / 1048576).toFixed(1) + ' MB')
     }
     try {
       if (isArticle) {
@@ -189,9 +197,9 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           const empty = doc.childCount <= 1 && !doc.textContent.trim()
           job.content = xArticleContent(article, editor.schema, empty)
           job.images = xArticleImages(article)
-          notice = article.skipped ? '已插入，有 ' + article.skipped + ' 处内容未能识别，已按纯文本保留或略过' : ''
+          notice = article.skipped ? t('Inserted. ') + article.skipped + t(' sections could not be recognized and were kept as plain text or skipped.') : ''
         }
-      } else if (isImage) {
+      } else if (isImage && !xMotionCandidate(job.text)) {
         job.checkedDoc = editor.state.doc
         const refs = documentImageReferences(job.checkedDoc)
         const cachedStage = job.cachedStage
@@ -205,18 +213,21 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         }))
       } else {
         const video = job.local ? await desktopAttachments.localVideo(job.path, job.local, job.id, (fraction) => {
-          if (sequence === attempt) message.textContent = '正在转换为 MP4 ' + Math.floor(fraction * 100) + '%'
+          if (sequence === attempt) message.textContent = t('Converting to MP4 ') + Math.floor(fraction * 100) + '%'
         }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress)
-        job.content = [videoParagraph(video)]
+        job.animated = video.animated
+        job.content = [videoParagraph({
+          ...video, caption: !!job.caption, name: job.caption || (video.poster ? '' : video.name),
+        })]
       }
       await minimumFeedback
       if (sequence === attempt && !await insertChecked() && sequence === attempt) pending(false)
     } catch (error) {
       await minimumFeedback
       if (sequence !== attempt) return
-      const actions = [button('重试', () => void start(), true)]
-      if (job.text) actions.push(button('插入原始链接', () => { if (!insert(true)) pending(true) }))
-      show(String(error), 'error', ...actions)
+      const actions = [button(t('Retry'), () => void start(), true)]
+      if (job.text) actions.push(button(t('Insert original link'), () => { if (!insert(true)) pending(true) }))
+      show(error instanceof Error ? error.message : String(error), 'error', ...actions)
     } finally {
       if (sequence === attempt) running = false
     }
@@ -241,7 +252,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       return
     }
     running = true
-    show('正在插入 ' + choice.picks.length + ' 张图片…', 'busy')
+    show(t('Inserting images ({0})…', choice.picks.length), 'busy')
     try {
       job.checkedDoc = editor.state.doc
       const images = await desktopAttachments.commitStaged(job.path, job.id, choice.picks, documentImageReferences(job.checkedDoc))
@@ -265,49 +276,69 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     const source = documentPath()
     if (current || !source || !editor.isEditable) return false
     const range = target === 'end' ? endOfDocument(editor.state.doc) : target
-    const job = { id: crypto.randomUUID(), path: source, append: target === 'end', text, local: undefined as string | undefined, cachedStage: undefined as string | undefined }
+    const job: ImportJob = { id: crypto.randomUUID(), path: source, append: target === 'end', text }
     current = job
     notice = ''
     card.replaceChildren()
     anchor({ from: range.from, to: range.to, id: job.id })
     const { dialog: picker, header, body, footer } = createDialog({
-      className: kind + '-picker', title: '插入' + label,
-      description: isArticle ? '粘贴公开 X 文章的帖子链接，正文和配图会下载到本地'
-        : isImage ? '粘贴图片直链或公开 X 图帖链接，或从本机选择图片' : '粘贴在线视频链接，或从本机选择视频文件', onClose: finish,
+      className: kind + '-picker', title: t('Insert {0}', label),
+      description: isArticle ? t('Paste a public X Article or long post link to import its text and images.')
+        : isImage ? t('Paste a direct image URL, a public X post link or choose a local image') : undefined,
+      onClose: finish,
     })
     // Open on the header, not the link field: no focus ring until the user clicks or tabs in.
     header.tabIndex = -1
     header.setAttribute('autofocus', '')
     dialog = picker
     const { field, input, setError } = dialogField({
-      label: label + '链接', icon: 'link',
-      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? '粘贴图片或 X 帖子链接' : '粘贴 X 视频链接、视频直链或抖音分享文案',
-      hint: isArticle ? '正文通过 FxTwitter 读取，失败时改用 X 官方接口' : isImage ? '' : '点击「插入」开始下载',
+      label: t('{0} URL', label), icon: 'link',
+      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
     })
-    const preview = isImage ? imagePickerPreview() : undefined
-    const confirm = dialogButton('插入', () => submit(input.value), 'primary')
+    const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
+    const original = dialogButton(t('Insert original link'), () => {
+      const link = sharedHttpsLink(input.value)
+      if (!link || current !== job || input.disabled || job.local) return
+      job.text = link
+      if (!insert(true)) pending(true)
+    })
+    original.className = 'media-link-original'
+    field.classList.add('media-link-field')
+    field.append(original)
+    const confirm = dialogButton(t('Insert'), () => submit(input.value), 'primary')
     input.value = text ?? ''
     confirm.disabled = !input.value
     /** A multi-image link recognized below; confirming it opens the picking tray. */
     let trayFor: string | undefined
     let initialIndex: number | null = 0
+    const caption = dialogField({ label: t('Caption (optional)'), icon: 'type', placeholder: t('Leave blank to hide') })
+    const extra = document.createElement('details')
+    extra.className = 'media-caption-option'
+    const summary = document.createElement('summary')
+    summary.textContent = t('Add caption')
+    extra.append(summary, caption.field)
+    extra.ontoggle = () => { if (extra.open) caption.input.focus() }
+    caption.input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const submit = (value: string) => {
       if (current !== job || input.disabled || confirm.disabled) return
       const link = job.local ? undefined : sharedHttpsLink(value)
-      if (!job.local && !link) { setError('未识别到 HTTPS 链接，请检查后重试'); input.focus(); return }
-      if (isArticle && !xPostLink(link!)) { setError('请粘贴 x.com 或 twitter.com 的帖子链接'); input.focus(); return }
+      if (!job.local && !link) { setError(t('No HTTPS URL found. Check the link and try again.')); input.focus(); return }
+      if (isArticle && !xPostLink(link!)) { setError(t('Paste a post link from x.com or twitter.com')); input.focus(); return }
+      job.caption = caption.input.value.trim()
+      caption.input.disabled = true
+      original.remove()
       input.disabled = true
       local.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
       // A direct-link preview contains the original; X previews use a smaller CDN rendition.
-      if (link && !xPhotoPost(link)) job.cachedStage = preview?.takeReady()
+      if (isImage && link && !xPhotoPost(link) && !xMotionCandidate(link)) job.cachedStage = preview?.takeReady()
       job.text = link
       void start()
     }
     // For X photo posts, look up how many photos there are and offer "this one" or picking from all.
     const hint = field.querySelector<HTMLElement>('.ob-field-hint')!
     const defaultHint = hint.textContent ?? ''
-    const all = dialogButton('挑选图片', () => {
+    const all = dialogButton(t('Choose images'), () => {
       const link = sharedHttpsLink(input.value)
       if (!link || current !== job || input.disabled) return
       input.disabled = true
@@ -317,21 +348,71 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     all.style.display = 'none'
     let probe = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const recognize = (delay: number) => {
+    const showType = (type: string) => {
+      header.querySelector('.ob-dialog-title')!.textContent = t('Insert {0}', type)
+      field.querySelector('.ob-field-label')!.textContent = t('{0} URL', type)
+    }
+    const recognize = (delay: number, retry = true) => {
+      showType(label)
+      extra.hidden = isImage && !xMotionCandidate(sharedHttpsLink(input.value))
       const id = ++probe
       preview?.clear()
       clearTimeout(timer)
       all.style.display = 'none'
       trayFor = undefined
       initialIndex = 0
-      confirm.textContent = '插入'
+      confirm.textContent = t('Insert')
       hint.textContent = defaultHint
       const link = sharedHttpsLink(input.value)
+      original.hidden = !link
       if (!preview || !link) return
+      if (!isImage || xMotionCandidate(link)) {
+        if (new URL(link).hostname === 'video.twimg.com' && xMotionCandidate(link)) {
+          showType(t('Animated image'))
+          return
+        }
+        if (!xPostLink(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
+        const active = () => id === probe && current === job && !input.disabled
+        const failed = (message: string, detail = '') => {
+          if (!active()) return
+          // Retry transient HTTP and curl transport errors once, never a denial alone.
+          if (retry && /HTTP (?:408|5\d\d)\b|\[(?:5|6|7|18|28|35|52|55|56|92)\]/u.test(detail)) {
+            recognize(500, false)
+            return
+          }
+          preview.clear()
+          const reason = document.createElement('span')
+          const codes = [...new Set(detail.match(/HTTP \d{3}/gu))]
+          reason.textContent = [message, ...codes].join(' · ')
+          reason.title = detail
+          const again = document.createElement('button')
+          again.type = 'button'
+          again.className = 'video-cover-retry'
+          again.textContent = t('Retry')
+          again.onclick = () => { if (active()) recognize(0) }
+          hint.replaceChildren(reason, again)
+        }
+        preview.element.textContent = t('Loading preview…')
+        timer = setTimeout(async () => {
+          if (!active()) return
+          try {
+            const cover = await desktopAttachments.videoCover(link)
+            if (!active()) return
+            if (!cover) return failed(t('No video cover available'))
+            if (new URL(cover).pathname.startsWith('/tweet_video_thumb/')) showType(t('Animated image'))
+            else showType(t('Video'))
+            preview.load(cover, undefined, (step, detail) =>
+              failed(step === 'download' ? t('Cover download failed') : t('Could not display cover'), detail))
+          } catch (error) {
+            failed(t('Could not resolve video cover'), error instanceof Error ? error.message : String(error))
+          }
+        }, delay)
+        return
+      }
       const post = xPhotoPost(link)
       if (post) {
         confirm.disabled = true
-        hint.textContent = '正在识别帖子中的图片…'
+        hint.textContent = t('Looking for images in this post…')
       }
       timer = setTimeout(async () => {
         if (id !== probe || current !== job || input.disabled) return
@@ -348,45 +429,45 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         if (!info) {
           // An unresolved bare post may contain several photos. Always let the user pick.
           if (!/\/photo\/\d+\/?$/u.test(new URL(link).pathname)) {
-            confirm.textContent = '挑选图片'
+            confirm.textContent = t('Choose images')
             trayFor = link
           }
           return
         }
         if (info.total < 2) return
         initialIndex = info.initialIndex
-        hint.textContent = '这条帖子共有 ' + info.total + ' 张图'
+        hint.textContent = t('Images in this post: {0}', info.total)
 
         if (info.selected) {
-          confirm.textContent = '只插入第 ' + info.selected + ' 张'
+          confirm.textContent = t('Insert image #{0} only', info.selected)
           all.style.display = ''
         } else {
           // A plain post link: picking is the main action.
-          confirm.textContent = '挑选图片'
+          confirm.textContent = t('Choose images')
           trayFor = link
         }
       }, delay)
     }
     input.addEventListener('input', () => {
       job.local = undefined
-      tileTitle.textContent = '选择本地文件'
+      tileTitle.textContent = t('Choose local file')
       confirm.disabled = !input.value.trim()
       recognize(300)
     })
     input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const separator = document.createElement('div')
     separator.className = 'ob-dialog-separator'
-    separator.textContent = '或'
+    separator.textContent = t('or')
     const local = document.createElement('button')
     local.type = 'button'
     local.className = 'ob-file-tile'
-    local.setAttribute('aria-label', '选择本地文件…')
+    local.setAttribute('aria-label', t('Choose local file…'))
     const tileText = document.createElement('span')
     tileText.className = 'ob-file-tile-text'
     const tileTitle = document.createElement('strong')
-    tileTitle.textContent = '选择本地文件'
+    tileTitle.textContent = t('Choose local file')
     const tileHint = document.createElement('small')
-    tileHint.textContent = isImage ? 'PNG、JPEG、WebP、GIF 等图片格式' : 'MP4、MOV、WebM 直接插入，MKV、AVI 等格式自动转为 MP4'
+    tileHint.textContent = isImage ? t('PNG, JPEG, WebP, GIF and more') : t('Insert MP4, MOV and WebM directly. Other formats including MKV and AVI convert to MP4.')
     tileText.append(tileTitle, tileHint)
     local.append(icon(isImage ? 'image' : 'film'), tileText, icon('chevron'))
     local.onclick = async () => {
@@ -398,7 +479,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         input.value = ''
         recognize(0)
         setError()
-        if (preview) preview.show(desktopAttachments.stagedUrl(file))
+        if (isImage) preview?.show(desktopAttachments.stagedUrl(file))
         tileTitle.textContent = file.split(/[/\\]/).at(-1) ?? file
         confirm.disabled = false
         confirm.focus()
@@ -410,8 +491,9 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     if (isArticle) body.append(field)
     else if (preview) body.append(field, preview.element, separator, local)
     else body.append(field, separator, local)
-    footer.append(dialogButton('取消', finish), all, confirm)
-    if (input.value) recognize(0)
+    if (!isArticle) body.append(extra)
+    footer.append(dialogButton(t('Cancel'), finish), all, confirm)
+    recognize(0)
     picker.oncancel = event => { event.preventDefault(); finish() }
     picker.onclose = () => {
       clearTimeout(timer)

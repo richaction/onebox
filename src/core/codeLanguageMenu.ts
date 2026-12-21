@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { position } from '@ui-sdk/core'
 import { trackMenuPress } from './menuPress'
 
@@ -21,7 +22,7 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
     current = language
     trigger.dataset.languageId = current.id
     trigger.textContent = current.label
-    trigger.setAttribute('aria-label', '代码语言：' + current.label)
+    trigger.setAttribute('aria-label', t('Code language · ') + current.label)
     if (changed) renderOptions?.()
   }
   setCurrent(current)
@@ -43,13 +44,13 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
     menu.dataset.activateOnRelease = ''
     const search = document.createElement('input')
     search.type = 'search'
-    search.placeholder = '搜索语言…'
-    search.setAttribute('aria-label', '搜索语言')
+    search.placeholder = t('Search languages…')
+    search.setAttribute('aria-label', t('Search languages'))
     search.spellcheck = false
     const list = document.createElement('div')
     list.className = 'code-language-options'
     list.setAttribute('role', 'listbox')
-    list.setAttribute('aria-label', '代码语言')
+    list.setAttribute('aria-label', t('Code language'))
     // Safari may blur the search input without moving focus to the clicked button.
     list.onmousedown = (event) => {
       if (event.button === 0 && (event.target as Element).closest('button')) event.preventDefault()
@@ -73,7 +74,7 @@ export function codeLanguageMenu(document: Document, languages: readonly Languag
       if (!list.childElementCount) {
         const empty = document.createElement('span')
         empty.className = 'code-language-empty'
-        empty.textContent = '没有匹配的语言'
+        empty.textContent = t('No matching languages')
         list.append(empty)
       }
       list.scrollTop = 0

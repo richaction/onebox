@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { galleryImageCount, pairedGalleryTail } from './imageGallery'
 import { markedVideo, videoPreview } from './video'
 import { registerMediaTarget } from './attachmentLinks'
@@ -121,7 +122,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         if (overflowing) {
           scroller.tabIndex = 0
           scroller.setAttribute('role', 'region')
-          scroller.setAttribute('aria-label', '可横向滚动的表格')
+          scroller.setAttribute('aria-label', t('Horizontally scrollable table'))
         } else {
           scroller.removeAttribute('tabindex')
           scroller.removeAttribute('role')
@@ -191,7 +192,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
     actions.className = 'code-actions'
     const copy = document.createElement('button')
     let current = node
-    const disposeCopy = bindSourceCopy(copy, () => current.textContent, rich ? '复制源码' : '复制代码')
+    const disposeCopy = bindSourceCopy(copy, () => current.textContent, rich ? t('Copy source') : t('Copy code'))
     actions.append(copy)
     toolbar.append(actions)
     const continueButton = document.createElement('button')
@@ -229,10 +230,10 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       preview.dataset.engine = rich
       preview.id = `onebox-chart-${++nextRichBlock}`
       preview.contentEditable = 'false'
-      if (rich === 'mermaid') preview.title = '单击选中，再单击预览'
+      if (rich === 'mermaid') preview.title = t('Click to select, then click again to preview')
       preview.tabIndex = 0
       preview.setAttribute('role', 'button')
-      preview.setAttribute('aria-label', `选中 ${name}`)
+      preview.setAttribute('aria-label', t('Select block {0}', name))
       dom.hidden = true
       surface.append(preview, toolbar)
       frame.append(chartViewport)
@@ -244,7 +245,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       }
       chartHandles = bindResizeHandles(surface, {
         className: 'editor-chart-resize',
-        label: name + ' 图表',
+        label: name + t(' chart'),
         min: minChartScale,
         max: maxChartScale,
         editable: () => view.editable,
@@ -294,7 +295,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         const expand = document.createElement('button')
         expand.type = 'button'
         expand.dataset.activateOnRelease = ''
-        expand.title = '展开 ECharts 图表'
+        expand.title = t('Expand ECharts chart')
         expand.setAttribute('aria-label', expand.title)
         expand.textContent = '⛶'
         expand.onclick = showPreview
@@ -307,7 +308,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         const original = current
         // Keep the block mounted in the virtualized editor while its dialog has focus.
         if (!select() || !frame.isConnected) return
-        sourceEditor = openSourceDialog(preview, `${name} 源码`, original.textContent, false, (value) => {
+        sourceEditor = openSourceDialog(preview, t('{0} source', name), original.textContent, false, (value) => {
           sourceEditor = undefined
           const { state } = view
           const tr = state.tr
@@ -325,7 +326,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
           if (frame.isConnected) view.focus()
         })
       }
-      actions.append(sourceEditButton(document, `编辑 ${name} 源码`, editSource))
+      actions.append(sourceEditButton(document, t('Edit {0} source', name), editSource))
       const diagnostic = document.createElement('div')
       diagnostic.className = 'mermaid-diagnostic'
       diagnostic.setAttribute('role', 'status')

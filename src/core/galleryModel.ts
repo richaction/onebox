@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Gallery mode presents an image-heavy document as a photo grid. It is a view of
 // the same ProseMirror document, so every gallery edit is an ordinary transaction:
 // undo, autosave and external-change detection behave exactly as in the editor.
@@ -5,26 +6,26 @@ import type { Node } from '@tiptap/pm/model'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 import type { GalleryLayout } from './markdown'
 import { galleryImageCount } from './imageGallery'
-import { markedVideo } from './video'
+import { markedVideo, type VideoAttachment } from './video'
 
 export type GalleryItem =
-  | { kind: 'image'; key: string; pos: number; src: string; alt: string }
+  | { kind: 'image'; key: string; pos: number; src: string; alt: string; animation?: VideoAttachment }
+  | { kind: 'video'; key: string; pos: number; asset: VideoAttachment }
   | { kind: 'heading'; key: string; pos: number; text: string; level: number }
   | { kind: 'text'; key: string; pos: number; text: string }
   | { kind: 'other'; key: string; pos: number; label: string }
 
 const otherLabels: Readonly<Record<string, string>> = {
-  table: '表格', codeBlock: '代码', blockquote: '引用', bulletList: '列表', orderedList: '列表',
-  footnoteDefinition: '脚注',
+  table: t('Table'), codeBlock: t('Code'), blockquote: t('Blockquote'), bulletList: t('List'), orderedList: t('List'),
+  footnoteDefinition: t('Footnote'),
 }
 
 function otherLabel(node: Node) {
-  if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return '图表'
+  if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return t('Chart')
   if (node.type.name === 'paragraph') {
-    if (markedVideo(node)) return '视频'
-    if (node.childCount === 1 && node.firstChild?.type.name === 'math') return '公式'
+    if (node.childCount === 1 && node.firstChild?.type.name === 'math') return t('Equation')
   }
-  return otherLabels[node.type.name] ?? '内容'
+  return otherLabels[node.type.name] ?? t('Content')
 }
 
 /** Whether a paragraph holds only images: one standalone image or a 「组合为网格」 group. */
@@ -48,6 +49,15 @@ export function galleryItems(doc: Node): GalleryItem[] {
       node.forEach((child, offset) => visit(child, pos + 1 + offset))
       return
     }
+    const asset = markedVideo(node)
+    if (asset?.animated) {
+      items.push({ kind: 'image', key: key('a:' + asset.href), pos: pos + 1, src: asset.href, alt: asset.caption ? asset.name : '', animation: asset })
+      return
+    }
+    if (asset) {
+      items.push({ kind: 'video', key: key('v:' + asset.href), pos, asset })
+      return
+    }
     if (imageParagraph(node)) {
       node.forEach((child, offset) => {
         if (child.type.name !== 'image') return
@@ -62,7 +72,7 @@ export function galleryItems(doc: Node): GalleryItem[] {
       return
     }
     if (node.type.name === 'horizontalRule') return
-    if (node.type.name === 'paragraph' && !markedVideo(node) && !(node.childCount === 1 && node.firstChild?.type.name === 'math')) {
+    if (node.type.name === 'paragraph' && !(node.childCount === 1 && node.firstChild?.type.name === 'math')) {
       const text = node.textContent.trim()
       if (text) items.push({ kind: 'text', key: key('t:' + text), pos, text })
       return
@@ -83,7 +93,10 @@ export function imageShare(doc: Node) {
     if (node.type.name === 'heading' || node.type.name === 'horizontalRule') return
     if (node.type.name === 'paragraph' && !node.textContent.trim() && !node.childCount) return
     blocks++
-    if (imageParagraph(node)) {
+    if (markedVideo(node)?.animated) {
+      imageBlocks++
+      images++
+    } else if (imageParagraph(node)) {
       imageBlocks++
       node.forEach(child => { if (child.type.name === 'image') images++ })
     }
@@ -116,11 +129,14 @@ export function moveImage(state: EditorState, from: number, to: number, after: b
   const { doc, schema } = state
   const image = doc.nodeAt(from)
   const target = doc.nodeAt(to)
-  if (from === to || image?.type.name !== 'image' || target?.type.name !== 'image') return
+  if (from === to || !image || !target) return
+  const motion = markedVideo(doc.resolve(from).parent)?.animated
+  if (!motion && image.type.name !== 'image') return
+  if (!markedVideo(doc.resolve(to).parent)?.animated && target.type.name !== 'image') return
   const tr = state.tr
   const $to = doc.resolve(to)
   const separator = () => schema.text('\n')
-  if (galleryImageCount($to.parent)) {
+  if (!motion && galleryImageCount($to.parent)) {
     if (after) tr.insert(to + target.nodeSize, [separator(), image])
     else tr.insert(to, [image, separator()])
   } else {

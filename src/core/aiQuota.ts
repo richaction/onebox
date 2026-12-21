@@ -1,12 +1,13 @@
+import { t } from '../i18n'
 import type { AiUsage } from '../io/ai'
 
 function windowName(minutes?: number | null) {
-  if (minutes === 1440) return '每日额度'
-  if (minutes === 10080) return '每周额度'
-  if (!minutes || minutes < 0) return '使用额度'
-  if (minutes % 1440 === 0) return `${minutes / 1440} 天额度`
-  if (minutes % 60 === 0) return `${minutes / 60} 小时额度`
-  return `${minutes} 分钟额度`
+  if (minutes === 1440) return t('Daily limit')
+  if (minutes === 10080) return t('Weekly limit')
+  if (!minutes || minutes < 0) return t('Usage limit')
+  if (minutes % 1440 === 0) return t('{0}-day limit', minutes / 1440)
+  if (minutes % 60 === 0) return t('{0}-hour limit', minutes / 60)
+  return t('{0}-minute limit', minutes)
 }
 
 export function quotaWindows(usage?: AiUsage) {

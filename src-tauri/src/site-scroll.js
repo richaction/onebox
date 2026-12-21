@@ -1,0 +1,16 @@
+// Advance less than a viewport to keep overlapping results for deduplication.
+(() => {
+  const selector = location.origin === 'https://x.com' ? 'article, [role="article"]'
+    : location.origin === 'https://www.zhihu.com' ? '.SearchResult-Card .ContentItem, .List-item .ContentItem' : null
+  if (!selector || location.pathname !== '/search') return null
+  const nodes = document.querySelectorAll(selector)
+  let pane = nodes[nodes.length - 1]?.parentElement
+  while (pane && !(pane.scrollHeight > pane.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(pane).overflowY))) {
+    pane = pane.parentElement
+  }
+  pane ||= document.scrollingElement
+  if (!pane) return null
+  const before = pane.scrollTop
+  pane.scrollTop += Math.max(200, pane.clientHeight * 0.85)
+  return JSON.stringify({ moved: pane.scrollTop > before })
+})()

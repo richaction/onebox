@@ -1,0 +1,185 @@
+import { invoke } from './invoke'
+import type { BrowserBounds } from './browser'
+
+export const SITES = ['x', 'zhihu'] as const
+export type Site = typeof SITES[number]
+export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
+export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
+export type SearchItem = Source & { site: Site; keyword: string }
+
+export function sourceByline(item: SearchItem) {
+  const account = item.site === 'x' ? /^https:\/\/x\.com\/(\w+)\/status\//.exec(item.href)?.[1] : undefined
+  const name = account && account !== 'i' ? '@' + account : item.title
+  const timestamp = publicationTime(item)
+  const local = timestamp && new Date(timestamp)
+  const date = local && [local.getFullYear(), local.getMonth() + 1, local.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  return { name, timestamp, date }
+}
+
+export function postLink(text: string) {
+  if (!URL.canParse(text)) return
+  const url = new URL(text)
+  if (!/^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.origin) || url.username || url.password) return
+  const match = /^\/(?:\w+|i\/web)\/status\/(\d{1,20})(?:\/(?:photo|video)\/\d+)?\/?$/.exec(url.pathname)
+  if (match) return 'https://x.com/i/status/' + match[1]
+}
+
+// X post IDs encode publication time, including older cached rows with no <time>.
+// https://github.com/twitter-archive/snowflake/blob/snowflake-2010/src/main/scala/com/twitter/service/snowflake/IdWorker.scala
+export function publicationTime(item: Pick<Source, 'href' | 'publishedAt'>) {
+  if (typeof item.publishedAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(item.publishedAt)) {
+    const time = Date.parse(item.publishedAt)
+    if (Number.isFinite(time)) return new Date(time).toISOString()
+  }
+  const id = postLink(item.href)?.split('/').pop()
+  if (id && /^[1-9]\d{14,18}$/.test(id) && BigInt(id) < 1n << 63n) {
+    return new Date(Number(BigInt(id) >> 22n) + 1288834974657).toISOString()
+  }
+}
+
+export type RecentSearch = { sites: Site[]; query: string }
+const historyKey = 'onebox.sourceSearch.recent'
+const selectionKey = 'onebox.sourceSearch.sites'
+const historyLimit = 20
+
+function validSites(value: unknown) {
+  return SITES.filter(site => Array.isArray(value) && value.includes(site))
+}
+
+export function preferredSites(): Site[] {
+  try {
+    const sites = validSites(JSON.parse(localStorage.getItem(selectionKey) ?? '[]'))
+    if (sites.length) return sites
+  } catch { /* Start with X when local storage is unavailable. */ }
+  return ['x']
+}
+
+export function rememberSites(sites: Site[]) {
+  try { localStorage.setItem(selectionKey, JSON.stringify(sites)) } catch { /* Session only. */ }
+}
+
+export function recentSearches(): RecentSearch[] {
+  try {
+    const entries = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
+    if (!Array.isArray(entries)) return []
+    return entries.flatMap(entry => {
+      const sites = validSites(entry?.sites ?? [entry?.site])
+      return sites.length && typeof entry.query === 'string' && entry.query.trim()
+        ? [{ sites, query: entry.query }] : []
+    }).slice(0, historyLimit)
+  } catch { return [] }
+}
+
+export function saveSearches(entries: RecentSearch[]) {
+  const recent = entries.slice(0, historyLimit)
+  try {
+    if (recent.length) localStorage.setItem(historyKey, JSON.stringify(recent))
+    else localStorage.removeItem(historyKey)
+  } catch { /* Keep the current session usable when storage is unavailable. */ }
+  return recent
+}
+
+export const siteSearch = {
+  post: (link: string) => invoke<Source>('public_x_post', { link }),
+  start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
+  detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media' | 'publishedAt'> | null> => {
+    const raw = await invoke<string | null>('site_detail', { href })
+    return raw ? JSON.parse(raw) : null
+  },
+  stream: (link: string) => invoke<{ urls: string[]; still?: string }>('x_playback', { link }),
+  frame: (bounds?: BrowserBounds, site?: Site | 'login') => invoke('site_search_frame', { bounds, site }),
+  poll: (site: Site | 'login') => invoke<string | null>('site_results', { site }),
+  advance: async (site: Site) => {
+    const raw = await invoke<string | null>('site_results', { site, advance: true })
+    return !!(raw && JSON.parse(raw).moved)
+  },
+}
+
+export const sourceKey = (item: Source) => postLink(item.href) ?? item.href
+
+// Never load arbitrary URLs, cookies embedded in URLs, or page-local blob URLs.
+export function mediaUrl(site: Site, value: unknown, video = false) {
+  if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.port || url.username || url.password) return
+  if (site === 'x') {
+    if (url.hostname !== (video ? 'video.twimg.com' : 'pbs.twimg.com')) return
+    if (!video && !/^\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\//.test(url.pathname)) return
+  } else if (!url.hostname.endsWith('.zhimg.com') && !(video && url.hostname.endsWith('.zhihu.com'))) return
+  return url.href
+}
+
+export function sourceMedia(site: Site, values: unknown): SourceMedia[] {
+  if (!Array.isArray(values)) return []
+  const result: SourceMedia[] = []
+  const seen = new Set<string>()
+  for (const media of values.slice(0, 20)) {
+    if (media?.kind === 'image') {
+      const url = mediaUrl(site, media.url)
+      if (url && !seen.has(url)) {
+        seen.add(url)
+        result.push({ kind: 'image', url })
+      }
+    } else if (media?.kind === 'video') {
+      const index = media.index
+      if (!Number.isInteger(index) || index < 1 || index > 20 || seen.has(String(index))) continue
+      seen.add(String(index))
+      result.push({ kind: 'video', index, poster: mediaUrl(site, media.poster), stream: mediaUrl(site, media.stream, true) })
+    }
+  }
+  return result
+}
+
+export function videoLink(item: Source, video: Extract<SourceMedia, { kind: 'video' }>) {
+  return item.href + '/video/' + video.index
+}
+
+type SourceVideo = Extract<SourceMedia, { kind: 'video' }>
+
+// Only resolve signed CDN addresses on demand. Keep them out of the search store.
+export async function sourcePlayback(item: SearchItem, media: SourceVideo): Promise<{ urls: string[]; still?: string }> {
+  if (item.site === 'x') {
+    const result = await siteSearch.stream(videoLink(item, media)).catch(() => undefined)
+    const urls = [...(result?.urls ?? []), media.stream].map(url => mediaUrl('x', url, true))
+      .filter((url): url is string => !!url)
+    return { urls: [...new Set(urls)], still: mediaUrl('x', result?.still) }
+  }
+  if (media.stream) return { urls: [media.stream] }
+  const result = await siteSearch.detail(item.href)
+  const fresh = sourceMedia(item.site, result?.media).find(m => m.kind === 'video' && m.index === media.index)
+  return { urls: fresh?.kind === 'video' && fresh.stream ? [fresh.stream] : [] }
+}
+
+export async function resolveSourceVideo(item: SearchItem, media: SourceVideo): Promise<string | undefined> {
+  return (await sourcePlayback(item, media)).urls[0]
+}
+
+// Treat page output as untrusted text. Only canonical post, answer and article links
+// may become links in a document. No HTML or tracking parameters are imported.
+export function sources(site: Site, items: Source[]) {
+  const unique = new Map<string, Source>()
+  for (const item of items.slice(0, 120)) {
+    if (typeof item?.href !== 'string' || !URL.canParse(item.href)) continue
+    const url = new URL(item.href)
+    const valid = site === 'x'
+      ? url.origin === 'https://x.com' && /^\/\w+\/status\/\d+$/.test(url.pathname)
+      : (url.origin === 'https://www.zhihu.com' && /^\/(?:question\/\d+(?:\/answer\/\d+)?|zvideo\/\d+)$/.test(url.pathname))
+        || (url.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(url.pathname))
+    if (!valid) continue
+    const href = url.origin + url.pathname
+    const clean = (value: string) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+    const raw = typeof item.excerpt === 'string' ? item.excerpt.replace(/\r\n?/g, '\n').trim() : ''
+    const excerpt = raw.replace(/\s*(?:显示更多|展开阅读全文|阅读全文|Show more|Read more)\s*$/i, '').trim().slice(0, 250000)
+    const truncated = item.truncated === true || excerpt !== raw
+    const publishedAt = publicationTime(item)
+    const title = clean(item.title).slice(0, 250)
+    const media = sourceMedia(site, item.media)
+    const missing = site === 'x' && !media.length && (item.missingMedia === true || (Array.isArray(item.media) && item.media.length))
+    if (title || excerpt || media.length) unique.set(href, {
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(missing ? { missingMedia: true } : {}),
+      href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}), ...(media.length ? { media } : {}),
+    })
+  }
+  return [...unique.values()]
+}

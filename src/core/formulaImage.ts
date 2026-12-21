@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import html2canvas from 'html2canvas-pro'
 
 export async function formulaImage(preview: HTMLElement): Promise<Blob> {
@@ -19,6 +20,6 @@ export async function formulaImage(preview: HTMLElement): Promise<Blob> {
     },
   })
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('无法生成公式图片')), 'image/png')
+    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error(t('Could not render equation image'))), 'image/png')
   })
 }

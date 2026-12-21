@@ -139,6 +139,7 @@ export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: stri
   }
 
   function tileAt(target: EventTarget | null) {
+    if (target instanceof Element && target.closest('button')) return
     const tile = target instanceof Element ? target.closest<HTMLElement>('.gallery-tile') : null
     return tile?.parentElement === grid ? tile : undefined
   }

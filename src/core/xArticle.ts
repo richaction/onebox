@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { JSONContent } from '@tiptap/core'
 import type { Schema } from '@tiptap/pm/model'
 import { parseMarkdown } from './markdown'
@@ -85,9 +86,10 @@ function lists(items: readonly ListBlock[]): JSONContent[] {
  */
 export function xArticleContent(article: XArticle, schema: Schema, emptyDocument: boolean): JSONContent[] {
   const base = emptyDocument ? 1 : 2
-  const out: JSONContent[] = [{ type: 'heading', attrs: { level: base }, content: text(article.title) }]
-  const source: JSONContent[] = [{ type: 'text', text: '来源：' }]
-  source.push(...text(article.author ? '@' + article.author : 'X 原帖', [{ type: 'link', attrs: { href: article.url } }]))
+  const out: JSONContent[] = []
+  if (article.title) out.push({ type: 'heading', attrs: { level: base }, content: text(article.title) })
+  const source: JSONContent[] = [{ type: 'text', text: t('Source · ') }]
+  source.push(...text(article.author ? '@' + article.author : t('Original post on X'), [{ type: 'link', attrs: { href: article.url } }]))
   if (article.published) source.push({ type: 'text', text: ' · ' + article.published })
   out.push(paragraph(source))
   if (article.cover) out.push(imageParagraph(article.cover, article.title))

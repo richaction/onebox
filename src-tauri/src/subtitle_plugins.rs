@@ -1,6 +1,24 @@
 //! Signed catalog, optional on-disk plugins. The webview can select an engine,
 //! never a package, executable, directory or URL. Only a verified install becomes active.
 mod release;
+pub(crate) mod hymt;
+pub(crate) mod whisper;
+
+enum Package {
+    Qwen(release::Release),
+    Whisper,
+    Hymt,
+}
+
+impl Package {
+    fn version(&self) -> &str {
+        match self {
+            Self::Qwen(r) => &r.version,
+            Self::Whisper => whisper::VERSION,
+            Self::Hymt => hymt::VERSION,
+        }
+    }
+}
 
 use crate::{
     ai_network::Network,
@@ -8,7 +26,6 @@ use crate::{
     subtitles::{begin, Engine},
 };
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
@@ -31,11 +48,15 @@ impl Engine {
     pub fn name(self) -> &'static str {
         match self {
             Self::Qwen => "qwen",
+            Self::Whisper => "whisper",
+            Self::Hymt => "hymt",
         }
     }
 
     fn models(self) -> &'static [(&'static str, &'static str, u64)] {
         match self {
+            Self::Hymt => &[("", hymt::MODEL, hymt::SIZE)],
+            Self::Whisper => &[("", whisper::MODEL, whisper::SIZE)],
             Self::Qwen => &[
                 ("Qwen3-ASR-1.7B-8bit", "model.safetensors", 2463307541),
                 (
@@ -61,14 +82,17 @@ fn real_dir(path: &Path) -> bool {
 }
 
 fn complete(dir: &Path, engine: Engine) -> bool {
-    let module = match engine {
-        Engine::Qwen => "mlx_audio",
-    };
+    if matches!(engine, Engine::Hymt) {
+        return hymt::complete(dir);
+    }
+    if matches!(engine, Engine::Whisper) {
+        return whisper::complete(dir);
+    }
     real_dir(dir)
         && dir.join("env/bin/python").is_file()
         && dir
             .join("env/lib/python3.12/site-packages")
-            .join(module)
+            .join("mlx_audio")
             .is_dir()
         && dir.join("recognize.py").is_file()
         && engine.models().iter().all(|(name, weights, size)| {
@@ -93,7 +117,8 @@ fn active(base: &Path) -> Option<&'static str> {
 }
 
 fn legacy(root: &Path, engine: Engine) -> bool {
-    root.join("recognize.py").is_file()
+    matches!(engine, Engine::Qwen)
+        && root.join("recognize.py").is_file()
         && engine
             .models()
             .iter()
@@ -104,7 +129,8 @@ pub fn installed(root: &Path, engine: Engine) -> Option<PathBuf> {
     let base = root.join(engine.name());
     let dir = match active(&base) {
         Some(slot) => base.join(slot),
-        None => root.to_owned(),
+        None if matches!(engine, Engine::Qwen) => root.to_owned(),
+        None => return None,
     };
     complete(&dir, engine).then_some(dir)
 }
@@ -181,6 +207,8 @@ fn info(root: &Path, engine: Engine) -> Info {
 pub struct Catalog {
     supported: bool,
     qwen: Info,
+    whisper: whisper::Info,
+    hymt: whisper::Info,
 }
 
 #[tauri::command]
@@ -189,6 +217,8 @@ pub async fn subtitle_plugins(app: AppHandle) -> Result<Catalog, String> {
     tokio::task::spawn_blocking(move || Catalog {
         supported: SUPPORTED,
         qwen: info(&root, Engine::Qwen),
+        whisper: whisper::info(&root, Engine::Whisper, whisper::VERSION, whisper::REVISION),
+        hymt: whisper::info(&root, Engine::Hymt, hymt::VERSION, hymt::REVISION),
     })
     .await
     .map_err(|e| e.to_string())
@@ -256,7 +286,7 @@ fn manage(
     root: &Path,
     engine: Engine,
     target_version: Option<&str>,
-    prepare: impl FnOnce(&Path, Option<&Path>, &release::Release) -> Result<(), String>,
+    prepare: impl FnOnce(&Path, Option<&Path>, &Package) -> Result<(), String>,
 ) -> Result<(), String> {
     let base = root.join(engine.name());
     fs::create_dir_all(root).map_err(io)?;
@@ -280,16 +310,20 @@ fn manage(
         return Ok(());
     };
     // Never accept a package or an unconfirmed newer release from the webview.
-    let candidate = release::latest(root);
+    let candidate = match engine {
+        Engine::Qwen => Package::Qwen(release::latest(root)),
+        Engine::Whisper => Package::Whisper,
+        Engine::Hymt => Package::Hymt,
+    };
     let installed_version = current
         .and_then(|slot| fs::read_to_string(base.join(slot).join(OWNER)).ok())
         .and_then(|v| release::version(&v));
-    if candidate.version != expected || installed_version > release::version(expected) {
+    if candidate.version() != expected || installed_version > release::version(expected) {
         return Err("可用插件版本已变化，请重新检查更新".into());
     }
     clear_slot(&dir)?;
     fs::create_dir(&dir).map_err(io)?;
-    fs::write(dir.join(OWNER), &candidate.version).map_err(io)?;
+    fs::write(dir.join(OWNER), candidate.version()).map_err(io)?;
     let activate = || {
         prepare(&dir, installed(root, engine).as_deref(), &candidate)?;
         if !complete(&dir, engine) {
@@ -360,7 +394,7 @@ fn install(
     dir: &Path,
     previous: Option<&Path>,
     engine: Engine,
-    release: &release::Release,
+    release: &Package,
     cancel: &AtomicBool,
     notify: impl Fn(Progress),
 ) -> Result<(), String> {
@@ -380,7 +414,11 @@ fn install(
             let mut progress = Progress {
                 stage,
                 step,
-                steps: 6,
+                steps: if matches!(engine, Engine::Whisper) {
+                    5
+                } else {
+                    6
+                },
                 bytes: 0,
                 total: 0,
             };
@@ -426,6 +464,14 @@ fn install(
                 std::thread::sleep(Duration::from_millis(120));
             }
         };
+    let Package::Qwen(release) = release else {
+        if matches!(release, Package::Hymt) {
+            hymt::install(dir, tmp, run)?;
+        } else {
+            whisper::install(dir, tmp, run)?;
+        }
+        return check();
+    };
     let wheel = tmp.join("uv.whl");
     run(
         Command::new("/usr/bin/curl")
@@ -448,7 +494,7 @@ fn install(
         "下载安装工具",
         false,
     )?;
-    if format!("{:x}", Sha256::digest(fs::read(&wheel).map_err(io)?)) != UV_HASH {
+    if crate::fs::content_version(&fs::read(&wheel).map_err(io)?) != UV_HASH {
         return Err("安装工具校验失败，已停止安装".into());
     }
     run(
@@ -492,9 +538,7 @@ fn install(
         false,
     )?;
     fs::write(dir.join("recognize.py"), &release.worker).map_err(io)?;
-    let import = match engine {
-        Engine::Qwen => "from mlx_audio.stt import load",
-    };
+    let import = "from mlx_audio.stt import load";
     run(
         Command::new(&python).args([
             "-I",
@@ -610,10 +654,12 @@ mod tests {
 
     fn fixture(dir: &Path, engine: Engine) {
         fs::create_dir_all(dir.join("env/bin")).unwrap();
-        let module = match engine {
-            Engine::Qwen => "mlx_audio",
-        };
-        fs::create_dir_all(dir.join("env/lib/python3.12/site-packages").join(module)).unwrap();
+        assert!(matches!(engine, Engine::Qwen));
+        fs::create_dir_all(
+            dir.join("env/lib/python3.12/site-packages")
+                .join("mlx_audio"),
+        )
+        .unwrap();
         fs::write(dir.join("env/bin/python"), "").unwrap();
         fs::write(dir.join("env/pyvenv.cfg"), "").unwrap();
         fs::write(dir.join("recognize.py"), WORKER).unwrap();
@@ -662,7 +708,7 @@ mod tests {
         let root = tmp.path();
         let engine = Engine::Qwen;
         let target = release::builtin().version;
-        let prepare = |dir: &Path, _: Option<&Path>, _: &release::Release| {
+        let prepare = |dir: &Path, _: Option<&Path>, _: &Package| {
             fixture(dir, engine);
             Ok(())
         };

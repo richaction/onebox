@@ -1,5 +1,7 @@
+import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
+import AssetCheckDialog, { type AssetCheckActions } from './AssetCheckDialog'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import { trackMenuPress } from '../core/menuPress'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
@@ -31,12 +33,14 @@ function ancestors(root: string, path: string) {
 
 const nameOf = (path: string) => path.split(/[/\\]/u).filter(Boolean).at(-1) ?? path
 
+const isAssetsFolder = (entry: WorkspaceEntry) => entry.directory && entry.name.toLowerCase() === 'assets'
+
 interface SidebarContext {
   x: number
   y: number
   trigger: HTMLElement
   toggle?: HTMLElement
-  entry: WorkspaceEntry
+  entry?: WorkspaceEntry
 }
 
 interface SidebarAction {
@@ -102,7 +106,8 @@ function ContextMenu(props: { at: SidebarContext; actions: SidebarAction[]; clos
     }
   })
   return (
-    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu" aria-label={`${props.at.entry.name} 的操作`} data-activate-on-release
+    <div class="workspace-context-menu" ref={menu} popover="manual" role="menu"
+      aria-label={props.at.entry ? t('Actions for {0}', props.at.entry.name) : t('Workspace actions')} data-activate-on-release
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation() }}
       onKeyDown={(event) => {
         if (event.key === 'Escape' || event.key === 'Tab') {
@@ -147,9 +152,9 @@ export default function WorkspaceSidebar(props: {
   onRenameRoot?: (folder: string, name: string) => Promise<string | undefined>
   onOpenWorkspace: () => void
   onRevealLocation: (path: string) => Promise<void>
-  onOpenDemo?: () => void
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   onCleanAssets?: (folder: string) => void
+  assetCheck?: AssetCheckActions
   onTrash: (entry: WorkspaceEntry) => Promise<void>
   onRename: (entry: WorkspaceEntry, stem: string) => Promise<string>
   displayName?: (entry: WorkspaceEntry) => string
@@ -219,6 +224,7 @@ export default function WorkspaceSidebar(props: {
   const [context, setContext] = createSignal<SidebarContext>()
   const [creation, setCreation] = createSignal<Creation>()
   const [renaming, setRenaming] = createSignal<string>()
+  const [assetFolder, setAssetFolder] = createSignal<string>()
   const [trashEntry, setTrashEntry] = createSignal<WorkspaceEntry>()
   const [renamingRoot, setRenamingRoot] = createSignal<WorkspaceEntry>()
   let tree!: HTMLElement
@@ -270,7 +276,7 @@ export default function WorkspaceSidebar(props: {
       if (disposed || requests.get(path) !== generation) return
       setDirectory((draft) => {
         draft[path].loading = false
-        draft[path].error = '目录读取失败'
+        draft[path].error = t('Could not read directory')
       })
     }
   }
@@ -439,12 +445,22 @@ export default function WorkspaceSidebar(props: {
   }
 
   const orderedEntries = (folder: string) => {
-    const entries = (directories[folder]?.entries ?? []).filter((entry) => entry.name !== '.DS_Store')
+    // Saved orders also include automatically placed entries, so keep assets last
+    // even when an older order ranks it ahead of newly added documents.
+    const entries: WorkspaceEntry[] = []
+    const assets: WorkspaceEntry[] = []
+    for (const entry of directories[folder]?.entries ?? []) {
+      if (entry.name === '.DS_Store') continue
+      if (isAssetsFolder(entry)) assets.push(entry)
+      else entries.push(entry)
+    }
     const order = orders()[folder]
-    if (!Array.isArray(order)) return entries
-    const ranks = new Map(order.map((path, index) => [path, index]))
-    return entries.sort((first, second) =>
-      (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+    if (Array.isArray(order)) {
+      const ranks = new Map(order.map((path, index) => [path, index]))
+      entries.sort((first, second) =>
+        (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+    }
+    return entries.concat(assets)
   }
 
   const collectFiles = (
@@ -545,7 +561,7 @@ export default function WorkspaceSidebar(props: {
   }
   createEffect(() => props.visible, (visible) => { if (!visible) untrack(() => closeContext(false)) })
 
-  const showContext = (event: MouseEvent | KeyboardEvent, entry: WorkspaceEntry) => {
+  const showContext = (event: MouseEvent | KeyboardEvent, entry?: WorkspaceEntry) => {
     event.preventDefault()
     event.stopPropagation()
     if (event.type === 'contextmenu' && entry?.path === controlClick && controlClick !== undefined) return
@@ -645,11 +661,11 @@ export default function WorkspaceSidebar(props: {
     setClipboard(item)
     setCutMarked(cut)
     const onCopy = props.onCopy
-    const label = cut ? '已剪切' : '已复制'
+    const label = cut ? t('Cut to clipboard') : t('Copied')
     const confirm = () => {
-      const message = paths.size > 1 ? `${label} ${paths.size} 个文件` : label
+      const message = paths.size > 1 ? t('{0} {1} files', label, paths.size) : label
       const finder = cut && onCopy
-      showClipboardHint(paths, label, finder ? `${message} · 到 Finder 按 ⌥⌘V 移动` : message, finder ? 3200 : 1600, fromOverview)
+      showClipboardHint(paths, label, finder ? t('{0} · Press ⌥⌘V in Finder to move', message) : message, finder ? 3200 : 1600, fromOverview)
     }
     if (!onCopy) {
       confirm()
@@ -717,13 +733,14 @@ export default function WorkspaceSidebar(props: {
     const entries = overviewEntries()
     if (notice?.paths.size === entries.length && entries.every(({ path }) => notice.paths.has(path))) return notice.message
   }
+  const selectOnly = (path: string) => {
+    selectionAnchor = path
+    setKeepOverview(false)
+    setSelection(new Set([path]))
+  }
   onSettled(() => {
     props.onSelectionReady?.({
-      selectOnly: (path) => {
-        selectionAnchor = path
-        setKeepOverview(false)
-        setSelection(new Set([path]))
-      },
+      selectOnly,
       entries: overviewEntries,
       showOverview,
       remove: removeFromOverview,
@@ -739,64 +756,72 @@ export default function WorkspaceSidebar(props: {
     })
   })
 
+  const addFolder = () => {
+    if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
+    else props.onOpenWorkspace()
+  }
+
   const actionsFor = ({ entry, trigger }: SidebarContext) => {
+    if (!entry) return [{ label: t('Add folder…'), run: addFolder }]
     const actions: SidebarAction[] = []
     const available = entry.accessible !== false
     if (available && entry.directory) {
       actions.push(
-        { label: '新建文件…', run: () => beginCreation(entry.path, false, trigger) },
-        { label: '新建文件夹…', run: () => beginCreation(entry.path, true, trigger) },
-        { label: '导入文件到此处…', run: async () => {
+        { label: t('New file…'), run: () => beginCreation(entry.path, false, trigger) },
+        { label: t('New folder…'), run: () => beginCreation(entry.path, true, trigger) },
+        { label: t('Import files here…'), run: async () => {
           const path = await props.onOpenFile(entry.path)
           if (path) placeFile(entry.path, path)
         } },
       )
-      if (clipboard() || props.onPasteSystem) actions.push({ label: '粘贴', run: () => void paste(entry.path) })
-      if (props.onCleanAssets && entry.name === 'assets' && !isRoot(entry.path)) {
-        actions.push({ label: '清理未引用附件…', separator: true, run: () => props.onCleanAssets?.(entry.path) })
+      if (clipboard() || props.onPasteSystem) actions.push({ label: t('Paste'), run: () => void paste(entry.path) })
+      if (props.assetCheck && isRoot(entry.path)) {
+        actions.push({ label: t('Check assets…'), run: () => setAssetFolder(entry.path) })
+      } else if (props.onCleanAssets && entry.name === 'assets' && !isRoot(entry.path)) {
+        actions.push({ label: t('Clean up unused attachments…'), separator: true, run: () => props.onCleanAssets?.(entry.path) })
       }
     }
     if (available && !isRoot(entry.path)) {
       const items = !entry.directory && selection().has(entry.path)
         ? selectedEntries() : [{ entry, parent: parents(entry.path).at(-1) ?? root }]
-      const noun = items.length > 1 ? `选中的 ${items.length} 个文件` : entry.directory ? '文件夹' : '文件'
+      const noun = items.length > 1 ? t('{0} selected files', items.length) : entry.directory ? t('Folder') : t('File')
       actions.push(
-        { label: '复制' + noun, run: () => copy(items, false), separator: actions.length > 0 },
-        { label: '剪切' + noun, run: () => copy(items, true) },
+        { label: t('Copy {0}', noun), run: () => copy(items, false), separator: actions.length > 0 },
+        { label: t('Cut {0}', noun), run: () => copy(items, true) },
       )
       if (items.length > 1) return actions
       actions.push(
-        { label: '重命名…', run: () => setRenaming(entry.path) },
-        { label: '删除…', run: () => setTrashEntry(entry) },
+        { label: t('Rename…'), run: () => setRenaming(entry.path) },
+        { label: t('Delete…'), run: () => setTrashEntry(entry) },
       )
     }
     const copyPath = entry.path
-    if (available) actions.push({ label: '打开文件位置', run: async () => {
+    if (available) actions.push({ label: t('Reveal in Finder'), run: async () => {
       try {
         await props.onRevealLocation(copyPath)
         setError(undefined)
       } catch {
-        setError('无法打开文件位置')
+        setError(t('Cannot reveal file'))
       }
     } })
-    actions.push({ label: '复制路径', run: async () => {
+    actions.push({ label: t('Copy path'), run: async () => {
       const previous = clipboard()
       try {
         await navigator.clipboard.writeText(copyPath)
         if (previous?.cut && clipboard() === previous) cancelCut()
         setError(undefined)
         setOverviewCopyError(undefined)
-        showClipboardHint(new Set([copyPath]), '已复制路径')
+        showClipboardHint(new Set([copyPath]), t('Path copied'))
       } catch {
-        setError('复制路径失败')
+        setError(t('Cannot copy path'))
       }
     } })
     // A root is a referenced folder: renaming it renames the real folder, so it asks first.
-    if (available && isRoot(entry.path) && props.onRenameRoot && props.workspace?.demo !== entry.path) {
-      actions.push({ label: '重命名…', run: () => setRenamingRoot(entry), separator: true })
+    if (available && isRoot(entry.path) && props.onRenameRoot) {
+      actions.push({ label: t('Rename…'), run: () => setRenamingRoot(entry), separator: true })
     }
     if (isRoot(entry.path) && props.onUpdateFolder) actions.push({
-      label: '从工作区移除', separator: true,
+      label: t('Remove from workspace'), separator: true,
       run: () => props.onUpdateFolder!(entry.path).catch(reason => setError(String(reason))),
     })
     return actions
@@ -915,6 +940,12 @@ export default function WorkspaceSidebar(props: {
       return
     }
     if (!anchor || isRoot(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
+    // Only advertise drop positions that agree with the sidebar order.
+    if (isAssetsFolder(entry)) {
+      if (canMoveTo(entry, parent)) return { folder: parent, anchor: parent, edge: 'inside' }
+      return
+    }
+    if (folder && nameOf(folder).toLowerCase() === 'assets') return { folder: parent, anchor, edge: 'before' }
     return { folder: parent, anchor, edge: ratio < 0.5 ? 'before' : 'after' }
   }
 
@@ -981,9 +1012,9 @@ export default function WorkspaceSidebar(props: {
 
   const DirectoryStatus = (state: { path: string; empty: string }) => (
     <Show when={directories[state.path]?.error} fallback={
-      <span class="workspace-empty">{directories[state.path]?.loading ? '读取中…' : state.empty}</span>
+      <span class="workspace-empty">{directories[state.path]?.loading ? t('Reading…') : state.empty}</span>
     }>
-      <button type="button" class="workspace-empty" onClick={() => void load(state.path, true)}>读取失败，重试</button>
+      <button type="button" class="workspace-empty" onClick={() => void load(state.path, true)}>{t('Could not load. Retry')}</button>
     </Show>
   )
 
@@ -1015,7 +1046,7 @@ export default function WorkspaceSidebar(props: {
         {(draft) => <CreateRow draft={draft} />}
       </Show>
       <For each={entries()} fallback={
-        <Show when={creation()?.folder !== rows.path}><li><DirectoryStatus path={rows.path} empty="空文件夹" /></li></Show>
+        <Show when={creation()?.folder !== rows.path}><li><DirectoryStatus path={rows.path} empty={t('Empty folder')} /></li></Show>
       }>
         {(entry) => (<>
           <li class={{
@@ -1085,8 +1116,8 @@ export default function WorkspaceSidebar(props: {
               </Show>
               <Show when={entry.accessible !== false}>
                 <button
-                  type="button" class="workspace-row-action" title="更多操作" aria-haspopup="menu" data-activate-on-release
-                  aria-label={`${entry.name} 的操作`} onClick={(event) => showContext(event, entry)}
+                  type="button" class="workspace-row-action" title={t('More actions')} aria-haspopup="menu" data-activate-on-release
+                  aria-label={t('Actions for {0}', entry.name)} onClick={(event) => showContext(event, entry)}
                 />
               </Show>
             </div>
@@ -1105,7 +1136,7 @@ export default function WorkspaceSidebar(props: {
     let field!: HTMLInputElement
     const [pending, setPending] = createSignal(false)
     const [issue, setIssue] = createSignal<string>()
-    const label = draft.directory ? '文件夹名称' : '文件名称'
+    const label = draft.directory ? t('Folder name') : t('File name')
     const submit = async () => {
       const name = field.value.trim()
       if (!name || pending()) return
@@ -1136,8 +1167,8 @@ export default function WorkspaceSidebar(props: {
     return (
       <li>
         <div class="workspace-create-row" aria-busy={pending() ? 'true' : undefined}>
-          <WorkspaceEntryIcon name="文件名.md" directory={draft.directory} />
-          <input ref={field} aria-label={label} placeholder={draft.directory ? label : '文件名.md'}
+          <WorkspaceEntryIcon name={t('File name.md')} directory={draft.directory} />
+          <input ref={field} aria-label={label} placeholder={draft.directory ? label : t('File name.md')}
             aria-invalid={!!issue() ? 'true' : 'false'} readonly={pending()} onInput={() => setIssue(undefined)}
             onContextMenu={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
@@ -1178,15 +1209,15 @@ export default function WorkspaceSidebar(props: {
       }
     }
     return (
-      <dialog class="workspace-trash-dialog" ref={dialog} aria-label="确认删除"
+      <dialog class="workspace-trash-dialog" ref={dialog} aria-label={t('Confirm deletion')}
         onCancel={(event) => { event.preventDefault(); if (!pending()) setTrashEntry(undefined) }}>
-        <header><strong>移到废纸篓？</strong></header>
-        <p class="workspace-trash-description">「{entry.name}」{entry.directory ? '及其内容将移到废纸篓。' : '将移到废纸篓。'}</p>
+        <header><strong>{t('Move to Trash?')}</strong></header>
+        <p class="workspace-trash-description">{entry.directory ? t('“{0}” and its contents will be moved to Trash.', entry.name) : t('“{0}” will be moved to Trash.', entry.name)}</p>
         <Show when={issue()}><p class="workspace-move-error" role="alert">{issue()}</p></Show>
         <footer>
-          <button type="button" autofocus disabled={pending()} onClick={() => setTrashEntry(undefined)}>取消</button>
+          <button type="button" autofocus disabled={pending()} onClick={() => setTrashEntry(undefined)}>{t('Cancel')}</button>
           <button type="button" class="workspace-confirm workspace-trash-confirm" disabled={pending()}
-            onClick={() => void confirm()}>{pending() ? '正在删除…' : '移到废纸篓'}</button>
+            onClick={() => void confirm()}>{pending() ? t('Deleting…') : t('Move to Trash')}</button>
         </footer>
       </dialog>
     )
@@ -1219,21 +1250,21 @@ export default function WorkspaceSidebar(props: {
       }
     }
     return (
-      <dialog class="workspace-trash-dialog workspace-root-rename-dialog" ref={dialog} aria-label="重命名根目录"
+      <dialog class="workspace-trash-dialog workspace-root-rename-dialog" ref={dialog} aria-label={t('Rename root folder')}
         onCancel={(event) => { event.preventDefault(); if (!pending()) setRenamingRoot(undefined) }}>
-        <header><strong>重命名根目录</strong></header>
+        <header><strong>{t('Rename root folder')}</strong></header>
         <form onSubmit={(event) => { event.preventDefault(); void confirm() }}>
-          <input ref={field} class="workspace-root-rename-input" type="text" aria-label="新名称" spellcheck={false}
+          <input ref={field} class="workspace-root-rename-input" type="text" aria-label={t('New name')} spellcheck={false}
             value={name()} disabled={pending()} onInput={(event) => { setName(event.currentTarget.value); setIssue(undefined) }} />
           <p class="workspace-trash-description">
-            会直接修改硬盘上的文件夹名：<br /><code>{entry.path}</code><br />
-            坚果云等同步软件和其他应用会把它当作新文件夹；外部指向旧路径的链接会失效。文件夹里的文档和相对链接不受影响。
+            {t('This will rename the folder on disk: ')}<br /><code>{entry.path}</code><br />
+            {t('Sync services and other apps may treat this as a new folder. External links to the old path will break. Documents and relative links inside the folder will be unaffected.')}
           </p>
           <Show when={issue()}><p class="workspace-move-error" role="alert">{issue()}</p></Show>
           <footer>
-            <button type="button" disabled={pending()} onClick={() => setRenamingRoot(undefined)}>取消</button>
+            <button type="button" disabled={pending()} onClick={() => setRenamingRoot(undefined)}>{t('Cancel')}</button>
             <button type="submit" class="workspace-confirm" disabled={pending() || unchanged()}>
-              {pending() ? '正在重命名…' : '重命名'}</button>
+              {pending() ? t('Renaming…') : t('Rename')}</button>
           </footer>
         </form>
       </dialog>
@@ -1243,14 +1274,18 @@ export default function WorkspaceSidebar(props: {
   const RootDropZone = () => (
     <Show when={props.rootDrop}>
       <div class={['workspace-root-drop', { 'is-active': props.rootDrop === 'active' }]}>
-        拖到此处添加根目录
+        {t('Drop here to add a root folder')}
       </div>
     </Show>
   )
 
   return (
-    <aside class="workspace" id="workspace-sidebar" aria-label="工作区文件" ref={tree}
-      inert={!props.visible} onContextMenu={(event) => { if (!(event.target as HTMLElement).closest('input')) event.preventDefault() }}
+    <aside class="workspace" id="workspace-sidebar" aria-label={t('Workspace files')} ref={tree}
+      inert={!props.visible} onContextMenu={(event) => {
+        const target = event.target as HTMLElement
+        if (target.matches('.workspace, .workspace-tree, .workspace-start, .workspace-linked-roots')) showContext(event)
+        else if (!target.closest('input')) event.preventDefault()
+      }}
       onKeyDown={(event) => {
         if (cancelCutShortcut(event)) return
         const target = event.target as HTMLElement
@@ -1259,23 +1294,17 @@ export default function WorkspaceSidebar(props: {
       <div
         class={['workspace-title', { 'workspace-drop-target': props.importTarget === '' && !root && !props.rootDrop }]}
       >
-        <strong>工作区</strong>
+        <strong>{t('Workspace')}</strong>
         <button type="button" class="workspace-add-folder" data-activate-on-release
-          disabled={moving() || props.restoring} onClick={() => {
-            if (root && props.onUpdateFolder) void props.onUpdateFolder().catch(reason => setError(String(reason)))
-            else props.onOpenWorkspace()
-          }}>添加文件夹或拖入</button>
+          disabled={moving() || props.restoring} onClick={addFolder}>{t('Add or drop a folder')}</button>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
-          <Show when={props.restoring}><span role="status">正在恢复工作区…</span></Show>
-          <Show when={props.onOpenDemo}>
-            <button type="button" disabled={props.restoring} onClick={props.onOpenDemo}>打开调试样例</button>
-          </Show>
+          <Show when={props.restoring}><span role="status">{t('Restoring workspace…')}</span></Show>
           <RootDropZone />
         </div>
       }>
-        <nav class="workspace-tree" aria-label="文件目录" tabindex={0} onClick={(event) => {
+        <nav class="workspace-tree" aria-label={t('File tree')} tabindex={0} onClick={(event) => {
           if (!(event.target as HTMLElement).closest('[data-workspace-entry], button, input')) {
             event.currentTarget.focus({ preventScroll: true })
           }
@@ -1288,6 +1317,12 @@ export default function WorkspaceSidebar(props: {
       <span class="workspace-clipboard-announcement" role="status">{clipboardHint()?.message}</span>
       <Show when={context()} keyed>
         {(current) => <ContextMenu at={current} actions={actionsFor(current)} close={closeContext} />}
+      </Show>
+      <Show when={assetFolder() && props.assetCheck}>
+        <AssetCheckDialog folder={assetFolder()!} actions={props.assetCheck!} owner={owner}
+          onClose={() => setAssetFolder(undefined)}
+          onOpen={entry => { selectOnly(entry.path); props.onOpen(entry) }}
+          onRemoved={paths => { paths.forEach(discardClipboard); refresh() }} />
       </Show>
       <Show when={trashEntry()} keyed>{(entry) => <TrashDialog entry={entry} />}</Show>
       <Show when={renamingRoot()} keyed>{(entry) => <RootRenameDialog entry={entry} />}</Show>

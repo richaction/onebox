@@ -1,0 +1,445 @@
+//! Local cache for Search Sources. Never put this file in a document or the app bundle.
+use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde::{Deserialize, Serialize};
+use tauri::{Manager, Webview};
+
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Media {
+    Image { url: String },
+    // Deliberately omit signed playback URLs.
+    Video { index: u8, poster: Option<String> },
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+pub struct Item {
+    site: String,
+    title: String,
+    href: String,
+    excerpt: String,
+    #[serde(default)]
+    truncated: bool,
+    #[serde(rename = "publishedAt")]
+    published_at: Option<String>,
+    translation: Option<String>,
+    #[serde(rename = "translationEngine")]
+    translation_engine: Option<String>,
+    media: Option<Vec<Media>>,
+}
+
+#[derive(Deserialize)]
+pub struct Record {
+    id: String,
+    created: i64,
+    searches: Vec<String>,
+    item: Item,
+}
+
+#[derive(Deserialize)]
+pub struct Search {
+    query: String,
+    sites: Vec<String>,
+    link: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase")]
+pub enum Request {
+    Save {
+        rows: Vec<Record>,
+    },
+    Load {
+        search: Search,
+        offset: u32,
+        limit: u32,
+    },
+    Clear {
+        search: Option<Search>,
+    },
+}
+
+fn initialize(db: &Connection) -> Result<()> {
+    db.execute_batch("PRAGMA foreign_keys = ON;")?;
+    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    if version == 0 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS posts (
+                id INTEGER PRIMARY KEY, permalink TEXT NOT NULL UNIQUE, site TEXT NOT NULL,
+                title TEXT NOT NULL, href TEXT NOT NULL, excerpt TEXT NOT NULL,
+                truncated INTEGER NOT NULL, translation TEXT, media TEXT,
+                created INTEGER NOT NULL, updated INTEGER NOT NULL, published_at TEXT
+             );
+             CREATE TABLE IF NOT EXISTS searches (
+                term TEXT NOT NULL, post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                PRIMARY KEY(term, post)
+             ) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS by_post ON searches(post);
+             CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(
+                title, excerpt, translation, content='posts', content_rowid='id', tokenize='trigram'
+             );
+             CREATE TRIGGER IF NOT EXISTS posts_insert AFTER INSERT ON posts BEGIN
+                INSERT INTO posts_fts(rowid,title,excerpt,translation)
+                VALUES(new.id,new.title,new.excerpt,new.translation);
+             END;
+             CREATE TRIGGER IF NOT EXISTS posts_delete AFTER DELETE ON posts BEGIN
+                INSERT INTO posts_fts(posts_fts,rowid,title,excerpt,translation)
+                VALUES('delete',old.id,old.title,old.excerpt,old.translation);
+             END;
+             CREATE TRIGGER IF NOT EXISTS posts_update AFTER UPDATE ON posts
+             WHEN old.title != new.title OR old.excerpt != new.excerpt OR old.translation IS NOT new.translation BEGIN
+                INSERT INTO posts_fts(posts_fts,rowid,title,excerpt,translation)
+                VALUES('delete',old.id,old.title,old.excerpt,old.translation);
+                INSERT INTO posts_fts(rowid,title,excerpt,translation)
+                VALUES(new.id,new.title,new.excerpt,new.translation);
+             END;
+             PRAGMA user_version = 2;
+             COMMIT;"
+        )?;
+    } else if version == 1 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE posts ADD COLUMN published_at TEXT;
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )?;
+    }
+    if version < 3 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE posts ADD COLUMN translation_engine TEXT;
+             PRAGMA user_version = 3;
+             COMMIT;",
+        )?;
+    }
+    Ok(())
+}
+
+fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
+    let media: Option<String> = row.get("media")?;
+    Ok(Item {
+        site: row.get("site")?,
+        title: row.get("title")?,
+        href: row.get("href")?,
+        excerpt: row.get("excerpt")?,
+        truncated: row.get("truncated")?,
+        published_at: row.get("published_at")?,
+        translation: row.get("translation")?,
+        translation_engine: row.get("translation_engine")?,
+        media: media
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|err| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    row.as_ref().column_index("media").unwrap_or(0),
+                    rusqlite::types::Type::Text,
+                    Box::new(err),
+                )
+            })?,
+    })
+}
+
+fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    for Record {
+        id,
+        created,
+        searches,
+        item: mut incoming,
+    } in rows
+    {
+        let old = tx
+            .prepare_cached("SELECT * FROM posts WHERE permalink=?")?
+            .query_row([&id], |row| Ok((row.get::<_, i64>("id")?, item(row)?)))
+            .optional()?;
+        let mut post = None;
+        if let Some((pk, previous)) = old {
+            // A search card may be shorter than the article already opened in detail.
+            if incoming.truncated
+                && !previous.truncated
+                && previous
+                    .excerpt
+                    .starts_with(incoming.excerpt.trim_end_matches(['…', '.']).trim_end())
+            {
+                incoming.excerpt.clone_from(&previous.excerpt);
+                incoming.truncated = false;
+            }
+            if incoming.excerpt == previous.excerpt && incoming.translation.is_none() {
+                incoming.translation.clone_from(&previous.translation);
+                incoming.translation_engine.clone_from(&previous.translation_engine);
+            }
+            if incoming.published_at.is_none() {
+                incoming.published_at.clone_from(&previous.published_at);
+            }
+            if incoming.media.is_none() {
+                incoming.media.clone_from(&previous.media);
+            }
+            if previous == incoming {
+                post = Some(pk);
+            }
+        }
+        let pk = match post {
+            Some(pk) => pk,
+            None => {
+                let media = incoming
+                    .media
+                    .map(|list| serde_json::to_string(&list).expect("serializable media"));
+                tx.prepare_cached(
+                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at,translation_engine)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)
+                     ON CONFLICT(permalink) DO UPDATE SET title=excluded.title,href=excluded.href,
+                     excerpt=excluded.excerpt,truncated=excluded.truncated,translation=excluded.translation,translation_engine=excluded.translation_engine,
+                     media=excluded.media,updated=excluded.updated,published_at=excluded.published_at RETURNING id"
+                )?.query_row(params![id, incoming.site, incoming.title, incoming.href, incoming.excerpt,
+                                    incoming.truncated, incoming.translation, media, created, incoming.published_at, incoming.translation_engine], |r| r.get(0))?
+            }
+        };
+        for term in searches {
+            tx.prepare_cached("INSERT OR IGNORE INTO searches(term,post) VALUES(?,?)")?
+                .execute(params![term, pk])?;
+        }
+    }
+    tx.commit()
+}
+
+fn load(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Vec<Item>> {
+    // Quote every term for MATCH. Trigram indexes cannot match one or two characters.
+    let (long, short): (Vec<_>, Vec<_>) = search
+        .query
+        .split_whitespace()
+        .take(10)
+        .partition(|term| term.chars().count() >= 3);
+    let terms = long
+        .iter()
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let hits = if search.link.is_some() {
+        "SELECT id, 0 FROM posts WHERE permalink=?6"
+    } else if terms.is_empty() {
+        "SELECT id, 0 FROM posts"
+    } else {
+        "SELECT rowid, rank FROM posts_fts WHERE posts_fts MATCH ?3"
+    };
+    // Only fixed SQL fragments above are interpolated. Direct links look up a single post.
+    let sql = format!(
+        "WITH hits(id,score) AS ({hits}),
+         matches AS (
+             SELECT id, score, 0 AS remembered FROM hits JOIN posts USING(id)
+             WHERE NOT EXISTS (SELECT 1 FROM json_each(?4)
+                 WHERE instr(lower(title),value)=0 AND instr(lower(excerpt),value)=0
+                   AND instr(lower(coalesce(translation,'')),value)=0)
+             UNION ALL SELECT post,1,1 FROM searches WHERE term=?1
+         ), ranked AS (
+             SELECT id, max(remembered) AS previous, min(score) AS relevance
+             FROM matches GROUP BY id
+         )
+         SELECT posts.* FROM ranked JOIN posts USING(id)
+         WHERE site IN (SELECT value FROM json_each(?2))
+         ORDER BY previous DESC,relevance,created DESC,id DESC LIMIT ?5 OFFSET ?7"
+    );
+    let mut stmt = db.prepare(&sql)?;
+    let rows = stmt.query_map(
+        params![
+            search.query,
+            serde_json::json!(search.sites).to_string(),
+            terms,
+            serde_json::json!(short).to_string(),
+            limit.min(101),
+            search.link,
+            offset
+        ],
+        item,
+    )?;
+    rows.collect()
+}
+
+fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
+    let tx = db.transaction()?;
+    if let Some(search) = search {
+        for site in search.sites {
+            tx.execute(
+                "DELETE FROM searches WHERE term=? AND post IN (SELECT id FROM posts WHERE site=?)",
+                params![search.query, site],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM posts WHERE NOT EXISTS (SELECT 1 FROM searches WHERE post=posts.id)",
+            [],
+        )?;
+    } else {
+        tx.execute("DELETE FROM posts", [])?;
+    }
+    tx.commit()
+}
+
+#[tauri::command]
+pub async fn source_store(
+    webview: Webview,
+    request: Request,
+) -> std::result::Result<Vec<Item>, String> {
+    if webview.label() != "main" {
+        return Err("Unknown window".into());
+    }
+    let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut db = Connection::open(dir.join("sources.sqlite3")).map_err(|e| e.to_string())?;
+        initialize(&db).map_err(|e| e.to_string())?;
+        match request {
+            Request::Save { rows } => save(&mut db, rows).map(|_| vec![]),
+            Request::Load {
+                search,
+                offset,
+                limit,
+            } => load(&db, search, offset, limit),
+            Request::Clear { search } => clear(&mut db, search).map(|_| vec![]),
+        }
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: u32, term: &str, text: &str) -> Record {
+        let href = format!("https://x.com/author/status/{id}");
+        Record {
+            id: format!("https://x.com/i/status/{id}"),
+            searches: vec![term.into()],
+            created: id.into(),
+            item: Item {
+                site: "x".into(),
+                href,
+                title: "Sample @Author".into(),
+                excerpt: text.into(),
+                truncated: false,
+                published_at: Some("2026-01-18T18:33:47.000Z".into()),
+                translation: Some("今天写知识库笔记".into()),
+                translation_engine: Some("hymt".into()),
+                media: Some(vec![Media::Video {
+                    index: 1,
+                    poster: None,
+                }]),
+            },
+        }
+    }
+
+    fn query(text: &str) -> Search {
+        Search {
+            query: text.to_lowercase(),
+            sites: vec!["x".into()],
+            link: None,
+        }
+    }
+
+    #[test]
+    fn upgrades_existing_search_results_without_losing_text_or_publication_time() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
+        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; PRAGMA user_version = 1;")
+            .unwrap();
+        initialize(&db).unwrap();
+        let existing = load(&db, query("article"), 0, 10).unwrap();
+        assert_eq!(existing[0].published_at, None);
+        assert_eq!(existing[0].translation_engine, None);
+        let fresh = row(1, "key", "Saved article");
+        let date = fresh.item.published_at.clone();
+        save(&mut db, vec![fresh]).unwrap();
+        let mut card = row(1, "key", "Saved article");
+        card.item.published_at = None;
+        save(&mut db, vec![card]).unwrap();
+        assert_eq!(
+            load(&db, query("article"), 0, 10).unwrap()[0].published_at,
+            date
+        );
+    }
+
+    #[test]
+    fn persists_and_finds_cross_query_text_including_short_terms_and_translations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sources.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        initialize(&db).unwrap();
+        save(
+            &mut db,
+            vec![row(1, "solana", "The Rattle Index AI \"quoted\" 90%")],
+        )
+        .unwrap();
+        drop(db);
+        let db = Connection::open(path).unwrap();
+        initialize(&db).unwrap();
+        for term in [
+            "Solana",
+            "RATTLE",
+            "attle",
+            "@author",
+            "知识库",
+            "笔记",
+            "知",
+            "AI",
+            "rattle 笔记",
+            "90%",
+            "\"quoted\"",
+        ] {
+            let hits = load(&db, query(term), 0, 10).unwrap();
+            assert_eq!(hits.len(), 1, "{term}");
+            assert_eq!(hits[0].media, row(1, "", "").item.media);
+        }
+        for term in ["a OR b", "notpresent", "%' OR 1=1 --", "_", "rattle 错"] {
+            assert!(load(&db, query(term), 0, 10).unwrap().is_empty(), "{term}");
+        }
+        let mut search = query("Rattle");
+        search.sites = vec!["zhihu".into()];
+        assert!(load(&db, search, 0, 10).unwrap().is_empty());
+        let mut link = query("https://x.com/i/status/1");
+        link.link = Some(link.query.clone());
+        assert_eq!(load(&db, link, 0, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn merges_searches_and_keeps_index_in_sync_on_change_and_removal() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut shorter = row(1, "other", "Hello…");
+        shorter.item.truncated = true;
+        shorter.item.translation = None;
+        shorter.item.media = None;
+        save(
+            &mut db,
+            vec![
+                row(1, "key", "Hello original"),
+                shorter,
+                row(2, "key", "Hello another"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(load(&db, query("hello"), 0, 1).unwrap().len(), 1);
+        assert_eq!(load(&db, query("hello"), 1, 1).unwrap().len(), 1);
+        assert_eq!(
+            load(&db, query("other"), 0, 10).unwrap()[0].excerpt,
+            "Hello original"
+        );
+        clear(&mut db, Some(query("key"))).unwrap();
+        assert_eq!(load(&db, query("笔记"), 0, 10).unwrap().len(), 1);
+        assert!(load(&db, query("another"), 0, 10).unwrap().is_empty());
+        let mut changed = row(1, "other", "replacement");
+        changed.item.translation = None;
+        save(&mut db, vec![changed]).unwrap();
+        for term in ["hello", "original", "知识库"] {
+            assert!(load(&db, query(term), 0, 10).unwrap().is_empty());
+        }
+        assert_eq!(load(&db, query("replacement"), 0, 10).unwrap().len(), 1);
+        clear(&mut db, None).unwrap();
+        assert!(load(&db, query("replacement"), 0, 10).unwrap().is_empty());
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM searches", [], |r| r.get::<_, i32>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

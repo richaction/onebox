@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { position } from '@ui-sdk/core'
 import type { Node as DocumentNode, NodeType } from '@tiptap/pm/model'
 import { Plugin, PluginKey, Selection } from '@tiptap/pm/state'
@@ -254,12 +255,12 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
       icon.append(previewIcon('note'))
       const at = findFootnote(doc, schema.nodes.footnoteDefinition, label)
       const note = at === null ? null : doc.nodeAt(at)
-      title.textContent = `脚注 [${label}]`
+      title.textContent = t('Footnote [{0}]', label)
       body.textContent = note?.textBetween(0, note.content.size, '\n\n', node => {
         if (node.type.name === 'hardBreak') return '\n'
         if (node.type.name === 'footnoteReference') return `[${node.attrs.label}]`
         return node.attrs.alt || node.attrs.latex || ''
-      }) || '尚未填写脚注内容'
+      }) || t('This footnote is empty')
       if (note) open = () => followFootnote(view, marker)
     } else if (href && options.openResource) {
       if (isRelativeResource(href) && options.mountFilePreview) {
@@ -286,19 +287,19 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
         const external = document.createElement('button')
         external.type = 'button'
         external.className = 'link-preview-secondary'
-        external.textContent = '浏览器打开'
-        external.title = '在默认浏览器打开（⌘⇧ + 点击）'
+        external.textContent = t('Open in browser')
+        external.title = t('Open in default browser (⌘⇧ + click)')
         external.onclick = () => { close(); options.openResource?.(href, { external: true }) }
         header.append(external)
       }
     } else return close()
-    card.setAttribute('aria-label', title.textContent || '预览')
+    card.setAttribute('aria-label', title.textContent || t('Preview'))
     if (open) {
       const web = card.classList.contains('web-hover-preview')
       const jump = document.createElement('button')
       jump.type = 'button'
-      jump.textContent = !href ? '跳转' : web && options.sideBrowser ? '侧栏打开' : '打开'
-      if (web && options.sideBrowser) jump.title = '在侧栏浏览器打开（⌘ + 点击）'
+      jump.textContent = !href ? t('Go to') : web && options.sideBrowser ? t('Open in sidebar') : t('Open')
+      if (web && options.sideBrowser) jump.title = t('Open in sidebar browser (⌘ + click)')
       jump.append(previewIcon(web ? 'open' : 'jump'))
       jump.onclick = () => { close(); open() }
       header.append(jump)

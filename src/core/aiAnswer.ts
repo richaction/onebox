@@ -1,18 +1,19 @@
+import { t } from '../i18n'
 import MarkdownIt from 'markdown-it'
 import type { AiRevision } from './aiDocument'
 
 const markdown = MarkdownIt({ html: false, linkify: false }).disable(['image', 'link', 'autolink'])
 const escape = markdown.utils.escapeHtml
-markdown.renderer.rules.text = (tokens, index, _options, env: { references: number }) =>
+markdown.renderer.rules.text = (tokens, index, _options, env) =>
   escape(tokens[index].content).replace(/\[(\d{1,2})\]/gu, (label, id: string) => {
     const ref = Number(id)
-    return ref >= 1 && ref <= env.references
-      ? `<button type="button" class="ai-citation" data-reference="${ref - 1}" aria-label="查看引用 ${ref}">${label}</button>`
+    return ref >= 1 && ref <= Number(env?.citationCount)
+      ? `<button type="button" class="ai-citation" data-reference="${ref - 1}" aria-label="${t('View reference {0}', ref)}">${label}</button>`
       : label
   })
 
 export function aiAnswerHtml(answer: string, references: number) {
-  return markdown.render(answer, { references })
+  return markdown.render(answer, { citationCount: references })
 }
 export function decodeAiAnswer(raw: string): { answer: string; revision?: AiRevision } {
   try {

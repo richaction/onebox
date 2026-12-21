@@ -3,8 +3,10 @@ import { Plugin, PluginKey, Selection, TextSelection, type EditorState } from '@
 import type { Mappable } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { isBlockVisible, visibilityKey } from './viewport/visibility'
+import { selectionType } from './selectionType'
 
-export class ListRowsSelection extends Selection {
+export type ListRowsSelection = typeof ListRowsSelection.prototype
+export const ListRowsSelection = selectionType('oneboxListRows', class ListRowsSelection extends Selection {
   visible = false
 
   private constructor(readonly first: ResolvedPos, readonly last: ResolvedPos) {
@@ -33,8 +35,7 @@ export class ListRowsSelection extends Selection {
     const first = doc.resolve(json.first)
     return ListRowsSelection.between(first, doc.resolve(json.last)) ?? Selection.near(first)
   }
-}
-Selection.jsonID('oneboxListRows', ListRowsSelection)
+})
 const listSelectionKey = new PluginKey<{ rows: DecorationSet; textOnly: boolean }>('onebox-list-selection')
 
 function crossesList(state: EditorState) {

@@ -11,6 +11,7 @@ mod export;
 mod markdown;
 mod md_images;
 mod pdf;
+mod source_store;
 mod staging;
 mod subtitle_plugins;
 mod subtitles;
@@ -74,13 +75,37 @@ async fn title_bar_button_center(window: tauri::WebviewWindow) -> Option<f64> {
     }
 }
 
+#[tauri::command]
+fn set_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if let Some(menu) = app.menu() {
+        let items = menu.items().map_err(|e| e.to_string())?;
+        if let Some(MenuItemKind::Submenu(group)) = items.first() {
+            let (settings, quit) = match locale.as_str() {
+                "zh-CN" => ("设置…", "退出"),
+                _ => ("Settings…", "Quit"),
+            };
+            if let Some(MenuItemKind::MenuItem(item)) = group.get("onebox-settings") {
+                item.set_text(settings).map_err(|e| e.to_string())?;
+            }
+            if let Some(MenuItemKind::MenuItem(item)) = group.get(QUIT) {
+                item.set_text(format!("{quit} {}", app.package_info().name))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, locale);
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn editor_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
     // Tauri's first submenu ends with the native Quit action. Route Quit through
     // CloseRequested so the webview can finish saving before the process exits.
     if let Some(MenuItemKind::Submenu(group)) = menu.items()?.first() {
-        group.insert(&MenuItem::with_id(app, "onebox-settings", "设置…", true, Some("CmdOrCtrl+,"))?, 2)?;
+        group.insert(&MenuItem::with_id(app, "onebox-settings", "Settings…", true, Some("CmdOrCtrl+,"))?, 2)?;
         group.insert(&tauri::menu::PredefinedMenuItem::separator(app)?, 3)?;
         if let Some(native_quit) = group.items()?.last() {
             group.remove(native_quit)?;
@@ -120,32 +145,14 @@ pub fn run() {
                 window.state::<workspace::HoveredPaths>().update(drag);
             }
         })
-        // With child web views (the side browser) Tauri reports drags per web view instead of per
-        // window. Only the editor's own view counts: a drop on the side browser is the page's.
-        .on_webview_event(|webview, event| {
-            if let tauri::WebviewEvent::DragDrop(drag) = event {
-                if webview.label() == "main" {
-                    webview.state::<workspace::HoveredPaths>().update(drag);
-                    // tauri-plugin-fs scopes dropped paths only for window drag events; grant
-                    // them the same way for the editor's web view.
-                    if let tauri::DragDropEvent::Drop { paths, .. } = drag {
-                        use tauri_plugin_fs::FsExt;
-                        let scope = webview.fs_scope();
-                        for path in paths {
-                            let _ = if path.is_file() { scope.allow_file(path) } else { scope.allow_directory(path, true) };
-                        }
-                    }
-                }
-            }
-        })
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
-        .manage(browser::Browser::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             title_bar_button_center,
+            set_menu_locale,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,
@@ -174,6 +181,9 @@ pub fn run() {
             attachments::download_images,
             attachments::download_x_article,
             attachments::x_post_photos,
+            attachments::video_cover,
+            attachments::public_x_post,
+            attachments::x_playback,
             attachments::cancel_media_import,
             staging::stage_images,
             staging::retry_staged,
@@ -181,10 +191,12 @@ pub fn run() {
             staging::discard_staged,
             attachments::video_asset_path,
             subtitle_plugins::subtitle_plugins,
+            subtitle_plugins::hymt::translate_local,
             subtitle_plugins::check_subtitle_updates,
             subtitle_plugins::manage_subtitle_plugin,
             subtitles::video_subtitles,
             subtitles::transcribe_video,
+            subtitles::burn::export_video,
             attachments::import_inline_attachment,
             attachments::check_image_budget,
             attachments::read_image,
@@ -201,18 +213,25 @@ pub fn run() {
             browser::browser_history,
             browser::browser_reload,
             browser::browser_close,
+            browser::site_search,
+            source_store::source_store,
+            browser::site_results,
+            browser::site_detail,
+            browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,
             workspace::select_workspace_root,
             workspace::rename_workspace_root,
             workspace::update_workspace_folder,
             workspace::dropped_workspace_directories,
-            workspace::open_demo_workspace,
             workspace::restore_workspace_root,
             workspace::clear_workspace_root,
             workspace::create_workspace_entry,
+            workspace::source_notes::append_source_note,
             workspace::trash_workspace_entry,
             workspace::asset_cleanup::workspace_unused_assets,
+            workspace::asset_check::check_workspace_assets,
+            workspace::asset_check::trash_unused_assets,
             workspace::open_workspace_attachment,
             workspace::reveal_workspace_location,
             workspace::workspace_file_applications,

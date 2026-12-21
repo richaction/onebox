@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './invoke'
 import { listen } from '@tauri-apps/api/event'
 
 export type AiAccount = { email: string; plan: string }
@@ -21,7 +21,7 @@ export type AiEvent =
   | { method: 'item/agentMessage/delta'; params: { threadId: string; turnId: string; itemId: string; delta: string } }
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
 
-type Purpose = 'layout' | 'subtitles'
+type Purpose = 'layout' | 'subtitles' | 'translation'
 
 export const ai = {
   account: () => invoke<AiAccount | null>('ai_account'),

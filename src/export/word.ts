@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { Node as DocNode } from '@tiptap/pm/model'
 import {
   AlignmentType, Document, ExternalHyperlink, FootnoteReferenceRun, HeadingLevel, ImageRun, LevelFormat,
@@ -48,7 +49,7 @@ async function wordImage(img: HTMLImageElement, maxWidth: number) {
   const width = img.style.width ? maxWidth * parseFloat(img.style.width) / 100 : Math.min(bitmap.naturalWidth, maxWidth)
   const scale = Math.min(width / bitmap.naturalWidth, 860 / bitmap.naturalHeight)
   const transformation = { width: Math.max(1, Math.round(bitmap.naturalWidth * scale)), height: Math.max(1, Math.round(bitmap.naturalHeight * scale)) }
-  const altText = { title: img.alt, description: img.alt, name: img.alt || '图片' }
+  const altText = { title: img.alt, description: img.alt, name: img.alt || t('Image') }
   const svg = img.src.startsWith('data:image/svg+xml')
   if (!svg && /^data:image\/(png|jpeg|gif|bmp);/i.test(img.src)) {
     const type = img.src.match(/^data:image\/(\w+)/)![1].replace('jpeg', 'jpg') as 'png' | 'jpg' | 'gif' | 'bmp'
@@ -58,7 +59,7 @@ async function wordImage(img: HTMLImageElement, maxWidth: number) {
   canvas.width = transformation.width * 2
   canvas.height = transformation.height * 2
   const context = canvas.getContext('2d')
-  if (!context) throw new Error('无法生成 Word 图片')
+  if (!context) throw new Error(t('Could not generate Word image'))
   context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
   // Office renderers differ on SVG styles and embedded fonts. Use the decoded
   // artwork at twice its display resolution for consistent Word output.
@@ -165,7 +166,7 @@ export async function exportWord(doc: DocNode, { body, title }: ExportDocument) 
             const runs = (await Promise.all(children(child).map(node => inline(node, width, checked)))).flat()
             if (!checkboxes.has(checked)) checkboxes.set(checked, taskImage(checked))
             const icon = new ImageRun({ type: 'png', data: checkboxes.get(checked)!, transformation: { width: 15, height: 15 },
-              altText: { name: '任务状态', title: '任务状态', description: checked ? '已完成' : '待办' } })
+              altText: { name: t('Task status'), title: t('Task status'), description: checked ? t('Completed') : t('To do') } })
             result.push(new Paragraph({ indent: { left, hanging: gutter }, spacing: { after: 38, line: bodyLine, lineRule: 'exact' },
               tabStops: [{ type: TabStopType.LEFT, position: left }],
               children: [icon, new TextRun({ children: [new Tab()] }), ...runs] }))

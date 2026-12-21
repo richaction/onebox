@@ -1,6 +1,6 @@
 [package]
 name = "onebox"
-version = "0.1.0"
+version = "0.1.3"
 description = "onebox markdown editor"
 edition = "2021"
 
@@ -13,21 +13,23 @@ name = "onebox_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
 crc32fast = "1"
 flate2 = "1"
-dom_query = "0.28"
+hex = "0.4"
+dom_query = "0.30"
 onebox-video = { path = "../crates/onebox-video" }
 open = "5"
 percent-encoding = "2"
 pulldown-cmark = { version = "0.13", default-features = false }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
-# `unstable` enables child web views (Window::add_child) for the side browser.
-tauri = { version = "2", features = ["tray-icon", "protocol-asset", "unstable"] }
+sha2 = "0.11"
+tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = { version = "2", features = ["watch"] }
 tempfile = "3"
@@ -41,8 +43,8 @@ base64 = "0.23"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSObject", "NSString", "NSURL"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKNavigation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSBundle", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUUID"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKWebViewConfiguration", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKFrameInfo", "WKUIDelegate", "WKWindowFeatures", "WKWebsiteDataStore", "WKWebpagePreferences", "WKUserScript", "WKUserContentController"] }
 block2 = "0.6"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

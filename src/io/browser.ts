@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from './invoke'
 import { listen } from '@tauri-apps/api/event'
 
 /** CSS-pixel rectangle of the panel area the native web view covers, relative to the window. */

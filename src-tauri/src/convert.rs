@@ -60,9 +60,17 @@ struct Stream {
     codec_type: Option<String>,
     codec_name: Option<String>,
     pix_fmt: Option<String>,
+    width: Option<u32>,
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
     height: Option<u32>,
     #[serde(default)]
     disposition: Disposition,
+}
+
+#[derive(Debug, Deserialize)]
+struct SideData {
+    rotation: Option<i32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -82,6 +90,7 @@ pub(crate) struct Plan {
     video: u32,
     copy_video: bool,
     hevc: bool,
+    display_width: u32,
     height: u32,
     audio: Option<(u32, bool)>,
     duration: Option<f64>,
@@ -106,6 +115,11 @@ fn plan(probe: Probe) -> Result<Plan, String> {
         video: video.index,
         copy_video,
         hevc: codec == "hevc",
+        display_width: if video.side_data_list.iter().any(|s| s.rotation.unwrap_or(0) % 180 != 0) {
+            video.height
+        } else {
+            video.width
+        }.unwrap_or_default(),
         height: video.height.unwrap_or(1080),
         audio,
         duration: probe
@@ -125,16 +139,38 @@ fn bitrate(height: u32) -> &'static str {
     }
 }
 
-fn arguments(plan: &Plan, input: &Path, output: &Path) -> Vec<std::ffi::OsString> {
+#[derive(Clone, Copy)]
+pub(crate) struct CaptionStrip<'a> {
+    pub playlist: &'a Path,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn arguments(plan: &Plan, input: &Path, output: &Path, subtitles: Option<CaptionStrip<'_>>) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = ["-nostdin", "-hide_banner", "-v", "error", "-progress", "pipe:1", "-y", "-i"]
         .map(Into::into)
         .to_vec();
     args.push(input.into());
-    args.extend(["-map".into(), format!("0:{}", plan.video).into()]);
+    if let Some(strip) = subtitles {
+        args.extend(["-stats_period", "0.25", "-f", "concat", "-safe", "1", "-i"].map(Into::into));
+        args.push(strip.playlist.into());
+        // Keep both bars in the padded base, even between cues and after the last one.
+        // YUV 4:2:0 requires an even offset for the original picture.
+        let width = plan.display_width.next_multiple_of(2);
+        let scaled = width as f64 * strip.height as f64 / strip.width as f64;
+        let bar = ((scaled / 2.0).round() as u32).max(1) * 2;
+        let graph = format!(
+            "[1:v]format=rgba,scale={width}:{bar}[subs];[0:{}]pad=ceil(iw/2)*2:ceil(ih/2)*2+2*{bar}:0:{bar}:black[base];[base][subs]overlay=0:H-h:eof_action=pass[out]",
+            plan.video
+        );
+        args.extend(["-filter_complex".into(), graph.into(), "-map".into(), "[out]".into()]);
+    } else {
+        args.extend(["-map".into(), format!("0:{}", plan.video).into()]);
+    }
     if let Some((audio, _)) = plan.audio {
         args.extend(["-map".into(), format!("0:{audio}").into()]);
     }
-    if plan.copy_video {
+    if plan.copy_video && subtitles.is_none() {
         args.extend(["-c:v", "copy"].map(Into::into));
         // Apple players only recognize HEVC in MP4 under the hvc1 tag.
         if plan.hevc {
@@ -159,7 +195,7 @@ fn arguments(plan: &Plan, input: &Path, output: &Path) -> Vec<std::ffi::OsString
 fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
     let output = Command::new(ffprobe)
         .args(["-v", "error", "-show_entries"])
-        .arg("stream=index,codec_type,codec_name,pix_fmt,height:stream_disposition=attached_pic:format=duration")
+        .arg("stream=index,codec_type,codec_name,pix_fmt,width,height:stream_side_data=rotation:stream_disposition=attached_pic:format=duration")
         .args(["-of", "json"])
         .arg(input)
         .stdin(Stdio::null())
@@ -173,12 +209,16 @@ fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
 
 /// Converts `input` into an MP4 at `output`.
 pub(crate) fn to_mp4(input: &Path, output: &Path, job: &dyn Job) -> Result<(), String> {
+    encode_mp4(input, output, job, None)
+}
+
+pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: Option<CaptionStrip<'_>>) -> Result<(), String> {
     let (Some(ffmpeg), Some(ffprobe)) = (sidecar("ffmpeg"), sidecar("ffprobe")) else {
         return Err("缺少视频转换组件（ffmpeg），无法导入这种格式".into());
     };
     let plan = plan(probe(&ffprobe, input)?)?;
     let mut child = Command::new(ffmpeg)
-        .args(arguments(&plan, input, output))
+        .args(arguments(&plan, input, output, subtitles))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -252,7 +292,7 @@ mod tests {
         assert_eq!(plan.video, 1);
         assert!(!plan.copy_video);
         assert_eq!(plan.audio, Some((2, false)));
-        let args: Vec<String> = arguments(&plan, Path::new("in.mkv"), Path::new("out.mp4"))
+        let args: Vec<String> = arguments(&plan, Path::new("in.mkv"), Path::new("out.mp4"), None)
             .into_iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
@@ -266,7 +306,7 @@ mod tests {
     #[test]
     fn tags_hevc_for_apple_players() {
         let plan = plan(probe_json(r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"}]}"#)).unwrap();
-        let joined = arguments(&plan, Path::new("a"), Path::new("b"))
+        let joined = arguments(&plan, Path::new("a"), Path::new("b"), None)
             .into_iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect::<Vec<_>>()

@@ -1,4 +1,4 @@
-//! The MLX runtime and weights live outside the application. No network access is
+//! The speech engine and weights live outside the application. No network access is
 //! needed for recognition. The existing video path permission check also applies here.
 use crate::{
     attachments::{video_asset_path, MediaJobs},
@@ -18,12 +18,17 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
+pub(crate) mod burn;
+
 const LIMIT: u64 = 16 * 1024 * 1024;
+pub(crate) const CACHE_SUFFIX: &str = ".onebox-subtitles.json";
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
     Qwen,
+    Whisper,
+    Hymt,
 }
 
 fn video(app: AppHandle, document: String, href: String) -> Result<PathBuf, String> {
@@ -41,7 +46,7 @@ fn video(app: AppHandle, document: String, href: String) -> Result<PathBuf, Stri
 
 fn cache_path(video: &Path) -> PathBuf {
     let mut name = video.as_os_str().to_os_string();
-    name.push(".onebox-subtitles.json");
+    name.push(CACHE_SUFFIX);
     PathBuf::from(name)
 }
 
@@ -55,7 +60,11 @@ fn is_track(data: &str) -> bool {
     serde_json::from_str::<Header>(data).is_ok_and(|h| h.version == 1 && !h.cues.is_empty())
 }
 
-fn cache(video: &Path, content: Option<String>) -> Result<Option<String>, String> {
+fn cache(
+    video: &Path,
+    content: Option<String>,
+    expected: Option<String>,
+) -> Result<Option<String>, String> {
     let path = cache_path(video);
     let previous = match fs::symlink_metadata(&path) {
         Ok(meta) if meta.is_file() && meta.len() <= LIMIT => {
@@ -71,6 +80,9 @@ fn cache(video: &Path, content: Option<String>) -> Result<Option<String>, String
     let Some(content) = content else {
         return Ok(previous);
     };
+    if expected != previous {
+        return Err("字幕文件已更改，请重新打开视频后再编辑".into());
+    }
     if content.len() as u64 > LIMIT || !is_track(&content) {
         return Err("字幕格式或大小不符合要求".into());
     }
@@ -93,11 +105,17 @@ pub async fn video_subtitles(
     document: String,
     href: String,
     content: Option<String>,
+    expected: Option<String>,
 ) -> Result<Option<String>, String> {
     let path = video(app, document, href)?;
-    tokio::task::spawn_blocking(move || cache(&path, content))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let _guard = crate::attachments::FILE_OPERATION
+            .lock()
+            .map_err(|e| e.to_string())?;
+        cache(&path, content, expected)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn run(command: &mut Command, cancelled: &AtomicBool, error: &str) -> Result<(), String> {
@@ -124,7 +142,7 @@ fn run(command: &mut Command, cancelled: &AtomicBool, error: &str) -> Result<(),
     }
 }
 
-fn recognize(
+pub(crate) fn recognize(
     runtime: &Path,
     source: &Path,
     engine: Engine,
@@ -132,10 +150,10 @@ fn recognize(
 ) -> Result<String, String> {
     let runtime = crate::subtitle_plugins::installed(runtime, engine)
         .ok_or("请在设置中安装或修复字幕插件")?;
-    let name = engine.name();
+    use crate::subtitle_plugins::whisper;
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let audio = scratch.path().join("audio.wav");
-    let output = scratch.path().join("transcript.json");
+
     let ffmpeg = sidecar("ffmpeg").ok_or("找不到 FFmpeg")?;
     run(
         Command::new(ffmpeg)
@@ -163,15 +181,38 @@ fn recognize(
         cancelled,
         "视频没有可用音轨或音频提取失败",
     )?;
-    run(
-        Command::new(runtime.join("env/bin/python"))
-            .current_dir(&runtime)
-            .args(["-I", "recognize.py", name])
-            .arg(audio)
-            .arg(&output),
-        cancelled,
-        "本地字幕识别失败，请检查模型与可用内存",
-    )?;
+    let output = match engine {
+        Engine::Hymt => return Err("翻译插件不支持语音识别".into()),
+        Engine::Qwen => {
+            let output = scratch.path().join("transcript.json");
+            run(
+                Command::new(runtime.join("env/bin/python"))
+                    .current_dir(&runtime)
+                    .args(["-I", "recognize.py", engine.name()])
+                    .arg(audio)
+                    .arg(&output),
+                cancelled,
+                "本地字幕识别失败，请检查模型与可用内存",
+            )?;
+            output
+        }
+        Engine::Whisper => {
+            let base = scratch.path().join("transcript");
+            run(
+                whisper::command(&runtime)?
+                    .current_dir(scratch.path())
+                    .arg("-m")
+                    .arg(runtime.join(whisper::MODEL))
+                    .args(["-l", "auto", "-ml", "64", "-sow", "-osrt", "-of"])
+                    .arg(&base)
+                    .arg("-f")
+                    .arg(audio),
+                cancelled,
+                "Whisper 识别失败，请检查模型与可用内存",
+            )?;
+            base.with_extension("srt")
+        }
+    };
     if output.metadata().map_err(|e| e.to_string())?.len() > LIMIT {
         return Err("识别结果过大，请分段处理".into());
     }
@@ -220,12 +261,16 @@ mod tests {
     fn only_replace_own_subtitles() {
         let dir = tempfile::tempdir().unwrap();
         let video = dir.path().join("电影.mp4");
-        assert_eq!(cache(&video, None).unwrap(), None);
+        assert_eq!(cache(&video, None, None).unwrap(), None);
         let data = r#"{"oneboxSubtitles":1,"cues":[{"start":0,"end":1,"en":"Hi","zh":""}]}"#;
-        cache(&video, Some(data.into())).unwrap();
-        assert_eq!(cache(&video, None).unwrap().as_deref(), Some(data));
+        cache(&video, Some(data.into()), None).unwrap();
+        let edit = data.replace("Hi", "Hello");
+        assert!(cache(&video, Some(edit.clone()), None).is_err());
+        cache(&video, Some(edit.clone()), Some(data.into())).unwrap();
+        assert!(cache(&video, Some(data.into()), Some(data.into())).is_err());
+        assert_eq!(cache(&video, None, None).unwrap(), Some(edit));
         fs::write(cache_path(&video), "unrelated").unwrap();
-        assert!(cache(&video, Some(data.into())).is_err());
+        assert!(cache(&video, Some(data.into()), None).is_err());
         assert_eq!(fs::read_to_string(cache_path(&video)).unwrap(), "unrelated");
     }
 }

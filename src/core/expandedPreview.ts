@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { enableExpandedPreviewZoom } from './expandedPreviewZoom'
 
 /** Lets one preview step through a series, such as the images of a gallery. */
@@ -9,14 +10,15 @@ export interface PreviewPager {
   caption?: (index: number) => string
   /** Called after the preview moved to `index`. */
   onIndex?: (index: number) => void
+  onCopy?: (index: number) => void
 }
 
 export function showExpandedPreview(
-  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image',
+  trigger: HTMLElement, kind: 'mermaid' | 'echarts' | 'image' | 'video',
   draw: (target: HTMLElement) => (() => void) | void, onClose: () => void, pager?: PreviewPager,
 ) {
   const document = trigger.ownerDocument
-  const label = { image: '图片预览', mermaid: 'Mermaid 图', echarts: 'ECharts 图表' }[kind]
+  const label = { image: t('Image preview'), video: t('Video'), mermaid: t('Mermaid diagram'), echarts: t('ECharts chart') }[kind]
   const dialog = document.createElement('dialog')
   dialog.className = 'rich-preview-dialog'
   dialog.setAttribute('aria-label', label)
@@ -29,8 +31,8 @@ export function showExpandedPreview(
   close.type = 'button'
   close.className = 'rich-preview-close'
   close.dataset.activateOnRelease = ''
-  close.setAttribute('aria-label', '关闭放大预览')
-  close.title = '关闭（Esc）'
+  close.setAttribute('aria-label', t('Close expanded preview'))
+  close.title = t('Close (Esc)')
   close.onclick = () => dialog.close()
   bar.append(close)
 
@@ -38,19 +40,22 @@ export function showExpandedPreview(
   viewport.className = 'rich-preview-dialog-viewport'
   viewport.tabIndex = 0
   viewport.setAttribute('role', 'region')
-  viewport.setAttribute('aria-label', '放大预览区域')
+  viewport.setAttribute('aria-label', t('Expanded preview'))
   const content = document.createElement('div')
   content.className = 'rich-preview-dialog-content'
   content.dataset.kind = kind
   // Size the preview surface before chart initialization measures its canvas.
-  content.dataset.zoomable = ''
-  viewport.dataset.navigable = ''
+  if (kind !== 'video') {
+    content.dataset.zoomable = ''
+    viewport.dataset.navigable = ''
+  }
   viewport.append(content)
   dialog.append(bar, viewport)
 
   let dispose: (() => void) | void
   let navigation: ReturnType<typeof enableExpandedPreviewZoom> | undefined
   const release = () => {
+    navigation?.playback?.remove()
     navigation?.toolbar.remove()
     navigation?.destroy()
     navigation = undefined
@@ -82,6 +87,10 @@ export function showExpandedPreview(
     const media = content.firstElementChild
     if (media instanceof SVGSVGElement || media instanceof HTMLElement) {
       navigation = enableExpandedPreviewZoom(viewport, content, media)
+      if (navigation.playback) {
+        navigation.playback.dataset.activateOnRelease = ''
+        bar.insertBefore(navigation.playback, close)
+      }
       bar.insertBefore(navigation.toolbar, close)
     }
     if (!navigation) {
@@ -90,7 +99,7 @@ export function showExpandedPreview(
     }
   }
   const failed = (error: unknown) => {
-    content.textContent = '预览失败 · ' + (error instanceof Error ? error.message : String(error))
+    content.textContent = t('Preview failed · ') + (error instanceof Error ? error.message : String(error))
   }
 
   const host = trigger.closest('.app') ?? document.body
@@ -99,7 +108,7 @@ export function showExpandedPreview(
   if (!pager) {
     try {
       dispose = draw(content)
-      zoomable()
+      if (kind !== 'video') zoomable()
     } catch (error) { failed(error) }
     return destroy
   }
@@ -121,8 +130,8 @@ export function showExpandedPreview(
     button.onclick = () => void go(index + delta)
     return button
   }
-  const previous = arrow('‹', '上一张（←）', -1)
-  const next = arrow('›', '下一张（→）', 1)
+  const previous = arrow('‹', t('Previous image (←)'), -1)
+  const next = arrow('›', t('Next image (→)'), 1)
   // On the right with the zoom controls: the bar's left side stays free for the
   // window buttons and for dragging the window.
   bar.insertBefore(status, close)
@@ -157,7 +166,20 @@ export function showExpandedPreview(
     pager!.onIndex?.(target)
   }
   dialog.addEventListener('keydown', (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || navigation?.zoomed()) return
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c' && pager?.onCopy) {
+      event.preventDefault()
+      pager.onCopy(index)
+      return
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === ' ' && navigation?.playback && !event.shiftKey && !event.isComposing) {
+      if (event.target instanceof HTMLButtonElement && event.target !== navigation.playback) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) navigation.playback.click()
+      return
+    }
+    if (navigation?.zoomed()) return
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
     event.stopPropagation()

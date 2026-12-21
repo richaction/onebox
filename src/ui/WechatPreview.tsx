@@ -1,9 +1,10 @@
+import { t } from '../i18n'
 import { createGalleryComposer } from '../export/wechatGalleryCache'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import type { Node as DocNode } from '@tiptap/pm/model'
 import { save } from '@tauri-apps/plugin-dialog'
 import { downloadDir, join } from '@tauri-apps/api/path'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../io/invoke'
 import { desktopAttachments } from '../io/tauri'
 import { prepareWechat, renderWechat, wechatImagePng, wechatThemes, type WechatTheme } from '../export/wechat'
 import { skillFile, themeLibrary } from '../export/gzh'
@@ -81,16 +82,16 @@ export default function WechatPreview(props: {
       const blob = await (await fetch(img.src)).blob()
       const format = blob.type.split('/')[1]?.split(';')[0]
       const ext = format === 'jpeg' ? 'jpg' : format
-      if (!ext || !/^[a-z0-9]+$/.test(ext)) throw new Error('无法识别图片格式')
-      const label = (img.alt || '配图').replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ').trim().slice(0, 64)
+      if (!ext || !/^[a-z0-9]+$/.test(ext)) throw new Error(t('Unrecognized image format'))
+      const label = (img.alt || t('Illustration')).replace(/[<>:"/\\|?*\p{Cc}]/gu, ' ').trim().slice(0, 64)
       const filename = String(index + 1).padStart(2, '0') + '-' + label + '.' + ext
       const downloads = await downloadDir().catch(() => undefined)
       const path = await save({ defaultPath: downloads ? await join(downloads, filename) : filename,
         filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
       if (!path) return
       await invoke('plugin:fs|write_file', await blob.arrayBuffer(), { headers: { path: encodeURIComponent(path) } })
-      setStatus('配图已保存，可在微信草稿里插入')
-    } catch (e) { setStatus('保存失败 · ' + (e instanceof Error ? e.message : String(e))) }
+      setStatus(t('Image saved. You can insert it in your WeChat draft.'))
+    } catch (e) { setStatus(t('Save failed · ') + (e instanceof Error ? e.message : String(e))) }
     finally { setCopying(false) }
   }
   function choose(value: WechatTheme) {
@@ -105,24 +106,24 @@ export default function WechatPreview(props: {
     try {
       if (image) await desktopAttachments.copyImage(await wechatImagePng(image.src))
       else await invoke('copy_wechat_article', { html: preview.innerHTML, text: preview.innerText })
-      setStatus(image ? '已复制配图' : '已复制正文，可粘贴到公众号草稿箱')
-    } catch (e) { setStatus('复制失败 · ' + (e instanceof Error ? e.message : String(e))) }
+      setStatus(image ? t('Image copied') : t('Article copied. Paste it into a WeChat draft.'))
+    } catch (e) { setStatus(t('Copy failed · ') + (e instanceof Error ? e.message : String(e))) }
     finally { setCopying(false) }
   }
-  return <aside class="wechat-panel" aria-label="公众号预览" data-activate-on-release
+  return <aside class="wechat-panel" aria-label={t('WeChat preview')} data-activate-on-release
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); props.close() } }}>
     <Show when={props.onResizing && props.onResizeBy}>
-      <PanelDivider label="调整正文与公众号预览的分界" onResizing={(resizing) => props.onResizing?.(resizing)}
+      <PanelDivider label={t('Resize WeChat preview')} onResizing={(resizing) => props.onResizing?.(resizing)}
         onResizeBy={(delta) => props.onResizeBy?.(delta)} />
     </Show>
     <header>
-      <h2>公众号预览</h2>
+      <h2>{t('WeChat preview')}</h2>
       <WechatThemePicker theme={theme()} choose={choose} />
       <div class="wechat-copy-group">
         <button class="wechat-copy" type="button" disabled={!ready() || copying()} onClick={() => {
           if (pictureMenu) pictureMenu.open = false
           void copy()
-        }}>复制正文</button>
+        }}>{t('Copy article')}</button>
       <Show when={ready() && images().length > 0}><details class="wechat-images" ref={el => { pictureMenu = el }}
         onFocusOut={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) e.currentTarget.open = false }}
         onKeyDown={e => { if (e.key === 'Escape' && e.currentTarget.open) {
@@ -130,26 +131,26 @@ export default function WechatPreview(props: {
           e.currentTarget.open = false
           e.currentTarget.querySelector('summary')?.focus()
         } }}>
-        <summary aria-label="本地配图" title="单独复制或保存配图">▾</summary>
-        <div><p>正文粘贴后若缺图，可在对应位置粘贴单图，或保存后用微信的「图片」插入。动图请选择保存。</p>
+        <summary aria-label={t('Local images')} title={t('Copy or save images separately')}>▾</summary>
+        <div><p>{t('If images are missing after pasting, paste each image in place or save it and use WeChat’s image tool. Save animated images first.')}</p>
           <For each={images()}>{(img, i) => <div class="wechat-picture">
             <img src={img.src} alt="" loading="lazy" />
-            <span title={img.alt}>图 {i() + 1}{img.alt && ' · ' + img.alt}</span>
-            <button type="button" disabled={copying()} onClick={() => void copy(img)}>复制</button>
-            <button type="button" disabled={copying()} onClick={() => void savePicture(img, i())}>保存</button>
+            <span title={img.alt}>{t('Fig. ')} {i() + 1}{img.alt && ' · ' + img.alt}</span>
+            <button type="button" disabled={copying()} onClick={() => void copy(img)}>{t('Copy')}</button>
+            <button type="button" disabled={copying()} onClick={() => void savePicture(img, i())}>{t('Save')}</button>
           </div>}</For>
         </div>
       </details></Show>
       </div>
-      <button class="wechat-close" ref={closeButton} type="button" aria-label="关闭公众号预览" onClick={props.close}>×</button>
+      <button class="wechat-close" ref={closeButton} type="button" aria-label={t('Close WeChat preview')} onClick={props.close}>×</button>
     </header>
     <div class="wechat-scroll">
       <Show when={ready() && prepared()?.body.querySelector('[data-onebox-unmerged]')}>
-        <p role="status">部分组图保留了单图排版（动图、图片无法读取或拼图过大）。</p>
+        <p role="status">{t('Some groups kept their individual images because they were animated, unreadable or too large to combine.')}</p>
       </Show>
       <Show when={status()}>{message => <p class="wechat-feedback" role="status">{message()}</p>}</Show>
-      <Show when={error() || ruleError()}>{message => <p role="alert">{message()} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>}</Show>
-      <Show when={!error() && !ruleError() && html()} fallback={!error() && !ruleError() && <p role="status">正在排版…</p>}>
+      <Show when={error() || ruleError()}>{message => <p role="alert">{message()} <button type="button" onClick={() => setRetry(n => n + 1)}>{t('Retry')}</button></p>}</Show>
+      <Show when={!error() && !ruleError() && html()} fallback={!error() && !ruleError() && <p role="status">{t('Formatting…')}</p>}>
         <WechatPaper html={html()} busy={!ready()} content={body => { preview = body }} />
       </Show>
     </div>

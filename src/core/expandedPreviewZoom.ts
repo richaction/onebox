@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { reachesDragThreshold } from './buttonClickTolerance'
 
 type PreviewMedia = HTMLElement | SVGSVGElement
@@ -16,7 +17,7 @@ export function prepareDiagramImage(original: SVGSVGElement) {
   svg.setAttribute('height', String(height))
   svg.style.removeProperty('max-width')
   const image = original.ownerDocument.createElement('img')
-  image.alt = original.querySelector('title')?.textContent || 'Mermaid 图'
+  image.alt = original.querySelector('title')?.textContent || t('Mermaid diagram')
   const description = original.querySelector('desc')?.textContent
   if (description) image.setAttribute('aria-description', description)
   image.draggable = false
@@ -33,10 +34,11 @@ function clampOffset(offset: number, start: number, size: number, viewportSize: 
 }
 
 export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLElement, media: PreviewMedia) {
+  const playback = media instanceof HTMLVideoElement ? content.querySelector<HTMLButtonElement>(':scope > .motion-toggle') : null
   const toolbar = viewport.ownerDocument.createElement('div')
   toolbar.className = 'rich-preview-zoom-tools'
   toolbar.setAttribute('role', 'group')
-  toolbar.setAttribute('aria-label', '预览缩放')
+  toolbar.setAttribute('aria-label', t('Preview zoom'))
   const button = (label: string, text: string, activate: () => void) => {
     const control = viewport.ownerDocument.createElement('button')
     control.type = 'button'
@@ -53,17 +55,24 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   let painted = { ...offset, scale }
   let geometry: { viewport: DOMRect; media: DOMRect } | undefined
   let frame = 0
-  const zoomOut = button('缩小', '−', () => zoom(scale / zoomStep))
-  const reset = button('恢复默认缩放', '100%', () => {
+  const zoomOut = button(t('Zoom out'), '−', () => zoom(scale / zoomStep))
+  const reset = button(t('Reset zoom'), '100%', () => {
     scale = 1
     offset = { x: 0, y: 0 }
     schedule()
   })
-  const zoomIn = button('放大', '+', () => zoom(scale * zoomStep))
+  const zoomIn = button(t('Zoom in'), '+', () => zoom(scale * zoomStep))
   viewport.dataset.pointerDragHandle = ''
-  viewport.setAttribute('aria-description', '用方向键移动图面')
+  viewport.setAttribute('aria-description', t('Pan with the arrow keys'))
 
   function useNaturalSize() {
+    if (media instanceof HTMLVideoElement) {
+      if (media.videoWidth && media.videoHeight) {
+        content.style.setProperty('--preview-media-base', `${media.videoWidth}px`)
+        content.style.setProperty('--preview-media-ratio', String(media.videoWidth / media.videoHeight))
+      }
+      return
+    }
     if (!(media instanceof HTMLImageElement || media instanceof SVGSVGElement)) return
     const width = media instanceof HTMLImageElement ? media.naturalWidth || Number(media.getAttribute('width')) : media.viewBox.baseVal.width
     const height = media instanceof HTMLImageElement ? media.naturalHeight || Number(media.getAttribute('height')) : media.viewBox.baseVal.height
@@ -72,6 +81,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   }
   useNaturalSize()
   if (media instanceof HTMLImageElement) media.addEventListener('load', useNaturalSize)
+  if (media instanceof HTMLVideoElement) media.addEventListener('loadedmetadata', useNaturalSize)
 
   function measure() {
     const bounds = viewport.getBoundingClientRect()
@@ -196,6 +206,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   const readyAt = performance.now()
   let drag: { id: number; pointerType: string; time: number; x: number; y: number; active: boolean } | undefined
   viewport.onpointerdown = (event) => {
+    if (event.target instanceof Element && event.target.closest('button')) return
     // A trackpad press can arrive after its release opened the modal in WKWebView.
     if (event.defaultPrevented || event.button !== 0 || !event.isPrimary || event.timeStamp < readyAt) return
     try { viewport.setPointerCapture(event.pointerId) }
@@ -237,12 +248,19 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   viewport.onpointerup = (event) => {
     if (drag?.id !== event.pointerId) return
     if (drag.active) dragTo(event)
+    else if (playback) {
+      const rect = media.getBoundingClientRect()
+      if (event.clientX >= rect.left && event.clientX <= rect.right &&
+          event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        playback.click()
+      }
+    }
     endDrag(event)
   }
   viewport.onpointercancel = viewport.onlostpointercapture = endDrag
 
   return {
-    toolbar,
+    toolbar, playback,
     /** Magnified past the default fit, so the arrow keys pan rather than page. */
     zoomed: () => scale > 1,
     destroy() {
@@ -260,6 +278,12 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
       diagram?.destroy()
       diagram = undefined
       media.removeEventListener('load', useNaturalSize)
+      media.removeEventListener('loadedmetadata', useNaturalSize)
+      if (media instanceof HTMLVideoElement) {
+        media.pause()
+        media.removeAttribute('src')
+        media.load()
+      }
     },
   }
 }

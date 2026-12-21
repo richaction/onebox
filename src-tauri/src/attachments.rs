@@ -124,7 +124,7 @@ pub(crate) fn copy_with_hash(
             .map_err(|err| err.to_string())?;
         hash.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(hex::encode(hash.finalize()))
 }
 
 pub(crate) const ASSET_HASH_LEN: usize = 12;
@@ -1131,6 +1131,7 @@ mod tests {
 
 #[derive(Serialize)]
 pub(crate) struct VideoAttachment {
+    animated: bool,
     href: String,
     name: String,
     poster: Option<String>,
@@ -1219,9 +1220,9 @@ fn video_thumbnail(base: &Path, video: &Path) -> Option<Attachment> {
     }
 }
 
-struct ConvertTask {
-    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    updates: tauri::ipc::Channel<f64>,
+pub(crate) struct ConvertTask {
+    pub(crate) cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) updates: tauri::ipc::Channel<f64>,
 }
 
 impl crate::convert::Job for ConvertTask {
@@ -1278,6 +1279,7 @@ pub(crate) async fn import_video(
         };
         let poster = video_thumbnail(&base, &base.join(&attachment.href)).map(|v| v.href);
         Ok(VideoAttachment {
+            animated: false,
             href: attachment.href,
             name: source
                 .file_name()
@@ -1325,6 +1327,7 @@ pub(crate) async fn download_video(
                 .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
                 .map(|v| v.href);
             Ok(VideoAttachment {
+                animated: media.animated_gif,
                 href: attachment.href,
                 name: media.title,
                 poster,
@@ -1364,22 +1367,44 @@ pub(crate) async fn download_images(
     .await
 }
 
+#[derive(Default)]
+struct MediaProbe(std::sync::OnceLock<crate::ai_network::Network>);
+
+impl onebox_video::Task for MediaProbe {
+    fn x_proxy(&self) -> Option<(&str, &str)> {
+        self.0.get_or_init(crate::ai_network::Network::resolve).https_proxy()
+    }
+    fn cancelled(&self) -> bool {
+        false
+    }
+    fn progress(&self, _: u64, _: Option<u64>) {}
+}
+
+#[tauri::command]
+pub(crate) async fn public_x_post(link: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || onebox_video::public_x_post(&link, &MediaProbe::default()))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn x_playback(link: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || onebox_video::x_playback(&link, &MediaProbe::default()))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn video_cover(text: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || onebox_video::video_cover(&text, &MediaProbe::default()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Counts the photos of an X post so the picker can offer "this one" or "all of them".
 #[tauri::command]
 pub(crate) async fn x_post_photos(text: String) -> Result<Option<serde_json::Value>, String> {
-    struct Probe(std::sync::OnceLock<crate::ai_network::Network>);
-    impl onebox_video::Task for Probe {
-        fn x_proxy(&self) -> Option<(&str, &str)> {
-            self.0.get_or_init(crate::ai_network::Network::resolve).https_proxy()
-        }
-        fn cancelled(&self) -> bool {
-            false
-        }
-        fn progress(&self, _: u64, _: Option<u64>) {}
-    }
     tokio::task::spawn_blocking(move || {
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &Probe(Default::default()))?;
+        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &MediaProbe::default())?;
         Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected, "thumbnail": p.thumbnail, "initialIndex": p.initial_index})))
     })
     .await

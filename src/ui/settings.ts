@@ -1,12 +1,14 @@
+import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
+import { searchEngine, translationPreference } from '../io/translation'
 import { createDialog, dialogButton, icon } from './dialogKit'
-import { mountPlugins } from './subtitlePlugins'
+import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
 
 const sections = [
-  { id: 'general', title: '常规', icon: 'general' },
-  { id: 'account', title: '账户', icon: 'account' },
-  { id: 'plugins', title: '插件', icon: 'plugins' },
+  { id: 'general', title: t('General'), icon: 'general' },
+  { id: 'account', title: t('Account'), icon: 'account' },
+  { id: 'plugins', title: t('Plugins'), icon: 'plugins' },
 ] as const
 
 function setting(label: string, description: string) {
@@ -20,47 +22,108 @@ function setting(label: string, description: string) {
   return { row, detail }
 }
 
-function general(panel: HTMLElement) {
-  const { row } = setting('外观', '选择 Onebox 的界面主题。')
+function selectSetting(label: string, description: string, options: Record<string, string>) {
+  const { row, detail } = setting(label, description)
   const select = document.createElement('select')
-  select.setAttribute('aria-label', '外观')
-  for (const [value, label] of [['', '跟随系统'], ['light', '浅色'], ['dark', '深色']]) {
+  select.setAttribute('aria-label', label)
+  for (const [value, name] of Object.entries(options)) {
     const option = document.createElement('option')
     option.value = value
-    option.textContent = label
+    option.textContent = name
     select.append(option)
   }
+  row.append(select)
+  return { row, detail, select }
+}
+
+type ApplyLanguage = () => Promise<void>
+
+function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
+  const hint = t('Choose the language for the Onebox interface.')
+  const language = selectSetting(t('Language'), hint, { system: t('Follow system'), ...languages })
+  const picker = language.select
+  for (const option of picker.options) {
+    if (option.value !== 'system') option.lang = option.value
+  }
+  language.detail.setAttribute('role', 'status')
+  const apply = dialogButton(t('Apply now'), async () => {
+    if (!applyLanguage || apply.disabled) return
+    const dialog = panel.closest('dialog')!
+    apply.disabled = true
+    dialog.inert = true
+    language.detail.textContent = t('Saving and reloading…')
+    try {
+      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+      await applyLanguage()
+    } catch (error) {
+      language.detail.textContent = error instanceof Error ? error.message : t('Could not reload the interface. Try again.')
+    } finally {
+      dialog.inert = false
+      apply.disabled = false
+    }
+  }, 'primary')
+  const controls = document.createElement('div')
+  controls.className = 'language-controls'
+  controls.append(picker, apply)
+  language.row.append(controls)
+  function updateLanguage() {
+    const pending = resolveLocale(preference(picker.value)) !== locale
+    apply.hidden = !pending || !applyLanguage
+    language.detail.textContent = !pending ? hint : applyLanguage
+      ? t('Apply now to save and reload, or wait until next launch. Reloading clears undo history and AI chats.')
+      : t('Changes apply the next time you open Onebox.')
+  }
+  picker.value = readPreference()
+  updateLanguage()
+  picker.onchange = () => {
+    try {
+      savePreference(preference(picker.value))
+      updateLanguage()
+    } catch {
+      picker.value = readPreference()
+      updateLanguage()
+      language.detail.textContent = t('Could not save language preference.')
+    }
+  }
+
+  const { row, select } = selectSetting(t('Appearance'), t('Choose the Onebox theme.'), {
+    '': t('Follow system'), light: t('Light'), dark: t('Dark'),
+  })
   select.value = document.documentElement.dataset.theme ?? ''
   select.onchange = () => {
     if (select.value) document.documentElement.dataset.theme = select.value
     else delete document.documentElement.dataset.theme
     localStorage.setItem('onebox.theme', select.value)
   }
-  row.append(select)
-  panel.append(row)
+  const translation = selectSetting(t('Search translation'), t('Local translation runs offline. The first use offers to install the plugin.'), {
+    gpt: 'GPT', hymt: t('Local · HY-MT1.5'),
+  })
+  translation.select.value = searchEngine()
+  translation.select.onchange = () => localStorage.setItem(translationPreference, translation.select.value)
+  panel.append(language.row, row, translation.row)
 }
 
 function account(panel: HTMLElement, openAi?: () => void) {
-  const { row, detail } = setting('ChatGPT', '正在读取账户…')
+  const { row, detail } = setting('ChatGPT', t('Loading account…'))
   panel.append(row)
-  if (openAi) row.append(dialogButton('打开 AI 侧栏', openAi))
+  if (openAi) row.append(dialogButton(t('Open AI sidebar'), openAi))
   const note = document.createElement('p')
-  note.textContent = '字幕翻译与 AI 侧栏使用同一账户。' + (openAi ? '' : '打开 Markdown 文档后可在 AI 侧栏管理登录。')
+  note.textContent = t('Subtitle translation and the AI sidebar use the same account.') + (openAi ? '' : t(' Open a Markdown document to manage sign-in in the AI sidebar.'))
   panel.append(note)
   void ai.account().then(user => {
-    detail.textContent = user ? [user.email, user.plan].filter(Boolean).join(' · ') : '未登录'
-  }).catch(() => { detail.textContent = '无法读取账户，请检查 AI 侧栏的连接。' })
+    detail.textContent = user ? [user.email, user.plan].filter(Boolean).join(' · ') : t('Signed out')
+  }).catch(() => { detail.textContent = t('Cannot load account. Check the AI sidebar connection.') })
 }
 
-export function openSettings(openAi?: () => void) {
+export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage) {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
     const { dialog, header, body, footer } = createDialog({
-      className: 'settings-window', title: '设置', onClose: close,
+      className: 'settings-window', title: t('Settings'), onClose: close,
     })
     const nav = document.createElement('div')
     nav.setAttribute('role', 'tablist')
-    nav.setAttribute('aria-label', '设置分类')
+    nav.setAttribute('aria-label', t('Settings categories'))
     nav.setAttribute('aria-orientation', 'vertical')
     const tabs = sections.map(section => {
       const tab = document.createElement('button')
@@ -96,7 +159,7 @@ export function openSettings(openAi?: () => void) {
         panel.hidden = !selected
         if (!selected || panel.childElementCount > 1) return
         switch (key) {
-          case 'general': general(panel); break
+          case 'general': general(panel, applyLanguage); break
           case 'account': account(panel, openAi && (() => { close(); openAi() })); break
           case 'plugins': unmount = mountPlugins(panel); break
         }
@@ -112,6 +175,7 @@ export function openSettings(openAi?: () => void) {
       tab.focus()
     }
     function close() {
+      if (dialog.inert) return
       unmount?.()
       dialog.close()
       dialog.remove()

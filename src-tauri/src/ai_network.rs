@@ -161,6 +161,9 @@ mod tests {
         assert_eq!(env("HTTP_PROXY"), None);
         assert_eq!(env("HTTPS_PROXY"), Some("http://127.0.0.1:7890/"));
         assert_eq!(env("NO_PROXY"), Some("localhost,127.0.0.1,::1,.local"));
+        assert_eq!(route.https_proxy(), Some(("http://127.0.0.1:7890/", "localhost,127.0.0.1,::1,.local")));
+        let socks = parse_mac_proxy("SOCKSEnable : 1\nSOCKSProxy : 127.0.0.1\nSOCKSPort : 1080").unwrap();
+        assert_eq!(socks.https_proxy(), Some(("socks5h://127.0.0.1:1080", LOOPBACK)));
         assert!(parse_mac_proxy("<dictionary> {\n}").is_none());
     }
 }

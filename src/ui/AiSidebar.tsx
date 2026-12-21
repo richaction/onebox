@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
@@ -41,7 +42,7 @@ type Job = {
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 const excerpt = (text: string) => text.replace(/\s+/gu, ' ').slice(0, 70)
-const NEW_CONVERSATION_READY = '可以开始新会话。'
+const NEW_CONVERSATION_READY = t('You can start a new conversation.')
 
 export default function AiSidebar(props: {
   open: boolean
@@ -100,7 +101,7 @@ export default function AiSidebar(props: {
   }
   const savedConversations = createMemo(() => conversations().filter(({ id }) => id !== conversationId()).map((conversation) => ({
     id: conversation.id,
-    title: excerpt(conversation.messages[0]?.text || conversation.draft) || '未发送的引用',
+    title: excerpt(conversation.messages[0]?.text || conversation.draft) || t('Unsent references'),
     updatedAt: conversation.updatedAt,
   })))
   const canSend = () => !working() && !!props.editor()
@@ -255,7 +256,7 @@ export default function AiSidebar(props: {
     const output = status === 'done' ? decodeAiAnswer(raw) : { answer: partialAiAnswer(raw) }
     updateMessage(current.index, {
       text: output.answer, revision: output.revision, status,
-      error: error ?? (status === 'done' && !output.answer && !output.revision ? '没有收到回复，可以重试。' : undefined),
+      error: error ?? (status === 'done' && !output.answer && !output.revision ? t('No response. Try again.') : undefined),
     })
     const message = messages[current.index]
     if (output.revision && props.open && message) previewRevision(current.index, undefined, { ...message, revision: output.revision })
@@ -266,7 +267,7 @@ export default function AiSidebar(props: {
     if (disposed) return
     switch (event.method) {
       case 'disconnected':
-        if (job) complete(job, 'failed', 'Codex 已断开，请重试。')
+        if (job) complete(job, 'failed', t('Codex disconnected. Try again.'))
         thread = undefined
         setSigningIn(false)
         setLogin(undefined)
@@ -319,7 +320,7 @@ export default function AiSidebar(props: {
         const { status, error } = event.params.turn
         if (status === 'completed') complete(current, 'done')
         else if (status === 'interrupted' || current.stopping) complete(current, 'stopped')
-        else complete(current, 'failed', error?.message || '生成失败，可以重试。')
+        else complete(current, 'failed', error?.message || t('Generation failed. Try again.'))
       }
     }
   }
@@ -355,7 +356,7 @@ export default function AiSidebar(props: {
     if (!editor) return
     const reference = captureAiReference(editor, kind, props.title)
     if (reference) replaceReference(reference)
-    else setNotice('这里没有可引用的文字。')
+    else setNotice(t('No text to reference here.'))
   }
 
   function jump(reference: AiReference) {
@@ -363,7 +364,7 @@ export default function AiSidebar(props: {
     const editor = props.editor()
     if (!editor || !jumpToAiReference(editor, reference)) {
       setSourcePreview(reference)
-      setNotice('原文已变化，正在显示引用时保存的文字。')
+      setNotice(t('The original has changed. Showing the saved excerpt.'))
     } else setNotice('')
   }
 
@@ -527,8 +528,8 @@ export default function AiSidebar(props: {
         marker?.scrollIntoView?.({ block: 'nearest' })
         return
       }
-      setNotice(method === 'replace' ? '无法预览替换。请检查原文或编辑建议。' : '无法预览插入。请检查插入位置或编辑建议。')
-    } catch { setNotice('无法预览这条 Markdown 建议。') }
+      setNotice(method === 'replace' ? t('Cannot preview replacement. Check the original or edit the suggestion.') : t('Cannot preview insertion. Check the insertion point or edit the suggestion.'))
+    } catch { setNotice(t('Cannot preview this Markdown suggestion.')) }
   }
 
   function hideRevisionPreview(index: number) {
@@ -556,25 +557,25 @@ export default function AiSidebar(props: {
     const valid = editor === props.editor() && hasAiRevisionPreview(editor, previewOwner)
     clearRevisionPreview()
     if (!valid) {
-      setNotice('原文或预览已变化，请重新预览。')
+      setNotice(t('The original or preview changed. Preview again.'))
       return
     }
     try {
       const undo = applyAiRevision(editor, message.revision, method, changeReference(message), message.request.insertion)
       if (!undo) {
-        setNotice(method === 'replace' ? '无法安全替换。原文可能已更改，也可以选择插入下方。' : '插入位置已变化，请重新发起请求。')
+        setNotice(method === 'replace' ? t('Cannot safely replace the original. It may have changed. Try inserting below.') : t('The insertion point changed. Send your request again.'))
         return
       }
       updateMessage(index, { undo: markRaw(undo), change: 'applied', reviewing: false })
       setNotice('')
-    } catch { setNotice('无法将这条建议写入 Markdown。') }
+    } catch { setNotice(t('Cannot apply this suggestion to Markdown.')) }
   }
 
   function undo(index: number) {
     const editor = props.editor()
     const change = messages[index]?.undo
     if (!editor || !change || !undoAiRevision(editor, change)) {
-      setNotice('应用后的文字已变化，无法单独撤销这条建议。')
+      setNotice(t('The applied text has changed. This suggestion can no longer be undone separately.'))
       return
     }
     updateMessage(index, { undo: undefined, change: 'undone' })
@@ -582,8 +583,8 @@ export default function AiSidebar(props: {
   }
 
   async function copy(text: string) {
-    try { await navigator.clipboard.writeText(text); setNotice('已复制。') }
-    catch { setNotice('复制失败。') }
+    try { await navigator.clipboard.writeText(text); setNotice(t('Copied.')) }
+    catch { setNotice(t('Copy failed.')) }
   }
 
   createEffect(() => props.open, (open) => {
@@ -600,7 +601,7 @@ export default function AiSidebar(props: {
     const validate = () => {
       if (activePreview() !== preview || hasAiRevisionPreview(preview.editor, previewOwner)) return
       clearRevisionPreview()
-      setNotice('原文或预览已变化，请重新预览。')
+      setNotice(t('The original or preview changed. Preview again.'))
     }
     preview.editor.on('transaction', validate)
     return () => { preview.editor.off('transaction', validate) }
@@ -670,13 +671,13 @@ export default function AiSidebar(props: {
           }} />
       </Show>
       <header class="ai-sidebar-header">
-        <AiConversationMenu current={{ id: conversationId(), title: excerpt(messages[0]?.text || '') || '新会话', updatedAt: conversationUpdatedAt() }}
+        <AiConversationMenu current={{ id: conversationId(), title: excerpt(messages[0]?.text || '') || t('New conversation'), updatedAt: conversationUpdatedAt() }}
           history={savedConversations()} open={menu() === 'conversations'} disabled={working()}
           onToggle={() => setMenu(menu() === 'conversations' ? undefined : 'conversations')}
           onDismiss={() => { if (menu() === 'conversations') setMenu(undefined) }}
           onSelect={(id) => { setMenu(undefined); if (id === conversationId()) composer?.focus({ preventScroll: true }); else switchConversation(id) }} />
-        <button class="ai-subtle" type="button" title="新会话" aria-label="新会话" disabled={working()} onClick={startConversation}>＋</button>
-        <button class="ai-subtle ai-sidebar-collapse" type="button" title="收起 AI 侧栏" aria-label="收起 AI 侧栏"
+        <button class="ai-subtle" type="button" title={t('New conversation')} aria-label={t('New conversation')} disabled={working()} onClick={startConversation}>＋</button>
+        <button class="ai-subtle ai-sidebar-collapse" type="button" title={t('Collapse AI sidebar')} aria-label={t('Collapse AI sidebar')}
           onClick={() => props.onClose()}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none"
             stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
@@ -685,16 +686,16 @@ export default function AiSidebar(props: {
         </button>
       </header>
 
-      <Show when={props.loading}><div class="ai-document-loading" role="status">正在载入文档…</div></Show>
+      <Show when={props.loading}><div class="ai-document-loading" role="status">{t('Loading document…')}</div></Show>
 
       <Show when={sourcePreview()} keyed>{(source) =>
         <div class="ai-source-preview">
-          <header><strong>{source.label}</strong><button class="ai-subtle" type="button" aria-label="关闭引用预览" onClick={() => setSourcePreview(undefined)}>×</button></header>
+          <header><strong>{source.label}</strong><button class="ai-subtle" type="button" aria-label={t('Close reference preview')} onClick={() => setSourcePreview(undefined)}>×</button></header>
           <pre>{source.text}</pre>
         </div>
       }</Show>
 
-      <div class="ai-chat" ref={log} aria-label="AI 对话" inert={props.loading} onScroll={(event) => {
+      <div class="ai-chat" ref={log} aria-label={t('AI chat')} inert={props.loading} onScroll={(event) => {
         const el = event.currentTarget
         follow = el.scrollHeight - el.scrollTop - el.clientHeight < 60
       }}>
@@ -713,21 +714,21 @@ export default function AiSidebar(props: {
                         }} />
                     </Show>
                   }>
-                    <div class="ai-stream" aria-live="off">{message().text || '正在生成…'}</div>
+                    <div class="ai-stream" aria-live="off">{message().text || t('Generating…')}</div>
                   </Show>
-                  <Show when={message().status === 'stopped'}><div class="ai-message-status">已停止</div></Show>
+                  <Show when={message().status === 'stopped'}><div class="ai-message-status">{t('Stopped')}</div></Show>
                   <Show when={message().error}><div class="ai-message-status ai-error" role="status">{message().error}</div></Show>
                   <Show when={message().revision}>
                     {(patch) => <div class="ai-change-review">
                       <Show when={message().change}>
                         <div class="ai-change-title">
-                          <span>{message().change === 'applied' ? '已应用到文档' : message().change === 'undone' ? '已恢复原文' : '已放弃建议'}</span>
-                          <Show when={message().undo}><button type="button" class="ai-subtle" onClick={() => undo(index)}>恢复原文</button></Show>
+                          <span>{message().change === 'applied' ? t('Applied to document') : message().change === 'undone' ? t('Original restored') : t('Suggestion discarded')}</span>
+                          <Show when={message().undo}><button type="button" class="ai-subtle" onClick={() => undo(index)}>{t('Restore original')}</button></Show>
                         </div>
                       </Show>
                       <Show when={!message().change}>
                         <Show when={message().reviewing}>
-                          <textarea aria-label="编辑建议的 Markdown" rows={4} value={patch().markdown} maxlength={120_000}
+                          <textarea aria-label={t('Edit suggested Markdown')} rows={4} value={patch().markdown} maxlength={120_000}
                             onInput={(event) => {
                               if (activePreview()?.index === index) clearRevisionPreview()
                               updateMessage(index, { revision: { ...patch(), markdown: event.currentTarget.value } })
@@ -735,37 +736,37 @@ export default function AiSidebar(props: {
                         </Show>
                         <div class="ai-row ai-change-actions">
                           <Show when={activePreview()?.index === index}>
-                            <button type="button" class="ai-change-confirm" onClick={() => confirmRevision(index)}>✓ 确认</button>
-                            <button type="button" class="ai-subtle" onClick={() => hideRevisionPreview(index)}>隐藏差异</button>
+                            <button type="button" class="ai-change-confirm" onClick={() => confirmRevision(index)}>{t('✓ Confirm')}</button>
+                            <button type="button" class="ai-subtle" onClick={() => hideRevisionPreview(index)}>{t('Hide changes')}</button>
                           </Show>
                           <Show when={activePreview()?.index !== index}>
-                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index)}>显示差异</button>
+                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index)}>{t('Show changes')}</button>
                           </Show>
                           <Show when={changeReference(message())?.anchor &&
                             !(activePreview()?.index === index && activePreview()?.method === 'below')}>
-                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index, 'below')}>预览插入</button>
+                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index, 'below')}>{t('Preview insertion')}</button>
                           </Show>
                           <Show when={changeReference(message())?.anchor && activePreview()?.index === index && activePreview()?.method === 'below'}>
-                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index, 'replace')}>预览替换</button>
+                            <button type="button" class="ai-subtle" onClick={() => previewRevision(index, 'replace')}>{t('Preview replacement')}</button>
                           </Show>
                           <button type="button" class="ai-subtle" aria-expanded={message().reviewing ? 'true' : 'false'}
-                            onClick={() => updateMessage(index, { reviewing: !message().reviewing })}>{message().reviewing ? '收起编辑' : '编辑建议'}</button>
+                            onClick={() => updateMessage(index, { reviewing: !message().reviewing })}>{message().reviewing ? t('Collapse editor') : t('Edit suggestion')}</button>
                           <Show when={activePreview()?.index !== index}>
-                            <button type="button" class="ai-subtle" onClick={() => updateMessage(index, { change: 'dismissed', reviewing: false })}>放弃</button>
+                            <button type="button" class="ai-subtle" onClick={() => updateMessage(index, { change: 'dismissed', reviewing: false })}>{t('Discard')}</button>
                           </Show>
                         </div>
                       </Show>
                       <Show when={message().change === 'dismissed' || message().change === 'undone'}>
-                        <button type="button" class="ai-subtle" onClick={() => reopenRevision(index)}>查看建议</button>
+                        <button type="button" class="ai-subtle" onClick={() => reopenRevision(index)}>{t('View suggestion')}</button>
                       </Show>
                     </div>}
                   </Show>
                 </div>
                 <Show when={message().status !== 'working'}>
                   <div class="ai-row ai-reply-actions">
-                    <Show when={message().text}><button type="button" class="ai-subtle" onClick={() => void copy(message().text)}>复制回复</button></Show>
+                    <Show when={message().text}><button type="button" class="ai-subtle" onClick={() => void copy(message().text)}>{t('Copy response')}</button></Show>
                     <Show when={message().status === 'failed' || message().status === 'stopped' || message().error}>
-                      <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>重试</button>
+                      <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
                     </Show>
                   </div>
                 </Show>
@@ -791,15 +792,15 @@ export default function AiSidebar(props: {
             <For each={references()}>{(ref, index) =>
               <div class="ai-reference">
                 <button type="button" class="ai-reference-link" title={excerpt(ref.text)} onClick={() => jump(ref)}>
-                  <strong>{ref.label}{ref.shortened ? '（节选）' : ''}</strong>
+                  <strong>{ref.label}{ref.shortened ? t(' (excerpt)') : ''}</strong>
                   <span>{excerpt(ref.text)}</span>
                 </button>
-                <button type="button" class="ai-subtle" aria-label={`移除引用 ${ref.label}`} onClick={() => setReferences((items) => items.filter((_, i) => i !== index()))}>×</button>
+                <button type="button" class="ai-subtle" aria-label={t('Remove reference {0}', ref.label)} onClick={() => setReferences((items) => items.filter((_, i) => i !== index()))}>×</button>
               </div>
             }</For>
           </div>
         </Show>
-        <textarea ref={composer} aria-label="向 AI 提问" placeholder="问 Onebox AI…" rows={2} maxlength={4000}
+        <textarea ref={composer} aria-label={t('Ask AI')} placeholder={t('Ask Onebox AI…')} rows={2} maxlength={4000}
           value={draft()} onInput={(event) => {
             setDraft(event.currentTarget.value)
             setConversationUpdatedAt(Date.now())
@@ -812,14 +813,14 @@ export default function AiSidebar(props: {
             }
           }} />
         <div class="ai-compose-actions">
-          <AiComposerMenu kind="quote" label="添加引用" open={menu() === 'quote'}
+          <AiComposerMenu kind="quote" label={t('Add reference')} open={menu() === 'quote'}
             onToggle={() => setMenu(menu() === 'quote' ? undefined : 'quote')}
             onDismiss={() => { if (menu() === 'quote') setMenu(undefined) }}
             trigger={<span class="ai-add-symbol" aria-hidden="true" />}>
             <div>
-              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('selection'); setMenu(undefined) }}>选中文字</button>
-              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('block'); setMenu(undefined) }}>当前区块</button>
-              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('page'); setMenu(undefined) }}>当前文档</button>
+              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('selection'); setMenu(undefined) }}>{t('Selected text')}</button>
+              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('block'); setMenu(undefined) }}>{t('Current block')}</button>
+              <button class="ai-popup-option" type="button" disabled={!props.editor()} onClick={() => { quote('page'); setMenu(undefined) }}>{t('Current document')}</button>
               <button class="ai-popup-option" type="button" onClick={() => {
                 setMenu(undefined)
                 const current = references()
@@ -829,7 +830,7 @@ export default function AiSidebar(props: {
                     replaceReference(reference)
                   }
                 }).catch((error) => { if (!disposed) setNotice(errorText(error)) })
-              }}>选取 Markdown 文件…</button>
+              }}>{t('Choose Markdown file…')}</button>
             </div>
           </AiComposerMenu>
           <AiComposerControls account={account()} models={models()} model={selectedModel()} usage={usage()}
@@ -843,12 +844,12 @@ export default function AiSidebar(props: {
             onRefreshModels={() => void readModels()} onRefreshUsage={() => void readUsage()}
             onRefreshAccount={() => void refreshAccount()} />
           <Show when={working()} fallback={
-            <button class="ai-composer-trigger ai-send" type="submit" aria-label="发送" title="发送" disabled={!canSend()}>
+            <button class="ai-composer-trigger ai-send" type="submit" aria-label={t('Send')} title={t('Send')} disabled={!canSend()}>
               <span class="ai-send-symbol" aria-hidden="true" />
             </button>
           }>
             <button class="ai-composer-trigger ai-send ai-send-stop" type="button" disabled={stopping()} onClick={stop}
-              aria-label={stopping() ? '正在停止' : '停止生成'} title="停止生成"><span aria-hidden="true" /></button>
+              aria-label={stopping() ? t('Stopping') : t('Stop generating')} title={t('Stop generating')}><span aria-hidden="true" /></button>
           </Show>
         </div>
       </form>

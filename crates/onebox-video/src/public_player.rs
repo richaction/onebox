@@ -30,6 +30,7 @@ pub(super) fn resolve(url: &str, task: &dyn Task) -> Option<Source> {
         value.ok()?
     };
     Some(Source {
+        animated_gif: false,
         media: media_url(&value["media"])?,
         title: value["title"]
             .as_str()

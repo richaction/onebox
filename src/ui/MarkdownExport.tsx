@@ -1,6 +1,7 @@
+import { t } from '../i18n'
 import { createEffect, createSignal, createUniqueId, Show } from 'solid-js'
 import { save } from '@tauri-apps/plugin-dialog'
-import { invoke } from '@tauri-apps/api/core'
+import { invoke } from '../io/invoke'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import type { Node } from '@tiptap/pm/model'
 import { desktopAttachments } from '../io/tauri'
@@ -39,7 +40,7 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
       const path = await save({ defaultPath,
         filters: [{ name: format.toUpperCase(), extensions: [format] }] })
       if (!path) return
-      if (!path.toLowerCase().endsWith('.' + format)) throw new Error('文件名需要以 .' + format + ' 结尾')
+      if (!path.toLowerCase().endsWith('.' + format)) throw new Error(t('Filename must end in .{0}', format))
       const { prepareExport } = await import('../export/document')
       const prepared = await prepareExport(doc, title, href => desktopAttachments.readImage(source, href))
       let data: Uint8Array
@@ -52,8 +53,8 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
         data = new TextEncoder().encode(await exportHtml(prepared))
       }
       await invoke('export_markdown', data, { headers: { 'x-onebox-export-path': encodeURIComponent(path) } })
-      props.status('已导出 ' + path.split(/[\\/]/).pop())
-    } catch (error) { props.status('导出失败 · ' + (error instanceof Error ? error.message : String(error))) }
+      props.status(t('Exported ') + path.split(/[\\/]/).pop())
+    } catch (error) { props.status(t('Export failed · ') + (error instanceof Error ? error.message : String(error))) }
     finally { exporting = false; setWorking(false) }
   }
   return <div class="markdown-export" ref={root} data-activate-on-release
@@ -65,17 +66,17 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
       setOpen(false)
       trigger.focus({ preventScroll: true })
     }}>
-    <button type="button" class="markdown-export-trigger" ref={trigger} aria-label="导出 Markdown"
+    <button type="button" class="markdown-export-trigger" ref={trigger} aria-label={t('Export Markdown')}
       aria-expanded={open() ? 'true' : 'false'} aria-controls={menuId} disabled={props.disabled || working()}
       onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
       onClick={() => {
         trigger.focus({ preventScroll: true })
         setOpen(visible => !visible)
       }}>
-      <Show when={working()} fallback="导出">正在导出…</Show>
+      <Show when={working()} fallback={t('Export')}>{t('Exporting…')}</Show>
     </button>
     <Show when={open()}>
-      <div id={menuId} class="markdown-export-menu" role="group" aria-label="导出选项">
+      <div id={menuId} class="markdown-export-menu" role="group" aria-label={t('Export options')}>
         {(['docx','html','pdf'] as const).map(format =>
           <button type="button" disabled={props.disabled || working()}
             onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
@@ -83,7 +84,7 @@ export default function MarkdownExport(props: { path: string; snapshot: () => No
         )}
         <div role="separator" />
         <button type="button" disabled={props.disabled || working()} onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
-          onClick={() => { setOpen(false); props.onWechat() }}>公众号</button>
+          onClick={() => { setOpen(false); props.onWechat() }}>{t('WeChat')}</button>
       </div>
     </Show>
   </div>

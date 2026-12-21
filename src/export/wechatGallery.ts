@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { ComposeGallery } from './wechatGalleryCache'
 import { pairedGalleryTail } from '../core/imageGallery'
 
@@ -14,7 +15,7 @@ export async function groupWechatImages(body: HTMLElement, compose: ComposeGalle
     if (png) {
       const composite = doc.createElement('img')
       composite.src = png
-      composite.alt = pictures.map((image, i) => image.alt || '图 ' + (i + 1)).join('、')
+      composite.alt = pictures.map((image, i) => image.alt || t('Figure ') + (i + 1)).join('、')
       composite.style.cssText = 'display:block;width:100%;height:auto'
       block.replaceChildren(composite)
       continue

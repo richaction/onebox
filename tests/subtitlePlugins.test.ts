@@ -266,3 +266,68 @@ it('distinguishes an unreachable feed from a successful up-to-date check and all
   document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
   await done
 })
+
+it('manages Whisper separately and keeps Qwen available after uninstall', async () => {
+  const { catalog, actions } = setup(true)
+  const whisper = { ready: false, version: null, latest: '1.9.6', canInstall: true }
+  Object.assign(catalog, { whisper })
+  const done = openSettings()
+  const cards = () => document.querySelectorAll('.plugin-card')
+  await vi.waitFor(() => expect(cards()).toHaveLength(2))
+  expect(cards()[0].textContent).toContain('Whisper Small')
+  button('安装').click()
+  expect(cards()[0].textContent).toContain('192 MB')
+  expect(cards()[1].querySelector('button')?.disabled).toBe(true)
+  cards()[0].querySelector<HTMLButtonElement>('.plugin-action .ob-button-primary')!.click()
+  await vi.waitFor(() => expect(cards()[0].textContent).toContain('卸载'))
+  cards()[0].querySelector('button')!.click()
+  button('确认卸载').click()
+  await vi.waitFor(() => expect(cards()[0].textContent).toContain('未安装'))
+  expect(actions).toEqual(['whisper-install', 'whisper-remove'])
+  expect(catalog.qwen.ready).toBe(true)
+  document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
+  await done
+})
+
+it('resumes Whisper after confirmation and stores its timed SRT as an editable Onebox track', async () => {
+  const { catalog } = setup()
+  const whisper = { ready: false, version: null, latest: '1.9.6', canInstall: true }
+  Object.assign(catalog, { whisper })
+  let saved
+  vi.mocked(invoke).mockImplementation(async (name, args) => {
+    if (name === 'subtitle_plugins') return catalog
+    if (name === 'manage_subtitle_plugin') {
+      expect(args).toMatchObject({ engine: 'whisper', targetVersion: '1.9.6', remove: false })
+      whisper.ready = true
+    }
+    if (name === 'transcribe_video') {
+      expect(args).toMatchObject({ engine: 'whisper' })
+      return '1\n00:00:01,000 --> 00:00:02,140\n 你好，世界。\n\n'
+    }
+    if (name === 'video_subtitles' && args && 'content' in args) saved = JSON.parse(String(args.content))
+    return null
+  })
+  const listener = vi.fn()
+  const sub = watchSubtitles({ document: 'whisper.md', href: 'clip.mp4' }, listener)
+  try {
+    await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith({}))
+    const done = sub.start('whisper')
+    const install = await vi.waitFor(() => button('安装并继续'))
+    expect(document.body.textContent).toContain('Whisper Small')
+    install.click()
+    await done
+    expect(saved).toEqual({ oneboxSubtitles: 1, language: 'zh', cues: [{ start: 1, end: 2.14, zh: '你好，世界。', en: '' }] })
+  } finally { sub.destroy() }
+})
+
+it('offers Whisper by default and reuses an installed Qwen for bilingual recognition', async () => {
+  const { catalog } = setup()
+  const whisper = { ready: false }
+  Object.assign(catalog, { whisper })
+  const { bilingualEngine } = await import('../src/ui/subtitlePlugins')
+  expect(await bilingualEngine()).toBe('whisper')
+  catalog.qwen.ready = true
+  expect(await bilingualEngine()).toBe('qwen')
+  whisper.ready = true
+  expect(await bilingualEngine()).toBe('whisper')
+})

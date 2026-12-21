@@ -103,7 +103,7 @@ it('completes the first Mermaid copy requested while its preview is loading', as
   const renderCount = vi.mocked(mermaid.render).mock.calls.length
   vi.mocked(mermaid.render).mockImplementationOnce(async (id) => ({
     svg: `<svg id="${id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"></svg>`,
-    diagramType: 'flowchart',
+    diagramType: 'flowchart', width: 120, height: 80, warnings: [],
   }))
   const png = new Blob(['snapshot'], { type: 'image/png' })
   const drawImage = vi.fn()

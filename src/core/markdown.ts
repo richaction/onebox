@@ -180,7 +180,7 @@ function buildParser(schema: Schema): MarkdownParser {
     },
     hr: { node: 'horizontalRule' },
     hardbreak: { node: 'hardBreak' },
-    onebox_math: { node: 'math', getAttrs: (tok) => ({ latex: tok.content, display: tok.meta.display }) },
+    onebox_math: { node: 'math', getAttrs: (tok) => ({ latex: tok.content, display: tok.meta?.display }) },
     text: { node: 'text' },
     image: {
       node: 'image',
@@ -197,8 +197,8 @@ function buildParser(schema: Schema): MarkdownParser {
     tr: { block: 'tableRow' },
     th: { block: 'tableHeader', getAttrs: (tok) => alignment(tok.attrGet('style')) },
     td: { block: 'tableCell', getAttrs: (tok) => alignment(tok.attrGet('style')) },
-    footnote_reference: { block: 'footnoteDefinition', getAttrs: (tok) => ({ label: tok.meta.label }) },
-    footnote_ref: { node: 'footnoteReference', getAttrs: (tok) => ({ label: tok.meta.label }) },
+    footnote_reference: { block: 'footnoteDefinition', getAttrs: (tok) => ({ label: tok.meta?.label }) },
+    footnote_ref: { node: 'footnoteReference', getAttrs: (tok) => ({ label: tok.meta?.label }) },
     em: { mark: 'italic' },
     strong: { mark: 'bold' },
     s: { mark: 'strike' },
@@ -209,8 +209,8 @@ function buildParser(schema: Schema): MarkdownParser {
   })
 }
 
-function alignment(style: string | null) {
-  return { align: style?.match(/^text-align:(left|center|right)$/)?.[1] ?? null }
+function alignment(style: string | number | null) {
+  return { align: String(style ?? '').match(/^text-align:(left|center|right)$/)?.[1] ?? null }
 }
 
 const base = defaultMarkdownSerializer.nodes
@@ -405,7 +405,7 @@ export function detectUnsupported(text: string): UnsupportedKind[] {
   for (const block of detector.parse(text, {})) {
     if (block.type === 'html_block' && !singleLineComment.test(block.content.trim())) found.add('html')
     if (block.type === 'footnote_reference_open') {
-      const label: string = block.meta.label
+      const label = String(block.meta?.label ?? '')
       if (definitions.has(label) || !footnoteLabel.test(label)) found.add('footnote')
       definitions.add(label)
     }

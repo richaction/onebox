@@ -1,4 +1,5 @@
-export function bindSourceCopy(button: HTMLButtonElement, source: () => string, label = '复制代码') {
+import { t } from '../i18n'
+export function bindSourceCopy(button: HTMLButtonElement, source: () => string, label = t('Copy code')) {
   const clipboard = button.ownerDocument.defaultView?.navigator.clipboard
   button.type = 'button'
   button.className = 'code-copy'
@@ -9,12 +10,12 @@ export function bindSourceCopy(button: HTMLButtonElement, source: () => string, 
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   button.onclick = async () => {
-    let status = '已复制'
+    let status = t('Copied')
     try { await clipboard?.writeText(source()) }
-    catch { status = '复制失败' }
+    catch { status = t('Copy failed') }
     if (disposed) return
     clearTimeout(timer)
-    button.dataset.result = status === '已复制' ? 'success' : 'error'
+    button.dataset.result = status === t('Copied') ? 'success' : 'error'
     button.title = status
     button.setAttribute('aria-label', status)
     timer = setTimeout(() => {

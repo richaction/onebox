@@ -1,0 +1,62 @@
+// Run only inside the dedicated search view. Return plain text, preview references and permalinks,
+// never page HTML, input values, authentication data or third-party frames.
+(() => {
+  const x = location.origin === 'https://x.com'
+  if (!x && location.origin !== 'https://www.zhihu.com') return null
+  const state = status => JSON.stringify({ status })
+  const find = selector => document.querySelector(selector)
+  if (/^\/(signin|login|i\/flow\/login|i\/jf\/onboarding\/web)(\/|$)/.test(location.pathname)) {
+    return state('login')
+  }
+  if (location.pathname !== '/search') return null
+  const text = node => (node?.innerText || node?.textContent || '').trim()
+  const items = []
+  const nodes = document.querySelectorAll(x ? 'article, [role="article"]' : '.SearchResult-Card .ContentItem, .List-item .ContentItem')
+  for (const node of nodes) {
+    // Zhihu keeps earlier pages mounted. Skip cards far above this viewport.
+    if (!x && node.getBoundingClientRect().bottom < -window.innerHeight) continue
+    if (x) {
+      // X also renders role=article cards without test IDs or a time element.
+      // Only use the card's own permalink, never one from a quoted post.
+      if (node.parentElement?.closest('article, [role="article"]')) continue
+      const links = [...node.querySelectorAll('a[href*="/status/"]')].filter(a =>
+        a.closest('article, [role="article"]') === node && a.origin === location.origin && /^\/\w+\/status\/\d+\/?$/.test(a.pathname))
+      const link = links.find(a => a.querySelector('time')) || links[0]
+      if (!link) continue
+      const handle = link.pathname.split('/')[1]
+      const publishedAt = link.querySelector('time')?.getAttribute('datetime')
+      const author = node.querySelector('[data-testid="User-Name"]')
+      const name = text(author?.querySelector('a [dir="auto"]') || author || node.querySelector('a [dir="auto"]:not([lang])'))
+      const title = name.includes('@') ? name : [name, '@' + handle].filter(Boolean).join(' ')
+      const body = node.querySelector('[data-testid="tweetText"]') || node.querySelector('[lang][dir]')
+      const excerpt = text(body)
+      const media = mediaFor(node, true)
+      const missingMedia = !media.length && [...node.querySelectorAll('[data-testid="tweetPhoto"],[data-testid="videoComponent"],a[href*="/photo/"],a[href*="/video/"]')]
+        .some(el => el.closest('article, [role="article"]') === node && !el.closest('[data-testid="quoteTweet"]'))
+      const truncated = excerpt.length > 250000 || /(?:…|\.\.\.)$/.test(excerpt) || !!node.querySelector('[data-testid="tweet-text-show-more-link"]') ||
+        [...node.querySelectorAll('button, [role="button"]')].some(el => /^(?:显示更多|Show more)$/i.test(text(el)))
+      if (name || excerpt || media.length || missingMedia) items.push({ title, publishedAt, media, missingMedia, excerpt: excerpt.slice(0, 250000), truncated, href: link.origin + link.pathname.replace(/\/$/, '') })
+    } else {
+      const link = node.querySelector('h2 a[href], .ContentItem-title a[href]')
+      if (!link) continue
+      const title = text(node.querySelector('.ContentItem-title, h2'))
+      const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content ||
+        node.querySelector('time[datetime]')?.getAttribute('datetime')
+      const excerpt = text(node.querySelector('.RichText, .RichContent-inner'))
+      const media = mediaFor(node, false)
+      if (/^\/zvideo\/\d+$/.test(link.pathname) && !media.some(item => item.kind === 'video')) {
+        media.push({ kind: 'video', index: 1, poster: node.querySelector('img')?.src })
+      }
+      const truncated = /\/answer\/|\/p\//.test(link.pathname)
+      if (title || excerpt || media.length) items.push({ title, publishedAt, media, excerpt: excerpt.slice(0, 250000), truncated: truncated || excerpt.length > 250000, href: link.href })
+    }
+    if (items.length >= 120) break
+  }
+  if (items.length) return JSON.stringify({ status: 'ready', items, paged: true })
+  if (find('[data-testid="loginButton"], input[autocomplete="username"], .SignFlow, .SignContainer, .AppHeader-login, img[alt="二维码"]'))
+    return state('login')
+  if (find('[data-testid="error-detail"], [data-testid="retry"]')) return state('error')
+  if (find('[data-testid="emptyState"], .EmptyState') && /未搜索到|没有找到|暂无搜索结果|No results|未找到|没有结果/i.test(document.body.innerText))
+    return state('empty')
+  return null
+})()

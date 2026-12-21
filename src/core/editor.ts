@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { Editor, Extension, type JSONContent } from '@tiptap/core'
 import { Fragment, Mark } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
@@ -237,7 +238,7 @@ export function createEditor(opts: {
     editorProps: {
       attributes: state => ({
         style: `--md-marker-chars: ${listMarkerCharacters(state.doc)}`,
-        'aria-label': opts.editable === false ? 'Markdown 预览' : 'Markdown 编辑器',
+        'aria-label': opts.editable === false ? t('Markdown preview') : t('Markdown editor'),
         'aria-multiline': 'true', role: 'textbox',
         autocorrect: 'off', autocapitalize: 'none',
       }),
@@ -303,6 +304,12 @@ export function createEditor(opts: {
           return true
         },
         mousedown(_view, event) {
+          // ProseMirror 1.44 selects leaf nodes on mousedown, before handleClickOn.
+          const target = event.target as Element | null
+          if (target?.matches?.('.onebox-block') && target.firstElementChild?.matches('hr')) {
+            event.preventDefault()
+            return true
+          }
           if (!commandLink(event)) return false
           // Keep ProseMirror's modifier-click node selection from retargeting this link.
           event.preventDefault()
@@ -369,7 +376,7 @@ export function createEditor(opts: {
       event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || view.composing || !(target instanceof Element) ||
       target.closest('dialog[open]')) return
     const inDocument = view.dom.contains(target)
-    if (inDocument && target.closest('hr, .chart-surface, .markdown-math, .editor-image img, .editor-image-controls, .editor-image-resize, .video-frame, .editor-video-resize')) return
+    if (inDocument && target.closest('hr, .chart-surface, .markdown-math, .editor-image img, .editor-image-controls, .editor-image-resize, .video-frame, .video-captions, .editor-video-resize')) return
 
     const isChart = (node: Node) => node.type.name === 'codeBlock' && richLanguage(String(node.attrs.language ?? '')) !== undefined
     const video = !!markedVideo(selection.node)

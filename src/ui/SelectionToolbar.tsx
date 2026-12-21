@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { ChainedCommands, Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Selection, TextSelection, type Selection as EditorSelection } from '@tiptap/pm/state'
@@ -26,12 +27,12 @@ const blockTypes = blockCommands.map((item) => ({
 }))
 
 const inlineMarks = [
-  { name: '高亮', symbol: 'A', mark: 'highlight' },
-  { name: '粗体', symbol: 'B', mark: 'bold' },
-  { name: '斜体', symbol: 'I', mark: 'italic' },
-  { name: '下划线', symbol: 'U', mark: 'underline' },
+  { name: t('Highlight'), symbol: 'A', mark: 'highlight' },
+  { name: t('Bold'), symbol: 'B', mark: 'bold' },
+  { name: t('Italic'), symbol: 'I', mark: 'italic' },
+  { name: t('Underline'), symbol: 'U', mark: 'underline' },
 ] as const
-const strikeMark = { name: '删除线', symbol: 'S', mark: 'strike' } as const
+const strikeMark = { name: t('Strikethrough'), symbol: 'S', mark: 'strike' } as const
 export const inlineFormatMarks = [...inlineMarks, strikeMark] as const
 
 function asText(selection: EditorSelection) {
@@ -73,7 +74,7 @@ export default function SelectionToolbar(props: {
   const inQuote = editor.isActive('blockquote')
   const listType = editor.isActive('orderedList') ? 'orderedList' : editor.isActive('bulletList') ? 'bulletList' : undefined
   const quoteVariant = editor.getAttributes('blockquote').variant
-  const typeLabel = quoteVariant === 'note' ? '标注' : activeBlock?.label
+  const typeLabel = quoteVariant === 'note' ? t('Mark') : activeBlock?.label
   const valid = () => editor.isEditable && editor.state.doc === props.selection.$from.doc
 
   const run = (action: Action, keepOpen = false) => {
@@ -108,7 +109,7 @@ export default function SelectionToolbar(props: {
   const iconButton = (label: string, symbol: string, activate: () => void, disabled?: () => boolean, mark?: string) => (
     <button type="button" class="selection-toolbar-icon" title={label} aria-label={label}
       aria-pressed={mark ? (textSelection() && editor.isActive(mark) ? 'true' : 'false') : undefined}
-      data-action={label} disabled={disabled?.()} onClick={activate}>{symbol}</button>
+      data-action={mark} disabled={disabled?.()} onClick={activate}>{symbol}</button>
   )
 
   const returnToMain = () => {
@@ -116,7 +117,7 @@ export default function SelectionToolbar(props: {
     editor.view.focus()
   }
 
-  return <div class="editor-selection-menu" role="group" aria-label="选区操作" ref={props.ref} data-activate-on-release
+  return <div class="editor-selection-menu" role="group" aria-label={t('Selection actions')} ref={props.ref} data-activate-on-release
     style={{ left: `${props.x}px`, width: `${props.width}px`, 'max-height': `${props.maxHeight}px`,
       top: props.above ? undefined : `${props.y}px`, bottom: props.above ? `${window.innerHeight - props.y}px` : undefined }}
     onMouseDown={(event) => {
@@ -130,28 +131,28 @@ export default function SelectionToolbar(props: {
       else { props.onClose(); editor.view.focus() }
     }}>
     <Show when={panel() !== 'main'}>
-      <button type="button" class="selection-toolbar-row" aria-label="返回选区操作"
-        onClick={returnToMain}><span aria-hidden="true">‹</span><strong>{panel() === 'blocks' ? '转换区块' : panel() === 'link' ? '链接' : '更多操作'}</strong></button>
+      <button type="button" class="selection-toolbar-row" aria-label={t('Back to selection actions')}
+        onClick={returnToMain}><span aria-hidden="true">‹</span><strong>{panel() === 'blocks' ? t('Convert block') : panel() === 'link' ? t('Link') : t('More actions')}</strong></button>
     </Show>
     <div class="selection-toolbar-content"><Switch>
       <Match when={panel() === 'main'}>
-        <button type="button" class="selection-toolbar-row" aria-label="转换区块" aria-expanded="false"
+        <button type="button" class="selection-toolbar-row" aria-label={t('Convert block')} aria-expanded="false"
           disabled={!textSelection()} onClick={() => setPanel('blocks')}>
-          <span aria-hidden="true">{activeBlock?.icon ?? 'T'}</span><strong>{typeLabel ?? '转换区块'}</strong><i aria-hidden="true">›</i>
+          <span aria-hidden="true">{activeBlock?.icon ?? 'T'}</span><strong>{typeLabel ?? t('Convert block')}</strong><i aria-hidden="true">›</i>
         </button>
-        <div class="selection-toolbar-marks" role="group" aria-label="文字格式">
+        <div class="selection-toolbar-marks" role="group" aria-label={t('Text formatting')}>
           <For each={inlineMarks}>{(item) => iconButton(item.name, item.symbol, () =>
             run((chain) => chain.toggleMark(item.mark), true), () => !canMark(), item.mark)}</For>
-          {iconButton('清除格式', 'Tₓ', () => run((chain) => chain.unsetAllMarks(), true), () => !canMark())}
-          {iconButton('链接', '↗', () => { setLinkError(false); setPanel('link') }, () => !canMark(), 'link')}
+          {iconButton(t('Clear formatting'), 'Tₓ', () => run((chain) => chain.unsetAllMarks(), true), () => !canMark())}
+          {iconButton(t('Link'), '↗', () => { setLinkError(false); setPanel('link') }, () => !canMark(), 'link')}
           {iconButton(strikeMark.name, strikeMark.symbol, () => run((chain) => chain.toggleStrike(), true), () => !canMark(), strikeMark.mark)}
-          {iconButton('行内代码', '‹/›', () => run((chain) => chain.toggleCode(), true), () => !canMark(), 'code')}
-          {iconButton('行内公式', '√x', () => math(false), () => !latex())}
-          {iconButton('更多操作', '⋯', () => { setCopyError(false); setPanel('more') })}
+          {iconButton(t('Inline code'), '‹/›', () => run((chain) => chain.toggleCode(), true), () => !canMark(), 'code')}
+          {iconButton(t('Inline math'), '√x', () => math(false), () => !latex())}
+          {iconButton(t('More actions'), '⋯', () => { setCopyError(false); setPanel('more') })}
         </div>
       </Match>
       <Match when={panel() === 'blocks'}>
-        <div class="selection-toolbar-options" role="group" aria-label="区块类型">
+        <div class="selection-toolbar-options" role="group" aria-label={t('Block type')}>
           <For each={blockTypes}>{(item) => (
             <button type="button" class="selection-toolbar-row" aria-pressed={item === activeBlock ? 'true' : 'false'} onClick={() => {
               if (item === activeBlock) props.onClose()
@@ -165,12 +166,12 @@ export default function SelectionToolbar(props: {
             }}><span aria-hidden="true">{item.icon}</span>{item.label}<Show when={item === activeBlock}><i aria-hidden="true">✓</i></Show></button>
           )}</For>
           <button type="button" class="selection-toolbar-row" disabled={!latex()} onClick={() => math(true)}>
-            <span aria-hidden="true">∑</span>公式区块
+            <span aria-hidden="true">∑</span>{t('Math block')}
           </button>
           <button type="button" class="selection-toolbar-row" aria-pressed={quoteVariant === 'note' ? 'true' : 'false'}
-            onClick={() => run((chain) => quote(chain, 'note'))}><span aria-hidden="true">▣</span>标注</button>
+            onClick={() => run((chain) => quote(chain, 'note'))}><span aria-hidden="true">▣</span>{t('Mark')}</button>
           <button type="button" class="selection-toolbar-row" disabled={!canMark()} onClick={() => { setLinkError(false); setPanel('link') }}>
-            <span aria-hidden="true">↗</span>页面链接
+            <span aria-hidden="true">↗</span>{t('Page link')}
           </button>
         </div>
       </Match>
@@ -180,17 +181,17 @@ export default function SelectionToolbar(props: {
           const href = new FormData(event.currentTarget).get('href')?.toString().trim()
           if (!href || !run((chain) => chain.setLink({ href }))) setLinkError(true)
         }}>
-          <input name="href" type="text" aria-label="链接地址" placeholder="链接地址" value={editor.getAttributes('link').href ?? ''}
+          <input name="href" type="text" aria-label={t('Link URL')} placeholder={t('Link URL')} value={editor.getAttributes('link').href ?? ''}
             onInput={() => setLinkError(false)} ref={(input) => queueMicrotask(() => { if (input.isConnected) input.focus() })} />
-          <button type="submit" aria-label="应用链接" title="应用链接">✓</button>
-          <Show when={editor.isActive('link')}><button type="button" aria-label="移除链接" title="移除链接"
+          <button type="submit" aria-label={t('Apply link')} title={t('Apply link')}>✓</button>
+          <Show when={editor.isActive('link')}><button type="button" aria-label={t('Remove link')} title={t('Remove link')}
             onClick={() => run((chain) => chain.unsetLink())}>×</button></Show>
         </form>
-        <Show when={linkError()}><p class="selection-toolbar-error" role="alert">请输入有效的链接</p></Show>
+        <Show when={linkError()}><p class="selection-toolbar-error" role="alert">{t('Enter a valid link')}</p></Show>
       </Match>
       <Match when={panel() === 'more'}>
-        <button type="button" class="selection-toolbar-row" onClick={() => void copy()}><span aria-hidden="true">⧉</span>复制为 Markdown</button>
-        <Show when={copyError()}><p class="selection-toolbar-error" role="alert">复制失败</p></Show>
+        <button type="button" class="selection-toolbar-row" onClick={() => void copy()}><span aria-hidden="true">⧉</span>{t('Copy as Markdown')}</button>
+        <Show when={copyError()}><p class="selection-toolbar-error" role="alert">{t('Copy failed')}</p></Show>
       </Match>
     </Switch></div>
   </div>

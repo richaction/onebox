@@ -1,13 +1,61 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Onebox</title>
     <link rel="icon" href="/src-tauri/icons/onebox.ico" />
+    <style>
+      #startup { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+        gap: 12px; color-scheme: light dark; background: Canvas; color: CanvasText; font: 14px system-ui; }
+      #root:has(> .app) + #startup { display: none; }
+      #startup button { font: inherit; padding: 4px 14px; cursor: pointer; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <!-- Keep recovery available even when the application module cannot load. -->
+    <div id="startup" role="status">
+      <strong>Onebox</strong>
+      <span>Loading editor…</span>
+      <button hidden type="button">Reload</button>
+    </div>
+    <script>
+      (() => {
+        const startup = document.getElementById('startup')
+        const message = startup.querySelector('span')
+        const retry = startup.querySelector('button')
+        // Keep the recovery screen independent of the application bundle.
+        let language
+        try { language = localStorage.getItem('onebox.language') } catch {}
+        const chinese = language === 'zh-CN' || (language !== 'en' && /^zh(?:[-_]|$)/i.test(navigator.language))
+        if (chinese) {
+          document.documentElement.lang = 'zh-CN'
+          message.textContent = '正在加载编辑器…'
+          retry.textContent = '重新加载'
+        }
+        const failed = () => {
+          message.textContent = chinese ? '编辑器未能正常显示，请重新加载。' : 'The editor failed to load. Please reload.'
+          retry.hidden = false
+        }
+        window.addEventListener('error', failed, { once: true })
+        setTimeout(failed, 12000)
+        retry.onclick = async () => {
+          retry.disabled = true
+          if (location.port === '1420') {
+            try {
+              const response = await fetch('/src/index.tsx', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+              if (!response.ok) throw new Error()
+            } catch {
+              message.textContent = chinese ? '开发服务暂不可用，请在服务恢复后重试。' : 'Development server unavailable. Try again when it reconnects.'
+              retry.disabled = false
+              return
+            }
+          }
+          location.reload()
+        }
+      })()
+    </script>
     <script type="module" src="/src/index.tsx"></script>
   </body>
 </html>

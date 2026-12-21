@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import DOMPurify from 'dompurify'
 import { ai } from '../io/ai'
 import { skillFile, themeLibrary, type WechatTheme } from './gzh'
@@ -26,19 +27,19 @@ export function finishLayout(raw: string, body: HTMLElement, images: HTMLImageEl
   const clean = DOMPurify.sanitize(template.content, { ALLOWED_TAGS: allowedTags,
     ALLOWED_ATTR: ['style', 'leaf', 'src', 'alt', 'href', 'rowspan', 'colspan', 'data-checked'], ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true })
-  const root = clean.firstElementChild as HTMLElement | null
-  if (clean.children.length !== 1 || root?.tagName !== 'SECTION' || !root.textContent.trim()) throw new Error('精排结果不完整')
+  const root = clean?.firstElementChild as HTMLElement | null
+  if (clean?.children.length !== 1 || root?.tagName !== 'SECTION' || !root.textContent.trim()) throw new Error(t('Incomplete AI layout'))
   const links = new Set([...body.querySelectorAll('a[href]')].map(a => a.getAttribute('href')))
   for (const link of root.querySelectorAll('a')) if (!links.has(link.getAttribute('href'))) link.replaceWith(...link.childNodes)
   const seen = new Set<number>()
   for (const img of root.querySelectorAll('img')) {
     const match = /^onebox-image-(\d+)$/.exec(img.getAttribute('src') ?? '')
-    if (!match || !images[+match[1]] || seen.has(+match[1])) throw new Error('精排结果的配图与原稿不一致')
+    if (!match || !images[+match[1]] || seen.has(+match[1])) throw new Error(t('Images in the AI layout differ from the original'))
     seen.add(+match[1])
     img.setAttribute('src', images[+match[1]].getAttribute('src')!)
     img.alt = images[+match[1]].alt
   }
-  if (seen.size !== images.length) throw new Error('精排结果缺少原稿配图')
+  if (seen.size !== images.length) throw new Error(t('Missing images in the AI layout'))
   for (const el of [root, ...root.querySelectorAll<HTMLElement>('[style]')]) {
     const safe = el.ownerDocument.createElement('span').style
     for (const property of Array.from(el.style)) {
@@ -56,14 +57,14 @@ export function finishLayout(raw: string, body: HTMLElement, images: HTMLImageEl
     const original = normalize(walker.currentNode.textContent ?? '')
     if (!original) continue
     const found = rendered.indexOf(original, offset)
-    if (found < 0) throw new Error('精排结果未保留完整原文，已保留本地排版')
+    if (found < 0) throw new Error(t('AI layout changed the text. Keeping the local layout.'))
     offset = found + original.length
   }
   const originalTasks = [...body.querySelectorAll('li[data-checked]')]
   const tasks = [...root.querySelectorAll<HTMLElement>('li[data-checked]')]
   if (tasks.length !== originalTasks.length || tasks.some((item, i) =>
     item.getAttribute('data-checked') !== originalTasks[i].getAttribute('data-checked'))) {
-    throw new Error('精排结果的任务状态与原稿不一致，已保留本地排版')
+    throw new Error(t('AI layout changed task states. Keeping the local layout.'))
   }
   for (const list of new Set(tasks.map(item => item.parentElement))) {
     if (list?.matches('ul,ol') && [...list.children].every(item => item.matches('li[data-checked]'))) {
@@ -87,10 +88,10 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
   ])
   signal.throwIfAborted()
   const model = models.find(m => m.isDefault) ?? models[0]
-  if (!model) throw new Error('请先在 Onebox 的 AI 侧栏登录')
+  if (!model) throw new Error(t('Sign in from the Onebox AI sidebar first'))
   const { source, images } = layoutInput(body)
   const text = JSON.stringify({ theme: theme.name, skill, index, library, common, article: source.innerHTML })
-  if (new TextEncoder().encode(text).length > 130000) throw new Error('文章超过当前精排长度，可使用本地排版')
+  if (new TextEncoder().encode(text).length > 130000) throw new Error(t('Article too long for AI layout. Use local formatting.'))
   const thread = await ai.newThread('layout')
   let unsubscribe: (() => void) | undefined
   let turn: string | undefined
@@ -98,17 +99,17 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
   try {
     signal.throwIfAborted()
     const result = new Promise<string>((resolve, reject) => {
-      const abort = () => reject(new Error('已取消精排'))
+      const abort = () => reject(new Error(t('AI layout canceled')))
       signal.addEventListener('abort', abort, { once: true })
       void (async () => {
         const unlisten = await ai.events(event => {
-          if (event.method === 'disconnected') { reject(new Error('AI 连接中断')); return }
+          if (event.method === 'disconnected') { reject(new Error(t('AI disconnected'))); return }
           if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
           if (event.method === 'item/completed' && event.params.item.type === 'agentMessage' && event.params.item.phase !== 'commentary') final = event.params.item.text
           if (event.method === 'turn/started') turn = event.params.turn.id
           if (event.method === 'turn/completed') {
             if (event.params.turn.status === 'completed') resolve(final)
-            else reject(new Error(event.params.turn.error?.message ?? '精排中断'))
+            else reject(new Error(event.params.turn.error?.message ?? t('AI layout interrupted')))
           }
         })
         if (signal.aborted) { unlisten(); return }
@@ -118,7 +119,7 @@ export async function refineLayout(body: HTMLElement, theme: WechatTheme, signal
       })().catch(reject)
     })
     const raw = JSON.parse(await result).html
-    if (typeof raw !== 'string') throw new Error('无法读取精排结果')
+    if (typeof raw !== 'string') throw new Error(t('Could not load AI layout'))
     return finishLayout(raw, body, images, theme.accent)
   } finally {
     unsubscribe?.()

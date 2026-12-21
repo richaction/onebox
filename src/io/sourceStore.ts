@@ -1,0 +1,118 @@
+import { invoke } from './invoke'
+import { postLink, sourceKey, sourceMedia, type RecentSearch, type SearchItem } from './siteSearch'
+
+// One record per permalink. A post may be discovered by multiple searches.
+type RecordRow = { id: string; searches: string[]; created: number; item: SearchItem }
+const key = (query: string) => query.trim().toLowerCase()
+
+export function mergeSource(previous: SearchItem | undefined, incoming: SearchItem): SearchItem {
+  if (!previous) return incoming
+  const keepFull = !previous.truncated && incoming.truncated && previous.excerpt.startsWith(incoming.excerpt.replace(/(?:…|\.\.\.)$/, '').trim())
+  const excerpt = keepFull ? previous.excerpt : incoming.excerpt
+  return {
+    ...incoming, excerpt, truncated: keepFull ? false : incoming.truncated,
+    publishedAt: incoming.publishedAt ?? previous.publishedAt,
+    media: incoming.media ?? previous.media,
+    translationEngine: incoming.translation ? incoming.translationEngine : excerpt === previous.excerpt ? previous.translationEngine : undefined,
+    translation: incoming.translation ?? (excerpt === previous.excerpt ? previous.translation : undefined),
+  }
+}
+
+// Playback URLs may be signed and short-lived. Never persist them or media bytes.
+function thumbnail(value: string) {
+  const url = new URL(value)
+  for (const name of [...url.searchParams.keys()]) {
+    if (name !== 'name' && name !== 'format') url.searchParams.delete(name)
+  }
+  url.hash = ''
+  return url.href
+}
+
+function metadata(item: SearchItem): SearchItem {
+  return { ...item, media: item.media?.map(media => media.kind === 'image'
+    ? { kind: 'image', url: thumbnail(media.url) }
+    : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster) }) }
+}
+
+const batchSize = 40
+const legacyName = 'onebox.sources'
+const write = (rows: RecordRow[]) => invoke('source_store', { request: { action: 'save', rows } })
+
+// Read the old WebView cache in bounded batches. Replaying a batch is safe because
+// the native tables key posts by permalink and associations by (term, post).
+async function migrateLegacy() {
+  if (typeof indexedDB === 'undefined') return
+  const db = await new Promise<IDBDatabase | undefined>((resolve, reject) => {
+    const open = indexedDB.open(legacyName)
+    open.onupgradeneeded = () => { open.transaction!.abort(); resolve(undefined) }
+    open.onerror = event => { event.preventDefault(); reject(open.error) }
+    open.onsuccess = () => resolve(open.result)
+  })
+  if (!db) return
+  try {
+    if (!db.objectStoreNames.contains('posts')) return
+    let after: IDBKeyRange | undefined
+    for (;;) {
+      const rows = await new Promise<RecordRow[]>((resolve, reject) => {
+        const read = db.transaction('posts').objectStore('posts').getAll(after, batchSize)
+        read.onerror = () => reject(read.error)
+        read.onsuccess = () => resolve(read.result)
+      })
+      if (!rows.length) break
+      await write(rows.map(row => ({ ...row, item: metadata(row.item) })))
+      if (rows.length < batchSize) break
+      after = IDBKeyRange.lowerBound(rows[rows.length - 1].id, true)
+    }
+    // Clear only the migrated store, and only after every SQLite transaction commits.
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('posts', 'readwrite')
+      tx.onabort = () => reject(tx.error)
+      tx.oncomplete = () => resolve()
+      tx.objectStore('posts').clear()
+    })
+  } finally { db.close() }
+}
+
+// Keep reads, writes and history removal in UI order despite asynchronous IPC.
+let migrated = false
+let queue = Promise.resolve()
+function ordered<T>(run: () => Promise<T>) {
+  const result = queue.then(async () => {
+    if (!migrated) {
+      await migrateLegacy()
+      migrated = true
+    }
+    return run()
+  })
+  queue = result.then(() => {}, () => {})
+  return result
+}
+
+const filter = ({ query, sites }: RecentSearch) => ({ query: key(query), sites, link: postLink(query) })
+
+export const sourceStore = {
+  load(entry: RecentSearch, offset = 0): Promise<{ items: SearchItem[]; more: boolean }> {
+    const search = filter(entry)
+    const keyword = search.link ? 'X ' + search.link.split('/').pop() : entry.query
+    return ordered(async () => {
+      const rows = await invoke<SearchItem[]>('source_store', {
+        request: { action: 'load', search, offset, limit: batchSize + 1 },
+      })
+      const items = rows.slice(0, batchSize).map(row => ({
+        ...row, keyword, translation: row.translation ?? undefined,
+        media: row.media ? sourceMedia(row.site, row.media) : undefined,
+      }))
+      return { items, more: rows.length > batchSize }
+    })
+  },
+  save(query: string, items: SearchItem[]) {
+    const created = Date.now()
+    const rows = items.map(item => ({
+      id: sourceKey(item), searches: [key(query)], created, item: metadata(item),
+    }))
+    return ordered(() => write(rows))
+  },
+  clear(entry?: RecentSearch) {
+    return ordered(() => invoke('source_store', { request: { action: 'clear', search: entry && filter(entry) } }))
+  },
+}
