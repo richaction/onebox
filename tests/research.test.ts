@@ -735,7 +735,7 @@ it('streams original X and Zhihu hits without starting official discovery or sum
   } finally { await session.close() }
 })
 
-it('opens only the selected cached excerpt, saves full text and reopens it without another lookup or completion badge', async () => {
+it('opens the selected cached excerpt first, then reopens full text without another lookup or completion badge', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
   const { sourceStore } = await import('../src/io/sourceStore')
@@ -778,6 +778,82 @@ it('opens only the selected cached excerpt, saves full text and reopens it witho
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
+it('reads just the next two filtered results and slides forward by one without waiting for SQLite', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    site: 'zhihu' as const, keyword: 'Demo', title: 'Topic', href: 'https://www.zhihu.com/question/1/answer/' + index,
+    excerpt: '正文' + index, truncated: index !== 0 && index !== 2,
+  }))
+  const x = { ...rows[1], site: 'x' as const, href: 'https://x.com/test/status/12' }
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [...rows.slice(0, 3), x, ...rows.slice(3)], more: false })
+  const writing = Promise.withResolvers<void>()
+  const save = vi.spyOn(sourceStore, 'save').mockReturnValue(writing.promise)
+  const post = vi.spyOn(siteSearch, 'post')
+  const detail = vi.spyOn(siteSearch, 'detail').mockImplementation(async href => ({ excerpt: '全文内容' + href.at(-1) }))
+  const host = document.body.appendChild(document.createElement('div'))
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  const open = (index: number) => click('.source-row:nth-child(' + (index + 1) + ') button')
+  const requests = () => detail.mock.calls.map(([href]) => href)
+  const body = () => host.querySelector('.source-prose')?.textContent
+  try {
+    await vi.waitFor(() => expect(body()).toBe('正文0'))
+    click('.source-tabs button:last-child')
+    open(2)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(requests()).toEqual([rows[3].href, rows[4].href])
+    expect(body()).toBe('正文2')
+    expect(host.querySelector('.source-reading')).toBeNull()
+    open(3)
+    expect(body()).toBe('全文内容3')
+    expect(host.querySelector('.source-reading')).toBeNull()
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(3))
+    expect(requests()).toEqual([rows[3].href, rows[4].href, rows[5].href])
+    expect(post).not.toHaveBeenCalled()
+    expect(siteSearch.start).not.toHaveBeenCalled()
+  } finally {
+    writing.resolve()
+    localStorage.removeItem('onebox.sourceSearch.recent')
+  }
+})
+
+it('drops the old lookahead on navigation and leaves cached neighbors in their slots', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    site: 'zhihu' as const, keyword: 'Demo', title: 'Topic', href: 'https://www.zhihu.com/question/1/answer/' + index,
+    excerpt: '正文' + index, truncated: ![0, 3, 4].includes(index),
+  }))
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: rows, more: false })
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const pending = Promise.withResolvers<{ excerpt: string }>()
+  const detail = vi.spyOn(siteSearch, 'detail').mockReturnValueOnce(pending.promise).mockResolvedValue({ excerpt: '完整正文' })
+  const host = document.body.appendChild(document.createElement('div'))
+  saveSearches([{ query: 'Demo', sites: ['zhihu'], resume: true }])
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const open = (index: number) => afterUiEvent(() => host.querySelectorAll<HTMLButtonElement>('.source-row button')[index].click())
+  try {
+    await vi.waitFor(() => expect(detail).toHaveBeenCalledExactlyOnceWith(rows[1].href))
+    open(1)
+    expect(host.querySelector('.source-reading[role=status]')?.textContent).toBe('读取中…')
+    open(3)
+    pending.resolve({ excerpt: '先前文章的全文' })
+    await vi.waitFor(() => expect(detail).toHaveBeenCalledTimes(2))
+    expect(detail.mock.calls.map(([href]) => href)).toEqual([rows[1].href, rows[5].href])
+    expect(host.querySelector('.source-prose')?.textContent).toBe('正文3')
+    expect(host.querySelector('.source-reading')).toBeNull()
+  } finally {
+    pending.resolve({ excerpt: '先前文章的全文' })
+    localStorage.removeItem('onebox.sourceSearch.recent')
+  }
+})
+
 it('fills only missing fields after refresh and shares the background read with an article click', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
@@ -785,12 +861,12 @@ it('fills only missing fields after refresh and shares the background read with 
   const { saveSearches } = await import('../src/io/siteSearch')
   const query = '上海清退网约车'
   const time = '2026-12-20T07:21:00.000Z'
-  const rows = [1, 2, 3].map(id => ({
+  const rows = [1, 2, 3, 4, 5].map(id => ({
     site: 'zhihu' as const, keyword: query, href: 'https://www.zhihu.com/question/12/answer/' + id,
-    excerpt: '正文' + id, title: query, publishedAt: id === 1 ? time : undefined, truncated: id === 2,
+    excerpt: '正文' + id, title: query, publishedAt: id === 1 || id === 4 ? time : undefined, truncated: id === 2 || id === 5,
   }))
   vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: rows, more: false })
-  const missing = vi.spyOn(sourceStore, 'missing').mockResolvedValueOnce(rows.slice(1).map(row => row.href)).mockResolvedValue([])
+  const missing = vi.spyOn(sourceStore, 'missing').mockResolvedValueOnce(rows.filter(row => !row.publishedAt).map(row => row.href)).mockResolvedValue([])
   const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
   const published = vi.spyOn(sourceStore, 'published').mockResolvedValue(undefined)
   const reading = Promise.withResolvers<{ excerpt: string; publishedAt: string }>()
@@ -801,7 +877,10 @@ it('fills only missing fields after refresh and shares the background read with 
   saveSearches([{ query, sites: ['zhihu'], resume: true }])
   const host = document.body.appendChild(document.createElement('div'))
   const onActivity = vi.fn()
-  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onActivity, onClose() {}, onInsert: () => false }), host)
+  const [visible, show] = createSignal(true)
+  dispose = render(() => createComponent(SourceSearch, {
+    siteSearch: true, get visible() { return visible() }, onActivity, onClose() {}, onInsert: () => false,
+  }), host)
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
   try {
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('正文1'))
@@ -816,11 +895,15 @@ it('fills only missing fields after refresh and shares the background read with 
     reading.resolve({ excerpt: '正文2补齐', publishedAt: time })
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('正文2补齐'))
     expect(save).toHaveBeenCalledExactlyOnceWith(query, [expect.objectContaining({ truncated: false, publishedAt: time })])
-    expect(published).toHaveBeenCalledExactlyOnceWith(rows[2], time)
+    await vi.waitFor(() => expect(published).toHaveBeenCalledExactlyOnceWith(rows[2], time))
     expect(rows[2].excerpt).toBe('正文3')
+    expect(detail.mock.calls.map(args => args[0])).toEqual([rows[1].href, rows[2].href])
+    afterUiEvent(() => show(false))
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    afterUiEvent(() => show(true))
     click('.source-field button')
     await vi.waitFor(() => expect(missing).toHaveBeenCalledTimes(2))
-    expect(detail.mock.calls.map(args => args[0])).toEqual([rows[1].href, rows[2].href])
+    expect(detail.mock.calls.map(args => args[0])).toEqual([rows[1].href, rows[2].href, rows[4].href])
     expect(onActivity.mock.calls.filter(([activity]) => activity === 'ready')).toHaveLength(2)
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })

@@ -75,7 +75,11 @@ export default function SourceSearch(props: {
   const [original, setOriginal] = createSignal<string>()
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
-  const expanded = new WeakMap<SearchItem, Promise<SearchItem>>()
+  const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
+  const backfill = new Map<Site, Map<string, SearchItem>>()
+  const attempted = new Set<string>()
+  const working = new Set<Site>()
+  let nearby: SearchItem[] = []
   let input!: HTMLInputElement
   let list: HTMLDivElement | undefined
   let session: ReturnType<typeof sourceSession> | undefined
@@ -149,6 +153,8 @@ export default function SourceSearch(props: {
     ? t('Search cache full. Clear saved results to cache more. Your notes are unaffected.')
     : t('Local search storage unavailable'))
   const startSearch = () => {
+    backfill.clear()
+    attempted.clear()
     setSearchActive(true)
     if (tracking) props.onActivity?.('running', true)
     else props.onActivity?.('running')
@@ -280,6 +286,10 @@ export default function SourceSearch(props: {
   }
   const reset = (starting = false) => {
     generation++
+    expanded.clear()
+    backfill.clear()
+    attempted.clear()
+    nearby = []
     clearActivity()
     submitted = ''
     if (!starting && research && recent()[0]?.resume) {
@@ -422,12 +432,14 @@ export default function SourceSearch(props: {
       if (item.missingMedia && !item.media?.length) return refreshMedia(item).then(() => ({ ...item }))
       return Promise.resolve(item)
     }
-    const cached = expanded.get(item)
-    if (cached) return cached
+    const key = sourceKey(item)
+    const cached = expanded.get(key)
+    if (cached) return Promise.resolve(cached)
     const id = generation
     const pending = (async () => {
       const min = item.excerpt.replace(/(?:展开)?阅读全文$/, '').trim().replace(/(?:…|\.\.\.)$/, '').trim().length
       const post = item.site === 'x' ? await publicPost(item).catch(() => null) : null
+      if (disposed || id !== generation || dismissed.has(key)) return item
       const preview = post?.excerpt?.trim()
       const result = preview && !post?.truncated && preview.length >= min && !/(?:…|\.\.\.)$/.test(preview)
         ? post : await siteSearch.detail(item.href)
@@ -435,47 +447,81 @@ export default function SourceSearch(props: {
       const media = item.site === 'official' ? [] : sourceMedia(item.site, result?.media)
       if ((!text && (item.excerpt || !media.length)) || (text && text.length < min)) throw new Error()
       const full = { ...item, excerpt: text || '', truncated: false, media: media.length ? media : item.media,
+        missingMedia: media.length ? false : item.missingMedia,
         publishedAt: item.publishedAt ?? publicationTime({ href: item.href, publishedAt: result?.publishedAt }) }
-      if (full.missingMedia && !full.media?.length) await refreshMedia(full)
-      if (!disposed && id === generation && !dismissed.has(sourceKey(item))) await store(submitted, [full])
+      if (!disposed && id === generation && !dismissed.has(key)) {
+        expanded.set(key, full)
+        // Display the article immediately. The ordered SQLite write can finish independently.
+        void store(submitted, [full])
+      }
       return full
     })().catch(() => {
-      expanded.delete(item)
+      if (id === generation) expanded.delete(key)
       return item
     })
-    expanded.set(item, pending)
+    expanded.set(key, pending)
     return pending
   }
-  // One native reader per site. Share reads with article clicks and never
-  // queue an entire search ahead of the article the user wants to open.
+  // During reading, only the next two rows in the current filter are eligible.
+  // Resume the rest of an explicit search's backfill when leaving Research.
+  const drain = async (site: Site) => {
+    if (working.has(site)) return
+    working.add(site)
+    try {
+      while (!disposed && !storageError()) {
+        const queue = backfill.get(site)
+        const row = props.visible === false ? queue?.values().next().value : nearby.find(candidate => {
+          if (candidate.site !== site) return false
+          const key = sourceKey(candidate)
+          return queue?.has(key) || (candidate.truncated && !expanded.has(key) && !attempted.has(key))
+        })
+        if (!row) return
+        const key = sourceKey(row)
+        queue?.delete(key)
+        attempted.add(key)
+        if (dismissed.has(key)) continue
+        const cached = expanded.get(key)
+        if (cached instanceof Promise) {
+          await cached
+          continue
+        }
+        const item = cached ?? row
+        if (item.truncated) {
+          await expand(item)
+        } else if (!item.publishedAt) {
+          const current = session
+          let time = publicationTime(item)
+          if (!time) {
+            const data = await siteSearch.detail(item.href).catch(() => null)
+            time = publicationTime({ href: item.href, publishedAt: data?.publishedAt })
+          }
+          if (!time || disposed || session !== current || dismissed.has(key)) continue
+          await sourceStore.published(item, time)
+          item.publishedAt = time
+        }
+      }
+    } catch (error) {
+      if (!disposed) storageFailed(error)
+    } finally {
+      working.delete(site)
+    }
+  }
   const fillMissing = async (sites: Site[], rows: SearchItem[]) => {
     const current = session
     const valid = () => !disposed && session === current && !searchActive() && !storageError()
     try {
       const missing = new Set(await sourceStore.missing({ sites, query: submitted }))
       if (!missing.size || !valid()) return
-      const queue = rows.filter(item => missing.has(sourceKey(item)))
-      await Promise.all(sites.map(async site => {
-        for (const row of queue) {
-          if (!valid()) return
-          if (row.site !== site || dismissed.has(sourceKey(row))) continue
-          const cached = expanded.get(row)
-          const item = cached ? await cached : row
-          if (!valid()) return
-          if (item.truncated) {
-            if (!cached) await expand(item)
-          } else if (!item.publishedAt) {
-            let time = publicationTime(item)
-            if (!time) {
-              const data = await siteSearch.detail(item.href).catch(() => null)
-              time = publicationTime({ href: item.href, publishedAt: data?.publishedAt })
-            }
-            if (!time || !valid() || dismissed.has(sourceKey(item))) continue
-            await sourceStore.published(item, time)
-            item.publishedAt = time
-          }
+      for (const site of sites) {
+        const queue = new Map<string, SearchItem>()
+        for (const row of rows) {
+          if (row.site !== site) continue
+          const key = sourceKey(row)
+          if (missing.has(key) && !attempted.has(key)) queue.set(key, row)
         }
-      }))
+        backfill.set(site, queue)
+        void drain(site)
+      }
     } catch (error) {
       if (valid()) storageFailed(error)
     }
@@ -484,6 +530,8 @@ export default function SourceSearch(props: {
   const read = async (item?: SearchItem, fetch = true) => {
     const id = ++readId
     closeClipMenu()
+    const cached = fetch && item?.truncated && expanded.get(sourceKey(item))
+    if (cached && !(cached instanceof Promise)) item = cached
     setDetail(item)
     setReading(fetch && !!(item?.truncated || item?.missingMedia))
     if (!fetch || (!item?.truncated && !item?.missingMedia)) return
@@ -491,12 +539,41 @@ export default function SourceSearch(props: {
     if (id !== readId || disposed) return
     setDetail(full)
     setReading(false)
+    // Only the open article needs missing preview metadata. Don't hold its
+    // text back while resolving the preview.
+    if (item.truncated && !full.truncated && full.missingMedia && !full.media?.length) {
+      const media = await refreshMedia(full)
+      if (media.length && id === readId && !disposed) setDetail({ ...full })
+    }
   }
   createEffect(() => [active(), !localOnly(), props.visible !== false] as const, ([item, online, visible]) => {
     if (!visible) return
     setShowMedia(online)
     void read(item, online)
   })
+  createEffect(() => [active(), result(), filter(), props.visible, localOnly(), original()] as const,
+    ([item, snapshot, site, visible, local, page]) => {
+      nearby = []
+      if (!props.siteSearch || local || page) return
+      if (visible === false) {
+        queueMicrotask(() => {
+          for (const site of SITES) void drain(site)
+        })
+        return
+      }
+      if (!item) return
+      // Use the filtered results even at the edge of the rendered batch.
+      // A brief dwell avoids fetching articles the reader skips past.
+      const timer = setTimeout(() => {
+        const rows = filtered(snapshot, site)
+        const index = rows.indexOf(item)
+        if (index < 0) return
+        nearby = rows.slice(index + 1, index + 3).filter(row =>
+          !snapshot.issues.some(issue => issue.site === row.site))
+        for (const site of SITES) void drain(site)
+      }, 250)
+      return () => clearTimeout(timer)
+    })
   const copy = async () => {
     try {
       const full = localOnly() ? selected() : await Promise.all(selected().map(expand))
@@ -770,7 +847,7 @@ export default function SourceSearch(props: {
                 <Show when={showMedia() && !reading() && item.missingMedia && !item.media?.length}>
                   <button onClick={() => { fallback.delete(item); void read(item) }}>{t('Retry')}</button>
                 </Show>
-                <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
+                <Show when={reading()}><div class="source-reading" role="status">{t('Reading…')}</div></Show>
                 <Show when={!reading() && item.truncated}>
                   <button onClick={() => void read(active())}>{localOnly() ? t('Load full text online') : t('Could not load. Retry')}</button>
                 </Show>
