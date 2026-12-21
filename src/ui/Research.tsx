@@ -2,6 +2,7 @@ import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
+import type { Connect } from '../io/researchSites'
 import type { Project } from '../core/research'
 import { createSiteLogin } from './SiteLogin'
 import ResearchReport from './ResearchReport'
@@ -114,7 +115,22 @@ export default function Research(props: {
     const task = controller = new AbortController()
     setError('')
     setStatus(t('Preparing research…'))
-    const deadline = setTimeout(() => task.abort('timeout'), 900000)
+    // Waiting for a platform sign-in is user time. Preserve the remaining
+    // research budget across both signing in and skipping the site.
+    let remaining = 15 * 60000
+    let started = performance.now()
+    const expire = () => task.abort('timeout')
+    let deadline = setTimeout(expire, remaining)
+    const signInToSite: Connect = async (site, query, signal) => {
+      clearTimeout(deadline)
+      remaining -= performance.now() - started
+      try {
+        return await connect(site, query, signal)
+      } finally {
+        started = performance.now()
+        if (!signal.aborted) deadline = setTimeout(expire, Math.max(0, remaining))
+      }
+    }
     try {
       const email = await account()
       task.signal.throwIfAborted()
@@ -122,7 +138,7 @@ export default function Research(props: {
       const current = project()
       const earlier = current?.versions ?? []
       const result = await research({ question: text, earlier, account: email,
-        connect: props.siteSearch ? connect : undefined },
+        connect: props.siteSearch ? signInToSite : undefined },
         task.signal, setStatus)
       task.signal.throwIfAborted()
       if (!result.paragraphs.length) {
@@ -135,7 +151,7 @@ export default function Research(props: {
       saveHistory([updated, ...history().filter(row => row.id !== updated.id)])
     } catch (reason) {
       if (!disposed && !task.signal.aborted) setError(message(reason))
-      if (!disposed && task.signal.reason === 'timeout') setError(t('Research timed out. Try again.'))
+      if (!disposed && task.signal.reason === 'timeout') setError(t('Research timed out after 15 minutes during “{0}”.', status()))
     } finally {
       clearTimeout(deadline)
       controller = undefined

@@ -3,9 +3,48 @@ import type { Coverage, Passage } from '../core/research'
 import { postLink, siteSearch, sources, type Site, type Source } from './siteSearch'
 
 export const SITE_LIMIT = 50
+const idleLimit = 18000
+const siteTimeout = Symbol('site timeout')
+
+// Check the deadline during native calls too. A stalled WebKit callback must
+// not hold up the other platform or discard evidence already collected.
+async function waitForSite<T>(request: Promise<T>, signal: AbortSignal, until: number) {
+  const limit = Promise.withResolvers<never>()
+  const abort = () => limit.reject(signal.reason)
+  const timer = setTimeout(() => limit.reject(siteTimeout), Math.max(0, until - Date.now()))
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await Promise.race([request, limit.promise])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 export type Connect = (site: Site, query: string, signal: AbortSignal) => Promise<boolean>
 export const siteName = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
 export const itemKey = (href: string) => postLink(href) ?? href.match(/\/answer\/(\d+)$/)?.[0] ?? href
+
+// Only a positive login signal warrants a prompt. Inconclusive checks fall
+// through to the usual login detection on the actual search page.
+export async function needsSignIn(site: Site, signal: AbortSignal) {
+  const until = Date.now() + 6000
+  try {
+    signal.throwIfAborted()
+    await waitForSite(siteSearch.check(site), signal, until)
+    while (Date.now() < until) {
+      signal.throwIfAborted()
+      const raw = await waitForSite(siteSearch.poll(site), signal, until)
+      if (raw) return JSON.parse(raw).status === 'login'
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+  } catch {
+    signal.throwIfAborted()
+  } finally {
+    void siteSearch.frame(undefined, site).catch(() => {})
+  }
+  return false
+}
 
 // A question is a route to answers, not a sample. Keep result and question
 // pages in one per-site ledger so that overlapping feeds cannot inflate counts.
@@ -39,19 +78,20 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
     progress()
   }
   const scan = async (query: string, question?: string) => {
-    const start = () => question ? siteSearch.question(question) : siteSearch.start(site, query, undefined)
+    let lastUpdate = Date.now()
+    const wait = <T>(request: Promise<T>) => waitForSite(request, signal, Math.min(deadline, lastUpdate + idleLimit))
+    const start = () => wait(question ? siteSearch.question(question) : siteSearch.start(site, query, undefined))
     signal.throwIfAborted()
     await start()
     let stalled = 0
-    let lastUpdate = Date.now()
     while (!full()) {
       signal.throwIfAborted()
-      if (Date.now() - lastUpdate > 18000 && question && Date.now() < deadline) return
-      if (Date.now() >= deadline || Date.now() - lastUpdate > 18000) {
+      if (Date.now() - lastUpdate >= idleLimit && question && Date.now() < deadline) return
+      if (Date.now() >= deadline || Date.now() - lastUpdate >= idleLimit) {
         coverage.issue = 'timeout'
         return
       }
-      const raw = await siteSearch.poll(site)
+      const raw = await wait(siteSearch.poll(site))
       signal.throwIfAborted()
       const result = raw && JSON.parse(raw)
       if (result?.status === 'login') {
@@ -70,8 +110,8 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         const before = rows.size + topics.size
         collect(result.items, question)
         if (full() || !result.paged) return
-        const moved = await siteSearch.advance(site)
         if (rows.size + topics.size > before) lastUpdate = Date.now()
+        const moved = await wait(siteSearch.advance(site))
         stalled = moved || rows.size + topics.size > before ? 0 : stalled + 1
         if (stalled >= 6) return
       }
@@ -92,11 +132,11 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         await scan(query, id)
       }
     }
-  } catch {
+  } catch (reason) {
     signal.throwIfAborted()
-    coverage.issue = 'error'
+    coverage.issue = reason === siteTimeout ? 'timeout' : 'error'
   } finally {
-    await siteSearch.frame(undefined, site).catch(() => {})
+    void siteSearch.frame(undefined, site).catch(() => {})
   }
   signal.throwIfAborted()
   // Prefer the full post/answer to a truncated card. The site detail reader
@@ -108,7 +148,11 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
     signal.throwIfAborted()
     if (Date.now() >= readUntil) break
     status(t('Reading {0} originals · {1}/{2}', siteName(site), index + 1, clipped.length))
-    const fullText = await siteSearch.detail(row.href).catch(() => null)
+    const fullText = await waitForSite(siteSearch.detail(row.href), signal, Math.min(readUntil, Date.now() + idleLimit))
+      .catch(reason => {
+        if (reason === siteTimeout) coverage.issue ??= 'timeout'
+        return null
+      })
     signal.throwIfAborted()
     if (fullText?.excerpt?.trim() && fullText.excerpt.length >= row.excerpt.replace(/(?:…|\.{3})$/, '').length) {
       row.excerpt = fullText.excerpt

@@ -35,6 +35,7 @@ function fixture() {
     listeners.add(handler)
     return () => listeners.delete(handler)
   })
+  vi.spyOn(siteSearch, 'check').mockResolvedValue(undefined)
   vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
   vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
   vi.spyOn(siteSearch, 'poll').mockResolvedValue('{"status":"empty"}')
@@ -200,6 +201,8 @@ it('visits actual official channels, then takes 50 X posts and 50 individual ans
   vi.spyOn(siteSearch, 'advance').mockResolvedValue(true)
   vi.spyOn(siteSearch, 'question').mockImplementation(async id => { order.push('topic:' + id) })
   vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce(ready(list(x, 1, 25), true))
     .mockResolvedValueOnce(ready(list(x, 20, 40)))
     .mockResolvedValueOnce(ready([{ title: 'Question', href: zh }, ...list(zh + '/answer/', 1, 1)]))
@@ -223,6 +226,8 @@ it('resumes X after sign-in, keeps real totals when sparse and continues when a 
   fixture()
   const connect = vi.fn(async (site: string) => site === 'x')
   vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"login"}')
     .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://x.com/user/status/123","excerpt":"short…","truncated":true}]}')
     .mockResolvedValueOnce('{"status":"login"}')
@@ -233,17 +238,133 @@ it('resumes X after sign-in, keeps real totals when sparse and continues when a 
   expect(result.gaps.join(' ')).toContain('知乎')
 })
 
-it('shows a platform login only when blocked, lets the user skip that site and still analyzes the remaining material', async () => {
-  fixture()
+it('checks both sessions before discovery and never searches or prompts again for a skipped site', async () => {
+  const { start } = fixture()
   vi.mocked(siteSearch.poll).mockImplementation(async site =>
     site === 'login' ? null : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
   const { host, ask, click } = mount()
   ask('build cache')
   await vi.waitFor(() => expect(host.querySelector('.source-login[open]')?.textContent).toContain('x.com'))
+  expect(vi.mocked(siteSearch.check).mock.calls).toEqual([['x'], ['zhihu']])
+  expect(start).not.toHaveBeenCalled()
+  expect(siteSearch.start).toHaveBeenCalledOnce()
+  expect(siteSearch.start).toHaveBeenCalledWith('x', '', expect.any(Object))
   expect(host.querySelector('.source-login button')?.textContent).toBe('跳过此平台')
   click('.source-login button')
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
   expect(host.querySelector('.source-login')).toBeNull()
+  expect(siteSearch.start).toHaveBeenCalledTimes(2)
   expect(siteSearch.start).toHaveBeenLastCalledWith('zhihu', '构建缓存', undefined)
   expect(host.querySelector('.research-meta')?.textContent).toContain('X 0/50')
+})
+
+it('keeps the research running when a login prompt is left open beyond 15 minutes', async () => {
+  fixture()
+  vi.mocked(siteSearch.poll).mockImplementation(async site =>
+    site === 'login' ? new Promise<string>(() => {}) : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
+  const { host, ask, click } = mount()
+  vi.useFakeTimers()
+  try {
+    ask('rattle')
+    await vi.advanceTimersByTimeAsync(100)
+    afterUiEvent(() => {})
+    expect(host.querySelector('.source-login[open]')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(16 * 60000)
+    afterUiEvent(() => {})
+    expect(host.querySelector('.source-login[open]')).not.toBeNull()
+    click('.source-login button')
+    await vi.advanceTimersByTimeAsync(100)
+    afterUiEvent(() => {})
+    expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text)
+    expect(host.querySelector('[role=alert]')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('continues to Zhihu and reviews the evidence even if X stops responding', async () => {
+  fixture()
+  vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce(JSON.stringify({
+      status: 'ready', paged: true, items: [{ href: 'https://x.com/user/status/123', excerpt: 'An earlier result' }],
+    }))
+  vi.spyOn(siteSearch, 'advance').mockImplementation(() => new Promise<boolean>(() => {}))
+  vi.useFakeTimers()
+  try {
+    const result = research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
+    await vi.advanceTimersByTimeAsync(18001)
+    expect(siteSearch.start).toHaveBeenLastCalledWith('zhihu', '构建缓存', undefined)
+    const report = await result
+    expect(report.coverage?.[0]).toMatchObject({ site: 'x', count: 1, issue: 'timeout' })
+    expect(report.gaps.join(' ')).toContain('X · 搜索超时')
+    expect(report.paragraphs).toEqual([answer])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('guides sign-in one site at a time before running the first discovery turn', async () => {
+  const { start } = fixture()
+  vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"login"}')
+    .mockResolvedValueOnce('{"status":"login"}')
+    .mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce('{"status":"connected"}')
+  const { host, ask } = mount()
+  ask('rattle')
+  await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  const calls = vi.mocked(siteSearch.start).mock
+  expect(calls.calls.map(([site, query]) => [site, query])).toEqual([
+    ['x', ''], ['zhihu', ''], ['x', 'build cache'], ['zhihu', '构建缓存'],
+  ])
+  expect(calls.invocationCallOrder[1]).toBeLessThan(start.mock.invocationCallOrder[0])
+  expect(host.querySelector('.source-login')).toBeNull()
+})
+
+it('bounds inconclusive sign-in checks and prompts only if the actual search needs sign-in', async () => {
+  fixture()
+  vi.mocked(siteSearch.check).mockImplementation(() => new Promise<void>(() => {}))
+  vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"login"}')
+  const connect = vi.fn(async () => true)
+  vi.useFakeTimers()
+  try {
+    const pending = research({ ...options, connect }, new AbortController().signal, () => {})
+    await vi.advanceTimersByTimeAsync(5999)
+    expect(connect).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(connect).toHaveBeenCalledOnce()
+    expect(connect).toHaveBeenCalledWith('x', 'build cache', expect.any(AbortSignal))
+    expect((await pending).paragraphs).toEqual([answer])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('resumes the remaining research budget after sign-in and reports the timed-out step', async () => {
+  const { start } = fixture()
+  vi.mocked(siteSearch.check).mockImplementation(async () => new Promise<void>(resolve => setTimeout(resolve, 4000)))
+  vi.mocked(siteSearch.poll).mockImplementation(async site =>
+    site === 'login' ? new Promise<string>(() => {}) : site === 'x' ? '{"status":"login"}' : '{"status":"connected"}')
+  start.mockResolvedValueOnce('slow-discovery')
+  vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
+  const { host, ask, click } = mount()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] })
+  try {
+    ask('rattle')
+    await vi.advanceTimersByTimeAsync(64000)
+    afterUiEvent(() => {})
+    click('.source-login button')
+    await vi.advanceTimersByTimeAsync(895900)
+    afterUiEvent(() => {})
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(200)
+    afterUiEvent(() => {})
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('15 分钟')
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('核对官网')
+    expect(ai.stop).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
 })

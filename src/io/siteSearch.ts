@@ -80,6 +80,7 @@ export function saveSearches(entries: RecentSearch[]) {
 }
 
 export const siteSearch = {
+  check: (site: Site) => invoke('site_search', { site, query: '', check: true }),
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
   question: (question: string) => invoke('site_search', { site: 'zhihu', query: '', question }),

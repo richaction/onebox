@@ -8,6 +8,16 @@
   if (/^\/(signin|login|i\/flow\/login|i\/jf\/onboarding\/web)(\/|$)/.test(location.pathname)) {
     return state('login')
   }
+  // A home URL alone does not establish sign-in. Never read the home feed.
+  if (/^\/(home|follow|hot)?\/?$/.test(location.pathname)) {
+    if (find(x
+      ? '[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="AppTabBar_Profile_Link"], a[href="/compose/post"], a[href="/notifications"]'
+      : '.AppHeader-profile, .AppHeader-userInfo .Avatar')) return state('connected')
+    if (find(x
+      ? '[data-testid="loginButton"], a[href="/i/flow/login"], input[autocomplete="username"]'
+      : '.SignFlow, .SignContainer, .Modal-signFlow, .AppHeader-login, a[href="/signin"]')) return state('login')
+    return null
+  }
   const text = node => (node?.innerText || node?.textContent || '').trim()
   const items = []
   const question = !x && location.pathname.match(/^\/question\/(\d+)\/?$/)?.[1]

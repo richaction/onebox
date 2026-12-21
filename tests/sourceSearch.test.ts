@@ -709,3 +709,14 @@ it('identifies separate Zhihu answers within a question and ignores unrelated li
     { title: '构建缓存', href: 'https://www.zhihu.com/question/42/answer/2', excerpt: '另一条回答' },
   ])
 })
+
+it('checks sign-in markers without reading the feed or inferring a session from the home URL', () => {
+  const x = 'https://x.com/home'
+  const zhihu = 'https://www.zhihu.com/'
+  expect(snapshot('<article>Feed text</article>', x)).toBeNull()
+  expect(snapshot('<a href="/i/flow/login"></a>', 'https://x.com/')).toEqual({ status: 'login' })
+  expect(snapshot('<a href="/notifications"></a><article>Feed text</article>', x)).toEqual({ status: 'connected' })
+  expect(snapshot('<button class="AppHeader-login"></button>', zhihu)).toEqual({ status: 'login' })
+  expect(snapshot('<div class="AppHeader-profile">Name</div>', zhihu)).toEqual({ status: 'connected' })
+  expect(snapshot('<div class="AppHeader-profile"></div>', 'https://other.example/')).toBeNull()
+})

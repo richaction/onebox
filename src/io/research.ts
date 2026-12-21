@@ -2,8 +2,8 @@ import { t } from '../i18n'
 import { checkedDraft, checkedGroups, distinctPassages, limitPassage, publicLink, type Coverage, type Draft, type Group, type Passage, type Report } from '../core/research'
 import { invoke } from './invoke'
 import { ai } from './ai'
-import { collectSite, itemKey, siteName, type Connect } from './researchSites'
-import { postLink, siteSearch, SITES } from './siteSearch'
+import { collectSite, itemKey, needsSignIn, siteName, type Connect } from './researchSites'
+import { postLink, siteSearch, SITES, type Site } from './siteSearch'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
 export const researchPages = {
@@ -19,6 +19,19 @@ export type Request = {
 
 export async function research(request: Request, signal: AbortSignal, status: (message: string) => void): Promise<Report> {
   const { question, earlier } = request
+  const skipped = new Set<Site>()
+  if (request.connect) {
+    status(t('Checking X and Zhihu sign-in…'))
+    const required = await Promise.all(SITES.map(site => needsSignIn(site, signal)))
+    for (const [index, site] of SITES.entries()) {
+      signal.throwIfAborted()
+      if (!required[index]) continue
+      status(t('Waiting for {0} sign-in…', siteName(site)))
+      if (!await request.connect(site, '', signal)) skipped.add(site)
+    }
+    signal.throwIfAborted()
+    status(t('Preparing research…'))
+  }
   const model = await preferredModel()
   const checkAccount = async () => {
     signal.throwIfAborted()
@@ -81,8 +94,8 @@ export async function research(request: Request, signal: AbortSignal, status: (m
   const excluded = new Set(collected.map(item => itemKey(item.url!)))
   for (const site of SITES) {
     await checkAccount()
-    if (!request.connect) {
-      coverage.push({ site, count: 0, partial: 0, queries: [], issue: 'unsupported' })
+    if (!request.connect || skipped.has(site)) {
+      coverage.push({ site, count: 0, partial: 0, queries: [], issue: skipped.has(site) ? 'login' : 'unsupported' })
       continue
     }
     const keywords = site === 'x' ? plan.xQueries : plan.zhihuQueries
