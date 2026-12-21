@@ -877,3 +877,34 @@ it('loads motion on visibility, pauses offscreen and imports MP4 animations as l
   }
   expect(visibility.size).toBe(0)
 })
+
+it('distinguishes a paid Zhihu answer from a timeout and accepts short full text without the search author', async () => {
+  const row = { site: 'zhihu' as const, keyword: '上海', title: '上海网约车', href: 'https://www.zhihu.com/question/11/answer/12',
+    excerpt: '618：短回答阅读全文', truncated: true }
+  saveSearches([{ query: row.keyword, sites: ['zhihu'], resume: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [row], more: false })
+  const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const detail = vi.spyOn(siteSearch, 'detail').mockRejectedValueOnce(new Error('site-paid'))
+    .mockResolvedValueOnce(null).mockResolvedValueOnce({ excerpt: '短回答' })
+  const dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const issue = () => host.querySelector('.source-read-issue')?.textContent
+  const retry = () => afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-read-issue button')!.click())
+  try {
+    await vi.waitFor(() => expect(issue()).toContain('付费'))
+    expect(host.querySelector('.source-prose')?.textContent).toBe('618：短回答')
+    retry()
+    await vi.waitFor(() => expect(issue()).toContain('超时'))
+    expect(save).not.toHaveBeenCalled()
+    retry()
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('短回答'))
+    expect(issue()).toBeUndefined()
+    expect(save).toHaveBeenCalledOnce()
+  } finally {
+    dispose()
+    host.remove()
+    load.mockRestore()
+    save.mockRestore()
+    detail.mockRestore()
+  }
+})
