@@ -62,8 +62,8 @@ export default function SourceSearch(props: {
   const [savedCount, setSavedCount] = createSignal(0)
   const savedKeys = new Set<string>()
   let pendingWrites = 0
+  let searchActive = false
   const [localOnly, setLocalOnly] = createSignal(false)
-  const restored = new WeakSet<SearchItem>()
   const [showMedia, setShowMedia] = createSignal(false)
   const [progress, setProgress] = createSignal('')
   let download: AbortController | undefined
@@ -145,15 +145,24 @@ export default function SourceSearch(props: {
   const storageFailed = (error?: unknown) => setStorageError(String(error).includes('search cache full')
     ? t('Search cache full. Clear saved results to cache more. Your notes are unaffected.')
     : t('Local search storage unavailable'))
-  // Count only keys read from SQLite or acknowledged after a committed write.
-  // A fresh hit may replace a cached row without changing its identity.
+  const startSearch = () => {
+    searchActive = true
+    props.onActivity?.('running')
+  }
+  const clearActivity = () => {
+    searchActive = false
+    props.onActivity?.()
+  }
+  // Local reads, filter changes and full-text saves can update the counter,
+  // but only a live search can produce a completion notification.
   const updateStatus = (snapshot: SearchSnapshot) => {
     const count = snapshot.rows.reduce((n, row) => n + Number(savedKeys.has(sourceKey(row))), 0)
     setSavedCount(count)
-    if (snapshot === blank) props.onActivity?.()
-    else if (snapshot.busy || pendingWrites) props.onActivity?.('running')
-    else if (snapshot.rows.length) props.onActivity?.(count === snapshot.rows.length ? 'ready' : 'failed')
-    else props.onActivity?.(snapshot.issues.length ? 'failed' : 'summary')
+    if (!searchActive || snapshot.busy || pendingWrites) return
+    searchActive = false
+    if (snapshot.issues.some(issue => issue.kind === 'login')) props.onActivity?.('login')
+    else if (snapshot.issues.length || count !== snapshot.rows.length) props.onActivity?.('failed')
+    else props.onActivity?.(count ? 'ready' : 'summary')
   }
   const store = async (query: string, items: SearchItem[], initial = false) => {
     const id = generation
@@ -245,6 +254,7 @@ export default function SourceSearch(props: {
   }
   const reset = (starting = false) => {
     generation++
+    clearActivity()
     submitted = ''
     if (!starting && research && recent()[0]?.resume) {
       setRecent(saveSearches(recent().map(item => ({ ...item, resume: undefined }))))
@@ -292,7 +302,6 @@ export default function SourceSearch(props: {
       setRecent(saveSearches([{ ...entry, ...(research && { resume: true }) }, ...older]))
     }
     setResult({ ...blank, busy: true })
-    props.onActivity?.('running')
     await closed
     if (id !== generation) return
     let offset = 0
@@ -300,10 +309,7 @@ export default function SourceSearch(props: {
       try {
         const batch = await sourceStore.load(entry, offset)
         offset += batch.items.length
-        if (id === generation) for (const item of batch.items) {
-          savedKeys.add(sourceKey(item))
-          if (research) restored.add(item)
-        }
+        if (id === generation) for (const item of batch.items) savedKeys.add(sourceKey(item))
         return batch
       } catch {
         if (id === generation) storageFailed()
@@ -329,12 +335,18 @@ export default function SourceSearch(props: {
     session = research && !link && !local
       ? researchResults(entry.query, targets, publish, previous, save, loadMore, dismissed)
       : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadMore)
+    if (!local && !knownLink) startSearch()
     session.start()
+  }
+  const retry = (site: SearchItem['site']) => {
+    if (!session) return
+    startSearch()
+    session.retry(site)
   }
   const signIn = async (site: SearchItem['site']) => {
     if (site === 'official') return
     const current = session
-    if (await connect(site, submitted) && !disposed && session === current) current?.retry(site)
+    if (await connect(site, submitted) && !disposed && session === current) retry(site)
   }
 
   // Share one public lookup between failed images and missing video posters.
@@ -367,9 +379,11 @@ export default function SourceSearch(props: {
     if (cached) return cached
     const id = generation
     const pending = (async () => {
-      const min = item.excerpt.replace(/(?:…|\.\.\.)$/, '').trim().length
+      const min = item.excerpt.replace(/(?:展开)?阅读全文$/, '').trim().replace(/(?:…|\.\.\.)$/, '').trim().length
       const post = item.site === 'x' ? await publicPost(item).catch(() => null) : null
-      const result = post?.excerpt?.trim() && post.excerpt.trim().length >= min ? post : await siteSearch.detail(item.href)
+      const preview = post?.excerpt?.trim()
+      const result = preview && !post?.truncated && preview.length >= min && !/(?:…|\.\.\.)$/.test(preview)
+        ? post : await siteSearch.detail(item.href)
       const text = result?.excerpt?.trim()
       const media = item.site === 'official' ? [] : sourceMedia(item.site, result?.media)
       if (!text && !item.excerpt && media.length) return { ...item, media, truncated: false }
@@ -398,9 +412,10 @@ export default function SourceSearch(props: {
     setDetail(full)
     setReading(false)
   }
-  createEffect(() => [active(), !localOnly()] as const, ([item, online]) => {
+  createEffect(() => [active(), !localOnly(), props.visible !== false] as const, ([item, online, visible]) => {
+    if (!visible) return
     setShowMedia(online)
-    void read(item, online && !(item && restored.has(item)))
+    void read(item, online)
   })
   const copy = async () => {
     try {
@@ -440,6 +455,7 @@ export default function SourceSearch(props: {
     if (!current) return
     void current.close()
     session = undefined
+    clearActivity()
     publish({ ...latest, busy: false, more: false, moreCached: false })
   }
   const insertClip = async (item: SearchItem, excerpt: string, displayed = item.excerpt) => {
@@ -555,7 +571,7 @@ export default function SourceSearch(props: {
             <Show when={issue.kind === 'login'} fallback={<>
               <span>{label(issue.site)} · {issue.kind === 'timeout' ? t('Search timed out.') :
                 issue.kind === 'account' ? t('Sign in with ChatGPT in the AI sidebar first') : t('Could not read results.')}</span>
-              <button onClick={() => session?.retry(issue.site)}>{t('Retry')}</button>
+              <button onClick={() => retry(issue.site)}>{t('Retry')}</button>
             </>}>
               <Show when={!items().length && issue.site === 'x'}>
                 <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
@@ -665,7 +681,7 @@ export default function SourceSearch(props: {
                 </Show>
                 <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
                 <Show when={!reading() && item.truncated}>
-                  <button onClick={() => void read(active())}>{localOnly() || restored.has(item) ? t('Load full text online') : t('Could not load. Retry')}</button>
+                  <button onClick={() => void read(active())}>{localOnly() ? t('Load full text online') : t('Could not load. Retry')}</button>
                 </Show>
               </div>
             </article>

@@ -735,6 +735,49 @@ it('streams original X and Zhihu hits without starting official discovery or sum
   } finally { await session.close() }
 })
 
+it('opens only the selected cached excerpt, saves full text and reopens it without another lookup or completion badge', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const x = { site: 'x' as const, keyword: 'Demo', href: 'https://x.com/demo/status/123', title: 'Demo', excerpt: 'First…', truncated: true }
+  const zh = { ...x, site: 'zhihu' as const, href: 'https://www.zhihu.com/question/12/answer/34', excerpt: 'Answer…阅读全文' }
+  const cache: import('../src/io/siteSearch').SearchItem[] = [x, zh]
+  vi.spyOn(sourceStore, 'load').mockImplementation(async () => ({ items: structuredClone(cache), more: false }))
+  const save = vi.spyOn(sourceStore, 'save').mockImplementation(async (_, items) => {
+    for (const item of items) cache[cache.findIndex(old => old.href === item.href)] = structuredClone(item)
+  })
+  const post = vi.spyOn(siteSearch, 'post').mockResolvedValue({ ...x, excerpt: 'First full post', truncated: false })
+  const detail = vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: 'Answer in full' })
+  const onActivity = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  const mount = () => render(() => createComponent(SourceSearch, { siteSearch: true, onActivity, onClose() {}, onInsert: () => false }), host)
+  const open = (index: number) => afterUiEvent(() => host.querySelectorAll<HTMLButtonElement>('.source-row button')[index].click())
+  const body = () => host.querySelector('.source-prose')?.textContent
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  try {
+    dispose = mount()
+    await vi.waitFor(() => expect(body()).toBe('First full post'))
+    expect(post).toHaveBeenCalledExactlyOnceWith(x.href)
+    expect(detail).not.toHaveBeenCalled()
+    open(1)
+    await vi.waitFor(() => expect(body()).toBe('Answer in full'))
+    expect(cache.every(item => !item.truncated)).toBe(true)
+    expect(host.textContent).not.toContain('联网查看全文')
+    dispose()
+    dispose = mount()
+    await vi.waitFor(() => expect(body()).toBe('First full post'))
+    open(1)
+    await vi.waitFor(() => expect(body()).toBe('Answer in full'))
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(detail).toHaveBeenCalledExactlyOnceWith(zh.href)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(siteSearch.start).not.toHaveBeenCalled()
+    expect(onActivity).not.toHaveBeenCalledWith('running')
+    expect(onActivity).not.toHaveBeenCalledWith('ready')
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
+})
+
 it('restores the entire keyword on reopen and only saves unseen hits on explicit search', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
@@ -743,7 +786,7 @@ it('restores the entire keyword on reopen and only saves unseen hits on explicit
   const rows = Array.from({ length: 143 }, (_, i) => ({
     site: i < 88 ? 'x' as const : 'zhihu' as const, keyword: 'Demo', title: 'Saved ' + i,
     href: i < 88 ? 'https://x.com/old/status/' + i : 'https://www.zhihu.com/question/12/answer/' + i,
-    excerpt: 'Saved text ' + i, truncated: i === 0,
+    excerpt: 'Saved text ' + i, truncated: i === 1,
   }))
   const load = vi.spyOn(sourceStore, 'load').mockImplementation(async (_, offset = 0) => ({
     items: rows.slice(offset, offset + 40), more: offset + 40 < rows.length,
@@ -854,6 +897,64 @@ it('lets a reader filter unranked sources and load a video only on click', async
   await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('sample.mp4'))
   expect(start).not.toHaveBeenCalled()
   localStorage.removeItem('onebox.sourceSearch.recent')
+})
+
+it('signals completion once after both sites and the final save, never for a filter change, failed site or cancel', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const zhihu = Promise.withResolvers<string>()
+  const commit = Promise.withResolvers<void>()
+  const canceled = Promise.withResolvers<string>()
+  const old = { site: 'x' as const, keyword: 'Demo', title: 'Old', excerpt: 'Saved', href: 'https://x.com/old/status/1' }
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [old], more: false })
+  const save = vi.spyOn(sourceStore, 'save').mockImplementation(() => commit.promise)
+  const checking = new Set<string>()
+  vi.mocked(siteSearch.check).mockImplementation(async site => { checking.add(site) })
+  let phase = 0
+  vi.mocked(siteSearch.poll).mockImplementation(async site => {
+    if (checking.delete(site)) return '{"status":"connected"}'
+    if (phase === 2) return canceled.promise
+    if (phase === 1) return site === 'x' ? '{"status":"error"}' : '{"status":"empty"}'
+    if (site === 'zhihu') return zhihu.promise
+    return JSON.stringify({ status: 'ready', items: [{ ...old, href: 'https://x.com/new/status/2' }] })
+  })
+  const onActivity = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onActivity, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  const completions = () => onActivity.mock.calls.filter(([state]) => state === 'ready').length
+  try {
+    const input = host.querySelector('input')!
+    input.value = 'Demo'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    click('.source-field button')
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+    expect(onActivity).toHaveBeenLastCalledWith('running')
+    zhihu.resolve('{"status":"empty"}')
+    await vi.waitFor(() => expect(host.querySelector('.source-running')).toBeNull())
+    expect(completions()).toBe(0)
+    commit.resolve()
+    await vi.waitFor(() => expect(completions()).toBe(1))
+    click('.source-tabs button:last-child')
+    expect(completions()).toBe(1)
+    phase = 1
+    click('.source-field button')
+    await vi.waitFor(() => expect(onActivity).toHaveBeenLastCalledWith('failed'))
+    expect(completions()).toBe(1)
+    phase = 2
+    click('.source-field button')
+    await vi.waitFor(() => expect(host.querySelector('.source-running button')).toBeTruthy())
+    click('.source-running button')
+    canceled.resolve('{"status":"empty"}')
+    expect(onActivity.mock.calls.at(-1)?.[0]).toBeUndefined()
+    expect(completions()).toBe(1)
+  } finally {
+    commit.resolve()
+    zhihu.resolve('{"status":"empty"}')
+    canceled.resolve('{"status":"empty"}')
+    localStorage.removeItem('onebox.sourceSearch.recent')
+  }
 })
 
 it('counts distinct committed results during refresh and reports an unsuccessful write', async () => {

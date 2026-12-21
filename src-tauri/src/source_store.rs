@@ -199,15 +199,13 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
             .optional()?;
         let mut post = None;
         if let Some((pk, previous)) = old {
-            // A search card may be shorter than the article already opened in detail.
-            if incoming.truncated
-                && !previous.truncated
-                && previous
-                    .excerpt
-                    .starts_with(incoming.excerpt.trim_end_matches(['…', '.']).trim_end())
-            {
+            // A snippet may start with the author or a mid-article match.
+            // Only another complete body may replace cached full text.
+            if incoming.truncated && !previous.truncated && !previous.excerpt.is_empty() {
                 incoming.excerpt.clone_from(&previous.excerpt);
                 incoming.truncated = false;
+                incoming.translation.clone_from(&previous.translation);
+                incoming.translation_engine.clone_from(&previous.translation_engine);
             }
             if incoming.excerpt == previous.excerpt && incoming.translation.is_none() {
                 incoming.translation.clone_from(&previous.translation);
@@ -573,6 +571,30 @@ mod tests {
         let mut link = query("https://x.com/i/status/1");
         link.link = Some(link.query.clone());
         assert_eq!(load(&db, link, 0, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reopened_cache_keeps_full_text_after_a_different_search_snippet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sources.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        initialize(&db).unwrap();
+        let mut teaser = row(1, "topic", "Author: excerpt…阅读全文");
+        teaser.item.truncated = true;
+        save(&mut db, vec![teaser]).unwrap();
+        save(&mut db, vec![row(1, "topic", "Full article with excerpt")]).unwrap();
+        drop(db);
+
+        let mut db = Connection::open(&path).unwrap();
+        initialize(&db).unwrap();
+        let mut another = row(1, "other", "article with…");
+        another.item.truncated = true;
+        save(&mut db, vec![another]).unwrap();
+        for term in ["topic", "other"] {
+            let items = load(&db, query(term), 0, 10).unwrap();
+            assert_eq!(items[0].excerpt, "Full article with excerpt");
+            assert!(!items[0].truncated);
+        }
     }
 
     #[test]

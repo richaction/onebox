@@ -9,7 +9,7 @@ const key = (query: string) => query.trim().toLowerCase()
 
 export function mergeSource(previous: SearchItem | undefined, incoming: SearchItem): SearchItem {
   if (!previous) return incoming
-  const keepFull = !previous.truncated && incoming.truncated && previous.excerpt.startsWith(incoming.excerpt.replace(/(?:…|\.\.\.)$/, '').trim())
+  const keepFull = !previous.truncated && incoming.truncated && !!previous.excerpt
   const excerpt = keepFull ? previous.excerpt : incoming.excerpt
   return {
     ...incoming, excerpt, truncated: keepFull ? false : incoming.truncated,
@@ -21,8 +21,8 @@ export function mergeSource(previous: SearchItem | undefined, incoming: SearchIt
         : old.kind === 'video' && old.index === media.index && old.page === media.page && old.poster === media.poster
       return same ? { ...media, animated: true } : media
     }) ?? previous.media,
-    translationEngine: incoming.translation ? incoming.translationEngine : excerpt === previous.excerpt ? previous.translationEngine : undefined,
-    translation: incoming.translation ?? (excerpt === previous.excerpt ? previous.translation : undefined),
+    translationEngine: !keepFull && incoming.translation ? incoming.translationEngine : excerpt === previous.excerpt ? previous.translationEngine : undefined,
+    translation: keepFull ? previous.translation : incoming.translation ?? (excerpt === previous.excerpt ? previous.translation : undefined),
   }
 }
 
