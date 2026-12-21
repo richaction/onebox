@@ -10,6 +10,9 @@ import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import Research, { type ResearchActivity } from './ui/Research'
+import SourceSearch from './ui/SourceSearch'
+import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
+import type { SearchItem } from './io/siteSearch'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -146,14 +149,18 @@ export default function App() {
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
   const [searching, setSearching] = createSignal(false)
+  const [archive, setArchive] = createSignal(false)
+  const [sourceNote, setSourceNote] = createSignal<string>()
+  const splitSearch = () => searching() && !archive() && !!sourceNote() && sourceNote() === path() && !preview()
+  let insertingClip = false
   const [researchActivity, setResearchActivity] = createSignal<ResearchActivity>()
   const researchBusy = () => researchActivity() === 'running' || researchActivity() === 'login'
   const researchLabel = () => {
     switch (researchActivity()) {
-      case 'running': return t('Research in progress')
+      case 'running': return t('Searching…')
       case 'login': return t('Sign in to continue research')
-      case 'ready': return t('Research complete')
-      case 'summary': return t('Research summary available')
+      case 'ready': return t('Search complete')
+      case 'summary': return t('No matches found.')
       case 'failed': return t('Research interrupted')
       default: return 'Research'
     }
@@ -177,7 +184,7 @@ export default function App() {
   // The side browser: a page opened from a document link, with the link's text while it still exists.
   const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
   createEffect(() => [path(), loading(), preview()] as const, () => {
-    setSearching(false)
+    if (!insertingClip && !(sourceNote() === path() && !preview() && !loading())) setSearching(false)
     setWechat(undefined)
     // The page stays when the document changes; it no longer points back into this document.
     setBrowser((current) => current && { request: current.request })
@@ -339,6 +346,12 @@ export default function App() {
     })
   }
   const sideBrowserAvailable = mac
+  createEffect(searching, open => {
+    if (!open) {
+      setArchive(false)
+      setSourceNote(undefined)
+    }
+  })
   const toggleSearch = () => {
     if (browser()) closeBrowser()
     if (!researchBusy()) setResearchActivity(undefined)
@@ -830,6 +843,56 @@ export default function App() {
   }
 
   const refreshWorkspace = () => setWorkspaceRevision((version) => version + 1)
+
+  // Open the daily note in the normal editor. All clips, manual edits, undo
+  // and conflict detection go through the same document and save queue.
+  const attached = new Map<string, string[]>()
+  const insertClip = async (items: SearchItem[], job?: SourceDownload) => {
+    const item = items[0]
+    if (items.length !== 1 || (!item.excerpt.trim() && !item.media?.length) || pendingOpen() || loading() || titleWrite || titleDue) return false
+    const root = workspace()?.root
+    let target = ''
+    const ok = await runFileAction(async current => {
+      insertingClip = true
+      try {
+        if (!await flush()) return false
+        target = await prepareSourceNote(item.keyword, root)
+        if (!target || disposed || !searching() || workspace()?.root !== root || pendingOpen()) return false
+        if (path() !== target && !await readDocument(current, target)) return false
+        if (readonly() || disposed || path() !== target || pendingOpen() || gallery()?.layout()) return false
+        setPreview(undefined)
+        setEmptyAfterDeletion(false)
+        if (sourceNote() !== target) attached.clear()
+        setSourceNote(target)
+        setLinkHistory([])
+        flushSolid()
+        const editor = current.editor
+        // Reuse attachments only while they are still in this note. Undo or
+        // manual deletion makes the next clip import the missing media again.
+        const doc = editor.state.doc
+        if (job && attached.size) {
+          const linked = new Set(relativeReferences(doc).map(ref => ref.href))
+          for (const [key, paths] of attached) if (!paths.every(path => linked.has(path))) attached.delete(key)
+        }
+        const blocks = job ? await downloadSourceBlocks([item], target, { ...job, attached }, documentImageReferences(doc))
+          : sourceBlocks([item])
+        if (job?.signal.aborted || disposed || editor.isDestroyed || pendingOpen() || path() !== target || readonly()) return false
+        const end = editor.isEmpty ? 0 : editor.state.doc.content.size
+        if (!editor.commands.insertContentAt(end, blocks)) return false
+        if (job) current.refreshImages()
+        refreshWorkspace()
+        setWorkspaceReveal(target)
+        requestAnimationFrame(() => {
+          if (path() === target && !editor.isDestroyed) editor.view.dom.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
+        })
+        return flush()
+      } catch (error) {
+        if (job?.signal.aborted) return false
+        throw error
+      } finally { insertingClip = false }
+    }, 'Could not save')
+    return ok ? [nameOf(target)] : false
+  }
 
   const chooseWorkspaceFolder = async () => open({
     directory: true, recursive: true, multiple: false,
@@ -1711,7 +1774,7 @@ export default function App() {
 
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
-    if (searching()) {
+    if (searching() && (!splitSearch() || event.key === 'Escape' || !(event.target instanceof Element && event.target.closest('.editor-current-content')))) {
       if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) setSearching(false)
       return
     }
@@ -2077,13 +2140,18 @@ export default function App() {
             </Show>
           </div>
         </Show>
-        <div class="editor-content">
+        <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={searching() || !!researchActivity()}>
-            <Research visible={searching()} onActivity={setResearchActivity} onClose={toggleSearch} siteSearch={mac}
+            <SourceSearch visible={searching() && !archive()} siteSearch={mac} onClose={toggleSearch}
+              onActivity={setResearchActivity} onInsert={insertClip} onHistory={() => setArchive(true)}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
+            <Show when={archive()}>
+              <Research archiveOnly siteSearch={false} onClose={() => setArchive(false)}
+                onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
+            </Show>
           </Show>
-          <div inert={searching() || !!selectionPreview()}
-            class={['editor-current-content', { 'editor-current-content-covered': searching() || !!selectionPreview() }]}>
+          <div inert={(searching() && !splitSearch()) || !!selectionPreview()}
+            class={['editor-current-content', { 'editor-current-content-covered': (searching() && !splitSearch()) || !!selectionPreview() }]}>
             <div class="editor-document" inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
               <div class="editor-document-main">

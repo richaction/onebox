@@ -789,25 +789,32 @@ it('keeps research alive while editing, announces completion and opens the exact
   const account = 'background@test'
   vi.spyOn(ai, 'account').mockResolvedValue({ email: account, plan: 'test' })
   vi.spyOn(ai, 'events').mockResolvedValue(() => {})
-  const pending = Promise.withResolvers<Awaited<ReturnType<typeof engine.research>>>()
-  const run = vi.spyOn(engine, 'research').mockImplementation(() => pending.promise)
+  const pending = Promise.withResolvers<void>()
+  const run = vi.spyOn(engine, 'searchOfficial').mockImplementation(async (_, __, publish) => {
+    await pending.promise
+    publish({ url: 'https://example.org/product', text: 'Original result', title: 'Rattle' })
+  })
+  const analyze = vi.spyOn(engine, 'research')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [], more: false })
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
   setup('第一版')
   const element = mount()
   const editor = await openDocument(element)
   const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLButtonElement>(selector)!.click())
   try {
     click('.source-search-toggle')
-    const input = element.querySelector<HTMLTextAreaElement>('.research textarea')!
+    const input = element.querySelector<HTMLInputElement>('.source-field input')!
     input.value = 'Rattle'
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
-    afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    afterUiEvent(() => input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
     expect(element.querySelector('.research-new')).toBeNull()
     click('.sources-heading button')
-    expect(element.querySelector('.research[hidden]')).not.toBeNull()
+    expect(element.querySelector('.source-research[hidden]')).not.toBeNull()
     expect(element.querySelector('.research-dot')?.getAttribute('data-state')).toBe('running')
     click('.source-search-toggle')
-    expect(element.querySelector('.research textarea')).toBe(input)
+    expect(element.querySelector('.source-field input')).toBe(input)
     expect(input.value).toBe('Rattle')
     click('.sources-heading button')
     const dialog = await import('@tauri-apps/plugin-dialog')
@@ -819,19 +826,93 @@ it('keeps research alive while editing, announces completion and opens the exact
     editor.view.focus()
     editor.commands.insertContent('后台编辑')
     expect(run.mock.calls[0][1].aborted).toBe(false)
-    pending.resolve({ question: 'Rattle', web: true, created: Date.now(), groups: [], sources: [], missed: [],
-      gaps: [], duplicates: 0, paragraphs: [{ kind: 'conclusion', text: 'Verified result', groups: [] }] })
-    await vi.waitFor(() => expect(element.querySelector('.research-notice')?.textContent).toContain('研究完成'))
+    pending.resolve()
+    await vi.waitFor(() => expect(element.querySelector('.research-notice')?.textContent).toContain('搜索完成'))
     expect(document.activeElement).toBe(editor.view.dom)
     expect(editor.getText()).toContain('后台编辑')
     expect(element.querySelector('.source-search-toggle .research-dot')?.getAttribute('data-state')).toBe('ready')
     expect(element.querySelector('.source-search-toggle .research-dot svg path')).not.toBeNull()
     click('.research-notice button')
-    expect(element.querySelector('.research-answer')?.textContent).toContain('Verified result')
+    expect(element.querySelector('.source-prose')?.textContent).toContain('Original result')
+    expect(analyze).not.toHaveBeenCalled()
     expect(element.querySelector('.research-notice')).toBeNull()
     expect(element.querySelector('.source-search-toggle .research-dot')).toBeNull()
     expect(run).toHaveBeenCalledOnce()
   } finally {
-    localStorage.removeItem('onebox.research.v1.' + account)
+    localStorage.removeItem('onebox.sourceSearch.recent')
   }
+})
+
+it('opens the Inbox note on the right and appends only selected passages without losing manual edits', async () => {
+  const engine = await import('../src/io/research')
+  const notes = await import('../src/core/sourceNotes')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const note = root + '/Inbox/2026-12-21_Rattle.md'
+  const prepare = vi.spyOn(notes, 'prepareSourceNote').mockResolvedValue(note)
+  const images = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([{ name: 'figure', href: 'assets/figure.jpg', image: true }])
+  const videos = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({ name: 'clip', href: 'assets/clip.mp4', poster: 'assets/poster.jpg' })
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [], more: false })
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  vi.spyOn(engine, 'searchOfficial').mockImplementation(async (_, __, publish) => {
+    publish({ title: 'Original', text: 'Before this passage then another after', url: 'https://example.org/original', media: [
+      { kind: 'image', url: 'https://example.org/figure.jpg' },
+      { kind: 'video', url: 'https://example.org/clip.mp4' },
+      { kind: 'image', url: 'https://example.org/other.jpg' },
+    ] })
+  })
+  const { write, disk } = setup('第一版')
+  const element = mount()
+  const editor = await openDocument(element)
+  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
+  try {
+    click('.source-search-toggle')
+    const input = element.querySelector<HTMLInputElement>('.source-field input')!
+    input.value = 'Rattle'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    click('.source-field button')
+    await vi.waitFor(() => expect(element.querySelector('.source-prose p')).toBeTruthy())
+    expect(prepare).not.toHaveBeenCalled()
+    expect(element.querySelector('.source-clip')).toBeNull()
+    const clip = async (text: string) => {
+      const node = element.querySelector('.source-prose p')!.firstChild!
+      const pos = node.textContent!.indexOf(text)
+      const range = document.createRange()
+      range.setStart(node, pos)
+      range.setEnd(node, pos + text.length)
+      const selection = document.getSelection()!
+      selection.removeAllRanges()
+      selection.addRange(range)
+      afterUiEvent(() => element.querySelector('.source-prose')!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+      await vi.waitFor(() => expect(element.querySelector('.source-clip button')?.textContent).toBe('插入 MD'))
+      click('.source-clip button')
+      await vi.waitFor(() => expect(disk.text).toContain(text))
+    }
+    expect(images).not.toHaveBeenCalled()
+    expect(videos).not.toHaveBeenCalled()
+    images.mockRejectedValueOnce(new Error('HTTP 403'))
+    await clip('this passage')
+    expect(element.querySelector('.source-save-status')?.textContent).toContain('部分附件下载失败')
+    expect(images.mock.calls[0].slice(0, 2)).toEqual([note, 'https://example.org/figure.jpg'])
+    expect(videos.mock.calls[0].slice(0, 2)).toEqual([note, 'https://example.org/clip.mp4'])
+    for (const path of ['assets/clip.mp4', 'assets/poster.jpg', 'assets/figure.jpg']) expect(disk.text).toContain(path)
+    expect(disk.text).not.toContain('https://example.org/clip.mp4')
+    expect(prepare).toHaveBeenCalledWith('Rattle', root)
+    expect(element.querySelector('.editor-search-split .source-results')).toBeTruthy()
+    expect(element.querySelector('.editor-current-content')?.hasAttribute('inert')).toBe(false)
+    expect(disk.text).toContain('https://example.org/original')
+    expect(disk.text).not.toContain('Before')
+    editor.commands.insertContent('手写笔记')
+    images.mockResolvedValue([{ name: 'retry', href: 'assets/retry.jpg', image: true }])
+    await clip('another')
+    expect(videos).toHaveBeenCalledTimes(1)
+    expect(images).toHaveBeenCalledTimes(3)
+    expect(images.mock.calls[2][1]).toBe('https://example.org/figure.jpg')
+    expect(disk.text).toContain('assets/retry.jpg')
+    expect(disk.text.split('assets/clip.mp4')).toHaveLength(2)
+    expect(disk.text).toContain('手写笔记')
+    expect(disk.text).toContain('this passage')
+    expect(disk.text).not.toContain('after')
+    expect(write.mock.calls.every(call => call[0] === note)).toBe(true)
+    expect(element.querySelector('.source-prose p')).toBeTruthy()
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })

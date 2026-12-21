@@ -8,7 +8,7 @@ use tauri::{Manager, Webview};
 enum Media {
     Image { url: String },
     // Deliberately omit signed playback URLs.
-    Video { index: u8, poster: Option<String> },
+    Video { index: u8, poster: Option<String>, page: Option<String> },
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -137,6 +137,17 @@ fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
                 )
             })?,
     })
+}
+
+// Limit growth of the rebuildable cache, including the FTS index. SQLite
+// reuses free pages after a manual clear and never shrinks an existing DB
+// by discarding rows. Set the limit only on save, so clear stays available.
+fn limit_cache(db: &Connection, bytes: i64) -> Result<()> {
+    let page_size: i64 = db.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    let _: i64 = db.query_row(
+        &format!("PRAGMA max_page_count={}", (bytes / page_size).max(1)), [], |row| row.get(0)
+    )?;
+    Ok(())
 }
 
 fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
@@ -287,7 +298,8 @@ pub async fn source_store(
         let mut db = Connection::open(dir.join("sources.sqlite3")).map_err(|e| e.to_string())?;
         initialize(&db).map_err(|e| e.to_string())?;
         match request {
-            Request::Save { rows } => save(&mut db, rows).map(|_| vec![]),
+            Request::Save { rows } => limit_cache(&db, 256 * 1024 * 1024)
+                .and_then(|_| save(&mut db, rows)).map(|_| vec![]),
             Request::Load {
                 search,
                 offset,
@@ -295,7 +307,10 @@ pub async fn source_store(
             } => load(&db, search, offset, limit),
             Request::Clear { search } => clear(&mut db, search).map(|_| vec![]),
         }
-        .map_err(|e| e.to_string())
+        .map_err(|e| match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DiskFull) => "search cache full".to_string(),
+            _ => e.to_string(),
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -323,6 +338,7 @@ mod tests {
                 media: Some(vec![Media::Video {
                     index: 1,
                     poster: None,
+                    page: None,
                 }]),
             },
         }
@@ -334,6 +350,17 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn a_full_cache_keeps_existing_sources_readable() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
+        limit_cache(&db, 1).unwrap();
+        let err = save(&mut db, vec![row(2, "key", &"data ".repeat(20_000))]).unwrap_err();
+        assert_eq!(err.sqlite_error_code(), Some(rusqlite::ErrorCode::DiskFull));
+        assert_eq!(load(&db, query("key"), 0, 10).unwrap().len(), 1);
     }
 
     #[test]

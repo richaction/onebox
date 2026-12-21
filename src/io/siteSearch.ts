@@ -3,9 +3,9 @@ import type { BrowserBounds } from './browser'
 
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
-export type SourceMedia = { title?: string } & ({ kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string })
+export type SourceMedia = { title?: string } & ({ kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string; page?: string })
 export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
-export type SearchItem = Source & { site: Site; keyword: string }
+export type SearchItem = Source & { site: Site | 'official'; keyword: string }
 
 export function sourceByline(item: SearchItem) {
   const account = item.site === 'x' ? /^https:\/\/x\.com\/(\w+)\/status\//.exec(item.href)?.[1] : undefined
@@ -37,7 +37,7 @@ export function publicationTime(item: Pick<Source, 'href' | 'publishedAt'>) {
   }
 }
 
-export type RecentSearch = { sites: Site[]; query: string }
+export type RecentSearch = { sites: Site[]; query: string; official?: boolean }
 const historyKey = 'onebox.sourceSearch.recent'
 const selectionKey = 'onebox.sourceSearch.sites'
 const historyLimit = 20
@@ -64,8 +64,8 @@ export function recentSearches(): RecentSearch[] {
     if (!Array.isArray(entries)) return []
     return entries.flatMap(entry => {
       const sites = validSites(entry?.sites ?? [entry?.site])
-      return sites.length && typeof entry.query === 'string' && entry.query.trim()
-        ? [{ sites, query: entry.query }] : []
+      return (sites.length || entry?.official === true) && typeof entry.query === 'string' && entry.query.trim()
+        ? [{ sites, query: entry.query, ...(entry.official === true && { official: true }) }] : []
     }).slice(0, historyLimit)
   } catch { return [] }
 }
@@ -140,6 +140,11 @@ export function videoLink(item: Source, video: Extract<SourceMedia, { kind: 'vid
 
 type SourceVideo = Extract<SourceMedia, { kind: 'video' }>
 
+// Embeds link to a watch page rather than a downloadable media file.
+export function videoWatchPage(media: SourceVideo) {
+  return media.page && !/\.(mp4|webm|mov)$/i.test(media.page) ? media.page : undefined
+}
+
 // Only resolve signed CDN addresses on demand. Keep them out of the search store.
 export async function sourcePlayback(item: SearchItem, media: SourceVideo): Promise<{ urls: string[]; still?: string }> {
   if (item.site === 'x') {
@@ -148,6 +153,7 @@ export async function sourcePlayback(item: SearchItem, media: SourceVideo): Prom
       .filter((url): url is string => !!url)
     return { urls: [...new Set(urls)], still: mediaUrl('x', result?.still) }
   }
+  if (item.site === 'official') return { urls: media.page ? [media.page] : [] }
   if (media.stream) return { urls: [media.stream] }
   const result = await siteSearch.detail(item.href)
   const fresh = sourceMedia(item.site, result?.media).find(m => m.kind === 'video' && m.index === media.index)

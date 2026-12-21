@@ -26,6 +26,8 @@ pub(crate) struct PageText {
 #[derive(Debug, PartialEq, serde::Serialize)]
 struct PageMedia {
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster: Option<String>,
     url: String,
     title: String,
 }
@@ -187,7 +189,15 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
                 .unwrap_or_else(|| node.text().to_string())
         };
         if image && title.trim().is_empty() && !figure.exists() { continue }
+        let poster = if node.is("video, source") {
+            node.attr("poster").or_else(|| node.ancestors(None).filter("video").first().attr("poster"))
+                .and_then(|path| base.join(&path).ok())
+                .filter(|url| url.origin() == base.origin() && url.query().is_none()
+                    && url.username().is_empty() && url.password().is_none() && url.as_str().len() <= 1024)
+                .map(|mut url| { url.set_fragment(None); url.to_string() })
+        } else { None };
         result.push(PageMedia {
+            poster,
             kind: if image { "image" } else { "video" }, url,
             title: title.trim().chars().take(100).collect(),
         });
@@ -255,7 +265,7 @@ mod tests {
           <a href="https://www.youtube.com.evil.org/watch?v=x">Fake</a>
           <video src="/play.mp4?token=secret"></video>
           <img src="/screen.jpg" alt="Settings screenshot"><img src="/separator.jpg" alt="">
-          <video><source src="/demo.mp4"></video></main>"#;
+          <video poster="/cover.jpg"><source src="/demo.mp4"></video></main>"#;
         let media = page_media(&Document::from(html), &base);
         assert_eq!(media.len(), 4);
         assert_eq!(media[0].url, "https://example.org/diagram.png");
@@ -263,6 +273,7 @@ mod tests {
         assert_eq!(media[1].title, "Demo");
         assert_eq!(media[2].title, "Settings screenshot");
         assert_eq!(media[3].url, "https://example.org/demo.mp4");
+        assert_eq!(media[3].poster.as_deref(), Some("https://example.org/cover.jpg"));
     }
 
     #[test]

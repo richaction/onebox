@@ -21,6 +21,19 @@ fn filename(date: &str, keyword: &str) -> Result<String, String> {
     Ok(format!("{date}_{stem}.md"))
 }
 
+fn inbox(root: &Path) -> Result<PathBuf, String> {
+    let folder = root.join("Inbox");
+    match fs::create_dir(&folder) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    if !folder.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+        return Err("Inbox 不是普通文件夹".into());
+    }
+    Ok(folder)
+}
+
 fn append(folder: &Path, date: &str, keyword: &str, content: &str) -> Result<PathBuf, String> {
     let path = folder.join(filename(date, keyword)?);
     if let Ok(info) = path.symlink_metadata() {
@@ -62,7 +75,7 @@ pub(crate) async fn append_source_note(
             }
             dir
         };
-        let path = append(&folder, &date, &keyword, &content)?;
+        let path = append(&inbox(&folder)?, &date, &keyword, &content)?;
         if content.is_empty() {
             app.fs_scope().allow_file(&path).map_err(|e| e.to_string())?;
         }
@@ -77,18 +90,18 @@ mod tests {
     #[test]
     fn appends_in_place_and_keeps_topics_and_days_separate() {
         let dir = tempfile::tempdir().unwrap();
-        let write = |date, topic, text| append(dir.path(), date, topic, text).unwrap();
+        let write = |date, topic, text| append(&inbox(dir.path()).unwrap(), date, topic, text).unwrap();
         let prepared = write("2026-12-20", " Rattle ", "");
         assert_eq!(fs::metadata(&prepared).unwrap().len(), 0);
         let first = write("2026-12-20", " Rattle ", "X post");
         assert_eq!(write("2026-12-20", "Rattle", ""), first);
-        assert_eq!(first, dir.path().join("2026-12-20_Rattle.md"));
+        assert_eq!(first, dir.path().join("Inbox/2026-12-20_Rattle.md"));
         assert_eq!(first, write("2026-12-20", "Rattle", "知乎"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "X post\n\n\n知乎\n");
         assert_ne!(first, write("2026-12-21", "Rattle", "new day"));
         assert_ne!(first, write("2026-12-20", "notes", "another topic"));
         assert_ne!(filename("2026-12-20", "a/b"), filename("2026-12-20", "a:b"));
-        assert_eq!(write("2026-12-20", "../文件", "ok").parent(), Some(dir.path()));
+        assert_eq!(write("2026-12-20", "../文件", "ok").parent(), Some(dir.path().join("Inbox").as_path()));
         assert!(filename("../../x.md", "topic").is_err());
     }
 
@@ -96,6 +109,8 @@ mod tests {
     #[test]
     fn refuses_to_follow_a_note_symlink() {
         let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dir.path(), dir.path().join("Inbox")).unwrap();
+        assert!(inbox(dir.path()).is_err());
         let target = dir.path().join("other.md");
         fs::write(&target, "unrelated").unwrap();
         std::os::unix::fs::symlink(&target, dir.path().join("2026-12-20_topic.md")).unwrap();

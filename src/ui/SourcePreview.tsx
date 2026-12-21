@@ -1,6 +1,6 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { t } from '../i18n'
-import { sourcePlayback, type SearchItem, type SourceMedia } from '../io/siteSearch'
+import { sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
 import { searchEngine, translateSource } from '../io/translation'
 import { showExpandedPreview } from '../core/expandedPreview'
 
@@ -48,6 +48,28 @@ export function SourceBody(props: { text: string; query: string; open: (url: str
 
 type Media = NonNullable<SearchItem['media']>
 type PreviewProps = { media: Media[number]; refresh: () => Promise<Media> }
+
+function previewLink(media: SourceMedia) {
+  if (media.kind === 'image') return media.url
+  if (media.poster) return media.poster
+  const id = media.page?.match(/^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/)?.[1]
+  if (id) return 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg'
+}
+
+// Render a small strip from the cached links. Never request a stream in the list.
+export function SourceThumbnails(props: { item: SearchItem }) {
+  return <div class="source-thumbnails" aria-hidden="true">
+    <For each={props.item.media?.slice(0, 3)}>{media => {
+      const url = previewLink(media)
+      return <Show when={url}>
+        <div class={{ 'has-video': media.kind === 'video' }}>
+          <img loading="lazy" decoding="async" src={url} alt="" referrerpolicy="no-referrer"
+            onError={event => { event.currentTarget.parentElement!.hidden = true }} />
+        </div>
+      </Show>
+    }}</For>
+  </div>
+}
 
 function enlargeImage(trigger: HTMLElement, url: string, onClose: () => void) {
   return showExpandedPreview(trigger, 'image', content => {
@@ -111,7 +133,6 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
     const fresh = (await props.refresh()).find(m => m.kind === 'video' && m.index === props.media.index)
     if (!disposed) setPoster(fresh?.kind === 'video' && fresh.poster !== poster() ? fresh.poster : undefined)
   }
-  if (!poster()) void cover()
   let button: HTMLButtonElement | undefined
   const enlarge = () => {
     if (button && !closeStill) closeStill = enlargeImage(button, still(), () => { closeStill = undefined })
@@ -150,7 +171,7 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
   return <div class="source-video">
     <Show when={url()} fallback={
       <button ref={el => { button = el }} type="button" disabled={loading()} aria-label={still() ? t('Enlarge image preview') : t('Play video')} onClick={() => void play(failed())}>
-        <Show when={poster()}><img src={poster()} alt="" referrerpolicy="no-referrer" onError={() => { if (still()) { closeStill?.(); setStill(''); playbackFailed() } else void cover() }} /></Show>
+        <Show when={poster()}><img loading="lazy" src={poster()} alt="" referrerpolicy="no-referrer" onError={() => { if (still()) { closeStill?.(); setStill(''); playbackFailed() } else void cover() }} /></Show>
         <Show when={!still()}><span>{loading() ? '…' : failed() ? t('Retry') :
           <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M5 3a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 5 17Z" /></svg>}</span></Show>
       </button>
@@ -162,12 +183,18 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
   </div>
 }
 
-export function SourcePreview(props: { item: SearchItem; refresh: () => Promise<Media> }) {
+export function SourcePreview(props: { item: SearchItem; refresh: () => Promise<Media>; open?: (url: string) => void }) {
   return <Show when={props.item.media?.length}>
     <section class="source-media" aria-label={t('Temporary preview')}>
-      <For each={props.item.media}>{(media, index) => media.kind === 'video'
-        ? <PreviewVideo item={props.item} media={media} refresh={props.refresh} />
-        : <PreviewImage media={media} index={index()} refresh={props.refresh} />
+      <For each={props.item.media}>{(media, index) => media.kind === 'image'
+        ? <PreviewImage media={media} index={index()} refresh={props.refresh} />
+        : videoWatchPage(media)
+          ? <button class="source-external-video" onClick={() => props.open?.(media.page!)}>
+              <Show when={previewLink(media)}>{url => <img loading="lazy" src={url()} alt="" referrerpolicy="no-referrer"
+                onError={event => { event.currentTarget.hidden = true }} />}</Show>
+              ▶ {media.title || t('View source video')} ↗
+            </button>
+          : <PreviewVideo item={props.item} media={media} refresh={props.refresh} />
       }</For>
     </section>
   </Show>

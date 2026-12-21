@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { schema } from './schema'
 import { serializeDocument } from './serializeDocument'
-import { resolveSourceVideo, sourceByline, videoLink, type SearchItem } from '../io/siteSearch'
+import { resolveSourceVideo, sourceByline, videoLink, videoWatchPage, type SearchItem } from '../io/siteSearch'
 import { desktopAttachments } from '../io/tauri'
 import { videoParagraph } from './video'
 import type { ImageReferences } from './attachmentLinks'
@@ -25,16 +25,27 @@ export function sourceBlocks(items: SearchItem[]): JSONContent[] {
   })
 }
 
-export type SourceDownload = { signal: AbortSignal; progress: (message: string) => void }
+export type SourceDownload = {
+  signal: AbortSignal
+  progress: (message: string) => void
+  unavailable?: () => void
+  attached?: Map<string, string[]>
+}
 
 export async function downloadSourceBlocks(items: SearchItem[], document: string, job: SourceDownload,
   references: ImageReferences = { hrefs: [], inlineBytes: 0 }) {
   const blocks: JSONContent[] = []
-  const total = items.reduce((count, item) => count + (item.media?.length ?? 0), 0)
+  const pending = items.map(item => ({
+    item,
+    media: (item.media ?? []).map(media => ({
+      media, key: JSON.stringify([item.href, media.kind, media.kind === 'image' ? media.url : media.page ?? media.index]),
+    })).filter(({ key }) => !job.attached?.has(key)),
+  }))
+  const total = pending.reduce((count, row) => count + row.media.length, 0)
   let current = 0
-  for (const item of items) {
+  for (const { item, media: attachments } of pending) {
     blocks.push(...sourceBlocks([item]))
-    for (const media of item.media ?? []) {
+    for (const { media, key } of attachments) {
       job.signal.throwIfAborted()
       const id = crypto.randomUUID()
       const cancel = () => void desktopAttachments.cancelMediaImport(id).catch(() => {})
@@ -50,17 +61,31 @@ export async function downloadSourceBlocks(items: SearchItem[], document: string
           if (item.site === 'x' && url.pathname.startsWith('/media/')) url.searchParams.set('name', 'orig')
           const images = await desktopAttachments.downloadImages(document, url.href, id, progress, references)
           if (!images.length) throw new Error(t('Could not save'))
+          job.attached?.set(key, images.map(image => image.href))
           for (const { href, name } of images) {
             references.hrefs.push(href)
             blocks.push({ type: 'paragraph', content: [{ type: 'image', attrs: { src: href, alt: name } }] })
           }
         } else {
+          const page = videoWatchPage(media)
+          if (page) {
+            if (page !== item.href) blocks.push({ type: 'paragraph', content: [
+              { type: 'text', text: media.title || t('View source video'), marks: [{ type: 'link', attrs: { href: page } }] },
+            ] })
+            throw new Error(t('Video unavailable. View the original.'))
+          }
           const link = item.site === 'x' ? videoLink(item, media) : await resolveSourceVideo(item, media)
           job.signal.throwIfAborted()
           if (!link) throw new Error(t('Video unavailable. View the original.'))
           const video = await desktopAttachments.downloadVideo(document, link, id, progress)
+          job.attached?.set(key, video.poster ? [video.href, video.poster] : [video.href])
           blocks.push(videoParagraph({ ...video, name: video.poster ? '' : video.name }))
         }
+      } catch (error) {
+        job.signal.throwIfAborted()
+        if (!job.unavailable) throw error
+        // A single unavailable asset should not discard the selection or its source.
+        job.unavailable()
       } finally {
         job.signal.removeEventListener('abort', cancel)
       }
@@ -70,8 +95,14 @@ export async function downloadSourceBlocks(items: SearchItem[], document: string
   return blocks
 }
 
+const noteDate = (now: Date) => [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+
+export function prepareSourceNote(keyword: string, root?: string, now = new Date()) {
+  return invoke<string>('append_source_note', { root, date: noteDate(now), keyword, content: '' })
+}
+
 export async function appendSourceNotes(items: SearchItem[], root?: string, now = new Date(), job?: SourceDownload) {
-  const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  const date = noteDate(now)
   const topics = new Map<string, SearchItem[]>()
   for (const item of items) {
     const group = topics.get(item.keyword) ?? []

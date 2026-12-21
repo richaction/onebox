@@ -1,4 +1,5 @@
 import { invoke } from './invoke'
+import { pageMedia, publicLink, type ResearchMedia } from '../core/research'
 import { postLink, sourceKey, sourceMedia, type RecentSearch, type SearchItem } from './siteSearch'
 
 // One record per permalink. A post may be discovered by multiple searches.
@@ -31,7 +32,20 @@ function thumbnail(value: string) {
 function metadata(item: SearchItem): SearchItem {
   return { ...item, media: item.media?.map(media => media.kind === 'image'
     ? { kind: 'image', url: thumbnail(media.url) }
-    : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster) }) }
+    : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster),
+      ...(item.site === 'official' && media.page && { page: media.page }) }) }
+}
+
+function cachedMedia(row: SearchItem) {
+  if (!row.media) return
+  if (row.site !== 'official') return sourceMedia(row.site, row.media)
+  const url = publicLink(row.href)
+  if (!url) return
+  const media = row.media.flatMap<ResearchMedia>(m => m.kind === 'image' ? [m]
+    : m.page ? [{ kind: 'video', url: m.page, poster: m.poster }] : [])
+  return pageMedia({ url, title: row.title, text: '', media })?.map((m, index) => m.kind === 'image'
+    ? { kind: 'image' as const, url: m.url }
+    : { kind: 'video' as const, index: index + 1, page: m.url, poster: m.poster })
 }
 
 const batchSize = 40
@@ -88,7 +102,7 @@ function ordered<T>(run: () => Promise<T>) {
   return result
 }
 
-const filter = ({ query, sites }: RecentSearch) => ({ query: key(query), sites, link: postLink(query) })
+const filter = ({ query, sites, official }: RecentSearch) => ({ query: key(query), sites: official ? [...sites, 'official'] : sites, link: postLink(query) })
 
 export const sourceStore = {
   load(entry: RecentSearch, offset = 0): Promise<{ items: SearchItem[]; more: boolean }> {
@@ -100,7 +114,7 @@ export const sourceStore = {
       })
       const items = rows.slice(0, batchSize).map(row => ({
         ...row, keyword, translation: row.translation ?? undefined,
-        media: row.media ? sourceMedia(row.site, row.media) : undefined,
+        media: cachedMedia(row),
       }))
       return { items, more: rows.length > batchSize }
     })

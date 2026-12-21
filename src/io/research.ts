@@ -65,6 +65,80 @@ function excerptsFrom(readings: (Passage & { id: number })[], groups: Group[] = 
   }))
 }
 
+type Plan = { urls: string[]; xQueries: string[]; zhihuQueries: string[] }
+
+// Only discover links and fetch originals. No synthesis or evidence filtering.
+export async function searchOfficial(keyword: string, signal: AbortSignal, publish: (page: Passage) => void) {
+  const owner = (await ai.account())?.email
+  if (!owner) throw new Error(t('Sign in to ChatGPT first.'))
+  const model = await preferredModel()
+  const discover = async (payload: object) => {
+    signal.throwIfAborted()
+    if ((await ai.account())?.email !== owner) throw new Error(t('Sign in to ChatGPT first.'))
+    return structuredTurn<Plan>('discover', JSON.stringify(payload), model, signal)
+  }
+  const progress = { collected: [] as Passage[], missed: [] as string[], duplicates: 0 }
+  await findOfficial([keyword], discover, signal, () => {}, progress, undefined, publish)
+  if (progress.missed.length && !progress.collected.length) throw new Error(t('Could not read results.'))
+}
+
+async function findOfficial(questions: string[], discover: (payload: object) => Promise<Plan>,
+  signal: AbortSignal, status: (message: string) => void,
+  progress: { collected: Passage[]; missed: string[]; duplicates: number }, previous?: Report, publish?: (page: Passage) => void) {
+  const { collected, missed } = progress
+  const websites: string[] = []
+  const visited = new Set<string>()
+
+  // Only public first-party pages are used to plan the two platform queries.
+  const channels = new Set<string>()
+  let plan: Plan = { urls: [], xQueries: [], zhihuQueries: [] }
+  for (const phase of ['website', 'channels'] as const) {
+    status(phase === 'website' ? t('Finding the official website…') : t('Checking official publication channels…'))
+    const baseline = collected.map(({ title, url, text }) => ({ title, url, opening: text.slice(0, 1000) }))
+    // Re-read known official sites directly, then still search live for
+    // announcements that appeared since the previous report.
+    plan = phase === 'website' && previous?.websites?.length
+      ? { urls: previous.websites, xQueries: [], zhihuQueries: [] }
+      : await discover({ questions, phase, baseline, publicationLinks: [...channels],
+        since: previous ? new Date(previous.created).toISOString() : undefined })
+    const targets: string[] = []
+    for (const value of plan.urls) {
+      const link = publicLink(value)
+      if (!link) continue
+      const key = itemKey(link)
+      if (visited.has(key)) { progress.duplicates++; continue }
+      visited.add(key)
+      targets.push(link)
+      if (targets.length === 4) break
+    }
+    if (targets.length) status(t('Reading {0} public pages…', targets.length))
+    const pages = await Promise.all(targets.map(async url => {
+      try {
+        const post = postLink(url)
+        if (post) {
+          const row = await siteSearch.post(post)
+          if (row.excerpt?.trim() || (publish && row.media?.length)) return { media: postMedia('x', row, post), url, title: row.title || 'X', text: row.excerpt ?? '', publishedAt: row.publishedAt, partial: row.truncated }
+        } else {
+          const { links, ...page } = await researchPages.read(url)
+          if (phase === 'website') for (const hint of links ?? []) {
+            const link = publicLink(hint)
+            if (link) channels.add(link)
+          }
+          if (page.text.trim() && page.url && publicLink(page.url)) return { ...page, media: pageMedia(page), title: page.title || new URL(page.url).hostname }
+        }
+      } catch { /* A failed retrieval is a gap, never a source. */ }
+      missed.push(url)
+    }))
+    signal.throwIfAborted()
+    for (const page of pages) if (page) {
+      collected.push({ ...page, origin: 'official' })
+      publish?.(collected.at(-1)!)
+      if (phase === 'website' && page.url) websites.push(page.url)
+    }
+  }
+  return { websites, plan }
+}
+
 async function runResearch(request: Request, signal: AbortSignal, status: (message: string) => void,
   progress: { collected: Passage[]; missed: string[]; coverage: Coverage[]; duplicates: number; phase: (next?: keyof ResearchTiming) => void }): Promise<Report> {
   const { collected, missed, coverage } = progress
@@ -99,56 +173,8 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
   const previous = earlier.at(-1)
   const refresh = request.refresh && previous && researchKey(question) === researchKey(previous.question)
   const questions = [...new Set([...earlier.map(version => version.question), question])]
-  const websites: string[] = []
-  const visited = new Set<string>()
-
-  // Only public first-party pages are used to plan the two platform queries.
-  type Plan = { urls: string[]; xQueries: string[]; zhihuQueries: string[] }
-  const channels = new Set<string>()
-  let plan: Plan = { urls: [], xQueries: [], zhihuQueries: [] }
-  for (const phase of ['website', 'channels'] as const) {
-    status(phase === 'website' ? t('Finding the official website…') : t('Checking official publication channels…'))
-    const baseline = collected.map(({ title, url, text }) => ({ title, url, opening: text.slice(0, 1000) }))
-    // Re-read known official sites directly, then still search live for
-    // announcements that appeared since the previous report.
-    plan = phase === 'website' && refresh && previous.websites?.length
-      ? { urls: previous.websites, xQueries: [], zhihuQueries: [] }
-      : await turn<Plan>('discover', { questions, phase, baseline, publicationLinks: [...channels],
-        since: refresh ? new Date(previous.created).toISOString() : undefined })
-    const targets: string[] = []
-    for (const value of plan.urls) {
-      const link = publicLink(value)
-      if (!link) continue
-      const key = itemKey(link)
-      if (visited.has(key)) { progress.duplicates++; continue }
-      visited.add(key)
-      targets.push(link)
-      if (targets.length === 4) break
-    }
-    if (targets.length) status(t('Reading {0} public pages…', targets.length))
-    const pages = await Promise.all(targets.map(async url => {
-      try {
-        const post = postLink(url)
-        if (post) {
-          const row = await siteSearch.post(post)
-          if (row.excerpt?.trim()) return { media: postMedia('x', row, post), url, title: row.title || 'X', text: row.excerpt, publishedAt: row.publishedAt, partial: row.truncated }
-        } else {
-          const { links, ...page } = await researchPages.read(url)
-          if (phase === 'website') for (const hint of links ?? []) {
-            const link = publicLink(hint)
-            if (link) channels.add(link)
-          }
-          if (page.text.trim() && page.url && publicLink(page.url)) return { ...page, media: pageMedia(page), title: page.title || new URL(page.url).hostname }
-        }
-      } catch { /* A failed retrieval is a gap, never a source. */ }
-      missed.push(url)
-    }))
-    signal.throwIfAborted()
-    for (const page of pages) if (page) {
-      collected.push({ ...page, origin: 'official' })
-      if (phase === 'website' && page.url) websites.push(page.url)
-    }
-  }
+  const { websites, plan } = await findOfficial(questions, payload => turn<Plan>('discover', payload),
+    signal, status, progress, refresh ? previous : undefined)
   progress.phase('community')
   const excluded = new Set(collected.map(item => itemKey(item.url!)))
   await checkAccount()
@@ -345,7 +371,10 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
     if (confirmed[0]?.kind === 'conclusion') {
       const ids = [...new Set(confirmed.flatMap(p => p.groups))]
       const paragraphs = confirmed.map(p => ({ ...p, groups: p.groups.map(id => ids.indexOf(id) + 1) }))
+      const visual = review.visualSupported === true ? draft.visual : undefined
+      if (visual) for (const row of visual.rows) if (!ids.includes(row.group)) ids.push(row.group)
       return { ...base, groups: ids.map(id => groups[id - 1]), paragraphs,
+        visual: visual && { ...visual, rows: visual.rows.map(row => ({ ...row, group: ids.indexOf(row.group) + 1 })) },
         gaps: [...gaps, t('Only independently verified points are shown.'), ...(review.uncertainties ?? [])] }
     }
     revision = { draft, feedback: review.reason }

@@ -236,7 +236,12 @@ export function pageMedia(page: Passage): ResearchMedia[] | undefined {
     const url = item.kind === 'image'
       ? file && /\.(png|jpe?g|gif|webp|avif)$/i.test(target.pathname) && href
       : videoPage(target) ?? (file && /\.(mp4|webm|mov)$/i.test(target.pathname) && href)
-    if (url && !media.some(m => m.url === url)) media.push({ kind: item.kind, title: item.title, url })
+    if (url && !media.some(m => m.url === url)) {
+      const cover = item.kind === 'video' && item.poster && publicLink(item.poster)
+      const image = cover && new URL(cover)
+      const safe = image && image.origin === base.origin && !image.search && /\.(png|jpe?g|webp|avif)$/i.test(image.pathname)
+      media.push({ kind: item.kind, title: item.title, url, ...(safe && { poster: image.href }) })
+    }
     if (media.length >= 4) break
   }
   return media.length ? media : undefined

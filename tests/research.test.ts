@@ -697,3 +697,123 @@ it('renders proportional bars with clickable evidence and handles a saved timeli
   expect(host.querySelector('[data-kind="timeline"]')?.textContent).toContain('Follow-up')
   expect(host.querySelector('.research-track')).toBeNull()
 })
+
+it('streams original X and Zhihu hits before discovery finishes and never summarizes them', async () => {
+  const { start, read } = fixture()
+  const { researchResults } = await import('../src/io/researchResults')
+  const wait = Promise.withResolvers<void>()
+  read.mockImplementation(async url => {
+    await wait.promise
+    return { ...page, url }
+  })
+  const x = 'https://x.com/author/status/123'
+  const zh = 'https://www.zhihu.com/question/555'
+  const ready = (items: object[]) => JSON.stringify({ status: 'ready', items })
+  const checked = new Set<string>()
+  vi.spyOn(siteSearch, 'question').mockResolvedValue(undefined)
+  vi.mocked(siteSearch.poll).mockImplementation(async site => {
+    if (!checked.has(site)) {
+      checked.add(site)
+      return '{"status":"connected"}'
+    }
+    return site === 'x'
+      ? ready([{ href: x, title: 'Demo', excerpt: '', media: [{ kind: 'video', index: 1, poster: 'https://pbs.twimg.com/media/poster.jpg' }] }])
+      : vi.mocked(siteSearch.question).mock.calls.length
+        ? ready([1, 2].map(id => ({ href: zh + '/answer/' + id, title: 'Topic', excerpt: 'Same text, distinct sources' })))
+        : ready([{ href: zh, title: 'Topic' }])
+  })
+  const save = vi.fn()
+  let latest!: import('../src/io/sourceSession').SearchSnapshot
+  const session = researchResults('Rattle', ['x', 'zhihu'], state => { latest = state }, [], save)
+  session.start()
+  try {
+    await vi.waitFor(() => expect(latest.rows).toHaveLength(3))
+    expect(latest.busy).toBe(true)
+    expect(siteSearch.start).toHaveBeenCalledWith('x', 'Rattle', undefined)
+    expect(siteSearch.start).toHaveBeenCalledWith('zhihu', 'Rattle', undefined)
+    expect(latest.rows.find(item => item.href === x)?.media?.[0].kind).toBe('video')
+    expect(latest.rows.filter(item => item.site === 'zhihu')).toHaveLength(2)
+    expect(save).toHaveBeenCalled()
+    wait.resolve()
+    await vi.waitFor(() => expect(latest.busy).toBe(false))
+    expect(latest.rows.some(item => item.site === 'official')).toBe(true)
+    expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover'])
+  } finally { wait.resolve(); await session.close() }
+})
+
+it('lets a reader filter unranked sources and load a video only on click', async () => {
+  const { start } = fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [], more: false })
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const stream = vi.spyOn(siteSearch, 'stream').mockResolvedValue({ urls: ['https://video.twimg.com/sample.mp4'] })
+  const checked = new Set<string>()
+  vi.mocked(siteSearch.poll).mockImplementation(async site => {
+    if (!checked.has(site)) {
+      checked.add(site)
+      return '{"status":"connected"}'
+    }
+    return JSON.stringify({ status: 'ready', items: site === 'x' ? [
+      { title: 'Video', href: 'https://x.com/user/status/123', excerpt: 'Demo', media: [
+        { kind: 'image', url: 'https://pbs.twimg.com/media/figure.jpg' },
+        { kind: 'video', index: 1, poster: 'https://pbs.twimg.com/media/poster.jpg' },
+      ] },
+    ] : [{ title: 'Article', href: 'https://zhuanlan.zhihu.com/p/13', excerpt: 'Different result' }] })
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  const input = host.querySelector('input')!
+  input.value = 'Rattle'
+  afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+  click('.source-field button')
+  await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(5))
+  expect(host.querySelectorAll('.source-row input')).toHaveLength(0)
+  click('.source-tabs button:last-child')
+  expect(host.querySelectorAll('.source-row')).toHaveLength(1)
+  expect(host.querySelector('.source-prose')?.textContent).toContain('Different result')
+  click('.source-tabs button:nth-child(3)')
+  expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('figure.jpg')
+  expect(host.querySelector('.source-video img')?.getAttribute('src')).toContain('poster.jpg')
+  expect(stream).not.toHaveBeenCalled()
+  expect(host.querySelector('video')).toBeNull()
+  click('.source-video button')
+  await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('sample.mp4'))
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover'])
+  localStorage.removeItem('onebox.sourceSearch.recent')
+})
+
+it('restores photos and posters from saved links without persisting playback URLs or fetching video', async () => {
+  fixture().state.loggedIn = false
+  const ipc = await import('../src/io/invoke')
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const stream = vi.spyOn(siteSearch, 'stream')
+  const native = vi.spyOn(ipc, 'invoke').mockResolvedValue([])
+  const photo = 'https://pic1.zhimg.com/photo.jpg'
+  const poster = 'https://pic1.zhimg.com/cover.jpg'
+  await sourceStore.save('Rattle', [
+    { site: 'zhihu', keyword: 'Rattle', title: 'Demo', excerpt: 'Video', href: 'https://www.zhihu.com/question/12/answer/34', media: [
+      { kind: 'image', url: photo + '?token=private' },
+      { kind: 'video', index: 1, poster: poster + '?token=private', stream: 'https://video.zhihu.com/private.mp4' },
+    ] },
+    { site: 'official', keyword: 'Rattle', title: 'Demo', excerpt: 'Official', href: page.url, media: [
+      { kind: 'video', index: 1, poster: 'https://example.org/poster.jpg', page: 'https://example.org/demo.mp4' },
+    ] },
+  ])
+  const args = native.mock.calls.find(call => call[0] === 'source_store')![1] as { request: { rows: { item: unknown }[] } }
+  expect(JSON.stringify(args)).not.toContain('private')
+  native.mockResolvedValue(args.request.rows.map(row => row.item))
+  saveSearches([{ query: 'Rattle', sites: ['zhihu'], official: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
+  await vi.waitFor(() => expect(host.querySelectorAll('.source-thumbnails img')).toHaveLength(3))
+  expect(host.querySelector('.source-photo img')?.getAttribute('src')).toBe(photo)
+  expect(host.querySelector('.source-video img')?.getAttribute('src')).toBe(poster)
+  expect(host.querySelector('video')).toBeNull()
+  expect(stream).not.toHaveBeenCalled()
+  localStorage.removeItem('onebox.sourceSearch.recent')
+})

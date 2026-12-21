@@ -194,3 +194,24 @@
 .zhihu-instructions strong { font-size: 19px; letter-spacing: -.02em; }
 .zhihu-instructions span { font-size: 12px; color: #73777e; }
 .zhihu-login .zhihu-method { color: #1769cc; font-size: 13px; align-self: center; margin: 2px 0 14px; }
+
+.source-panel[hidden], .source-external-video img[hidden] { display: none; }
+.source-thumbnails { display: flex; gap: 4px; }
+.source-thumbnails > div { position: relative; margin: 6px 0 3px; width: min(31%, 78px); aspect-ratio: 4/3; }
+.source-thumbnails img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 5px; }
+.source-thumbnails .has-video::after {
+  content: '▶'; position: absolute; inset: 0; margin: auto; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%; font-size: 11px; background: #000a; color: white;
+}
+.source-panel .source-external-video { height: auto; display: grid; justify-items: center; gap: 6px; }
+.sources-heading .source-archive { width: auto; margin-left: auto; padding: 0 10px; color: var(--ob-text-secondary); }
+.source-research .source-detail { position: relative; }
+.source-clip { position: absolute; z-index: 3; }
+.source-clip button { height: 32px; padding: 0 12px; border-radius: 7px; background: var(--ob-text); color: var(--ob-bg); box-shadow: 0 3px 12px #0002; }
+.source-clip button:enabled:hover { background: var(--ob-text); opacity: .93; }
+.editor-search-split > .source-research {
+  position: relative; inset: auto; flex: 1.85; min-width: 0; border-right: 1px solid var(--ob-border);
+}
+.editor-search-split > .editor-current-content { flex: 1; }
+.editor-search-split .source-results { grid-template-columns: minmax(138px, 35%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.editor-search-split .source-list { border-right: 1px solid var(--ob-border); border-bottom: 0; }

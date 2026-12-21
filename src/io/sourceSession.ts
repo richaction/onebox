@@ -2,14 +2,14 @@ import { mergeSource } from './sourceStore'
 import { postLink, siteSearch, sourceKey, sources, type SearchItem, type Site, type Source } from './siteSearch'
 
 export const PAGE_SIZE = 20
-export type Issue = 'timeout' | 'error' | 'login'
+export type Issue = 'timeout' | 'error' | 'login' | 'account'
 export type SearchSnapshot = {
   rows: SearchItem[]
   busy: boolean
   more: boolean
   cached?: number
   moreCached?: boolean
-  issues: { site: Site; kind: Issue }[]
+  issues: { site: SearchItem['site']; kind: Issue }[]
 }
 
 type Stream = {
@@ -159,7 +159,7 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
       goal = Math.max(goal, (page + 1) * PAGE_SIZE)
       update()
     },
-    retry(site: Site) {
+    retry(site: SearchItem['site']) {
       const s = streams.find(stream => stream.site === site)
       if (!s || s.loading) return
       Object.assign(s, { issue: undefined, started: false, done: false, stalled: 0 })

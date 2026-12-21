@@ -59,7 +59,7 @@ export async function needsSignIn(site: Site, signal: AbortSignal) {
 // A question is a route to answers, not a sample. Keep result and question
 // pages in one per-site ledger so that overlapping feeds cannot inflate counts.
 export async function collectSite(site: Site, queries: string[], excluded: Set<string>, connect: Connect,
-  signal: AbortSignal, status: (message: string) => void) {
+  signal: AbortSignal, status: (message: string) => void, publish?: (items: Source[]) => void) {
   const rows = new Map<string, Source>()
   const bodies = new Set<string>()
   const topics = new Set<string>()
@@ -71,27 +71,38 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
   const full = () => rows.size >= SITE_LIMIT
   const progress = () => status(t('Searching {0} · {1} results', siteName(site), rows.size))
   const collect = (items: Source[], question?: string) => {
+    const changes: Source[] = []
     for (const item of sources(site, items)) {
       if (site === 'zhihu') {
         const match = item.href.match(/\/question\/(\d+)(?:\/answer\/(\d+))?$/)
         if (question && match?.[1] !== question) continue
         if (match) topics.add(match[1])
-        if (!match?.[2] && !item.href.startsWith('https://zhuanlan.zhihu.com/p/')) continue
+        if (!match?.[2] && !item.href.startsWith('https://zhuanlan.zhihu.com/p/') && !(publish && item.href.includes('/zvideo/'))) continue
       }
-      if (!item.excerpt) continue
+      if (!item.excerpt && !(publish && (item.media?.length || item.missingMedia || item.title))) continue
       const key = itemKey(item.href)
       if (excluded.has(key)) { duplicateKeys.add(key); continue }
       const old = rows.get(key)
+      // A video can finish loading after its post text has already appeared.
+      if (publish && old && (item.media?.length ?? 0) > (old.media?.length ?? 0)) {
+        const updated = { ...(item.excerpt.length >= old.excerpt.length ? item : old), media: item.media, missingMedia: false }
+        rows.set(key, updated)
+        changes.push(updated)
+        continue
+      }
       if (old && !((old.truncated && !item.truncated) ||
         (old.truncated === item.truncated && old.excerpt.length < item.excerpt.length))) continue
       if (!old && full()) continue
       // Truncated previews may share an opening yet reach different conclusions.
       const body = item.excerpt.replace(/\s+/gu, ' ')
-      if (!item.truncated && bodies.has(body)) { duplicateKeys.add(key); continue }
+      if (!publish && !item.truncated && bodies.has(body)) { duplicateKeys.add(key); continue }
       if (old && !old.truncated) bodies.delete(old.excerpt.replace(/\s+/gu, ' '))
       if (!item.truncated) bodies.add(body)
+      if (publish && old?.media?.length && !item.media?.length) item.media = old.media
       rows.set(key, item)
+      changes.push(item)
     }
+    if (changes.length) publish?.(changes)
     progress()
   }
   const scan = async (query: string, question?: string) => {
@@ -158,6 +169,12 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
     void siteSearch.frame(undefined, site).catch(() => {})
   }
   signal.throwIfAborted()
+  // Search opens originals on demand, without blocking the list on detail reads.
+  if (publish) {
+    coverage.count = rows.size
+    coverage.partial = [...rows.values()].filter(row => row.truncated).length
+    return { passages: [], coverage, duplicates: duplicateKeys.size }
+  }
   // Prefer the full post/answer to a truncated card. The site detail reader
   // is serial and bound to this browser session. Keep partial text labelled
   // when the site cannot serve the original within the reading budget.
