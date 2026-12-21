@@ -74,6 +74,38 @@
 .research-notice button:last-child { color: var(--ob-text-secondary); }
 .research-notice button:hover { background: var(--ob-bg-hover); }
 
+.research-visual {
+  --visual-accent: light-dark(#24756b, #70c5b7);
+  margin: 18px 0 24px; padding: 14px 16px 8px; border: 1px solid var(--ob-border);
+  border-radius: 10px; font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums;
+}
+.research-visual figcaption { font-weight: 600; margin-bottom: 6px; }
+.research-visual ol { margin: 0; padding: 0; list-style: none; }
+.research-visual li {
+  position: relative; display: grid; grid-template-columns: 27% 1fr auto; gap: 10px;
+  align-items: baseline; padding-block: 10px;
+}
+.research-visual li strong { font-weight: 550; color: var(--visual-accent); }
+.research-visual[data-kind="comparison"] li { border-top: 1px solid var(--ob-border); }
+.research-visual[data-kind="bars"] li { grid-template-columns: 27% 1fr auto auto; align-items: center; }
+.research-track, .research-track span { display: block; border-radius: 4px; height: 10px; background: var(--ob-bg-hover); }
+.research-track span { background: var(--visual-accent); }
+.research-visual[data-kind="timeline"] li { padding-left: 20px; }
+.research-visual[data-kind="timeline"] li::before {
+  content: ''; position: absolute; left: 4px; top: 0; bottom: 0; border-left: 1px solid var(--ob-border);
+}
+.research-visual[data-kind="timeline"] li:first-child::before { top: 21px; }
+.research-visual[data-kind="timeline"] li:last-child::before { bottom: auto; height: 21px; }
+.research-visual[data-kind="timeline"] li::after {
+  content: ''; position: absolute; left: 0; top: 16px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--visual-accent);
+}
+@container (max-width: 480px) {
+  .research-visual li, .research-visual[data-kind="bars"] li { grid-template-columns: 1fr auto; gap: 4px; }
+  .research-visual li strong { grid-area: 1 / 1; }
+  .research-visual li button { grid-area: 1 / 2; justify-self: end; }
+  .research-visual li > span:only-of-type { grid-column: 1 / -1; }
+}
 .research-media { margin: 12px 0 20px; }
 .research-media > a {
   display: block; border: 1px solid var(--ob-border); border-radius: 10px; overflow: hidden;

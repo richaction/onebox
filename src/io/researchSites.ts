@@ -29,7 +29,8 @@ export function postMedia(site: Site, row: Source, href = row.href) {
   const media: ResearchMedia[] = []
   for (const item of sourceMedia(site, row.media)) {
     if (item.kind === 'image') media.push(item)
-    else media.push({ kind: 'video', url: site === 'x' ? videoLink({ ...row, href }, item) : href, poster: item.poster })
+    else media.push({ kind: 'video', url: site === 'x' ? videoLink({ ...row, href }, item) : href, poster: item.poster,
+      ...(item.title && { title: item.title }) })
   }
   return media.length ? media.slice(0, 4) : undefined
 }

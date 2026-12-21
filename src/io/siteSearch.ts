@@ -3,7 +3,7 @@ import type { BrowserBounds } from './browser'
 
 export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
-export type SourceMedia = { kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string }
+export type SourceMedia = { title?: string } & ({ kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string })
 export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
 export type SearchItem = Source & { site: Site; keyword: string }
 
@@ -116,17 +116,19 @@ export function sourceMedia(site: Site, values: unknown): SourceMedia[] {
   const result: SourceMedia[] = []
   const seen = new Set<string>()
   for (const media of values.slice(0, 20)) {
+    const title = typeof media?.title === 'string' ? media.title.trim().slice(0, 120) : ''
+    const caption = title && !/^(image|photo|video|图片|图像|视频)$|https?:\/\//i.test(title) ? { title } : {}
     if (media?.kind === 'image') {
       const url = mediaUrl(site, media.url)
       if (url && !seen.has(url)) {
         seen.add(url)
-        result.push({ kind: 'image', url })
+        result.push({ kind: 'image', url, ...caption })
       }
     } else if (media?.kind === 'video') {
       const index = media.index
       if (!Number.isInteger(index) || index < 1 || index > 20 || seen.has(String(index))) continue
       seen.add(String(index))
-      result.push({ kind: 'video', index, poster: mediaUrl(site, media.poster), stream: mediaUrl(site, media.stream, true) })
+      result.push({ kind: 'video', index, poster: mediaUrl(site, media.poster), stream: mediaUrl(site, media.stream, true), ...caption })
     }
   }
   return result

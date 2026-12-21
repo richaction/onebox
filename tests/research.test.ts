@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
-import { checkedDraft, checkedGroups, distinctPassages, limitPassage, reportMedia, reportText, type Group } from '../src/core/research'
+import { checkedDraft, checkedGroups, checkedVisual, distinctPassages, limitPassage, reportMedia, reportText, type Group, type ReportVisual } from '../src/core/research'
 import { ai, type AiEvent } from '../src/io/ai'
 import { research, researchPages } from '../src/io/research'
 import { siteSearch } from '../src/io/siteSearch'
@@ -26,7 +26,8 @@ afterEach(() => {
 function fixture() {
   const listeners = new Set<(event: AiEvent) => void>()
   const emit = (event: AiEvent) => listeners.forEach(handler => handler(event))
-  const state = { loggedIn: true, supported: true, empty: false, partial: false, repair: false }
+  const state = { loggedIn: true, supported: true, empty: false, partial: false, repair: false,
+    visual: undefined as ReportVisual | undefined, visualSupported: false }
   vi.spyOn(ai, 'account').mockImplementation(async () => state.loggedIn ? { email: options.account, plan: 'test' } : null)
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock' }])
   let threads = 0
@@ -56,9 +57,9 @@ function fixture() {
         ...group, finding: 'Observation ' + payload.passages[0].id,
         citations: [{ id: payload.passages[0].id, quote: payload.passages[0].text.slice(0, 32) }],
       }] },
-      research: { paragraphs: (state.partial || state.repair) && !payload.revision
+      research: { visual: state.visual, paragraphs: (state.partial || state.repair) && !payload.revision
         ? [answer, { kind: 'facts', text: 'Released on 2 June.', groups: [1] }] : [answer], gaps: ['One case only'] },
-      review: { supported: state.supported || (state.repair && payload.draft?.paragraphs.length === 1),
+      review: { visualSupported: state.visualSupported, supported: state.supported || (state.repair && payload.draft?.paragraphs.length === 1),
         reason: 'Unverified date', confirmed: state.partial ? [1] : [], uncertainties: ['The date could not be established.'] },
     }
     const response = data[config?.purpose as keyof typeof data]
@@ -632,4 +633,60 @@ it('only extracts changed pages on refresh, remaps retained evidence and removes
   read.mockImplementation(async url => url === page.url ? page : { ...thread, url, text: 'A newly corrected measurement.' })
   const changed = await research({ ...options, earlier: [first], refresh: true }, new AbortController().signal, () => {})
   expect(changed.groups.flatMap(g => g.citations).some(c => c.quote === group.citations[0].quote)).toBe(false)
+})
+
+it('only charts measurements and dates that appear in each row’s own evidence', () => {
+  const evidence = ['2024 · 120 ms', '2025 · 60ms'].map(quote => ({ ...group, citations: [{ id: 1, quote }] }))
+  const bars: ReportVisual = { kind: 'bars', title: 'Build time', unit: 'ms', rows: [
+    { label: 'Before', value: '120', group: 1 }, { label: 'After', value: '60', group: 2 },
+  ] }
+  expect(checkedVisual(bars, evidence)).toEqual(bars)
+  expect(checkedVisual({ ...bars, unit: 'm' }, evidence)).toBeUndefined()
+  for (const change of [{ value: '20' }, { value: '-120' }, { group: 3 }, { group: 2 }, { label: 'After' }]) {
+    expect(checkedVisual({ ...bars, rows: [{ ...bars.rows[0], ...change }, bars.rows[1]] }, evidence)).toBeUndefined()
+  }
+  const dates: ReportVisual = { kind: 'timeline', title: 'Changes', unit: '', rows: [
+    { label: '2024', value: 'Initial measurement', group: 1 }, { label: '2025', value: 'Follow-up', group: 2 },
+  ] }
+  expect(checkedVisual(dates, evidence)).toEqual(dates)
+  expect(checkedVisual(dates, evidence.reverse())).toBeUndefined()
+})
+
+it('reviews a comparison separately without a new turn or losing the verified report', async () => {
+  const { state, start } = fixture()
+  state.visual = { kind: 'comparison', title: 'Cache behavior', unit: '', rows: [
+    { label: 'Warm', value: 'Improved', group: 1 }, { label: 'Cold', value: 'Unchanged', group: 1 },
+  ] }
+  const run = () => research(options, new AbortController().signal, () => {})
+  const result = await run()
+  expect(result.paragraphs).toEqual([answer])
+  expect(result.visual).toBeUndefined()
+  expect(JSON.parse(start.mock.calls.at(-1)![1]).draft.visual).toEqual(state.visual)
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review'])
+  state.visualSupported = true
+  const verified = await run()
+  expect(verified.visual).toEqual(state.visual)
+  expect(reportText(options.question, verified)).toContain('Cold · Unchanged [1]')
+})
+
+it('renders proportional bars with clickable evidence and handles a saved timeline', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const visual: ReportVisual = { kind: 'bars', title: 'Build time', unit: 'ms', rows: [
+    { label: 'A', value: '20', group: 1 }, { label: 'B', value: '10', group: 2 },
+  ] }
+  const groups = ['20ms', '10ms'].map(quote => ({ ...group, citations: [{ id: 1, quote }] }))
+  const report = { question: 'Timing', created: 1, web: true, duplicates: 0, missed: [], gaps: [], paragraphs: [answer],
+    sources: [{ id: 1, title: 'Results' }], groups, visual }
+  const show = () => render(() => createComponent(ResearchReport, { report, question: report.question, onExternal: vi.fn() }), host)
+  dispose = show()
+  expect([...host.querySelectorAll<HTMLElement>('.research-track span')].map(node => node.style.width)).toEqual(['100%', '50%'])
+  host.querySelectorAll<HTMLButtonElement>('.research-visual button')[1].click()
+  expect(host.querySelector<HTMLDetailsElement>('#research-group-2')?.open).toBe(true)
+  dispose()
+  report.visual = { ...visual, kind: 'timeline', unit: '', rows: [
+    { label: '2024', value: 'Initial test', group: 1 }, { label: '2025', value: 'Follow-up', group: 2 },
+  ] }
+  dispose = show()
+  expect(host.querySelector('[data-kind="timeline"]')?.textContent).toContain('Follow-up')
+  expect(host.querySelector('.research-track')).toBeNull()
 })

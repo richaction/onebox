@@ -166,12 +166,12 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
     let main = doc.select("article, main, [role='main']");
     let root = if main.exists() { main.first() } else { doc.select("body") };
     let mut result = Vec::new();
-    for node in root.select("iframe[src], a[href], figure img[src], video[src]").iter() {
+    for node in root.select("iframe[src], a[href], figure img[src], img[alt][src], video[src], video source[src]").iter() {
         let Some(value) = node.attr("href").or_else(|| node.attr("src")) else { continue };
         let Ok(mut url) = base.join(&value) else { continue };
         if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() { continue }
         let image = node.is("img");
-        if image || node.is("video") {
+        if image || node.is("video, source") {
             if url.origin() != base.origin() || url.query().is_some() { continue }
         } else if !matches!(url.host_str(), Some("www.youtube.com" | "youtube.com" | "youtu.be" |
             "www.youtube-nocookie.com" | "www.bilibili.com" | "player.bilibili.com" | "player.vimeo.com" | "vimeo.com")) {
@@ -180,8 +180,13 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
         url.set_fragment(None);
         let url = url.to_string();
         if url.len() > 1024 || result.iter().any(|m: &PageMedia| m.url == url) { continue }
-        let title = node.attr("alt").or_else(|| node.attr("title")).map(|s| s.to_string())
-            .unwrap_or_else(|| node.text().to_string());
+        let figure = node.ancestors(None).filter("figure").first();
+        let caption = figure.select("figcaption").text().to_string();
+        let title = if !caption.trim().is_empty() { caption } else {
+            node.attr("alt").or_else(|| node.attr("title")).map(|s| s.to_string())
+                .unwrap_or_else(|| node.text().to_string())
+        };
+        if image && title.trim().is_empty() && !figure.exists() { continue }
         result.push(PageMedia {
             kind: if image { "image" } else { "video" }, url,
             title: title.trim().chars().take(100).collect(),
@@ -244,15 +249,20 @@ mod tests {
     fn keeps_article_figures_and_video_links_without_fetching_embeds() {
         let base = Url::parse("https://example.org/").unwrap();
         let html = r#"<nav><a href="https://youtu.be/nav">Menu</a></nav>
-          <main><figure><img src="/diagram.png" alt="Architecture"></figure>
+          <main><figure><img src="/diagram.png" alt="Diagram"><figcaption>Architecture</figcaption></figure>
           <figure><img src="https://elsewhere.org/image.jpg"></figure>
           <iframe src="https://www.youtube.com/embed/ABcd1234567" title="Demo"></iframe>
           <a href="https://www.youtube.com.evil.org/watch?v=x">Fake</a>
-          <video src="/play.mp4?token=secret"></video></main>"#;
+          <video src="/play.mp4?token=secret"></video>
+          <img src="/screen.jpg" alt="Settings screenshot"><img src="/separator.jpg" alt="">
+          <video><source src="/demo.mp4"></video></main>"#;
         let media = page_media(&Document::from(html), &base);
-        assert_eq!(media.len(), 2);
+        assert_eq!(media.len(), 4);
         assert_eq!(media[0].url, "https://example.org/diagram.png");
+        assert_eq!(media[0].title, "Architecture");
         assert_eq!(media[1].title, "Demo");
+        assert_eq!(media[2].title, "Settings screenshot");
+        assert_eq!(media[3].url, "https://example.org/demo.mp4");
     }
 
     #[test]

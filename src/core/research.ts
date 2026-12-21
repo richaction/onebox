@@ -18,7 +18,13 @@ export type Group = {
   citations: { id: number; quote: string }[]
 }
 export type Paragraph = { kind: 'conclusion' | 'facts' | 'analysis' | 'action'; text: string; groups: number[]; media?: string[] }
-export type Draft = { paragraphs: Paragraph[]; gaps: string[] }
+export type ReportVisual = {
+  kind: 'bars' | 'comparison' | 'timeline'
+  title: string
+  unit: string
+  rows: { label: string; value: string; group: number }[]
+}
+export type Draft = { paragraphs: Paragraph[]; gaps: string[]; visual?: ReportVisual }
 export type ResearchTiming = Record<'official' | 'community' | 'extract' | 'writing' | 'review', number>
 export type Report = Draft & {
   timing?: ResearchTiming
@@ -55,7 +61,8 @@ export const researchKey = (question: string) => normalize(question).toLowerCase
 // Compare normalized full text before excerpting. Keep only the digest and
 // cited quotes in history, so later edits at the end of a page are noticed.
 export async function fingerprint(passage: Passage) {
-  const data = JSON.stringify([passage.origin, normalize(passage.text), passage.publishedAt, passage.media?.map(m => m.url)])
+  const data = JSON.stringify([passage.origin, normalize(passage.text), passage.publishedAt,
+    passage.media?.map(m => m.title ? [m.url, normalize(m.title)] : m.url)])
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
@@ -132,6 +139,40 @@ export function checkedGroups(groups: Group[], sources: Passage[]) {
     merged.set(key, combined)
   }
   return [...merged.values()]
+}
+
+// Visuals are optional. Reject a broken chart independently from the text.
+// Require the actual quoted measurement, including its unit, before the
+// reviewer checks meaning, comparable conditions and chronological order.
+export function checkedVisual(visual: ReportVisual | undefined, groups: Group[]) {
+  if (!visual || !['bars', 'timeline', 'comparison'].includes(visual.kind)) return
+  const { title, rows, kind, unit } = visual
+  const valid = (text: string, max: number) => typeof text === 'string' && text.trim() && text.length <= max && !/https?:\/\/|[\r\n]/i.test(text)
+  if (!valid(title, 80) || !Array.isArray(rows) || rows.length < 2 || rows.length > 6) return
+  if (kind === 'bars' ? !valid(unit, 16) : unit !== '') return
+  const labels = new Set<string>()
+  for (const row of rows) {
+    if (!row || !valid(row.label, 40) || !valid(row.value, 120) || !Number.isSafeInteger(row.group)) return
+    const evidence = groups[row.group - 1]
+    const key = researchKey(row.label)
+    if (!evidence || labels.has(key)) return
+    labels.add(key)
+    if (kind === 'timeline' && !evidence.citations.some(c => c.quote.includes(row.label))) return
+    if (kind === 'bars') {
+      if (!/^\d{1,12}(?:\.\d{1,6})?$/.test(row.value)) return
+      const measured = evidence.citations.some(({ quote }) => {
+        for (const match of quote.matchAll(/[-−]?\d[\d,]*(?:\.\d+)?/g)) {
+          if (match[0] !== row.value) continue
+          const rest = quote.slice(match.index + match[0].length).trimStart()
+          if (rest.startsWith(unit) && !/^[a-zA-Z0-9/]/.test(rest.slice(unit.length))) return true
+        }
+        return false
+      })
+      if (!measured) return
+    }
+  }
+  if (kind === 'bars' && !rows.some(row => Number(row.value) > 0)) return
+  return visual
 }
 
 export function checkedDraft(draft: Draft, count: number): Draft {
@@ -229,6 +270,10 @@ export function reportText(question: string, report: Report) {
   const media = reportMedia(report)
   for (const [index, p] of report.paragraphs.entries()) {
     lines.push(sectionName(p.kind), p.text + ' ' + p.groups.map(id => '[' + id + ']').join(' '))
+    if (index === 0 && report.visual) {
+      const { title, rows, unit } = report.visual
+      lines.push([title, ...rows.map(row => row.label + ' · ' + row.value + unit + ' [' + row.group + ']')].join('\n'))
+    }
     for (const { item, source } of media[index]) lines.push((item.title || source.title) + ' · ' + item.url)
   }
   if (report.gaps.length) lines.push(t('Open questions'), ...report.gaps)

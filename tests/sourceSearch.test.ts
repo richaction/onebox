@@ -443,7 +443,7 @@ it('extracts just the requested original and renders full source paragraphs with
 it('keeps mixed media in order, omitting quoted posts, avatar images and untrusted hosts', () => {
   const x = snapshot(`<article><a href="https://x.com/user/status/33"><time>1h</time></a>
     <img src="https://pbs.twimg.com/profile_images/avatar.jpg">
-    <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/x.jpg"></div>
+    <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/x.jpg" alt="Benchmark setup"></div>
     <a href="https://x.com/user/status/33/video/2"><div data-testid="videoPlayer">
       <video poster="https://pbs.twimg.com/ext_tw_video_thumb/y.jpg" src="blob:https://x.com/fake"></video>
     </div></a>
@@ -452,15 +452,16 @@ it('keeps mixed media in order, omitting quoted posts, avatar images and untrust
     </article>`, 'https://x.com/search')
   const [row] = sources('x', x.items)
   expect(row.media).toEqual([
-    { kind: 'image', url: 'https://pbs.twimg.com/media/x.jpg' },
+    { kind: 'image', url: 'https://pbs.twimg.com/media/x.jpg', title: 'Benchmark setup' },
     { kind: 'video', index: 2, poster: 'https://pbs.twimg.com/ext_tw_video_thumb/y.jpg', stream: undefined },
   ])
   const zh = snapshot(`<div class="List-item"><div class="ContentItem"><h2>
     <a href="https://www.zhihu.com/question/32/answer/14">Title</a></h2>
-    <div class="RichText">${'text'.repeat(500)}<img data-original="https://pic1.zhimg.com/example.jpg">
+    <div class="RichText">${'text'.repeat(500)}<figure><img data-original="https://pic1.zhimg.com/example.jpg"><figcaption>实测结果</figcaption></figure>
       <video src="https://vdn.zhimg.com/movie.mp4"></video></div></div></div>`, 'https://www.zhihu.com/search')
   const [answer] = sources('zhihu', zh.items)
-  expect(answer.excerpt).toHaveLength(2000)
+  expect(answer.excerpt).toContain('text'.repeat(500))
+  expect(answer.media?.[0].title).toBe('实测结果')
   expect(answer.media?.map(media => media.kind)).toEqual(['image', 'video'])
 })
 

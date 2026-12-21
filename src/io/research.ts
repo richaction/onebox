@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { checkedDraft, checkedGroups, distinctPassages, fingerprint, limitPassage, matchesSources, pageMedia, publicLink, researchKey, reusableEvidence, type Coverage, type Draft, type Group, type Passage, type Report, type ResearchTiming } from '../core/research'
+import { checkedDraft, checkedGroups, checkedVisual, distinctPassages, fingerprint, limitPassage, matchesSources, pageMedia, publicLink, researchKey, reusableEvidence, type Coverage, type Draft, type Group, type Passage, type Report, type ResearchTiming } from '../core/research'
 import { invoke } from './invoke'
 import { ai } from './ai'
 import { collectSite, itemKey, needsSignIn, postMedia, siteName, type Connect } from './researchSites'
@@ -292,7 +292,7 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
     ({ id, title, origin, partial, publishedAt, media: media?.map((item, index) => ({
       id: id + '.' + (index + 1), kind: item.kind, title: item.title,
     })) })) }
-  type Review = { supported: boolean; reason: string; confirmed: number[]; uncertainties: string[] }
+  type Review = { supported: boolean; visualSupported: boolean; reason: string; confirmed: number[]; uncertainties: string[] }
   const reviewDraft = async (draft: Draft) => {
     status(t('Checking claims against the original passages…'))
     const reviewInput = { ...input, draft }
@@ -326,6 +326,7 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
     let draft: Draft
     try {
       draft = checkedDraft(proposed, groups.length)
+      draft.visual = checkedVisual(proposed.visual, groups)
     } catch {
       revision = { draft: proposed, feedback: 'Correct the citation IDs and start with a supported conclusion.' }
       continue
@@ -336,7 +337,8 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
     }
     const review = await reviewDraft(draft)
     await checkAccount()
-    if (review.supported === true) return { ...base, groups, paragraphs: draft.paragraphs, gaps: [...gaps, ...draft.gaps] }
+    if (review.supported === true) return { ...base, groups, paragraphs: draft.paragraphs,
+      visual: review.visualSupported === true ? draft.visual : undefined, gaps: [...gaps, ...draft.gaps] }
     // Only use paragraphs explicitly verified as safe on their own. Never
     // promote an isolated fact to a conclusion or display rejected findings.
     const confirmed = draft.paragraphs.filter((_, i) => review.confirmed?.includes(i + 1))

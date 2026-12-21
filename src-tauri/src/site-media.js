@@ -16,11 +16,14 @@
     const key = group || video || url
     if (seen.has(key)) continue
     seen.add(key)
+    const caption = el.closest('figure')?.querySelector('figcaption')?.textContent ||
+      video?.title || image?.alt || group?.getAttribute('aria-label')
+    const title = caption?.trim().slice(0, 120)
     if (isVideo) {
       const index = Number(group?.href?.match(/\/video\/(\d+)/)?.[1]) || media.length + 1
       const stream = [video?.currentSrc, video?.src, video?.querySelector('source')?.src].find(src => src?.startsWith('https://'))
-      media.push({ kind: 'video', poster: video?.poster || video?.getAttribute('poster') || url, index, stream })
-    } else if (url) media.push({ kind: 'image', url })
+      media.push({ kind: 'video', poster: video?.poster || video?.getAttribute('poster') || url, index, stream, title })
+    } else if (url) media.push({ kind: 'image', url, title })
     if (media.length === 20) break
   }
   return media

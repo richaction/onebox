@@ -1,7 +1,30 @@
 import { createSignal, For, Show } from 'solid-js'
-import { groupName, reportMedia, reportText, sectionName, type Report } from '../core/research'
+import { groupName, reportMedia, reportText, sectionName, type Report, type ReportVisual } from '../core/research'
 import { siteName } from '../io/researchSites'
 import { locale, t } from '../i18n'
+
+function Visual(props: { visual: ReportVisual; reveal: (id: number) => void }) {
+  const { kind, title, rows, unit } = props.visual
+  const maximum = kind === 'bars' ? Math.max(...rows.map(row => Number(row.value))) : 0
+  return <figure class="research-visual" data-kind={kind}>
+    <figcaption>{title}</figcaption>
+    <ol>
+      <For each={rows}>{row =>
+        <li>
+          <strong>{row.label}</strong>
+          <Show when={maximum > 0}>
+            <span class="research-track" aria-hidden="true">
+              <span style={{ width: (100 * Number(row.value) / maximum) + '%' }} />
+            </span>
+          </Show>
+          <span>{row.value}{unit}</span>
+          <button class="research-ref" aria-label={t('View reference {0}', row.group)}
+            onClick={() => props.reveal(row.group)}>{row.group}</button>
+        </li>
+      }</For>
+    </ol>
+  </figure>
+}
 
 export default function ResearchReport(props: { report: Report; question: string; onExternal: (url: string) => void }) {
   const [copy, setCopy] = createSignal('')
@@ -50,6 +73,9 @@ export default function ResearchReport(props: { report: Report; question: string
               onClick={() => reveal(id)}>{id}</button>
           }</For>
         </p>
+        <Show when={index() === 0 && report.visual}>{visual =>
+          <Visual visual={visual()} reveal={reveal} />
+        }</Show>
         <For each={media[index()]}>{({ item, source }) => {
           const video = item.kind === 'video'
           const image = video ? item.poster : item.url
