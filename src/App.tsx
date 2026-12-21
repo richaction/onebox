@@ -10,7 +10,6 @@ import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import Research from './ui/Research'
-import { appendSourceNotes, downloadSourceBlocks, sourceBlocks } from './core/sourceNotes'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -2032,27 +2031,7 @@ export default function App() {
         <div class="editor-content">
           <Show when={searching()}>
             <Research onClose={toggleSearch} siteSearch={mac}
-              onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))}
-              onInsert={async (items, job) => {
-                const editor = handle?.editor
-                const document = path()
-                if (loading() || developmentPreparing) return false
-                if (editor?.isEditable && document && /\.(md|markdown)$/i.test(document) && !gallery()?.layout()) {
-                  const { doc, selection } = editor.state
-                  const blocks = job
-                    ? await downloadSourceBlocks(items, document, job, documentImageReferences(doc))
-                    : sourceBlocks(items)
-                  if (job?.signal.aborted || loading() || developmentPreparing || path() !== document ||
-                    handle?.editor !== editor || !editor.isEditable || editor.state.doc !== doc) return false
-                  const inserted = editor.chain().focus().insertContentAt(selection.to, blocks).run()
-                  if (job) refreshWorkspace()
-                  return inserted
-                }
-                return appendSourceNotes(items, workspace()?.root, new Date(), job).then(paths => {
-                  refreshWorkspace()
-                  return paths
-                })
-              }} />
+              onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
           </Show>
           <div inert={searching() || !!selectionPreview()}
             class={['editor-current-content', { 'editor-current-content-covered': searching() || !!selectionPreview() }]}>

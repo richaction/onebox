@@ -3,7 +3,6 @@
 .research-body { max-width: 688px; margin: auto; padding: 32px clamp(14px, 5cqw, 48px) 72px; overflow-wrap: anywhere; }
 .research-intro { margin: clamp(16px, 16vh, 164px) auto 26px; text-align: center; }
 .research h1 { font-size: clamp(22px, 4cqw, 28px); line-height: 1.35; margin: 0; letter-spacing: -.025em; }
-.research-intro p { font-size: 14px; margin: 10px 0; color: var(--ob-text-secondary); }
 .research-box { background: var(--ob-bg-overlay); border: 1px solid var(--ob-border); border-radius: 16px; padding: 15px 12px 11px; box-shadow: 0 3px 14px #00000008; }
 .research-box:focus-within { border-color: var(--ob-focus); }
 .research-box textarea {
@@ -42,7 +41,6 @@
 .research summary strong { margin-right: 6px; }
 .research blockquote { border-left: 2px solid var(--ob-border); margin: 10px; padding-left: 14px; white-space: pre-wrap; }
 .research a { color: var(--ob-text-secondary); text-underline-offset: 3px; }
-.research-excerpt textarea { margin: 6px 0; background: var(--ob-bg-sidebar); font-size: 13px; }
 .research-login { color: var(--ob-text); background: var(--ob-bg-overlay); border: 1px solid var(--ob-border); border-radius: 14px; padding: 24px; max-width: min(360px, 84vw); }
 .research-login strong { font-size: 16px; }
 .research-login::backdrop { background: var(--ob-dialog-scrim); }

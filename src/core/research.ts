@@ -9,7 +9,7 @@ export type Coverage = {
   issue?: 'timeout' | 'login' | 'error' | 'unsupported'
 }
 
-export type Passage = { title: string; url?: string; text: string; supplied?: boolean; partial?: boolean; publishedAt?: string; origin?: Site | 'official' }
+export type Passage = { title: string; url?: string; text: string; partial?: boolean; publishedAt?: string; origin?: Site | 'official' }
 export type Source = Omit<Passage, 'text'> & { id: number }
 export type Group = {
   kind: 'primary' | 'practice' | 'counter' | 'correction' | 'context'

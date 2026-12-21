@@ -12,7 +12,7 @@ const page = { url: 'https://example.org/release', title: 'Release notes', text:
 const thread = { url: 'https://community.example.org/updates', title: 'Test', text: 'Faster. Correction: cold builds unchanged.' }
 const group: Group = { kind: 'correction', finding: 'Cold builds unchanged', citations: [{ id: 2, quote: 'cold builds unchanged' }] }
 const answer = { kind: 'conclusion' as const, text: 'No demonstrated cold build benefit.', groups: [1] }
-const options = { question: 'build cache', attachments: [], earlier: [], web: true, account: 'demo@test' }
+const options = { question: 'build cache', earlier: [], web: true, account: 'demo@test' }
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
@@ -88,7 +88,11 @@ it('keeps late corrections without allowing a quote spanning a cut, and combines
 
 it('reads originals before discussions, keeps private excerpts out of discovery and verifies before returning', async () => {
   const { start, read } = fixture()
-  const result = await research({ ...options, attachments: [{ title: 'Private', text: 'Confidential note', supplied: true }] },
+  const previous = {
+    question: 'Earlier question', created: 1, web: true, duplicates: 0, missed: [], gaps: [], paragraphs: [answer],
+    sources: [{ id: 1, title: 'Private' }], groups: [{ ...group, citations: [{ id: 1, quote: 'Confidential note' }] }],
+  }
+  const result = await research({ ...options, earlier: [previous] },
     new AbortController().signal, () => {})
   expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review'])
   expect(start.mock.calls[1][1]).toContain(page.text)
@@ -101,10 +105,12 @@ it('reads originals before discussions, keeps private excerpts out of discovery 
   expect(result.paragraphs).toEqual([answer])
 })
 
-it('skips web discovery in materials mode and withholds contradicted claims', async () => {
+it('reuses previous evidence without new web searches and withholds contradicted claims', async () => {
   const { state, read } = fixture()
+  const previous = await research(options, new AbortController().signal, () => {})
+  read.mockClear()
   state.supported = false
-  await expect(research({ ...options, attachments: [page, thread], web: false },
+  await expect(research({ ...options, earlier: [previous], web: false },
     new AbortController().signal, () => {})).rejects.toThrow('Reversed claim')
   expect(read).not.toHaveBeenCalled()
 })
@@ -120,7 +126,7 @@ it('does not generate a report if there are no readable sources', async () => {
 
 function mount() {
   const host = document.body.appendChild(document.createElement('div'))
-  dispose = render(() => createComponent(Research, { siteSearch: true, onClose() {}, onInsert: () => true }), host)
+  dispose = render(() => createComponent(Research, { siteSearch: true, onClose() {}, onExternal() {} }), host)
   const ask = (value: string) => {
     const input = host.querySelector('textarea')!
     input.value = value
@@ -130,6 +136,27 @@ function mount() {
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
   return { host, ask, click }
 }
+
+it('keeps the research form focused on the question and online search', async () => {
+  const { start } = fixture()
+  const { host, click, ask } = mount()
+  expect(host.querySelector('.research-intro p')).toBeNull()
+  expect(host.querySelectorAll('.research-box textarea')).toHaveLength(1)
+  expect(host.querySelectorAll('.research-box button')).toHaveLength(1)
+  expect(host.querySelector('.research-body')?.textContent).not.toMatch(/搜资料|摘录|各取最多/)
+  click('.research-options input')
+  ask('build cache')
+  expect(host.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
+  expect(host.textContent).toContain('开启联网检索')
+  expect(start).not.toHaveBeenCalled()
+  click('.research-options input')
+  click('button[type=submit]')
+  await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  click('.research-options input')
+  ask('What about CI?')
+  await vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(2))
+  expect(start.mock.calls.filter(call => call[4]?.purpose === 'discover')).toHaveLength(2)
+})
 
 it('resumes a keyword after login, opens evidence and revises one local project without overwriting on failure', async () => {
   const { state, emit, start } = fixture()

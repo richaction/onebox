@@ -64,7 +64,7 @@ export default function ResearchReport(props: { report: Report; question: string
     </Show>
     <details class="research-coverage">
       <summary>{t('Materials reviewed and access gaps')}</summary>
-      <p>{report.web ? t('Public pages and supplied excerpts. Coverage may be partial.') : t('Only supplied and previously cited excerpts.')}</p>
+      <p>{report.web ? t('Some sources may contain only part of the original text or discussion.') : t('Only previously cited passages were used.')}</p>
       <For each={report.coverage ?? []}>{entry =>
         <div>{siteName(entry.site)} · {entry.queries.join(' / ')} · {t('{0} results, including {1} partial excerpts', entry.count, entry.partial)}</div>
       }</For>

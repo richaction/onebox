@@ -2,20 +2,22 @@ import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
-import type { Passage, Project } from '../core/research'
+import type { Project } from '../core/research'
 import { createSiteLogin } from './SiteLogin'
-import SourceSearch from './SourceSearch'
 import ResearchReport from './ResearchReport'
+import './sourceSearch.css'
 import './research.css'
 
 const historyKey = (email: string) => 'onebox.research.v1.' + email
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export default function Research(props: Parameters<typeof SourceSearch>[0] & { siteSearch: boolean }) {
+export default function Research(props: {
+  siteSearch: boolean
+  onClose: () => void
+  onExternal: (url: string) => void
+}) {
   const { connect, Login } = createSiteLogin()
   const [question, setQuestion] = createSignal('')
-  const [picker, setPicker] = createSignal(false)
-  const [attachments, setAttachments] = createSignal<Passage[]>([])
   const [web, setWeb] = createSignal(true)
   const [history, setHistory] = createSignal<Project[]>([])
   const [project, setProject] = createSignal<Project>()
@@ -42,7 +44,6 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
   const open = (item?: Project) => {
     setProject(item)
     setVersion(item ? item.versions.length - 1 : 0)
-    setAttachments([])
     setWeb(item?.versions.at(-1)?.web ?? true)
     setQuestion('')
     setError('')
@@ -122,12 +123,12 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
       if (!email) { dialog.showModal(); return }
       const current = project()
       const earlier = current?.versions ?? []
-      const result = await research({ question: text, earlier, attachments: attachments(), web: web(), account: email,
+      const result = await research({ question: text, earlier, web: web(), account: email,
         connect: props.siteSearch ? connect : undefined },
         task.signal, setStatus)
       task.signal.throwIfAborted()
       if (!result.paragraphs.length) {
-        const gap = result.gaps.join(' ') || t('No usable evidence was found. Try a more specific question or add an excerpt.')
+        const gap = result.gaps.join(' ') || t('No usable evidence was found. Try a more specific question.')
         setError([gap, ...result.missed.map(url => t('Not read') + ' · ' + url)].join('\n'))
         return
       }
@@ -143,14 +144,8 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
       setStatus('')
     }
   }
-  const attach = (items: Passage[]) => {
-    setAttachments(current => [...current, ...items])
-    setPicker(false)
-    queueMicrotask(() => { if (!disposed) input.focus() })
-  }
-  const ready = () => !!question().trim() && !status() &&
-    (web() || !!project() || attachments().some(item => item.text.trim()))
-  return <Show when={picker()} fallback={
+  const ready = () => !!question().trim() && !status() && (web() || !!project())
+  return (
     <section class="source-panel research" aria-label="Research" data-activate-on-release>
       <header class="sources-heading">
         <button onClick={props.onClose} aria-label={t('Back')}>
@@ -168,8 +163,6 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
           <Show when={report()} keyed fallback={
             <div class="research-intro">
               <h1>{t('What would you like to understand?')}</h1>
-              <p>{props.siteSearch ? t('Official website and announcements → X → Zhihu · Up to 50 results per community')
-                : t('Check the official website and publication channels.')}</p>
             </div>
           }>{item => <>
             <Show when={project()!.versions.length > 1}>
@@ -177,7 +170,7 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
                 <For each={project()!.versions}>{(v, i) => <option value={i()}>v{i() + 1} · {v.question}</option>}</For>
               </select>
             </Show>
-            <ResearchReport report={item} question={project()!.versions[0].question} onExternal={url => props.onExternal?.(url)} />
+            <ResearchReport report={item} question={project()!.versions[0].question} onExternal={props.onExternal} />
           </>}</Show>
           <form class="research-box" onSubmit={event => { event.preventDefault(); if (ready()) void run() }}>
             <textarea ref={input} rows={2} maxlength={1400} aria-label={t('Research question')} value={question()}
@@ -189,20 +182,8 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
                   if (ready()) void run()
                 }
               }} />
-            <For each={attachments()}>{(item, index) =>
-              <details class="research-excerpt" open={!item.text}>
-                <summary>{item.title}</summary>
-                <textarea rows={4} value={item.text} aria-label={t('Excerpt')} disabled={!!status()}
-                  onInput={e => { item.text = e.currentTarget.value; setAttachments([...attachments()]) }} />
-                <button type="button" disabled={!!status()} onClick={() => setAttachments(rows => rows.filter((_, i) => i !== index()))}>{t('Delete')}</button>
-              </details>
-            }</For>
             <div class="research-options">
               <label><input type="checkbox" checked={web()} disabled={!!status()} onChange={e => setWeb(e.currentTarget.checked)} />{t('Search online')}</label>
-              <Show when={props.siteSearch}>
-                <button type="button" disabled={!!status()} onClick={() => setPicker(true)}>{t('Search sources')}</button>
-              </Show>
-              <button type="button" disabled={!!status()} onClick={() => attach([{ title: t('Excerpt'), text: '', supplied: true }])}>＋ {t('Excerpt')}</button>
               <Show when={!status()} fallback={<button type="button" class="research-submit" onClick={() => controller?.abort()}>{t('Cancel')}</button>}>
                 <button type="submit" class="research-submit" disabled={!ready()}>{project() ? t('Continue research') : t('Start research')} ↑</button>
               </Show>
@@ -210,7 +191,10 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
           </form>
           <Show when={status()}><div class="research-running" role="status">{status()}</div></Show>
           <Show when={error()}><p role="alert">{error()}</p></Show>
-          <small>{project() ? t('Follow-ups revise the latest report. ') : ''}{web() && props.siteSearch ? t('ChatGPT analyzes public posts, answers and added excerpts. Reports are saved locally.') : t('ChatGPT analyzes your question and included excerpts. Reports are saved locally.')}</small>
+          <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
+            {!web() && !project() ? t('Enable online search to start a new report, or open a previous report.')
+              : t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
+          </small>
           <Show when={history().length && !project()}>
             <section class="research-history">
               <h2>{t('Recent research')}</h2>
@@ -233,8 +217,5 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
         </div>
       </dialog>
     </section>
-  }>
-    <SourceSearch onClose={() => setPicker(false)} onInsert={props.onInsert} onExternal={props.onExternal}
-      onResearch={items => attach(items.map(item => ({ title: item.title, text: item.excerpt, url: item.href, supplied: true })))} />
-  </Show>
+  )
 }

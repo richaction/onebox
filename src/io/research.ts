@@ -13,14 +13,13 @@ export const researchPages = {
 export type Request = {
   question: string
   earlier: Report[]
-  attachments: Passage[]
   web: boolean
   account: string
   connect?: Connect
 }
 
 export async function research(request: Request, signal: AbortSignal, status: (message: string) => void): Promise<Report> {
-  const { question, earlier, attachments, web } = request
+  const { question, earlier, web } = request
   const model = await preferredModel()
   const checkAccount = async () => {
     signal.throwIfAborted()
@@ -96,7 +95,6 @@ export async function research(request: Request, signal: AbortSignal, status: (m
       collected.push(...result.passages)
     }
   }
-  collected.push(...attachments.filter(item => item.text.trim()))
   // Reuse only the cited passages. New readings take precedence over old snapshots.
   if (previous) for (const source of previous.sources) {
     const text = previous.groups.flatMap(g => g.citations.filter(c => c.id === source.id).map(c => c.quote)).join('\n')
@@ -110,7 +108,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
   const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length
   const passages = unique.map(item => {
     const text = limitPassage(item.text, item.origin === 'official' ? 16000 : 6000)
-    return { ...item, text, partial: text !== item.text || !!item.partial || text.includes('[… omitted …]') || !!item.supplied }
+    return { ...item, text, partial: text !== item.text || !!item.partial || text.includes('[… omitted …]') }
   })
   const sources = passages.map(({ text: _, ...source }) => source)
   const base = { question, web, coverage, sources, duplicates, missed, created: Date.now() }
@@ -137,7 +135,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
       : issue === 'timeout' ? t('Search timed out.') : t('Could not read results.')
     return [siteName(site) + ' · ' + reason]
   })
-  if (!groups.length) return { ...base, groups, paragraphs: [], gaps: [t('No usable evidence was found. Try a more specific question or add an excerpt.'), ...gaps] }
+  if (!groups.length) return { ...base, groups, paragraphs: [], gaps: [t('No usable evidence was found. Try a more specific question.'), ...gaps] }
   const evidence = groups.map((group, i) => ({ ...group, id: i + 1 }))
   const cited = new Set(groups.flatMap(g => g.citations.map(c => c.id)))
   status(t('Comparing evidence and drawing conclusions…'))
