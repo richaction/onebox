@@ -39,7 +39,16 @@ export function xPostLink(link: string): boolean {
   try { return /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/u.test(new URL(link).hostname) } catch { return false }
 }
 
-/** A bare X status might be shared as text. Only explicit photo URLs auto-import outside the picker. */
+/** A standalone status opens the article picker. Keep explicit photo/video URLs in their own pickers. */
+export function pastedArticleLink(text: string): string | undefined {
+  const value = text.trim()
+  if (!/^https:\/\/[^\s<>"]+$/iu.test(value) || !xPostLink(value)) return
+  const url = new URL(value)
+  if (url.username || url.password || url.port || !/^\/(?:\w+|i\/web)\/status\/\d{1,20}\/?$/u.test(url.pathname)) return
+  return url.href
+}
+
+/** Only explicit photo URLs open the image picker automatically for X. */
 export function pastedImageLink(text: string): string | undefined {
   const link = sharedHttpsLink(text)
   if (!link || !/^https:\/\/[^\s<>"]+$/iu.test(text.trim())) return

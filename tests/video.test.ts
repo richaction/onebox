@@ -89,3 +89,14 @@ it('accepts X posts in the video picker and recognizes video-specific links on a
     expect(sharedVideoLink(url, true)).toBe(url)
   }
 })
+
+it('recognizes standalone X status URLs for articles without taking over text or media links', async () => {
+  const { pastedArticleLink } = await import('../src/core/mediaLinks')
+  for (const link of ['https://x.com/wfg8888/status/2134605481348092103', 'https://mobile.twitter.com/a/status/42?s=20',
+    'https://x.com/i/web/status/42/']) expect(pastedArticleLink('  ' + link + '  ')).toBe(link)
+  for (const link of ['https://x.com/a/status/42/video/1', 'https://x.com/a/status/42/photo/1', 'https://x.com/a',
+    'http://x.com/a/status/42', 'https://x.com.invalid/a/status/42', 'https://user@x.com/a/status/42',
+    'Read https://x.com/a/status/42', 'https://x.com/a/status/42 https://x.com/b/status/43']) {
+    expect(pastedArticleLink(link)).toBeUndefined()
+  }
+})

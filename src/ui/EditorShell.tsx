@@ -4,7 +4,7 @@ import { BlockRangeSelection } from '../core/blockSelection'
 import { insertLinkDialog } from './insertLinkDialog'
 import { markedVideo, sharedVideoLink, toggleAnimation } from '../core/video'
 import { clipboardFiles, pastedImageSources } from '../core/pastedImages'
-import { pastedImageLink } from '../core/mediaLinks'
+import { pastedArticleLink, pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
 import type { Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
@@ -194,6 +194,8 @@ export default function EditorShell(props: {
     if (image && imageImport?.begin(target, image)) return true
     const video = sharedVideoLink(text, true)
     if (video && videoImport?.begin(target, video)) return true
+    const article = pastedArticleLink(text)
+    if (article && articleImport?.begin(target, article)) return true
     const href = asWebAddress(text)
     const editor = handle?.editor
     if (!href || href !== text.trim() || !editor) return false

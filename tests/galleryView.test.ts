@@ -76,6 +76,16 @@ it('pastes ordinary URLs as links and offers media links in the middle of a para
   paste('https://example.org/clip.mp4')
   document.querySelector<HTMLButtonElement>('.video-picker .media-link-original')!.click()
   expect(markdown().trim()).toBe('A<https://example.org/clip.mp4><https://example.org/page>B')
+  const article = 'https://x.com/wfg8888/status/2134605481348092103'
+  const download = vi.spyOn(desktopAttachments, 'downloadXArticle')
+  paste(article)
+  const picker = document.querySelector<HTMLDialogElement>('dialog.article-picker[open]')!
+  expect(picker.querySelector('input')?.value).toBe(article)
+  expect(markdown().trim()).toBe('A<https://example.org/clip.mp4><https://example.org/page>B')
+  expect(download).not.toHaveBeenCalled()
+  picker.querySelector<HTMLButtonElement>('.media-link-original')!.click()
+  expect(markdown().trim()).toBe('A<' + article + '><https://example.org/clip.mp4><https://example.org/page>B')
+  expect(download).not.toHaveBeenCalled()
 })
 
 it('shows only the video collection in video-only files', async () => {
