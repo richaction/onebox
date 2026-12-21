@@ -41,7 +41,7 @@
       const author = text(node.querySelector('.AuthorInfo-name'))
       const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
       const truncated = excerpt.length > 250000 || !!node.querySelector('.RichContent.is-collapsed, .ContentItem-expandButton')
-      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt,
+      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media: mediaFor(node, false),
         href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
       if (items.length >= 120) break
     }

@@ -153,14 +153,23 @@ export default function App() {
       case 'running': return t('Research in progress')
       case 'login': return t('Sign in to continue research')
       case 'ready': return t('Research complete')
+      case 'summary': return t('Research summary available')
       case 'failed': return t('Research interrupted')
       default: return 'Research'
     }
   }
+  const ResearchMark = () => <span class="research-dot" data-state={researchActivity()} aria-hidden="true">
+    <Show when={researchActivity() === 'ready'}>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+        <circle cx="8" cy="8" r="7.5" fill="currentColor" />
+        <path d="m4.4 8.1 2.4 2.4 4.9-5" stroke="var(--ob-bg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </Show>
+  </span>
   const [noticeVisible, setNoticeVisible] = createSignal(false)
   createEffect(researchActivity, activity => {
     setNoticeVisible(!!activity && activity !== 'running')
-    if (activity === 'ready' || activity === 'failed') {
+    if (activity === 'ready' || activity === 'summary' || activity === 'failed') {
       const timer = setTimeout(() => setNoticeVisible(false), 8000)
       return () => clearTimeout(timer)
     }
@@ -2052,9 +2061,7 @@ export default function App() {
                 <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
               </svg>
               Research
-              <Show when={researchActivity()}>{activity =>
-                <span class="research-dot" data-state={activity()} aria-hidden="true" />
-              }</Show>
+              <Show when={researchActivity()}><ResearchMark /></Show>
             </button>
           </Show>
         </header>
@@ -2186,7 +2193,7 @@ export default function App() {
       <Show when={noticeVisible() && !searching() && !selectionPreview() && !!researchActivity()}>
         <div class="research-notice" role="status">
           <button type="button" onClick={toggleSearch}>
-            <span class="research-dot" data-state={researchActivity()} />
+            <ResearchMark />
             {researchLabel()} <span aria-hidden="true">→</span>
           </button>
           <button type="button" aria-label={t('Dismiss notification')} onClick={() => setNoticeVisible(false)}>×</button>

@@ -20,6 +20,14 @@ pub(crate) struct PageText {
     title: String,
     text: String,
     links: Vec<String>,
+    media: Vec<PageMedia>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct PageMedia {
+    kind: &'static str,
+    url: String,
+    title: String,
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -129,8 +137,7 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
 
 // Public navigation links are discovery hints only. Never forward query
 // parameters, fragments, embedded credentials or links inside user comments.
-fn publication_links(html: &str, base: &Url) -> Vec<String> {
-    let doc = Document::from(html);
+fn publication_links(doc: &Document, base: &Url) -> Vec<String> {
     let mut links = Vec::new();
     for node in doc.select("footer a[href], header a[href], nav a[href], a[rel~=me]").iter() {
         let Some(href) = node.attr("href") else { continue };
@@ -150,6 +157,38 @@ fn publication_links(html: &str, base: &Url) -> Vec<String> {
         if links.len() >= 24 { break }
     }
     links
+}
+
+// Keep references from the article body only. The reader does not fetch
+// media or execute embeds. The client validates and canonicalizes video URLs.
+fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
+    doc.select("header, footer, nav, aside, form, [hidden], [aria-hidden='true']").remove();
+    let main = doc.select("article, main, [role='main']");
+    let root = if main.exists() { main.first() } else { doc.select("body") };
+    let mut result = Vec::new();
+    for node in root.select("iframe[src], a[href], figure img[src], video[src]").iter() {
+        let Some(value) = node.attr("href").or_else(|| node.attr("src")) else { continue };
+        let Ok(mut url) = base.join(&value) else { continue };
+        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.port().is_some() { continue }
+        let image = node.is("img");
+        if image || node.is("video") {
+            if url.origin() != base.origin() || url.query().is_some() { continue }
+        } else if !matches!(url.host_str(), Some("www.youtube.com" | "youtube.com" | "youtu.be" |
+            "www.youtube-nocookie.com" | "www.bilibili.com" | "player.bilibili.com" | "player.vimeo.com" | "vimeo.com")) {
+            continue;
+        }
+        url.set_fragment(None);
+        let url = url.to_string();
+        if url.len() > 1024 || result.iter().any(|m: &PageMedia| m.url == url) { continue }
+        let title = node.attr("alt").or_else(|| node.attr("title")).map(|s| s.to_string())
+            .unwrap_or_else(|| node.text().to_string());
+        result.push(PageMedia {
+            kind: if image { "image" } else { "video" }, url,
+            title: title.trim().chars().take(100).collect(),
+        });
+        if result.len() == 10 { break }
+    }
+    result
 }
 
 /// Blocking: call it off the main thread.
@@ -182,8 +221,10 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
             let end: String = text.chars().rev().take(16_000).collect::<Vec<_>>().into_iter().rev().collect();
             format!("{opening}\n[… omitted …]\n{end}")
         } else { text };
-        let links = publication_links(&html, &url);
-        return Ok(PageText { url: url.to_string(), title, text, links });
+        let doc = Document::from(html.as_ref());
+        let links = publication_links(&doc, &url);
+        let media = page_media(&doc, &url);
+        return Ok(PageText { url: url.to_string(), title, text, links, media });
     }
     Err("网页跳转次数过多".into())
 }
@@ -200,12 +241,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keeps_article_figures_and_video_links_without_fetching_embeds() {
+        let base = Url::parse("https://example.org/").unwrap();
+        let html = r#"<nav><a href="https://youtu.be/nav">Menu</a></nav>
+          <main><figure><img src="/diagram.png" alt="Architecture"></figure>
+          <figure><img src="https://elsewhere.org/image.jpg"></figure>
+          <iframe src="https://www.youtube.com/embed/ABcd1234567" title="Demo"></iframe>
+          <a href="https://www.youtube.com.evil.org/watch?v=x">Fake</a>
+          <video src="/play.mp4?token=secret"></video></main>"#;
+        let media = page_media(&Document::from(html), &base);
+        assert_eq!(media.len(), 2);
+        assert_eq!(media[0].url, "https://example.org/diagram.png");
+        assert_eq!(media[1].title, "Demo");
+    }
+
+    #[test]
     fn discovers_first_party_channels_without_assuming_a_platform() {
         let base = Url::parse("https://example.org").unwrap();
         let html = r#"<nav><a href="/news">News</a><a href="/login">Login</a></nav>
             <footer><a href="https://social.example.org/team?track=1">Team</a>
             <a href="https://user:pw@other.example.org/">Private</a></footer>"#;
-        assert_eq!(publication_links(html, &base), ["https://example.org/news", "https://social.example.org/team"]);
+        assert_eq!(publication_links(&Document::from(html), &base), ["https://example.org/news", "https://social.example.org/team"]);
     }
 
     #[test]

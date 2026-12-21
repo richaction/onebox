@@ -1,9 +1,9 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
 import type { Connect } from '../io/researchSites'
-import type { Project } from '../core/research'
+import { researchKey, type Project } from '../core/research'
 import { createSiteLogin } from './SiteLogin'
 import ResearchReport from './ResearchReport'
 import './sourceSearch.css'
@@ -12,7 +12,7 @@ import './research.css'
 const historyKey = (email: string) => 'onebox.research.v1.' + email
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export type ResearchActivity = 'running' | 'login' | 'ready' | 'failed'
+export type ResearchActivity = 'running' | 'login' | 'ready' | 'summary' | 'failed'
 
 export default function Research(props: {
   visible?: boolean
@@ -24,6 +24,8 @@ export default function Research(props: {
   const { connect, Login } = createSiteLogin()
   const [question, setQuestion] = createSignal('')
   const [history, setHistory] = createSignal<Project[]>([])
+  const [showHistory, setShowHistory] = createSignal(false)
+  const previousProject = () => history().find(row => researchKey(row.versions[0].question) === researchKey(question()))
   const [project, setProject] = createSignal<Project>()
   const [version, setVersion] = createSignal(0)
   const report = () => project()?.versions[version()]
@@ -69,6 +71,8 @@ export default function Research(props: {
     catch { setError(t('This report could not be saved locally. Copy it before closing.')) }
   }
   const open = (item?: Project) => {
+    if (!controller) props.onActivity?.()
+    setShowHistory(false)
     setProject(item)
     setVersion(item ? item.versions.length - 1 : 0)
     setQuestion('')
@@ -91,7 +95,7 @@ export default function Research(props: {
       if (email) {
         try {
           const entries = JSON.parse(localStorage.getItem(historyKey(email)) || '[]')
-          if (Array.isArray(entries)) setHistory(entries)
+          if (Array.isArray(entries)) setHistory(entries.filter(row => typeof row?.versions?.[0]?.question === 'string'))
         } catch { /* A damaged cache must not prevent a new question. */ }
       }
     }
@@ -136,10 +140,11 @@ export default function Research(props: {
     if (loginId) void ai.cancelLogin(loginId).catch(() => {})
   })
 
-  const run = async () => {
-    const text = question().trim()
+  const run = async (refresh = false) => {
+    const text = refresh ? project()?.versions.at(-1)?.question : question().trim()
     if (!text || controller || dialog.open) return
     const task = controller = new AbortController()
+    setShowHistory(false)
     props.onActivity?.('running')
     let outcome: ResearchActivity | undefined
     setError('')
@@ -172,14 +177,21 @@ export default function Research(props: {
         return
       }
       const current = project()
+      const saved = !current && !refresh && previousProject()
+      if (saved) {
+        open(saved)
+        return
+      }
       const earlier = current?.versions ?? []
       const result = await research({ question: text, earlier, account: email,
+        refresh: refresh || (!!current && researchKey(text) === researchKey(earlier.at(-1)!.question)),
         connect: props.siteSearch ? signInToSite : undefined },
         task.signal, setStatus)
       if (task.signal.reason !== 'timeout' || !result.summary) task.signal.throwIfAborted()
       if (disposed || owner !== email) return
-      const updated = { id: current?.id ?? crypto.randomUUID(), versions: [...earlier, result] }
-      outcome = 'ready'
+      const versions = result.update?.changed === 0 ? [...earlier.slice(0, -1), result] : [...earlier, result]
+      const updated = { id: current?.id ?? crypto.randomUUID(), versions }
+      outcome = result.update?.read === 0 ? 'failed' : result.paragraphs.length ? 'ready' : 'summary'
       open(updated)
       saveHistory([updated, ...history().filter(row => row.id !== updated.id)])
     } catch (reason) {
@@ -190,10 +202,30 @@ export default function Research(props: {
       clearTimeout(deadline)
       controller = undefined
       setStatus('')
-      if (!disposed) props.onActivity?.(visible() ? undefined : outcome)
+      if (!disposed) props.onActivity?.(visible() && outcome === 'failed' ? undefined : outcome)
     }
   }
   const ready = () => !!question().trim() && !status()
+  const History = () => (
+    <section class="research-history">
+      <h2>{t('Recent research')}</h2>
+      <For each={history()}>{row => {
+        const latest = row.versions.at(-1)!
+        return <div>
+          <button disabled={!!status()} onClick={() => open(row)}>
+            <strong>{row.versions[0].question}</strong>
+            <span>{latest.paragraphs[0]?.text || latest.summary}</span>
+          </button>
+          <time>{new Date(latest.created).toLocaleDateString(locale)}</time>
+          <span>v{row.versions.length}</span>
+          <button disabled={!!status()} aria-label={t('Delete')} onClick={() => {
+            if (project()?.id === row.id) open()
+            saveHistory(history().filter(item => item.id !== row.id))
+          }}>×</button>
+        </div>
+      }}</For>
+    </section>
+  )
   return (
     <section class="source-panel research" hidden={!visible()} aria-label="Research" data-activate-on-release>
       <header class="sources-heading">
@@ -203,15 +235,20 @@ export default function Research(props: {
           </svg>
         </button>
         <strong>Research</strong>
-        <Show when={status()}>
-          <button class="research-new" onClick={props.onClose}>{t('Run in background')}</button>
-        </Show>
         <Show when={project() && !status()}>
-          <button class="research-new" onClick={() => open()}>＋ {t('New research')}</button>
+          <div class="research-actions">
+            <button aria-expanded={showHistory() ? 'true' : 'false'} onClick={() => {
+              setShowHistory(!showHistory())
+              scroll.scrollTop = 0
+            }}>{t('Recent research')}</button>
+            <button disabled={!!question().trim()} onClick={() => void run(true)}>{t('Check for updates')}</button>
+            <button onClick={() => open()}>＋ {t('New research')}</button>
+          </div>
         </Show>
       </header>
       <div class="research-scroll" ref={scroll}>
         <div class="research-body">
+          <Show when={project() && showHistory()}><History /></Show>
           <Show when={report()} keyed fallback={
             <div class="research-intro">
               <h1>{t('What would you like to understand?')}</h1>
@@ -236,7 +273,7 @@ export default function Research(props: {
               }} />
             <div class="research-options">
               <Show when={!status()} fallback={<button type="button" class="research-submit" onClick={() => controller?.abort()}>{t('Cancel')}</button>}>
-                <button type="submit" class="research-submit" disabled={!ready()}>{project() ? t('Continue research') : t('Start research')} ↑</button>
+                <button type="submit" class="research-submit" disabled={!ready()}>{project() ? t('Continue research') : previousProject() ? t('View saved report') : t('Start research')} ↑</button>
               </Show>
             </div>
           </form>
@@ -245,16 +282,7 @@ export default function Research(props: {
           <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
             {t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
           </small>
-          <Show when={history().length && !project()}>
-            <section class="research-history">
-              <h2>{t('Recent research')}</h2>
-              <For each={history()}>{row => <div>
-                <button disabled={!!status()} onClick={() => open(row)}>{row.versions[0].question}</button>
-                <span>v{row.versions.length}</span>
-                <button disabled={!!status()} aria-label={t('Delete')} onClick={() => saveHistory(history().filter(item => item.id !== row.id))}>×</button>
-              </div>}</For>
-            </section>
-          </Show>
+          <Show when={history().length && !project()}><History /></Show>
         </div>
       </div>
       <Login cancelLabel={t('Skip this site')} />

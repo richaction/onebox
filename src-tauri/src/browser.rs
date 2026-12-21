@@ -86,7 +86,8 @@ mod platform {
 
     thread_local! {
         // Main-thread only: AppKit objects never leave the main thread.
-        static DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
+        static ZHIHU_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -368,21 +369,27 @@ mod platform {
         }).await
     }
 
-    // One short-lived reader uses the same cookie store without navigating
-    // the result list, losing its scroll position or replacing the side browser.
+    // Each platform can read one original while the other is loading. Keep
+    // both readers separate from the feeds, login overlay and side browser.
     pub async fn detail(app: AppHandle, url: Url) -> Result<Option<String>, String> {
-        static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _lock = READER.lock().await;
-        load_source(app.clone(), url.clone(), None, &DETAIL).await?;
+        static X_READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        static ZHIHU_READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let (slot, reader) = if url.host_str() == Some("x.com") {
+            (&X_DETAIL, &X_READER)
+        } else {
+            (&ZHIHU_DETAIL, &ZHIHU_READER)
+        };
+        let _lock = reader.lock().await;
+        load_source(app.clone(), url.clone(), None, slot).await?;
         let result = tokio::time::timeout(std::time::Duration::from_secs(9), async {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                if let Some(text) = evaluate(&app, &DETAIL, false, Some(url.clone())).await? {
+                if let Some(text) = evaluate(&app, slot, false, Some(url.clone())).await? {
                     return Ok(Some(text));
                 }
             }
         }).await.unwrap_or(Ok(None));
-        on_main(&app, |_| clear_search(&DETAIL)).await?;
+        on_main(&app, move |_| clear_search(slot)).await?;
         result
     }
 

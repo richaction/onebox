@@ -1,11 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
-import { checkedDraft, checkedGroups, distinctPassages, limitPassage, type Group } from '../src/core/research'
+import { checkedDraft, checkedGroups, distinctPassages, limitPassage, reportMedia, reportText, type Group } from '../src/core/research'
 import { ai, type AiEvent } from '../src/io/ai'
 import { research, researchPages } from '../src/io/research'
 import { siteSearch } from '../src/io/siteSearch'
 import Research from '../src/ui/Research'
+import ResearchReport from '../src/ui/ResearchReport'
 import { afterUiEvent } from './uiEvents'
 
 const page = { url: 'https://example.org/release', title: 'Release notes', text: 'Faster with warm cache.' }
@@ -28,7 +29,8 @@ function fixture() {
   const state = { loggedIn: true, supported: true, empty: false, partial: false, repair: false }
   vi.spyOn(ai, 'account').mockImplementation(async () => state.loggedIn ? { email: options.account, plan: 'test' } : null)
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock' }])
-  vi.spyOn(ai, 'newThread').mockResolvedValue('research')
+  let threads = 0
+  vi.spyOn(ai, 'newThread').mockImplementation(async () => 'research-' + ++threads)
   vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
   vi.spyOn(ai, 'login').mockResolvedValue('login')
   vi.spyOn(ai, 'events').mockImplementation(async handler => {
@@ -215,9 +217,9 @@ it('visits actual official channels, then takes 50 X posts and 50 individual ans
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce(ready(list(x, 1, 25), true))
-    .mockResolvedValueOnce(ready(list(x, 20, 40)))
     .mockResolvedValueOnce(ready([{ title: 'Question', href: zh }, ...list(zh + '/answer/', 1, 1)]))
     .mockResolvedValueOnce(ready(list(zh + '/answer/', 1, 65)))
+    .mockResolvedValueOnce(ready(list(x, 20, 40)))
   const result = await research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
   expect(order).toEqual(['website', 'channel', 'channel', 'channel', 'x:build cache', 'zhihu:构建缓存', 'topic:42'])
   expect(JSON.parse(start.mock.calls[1][1]).publicationLinks).toEqual(['https://community.example.org/updates'])
@@ -235,16 +237,22 @@ it('visits actual official channels, then takes 50 X posts and 50 individual ans
 
 it('resumes X after sign-in, keeps real totals when sparse and continues when a site is skipped', async () => {
   fixture()
-  const connect = vi.fn(async (site: string) => site === 'x')
+  const sequence: string[] = []
+  const connect = vi.fn(async (site: string) => {
+    sequence.push('show:' + site)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    sequence.push('close:' + site)
+    return site === 'x'
+  })
   vi.mocked(siteSearch.poll)
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"login"}')
-    .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://x.com/user/status/123","excerpt":"short…","truncated":true}]}')
     .mockResolvedValueOnce('{"status":"login"}')
+    .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://x.com/user/status/123","excerpt":"short…","truncated":true}]}')
   vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: 'short but useful' })
   const result = await research({ ...options, connect }, new AbortController().signal, () => {})
-  expect(connect.mock.calls.map(args => args[0])).toEqual(['x', 'zhihu'])
+  expect(sequence).toEqual(['show:x', 'close:x', 'show:zhihu', 'close:zhihu'])
   expect(result.coverage).toMatchObject([{ site: 'x', count: 1, partial: 0 }, { site: 'zhihu', count: 0, issue: 'login' }])
   expect(result.gaps.join(' ')).toContain('知乎')
 })
@@ -443,7 +451,7 @@ it('defers a background sign-in prompt until the panel returns, then resumes wit
   afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
   afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   await vi.waitFor(() => expect(siteSearch.check).toHaveBeenCalledTimes(2))
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.research-new')!.click())
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.sources-heading button')!.click())
   check.resolve()
   await vi.waitFor(() => expect(activity).toHaveBeenLastCalledWith('login'))
   expect(host.querySelector('.source-login')).toBeNull()
@@ -475,4 +483,153 @@ it('keeps source excerpts on a late timeout but respects cancellation and accoun
     } else if (reason === 'cancel') await expect(run).rejects.toBe('cancel')
     else await expect(run).rejects.toThrow()
   }
+})
+
+it('overlaps both site readers while preserving platform order and only stores stable media references', async () => {
+  const { start } = fixture()
+  const x = 'https://x.com/user/status/10'
+  const zhihu = 'https://zhuanlan.zhihu.com/p/42'
+  const teaser = (href: string) => JSON.stringify({ status: 'ready', items: [{ href, truncated: true, excerpt: 'Preview' }] })
+  vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"connected"}')
+    .mockImplementation(async site => teaser(site === 'x' ? x : zhihu))
+  const seen: string[] = []
+  const release = Promise.withResolvers<void>()
+  vi.spyOn(siteSearch, 'detail').mockImplementation(async href => {
+    seen.push(href)
+    if (href === x) await release.promise
+    return { excerpt: 'Preview and more about ' + href, media: href === x
+      ? [{ kind: 'video', index: 1, stream: 'https://video.twimg.com/demo.mp4?secret=private', poster: 'https://pbs.twimg.com/media/cover.jpg' }]
+      : [{ kind: 'image', url: 'https://pic.zhimg.com/real.jpg' }, { kind: 'image', url: 'https://untrusted.example/other.png' }] }
+  })
+  const pending = research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
+  try {
+    await vi.waitFor(() => expect(seen).toEqual([x, zhihu]))
+  } finally { release.resolve() }
+  const result = await pending
+  expect(result.coverage?.map(c => c.site)).toEqual(['x', 'zhihu'])
+  expect(result.sources.slice(-2).map(s => s.url)).toEqual([x, zhihu])
+  expect(result.sources.at(-2)?.media).toEqual([{ kind: 'video', url: x + '/video/1', poster: 'https://pbs.twimg.com/media/cover.jpg' }])
+  expect(result.sources.at(-1)?.media).toEqual([{ kind: 'image', url: 'https://pic.zhimg.com/real.jpg' }])
+  expect(JSON.stringify(result)).not.toContain('secret')
+  for (const call of start.mock.calls) expect(call[1]).not.toMatch(/real\.jpg|cover\.jpg|secret/)
+})
+
+it('processes two batches concurrently and reassembles evidence in source order', async () => {
+  const { start } = fixture()
+  const release = Promise.withResolvers<void>()
+  let active = 0
+  let peak = 0
+  let threads = 0
+  vi.mocked(ai.newThread).mockImplementation(async purpose => {
+    const id = ++threads
+    if (purpose === 'extract') {
+      peak = Math.max(peak, ++active)
+      await release.promise
+      active--
+    }
+    return 'thread-' + id
+  })
+  const items = Array.from({ length: 50 }, (_, i) => ({
+    href: 'https://x.com/user/status/' + (i + 1), excerpt: 'Post ' + i + ' ' + 'a'.repeat(5900),
+  }))
+  vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"connected"}')
+    .mockResolvedValueOnce(JSON.stringify({ status: 'ready', items }))
+  const pending = research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
+  try {
+    await vi.waitFor(() => expect(active).toBe(2))
+  } finally { release.resolve() }
+  const report = await pending
+  expect(peak).toBe(2)
+  expect(start.mock.calls.filter(call => call[4]?.purpose === 'extract').length).toBeGreaterThan(2)
+  const ids = report.groups.map(g => g.citations[0].id)
+  expect(ids.length).toBeGreaterThan(2)
+  expect(ids).toEqual([...ids].sort((a, b) => a - b))
+})
+
+it('binds images and video to cited evidence, deduplicates them and opens only original links', async () => {
+  const { read, start } = fixture()
+  const image = 'https://community.example.org/demo.png'
+  const video = 'https://www.youtube.com/watch?v=ABcd1234567'
+  read.mockImplementation(async url => url === thread.url ? { ...thread, media: [
+    { kind: 'image' as const, url: image, title: 'Architecture' },
+    { kind: 'video' as const, url: 'https://www.youtube.com/embed/ABcd1234567?utm_source=abc', title: 'Demo' },
+    { kind: 'video' as const, url: 'https://www.youtube.com.evil.org/watch?v=ABcd1234567' },
+  ] } : page)
+  const report = await research(options, new AbortController().signal, () => {})
+  const prompt = start.mock.calls.find(call => call[4]?.purpose === 'research')![1]
+  expect(JSON.parse(prompt).sources[0].media).toEqual([
+    { kind: 'image', id: '2.1', title: 'Architecture' }, { kind: 'video', id: '2.2', title: 'Demo' },
+  ])
+  expect(prompt).not.toContain('youtube.com')
+  report.sources[0].media = [{ kind: 'image', url: 'https://example.org/unrelated.jpg' }]
+  report.paragraphs[0].media = ['1.1', '9.9', 'https://example.org/fake', '2.1', '2.2']
+  report.paragraphs.push({ ...answer, kind: 'analysis', text: 'Details', media: ['2.2'] })
+  expect(reportMedia(report).map(items => items.length)).toEqual([2, 0])
+  expect(reportText(report.question, report)).toContain(video)
+  const open = vi.fn()
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(ResearchReport, { report, question: report.question, onExternal: open }), host)
+  expect(host.querySelector('.research-media img')?.getAttribute('src')).toBe(image)
+  expect(host.querySelector('video, iframe')).toBeNull()
+  expect(host.querySelectorAll('figure')).toHaveLength(2)
+  host.querySelectorAll<HTMLAnchorElement>('.research-media > a')[1].click()
+  expect(open).toHaveBeenCalledWith(video)
+})
+
+it('reopens a normalized keyword from local history and only checks for changes when requested', async () => {
+  const { start } = fixture()
+  const initial = mount()
+  initial.ask('Build cache')
+  await vi.waitFor(() => expect(initial.host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  dispose!()
+  start.mockClear()
+  vi.mocked(siteSearch.check).mockClear()
+  const next = mount()
+  await vi.waitFor(() => expect(next.host.querySelector('.research-history')?.textContent).toContain(answer.text))
+  next.ask('  BUILD   Cache ')
+  await vi.waitFor(() => expect(next.host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  expect(start).not.toHaveBeenCalled()
+  expect(siteSearch.check).not.toHaveBeenCalled()
+  next.click('.research-actions button:first-child')
+  expect(next.host.querySelector('.research-history strong')?.textContent).toBe('Build cache')
+  next.click('.research-actions button:nth-child(2)')
+  await vi.waitFor(() => expect(next.host.querySelector('.research-update')?.textContent).toContain('没有变化'))
+  expect(next.host.querySelector('.research-timing')?.textContent).toContain('撰写 0.0 秒 · 复核 0.0 秒')
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover'])
+  expect(next.host.querySelector('select')).toBeNull()
+  expect(JSON.parse(localStorage.getItem('onebox.research.v1.demo@test')!)[0].versions).toHaveLength(1)
+})
+
+it('retains the report and identifies blocked sources when an update cannot read any material', async () => {
+  const { read, start } = fixture()
+  const first = await research(options, new AbortController().signal, () => {})
+  start.mockClear()
+  read.mockRejectedValue(new Error('offline'))
+  vi.mocked(siteSearch.poll).mockResolvedValue('{"status":"login"}')
+  const result = await research({ ...options, earlier: [first], refresh: true, connect: async () => false },
+    new AbortController().signal, () => {})
+  expect(result.paragraphs).toEqual(first.paragraphs)
+  expect(result.created).toBe(first.created)
+  expect(result.update?.read).toBe(0)
+  expect(result.update?.unchecked).toEqual(expect.arrayContaining(['example.org', 'community.example.org', 'X', '知乎']))
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover'])
+})
+
+it('only extracts changed pages on refresh, remaps retained evidence and removes superseded claims', async () => {
+  const { read, start } = fixture()
+  const first = await research(options, new AbortController().signal, () => {})
+  start.mockClear()
+  read.mockImplementation(async url => url === thread.url ? thread : { ...page, url, text: 'A new release adds an option.' })
+  const update = await research({ ...options, earlier: [first], refresh: true }, new AbortController().signal, () => {})
+  const extract = start.mock.calls.find(call => call[4]?.purpose === 'extract')!
+  expect(JSON.parse(extract[1]).passages.map((p: { text: string }) => p.text)).toEqual(['A new release adds an option.'])
+  expect(update.update?.changed).toBe(1)
+  expect(update.groups[0].citations[0].quote).toBe(group.citations[0].quote)
+  expect(update.groups).toHaveLength(2)
+  expect(JSON.parse(start.mock.calls.find(call => call[4]?.purpose === 'research')![1]).newEvidence).toEqual([2])
+  start.mockClear()
+  read.mockImplementation(async url => url === page.url ? page : { ...thread, url, text: 'A newly corrected measurement.' })
+  const changed = await research({ ...options, earlier: [first], refresh: true }, new AbortController().signal, () => {})
+  expect(changed.groups.flatMap(g => g.citations).some(c => c.quote === group.citations[0].quote)).toBe(false)
 })

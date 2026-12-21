@@ -1,11 +1,12 @@
 import { createSignal, For, Show } from 'solid-js'
-import { groupName, reportText, sectionName, type Report } from '../core/research'
+import { groupName, reportMedia, reportText, sectionName, type Report } from '../core/research'
 import { siteName } from '../io/researchSites'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 
 export default function ResearchReport(props: { report: Report; question: string; onExternal: (url: string) => void }) {
   const [copy, setCopy] = createSignal('')
   const report = props.report
+  const media = reportMedia(report)
   const reveal = (id: number) => {
     const row = document.getElementById('research-group-' + id) as HTMLDetailsElement
     row.open = true
@@ -30,6 +31,15 @@ export default function ResearchReport(props: { report: Report; question: string
       <Show when={report.duplicates}><span>{t('{0} duplicates merged', report.duplicates)}</span></Show>
       <button onClick={copyReport}>{copy() || t('Copy report')}</button>
     </div>
+    <Show when={report.update}>{update =>
+      <small class="research-update">
+        {new Date(update().checked).toLocaleString(locale)} · {update().changed
+          ? t('{0} new or changed sources', update().changed)
+          : update().read ? t('No changes found in accessible sources. Showing the saved report.')
+          : t('No sources could be read. Showing the saved report.')}
+        {update().unchecked.length ? ' ' + t('Incomplete checks for {0}', update().unchecked.join(', ')) : ''}
+      </small>
+    }</Show>
     <Show when={report.summary}><p class="research-answer">{report.summary}</p></Show>
     <For each={report.paragraphs}>{(p, index) =>
       <>
@@ -40,6 +50,29 @@ export default function ResearchReport(props: { report: Report; question: string
               onClick={() => reveal(id)}>{id}</button>
           }</For>
         </p>
+        <For each={media[index()]}>{({ item, source }) => {
+          const video = item.kind === 'video'
+          const image = video ? item.poster : item.url
+          const title = item.title || source.title
+          return <figure class="research-media">
+            <a href={item.url} onClick={event => { event.preventDefault(); props.onExternal(item.url) }}>
+              <Show when={image}>{url =>
+                <img loading="lazy" referrerpolicy="no-referrer" src={url()} alt={title}
+                  onError={event => { event.currentTarget.hidden = true }} />
+              }</Show>
+              <span class="research-media-caption">
+                <strong>{video ? '▶ ' + t('View source video') : t('View original image')}</strong>
+                <span>{title}</span>
+                <span aria-hidden="true">↗</span>
+              </span>
+            </a>
+            <Show when={source.url && source.url !== item.url}>
+              <figcaption><a href={source.url} onClick={event => { event.preventDefault(); props.onExternal(source.url!) }}>
+                {t('Original source')} · {new URL(source.url!).hostname}
+              </a></figcaption>
+            </Show>
+          </figure>
+        }}</For>
       </>
     }</For>
     <Show when={report.gaps.length}>
@@ -65,6 +98,11 @@ export default function ResearchReport(props: { report: Report; question: string
     </Show>
     <details class="research-coverage" open={!!report.summary}>
       <summary>{t('Materials reviewed and access gaps')}</summary>
+      <Show when={report.timing}>{timing =>
+        <p class="research-timing">{t('Latest run · Official sources {0}s · Community {1}s · Evidence {2}s · Writing {3}s · Review {4}s',
+          ...[timing().official, timing().community, timing().extract, timing().writing, timing().review]
+            .map(ms => (ms / 1000).toFixed(1)))}</p>
+      }</Show>
       <p>{report.web ? t('Some sources may contain only part of the original text or discussion.') : t('Only previously cited passages were used.')}</p>
       <For each={report.coverage ?? []}>{entry =>
         <div>{siteName(entry.site)} · {entry.queries.join(' / ')} · {t('{0} results, including {1} partial excerpts', entry.count, entry.partial)}</div>

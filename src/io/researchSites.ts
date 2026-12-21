@@ -1,6 +1,6 @@
 import { t } from '../i18n'
-import type { Coverage, Passage } from '../core/research'
-import { postLink, siteSearch, sources, type Site, type Source } from './siteSearch'
+import type { Coverage, Passage, ResearchMedia } from '../core/research'
+import { postLink, siteSearch, sourceMedia, sources, videoLink, type Site, type Source } from './siteSearch'
 
 export const SITE_LIMIT = 50
 const idleLimit = 18000
@@ -24,6 +24,15 @@ async function waitForSite<T>(request: Promise<T>, signal: AbortSignal, until: n
 export type Connect = (site: Site, query: string, signal: AbortSignal) => Promise<boolean>
 export const siteName = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
 export const itemKey = (href: string) => postLink(href) ?? href.match(/\/answer\/(\d+)$/)?.[0] ?? href
+
+export function postMedia(site: Site, row: Source, href = row.href) {
+  const media: ResearchMedia[] = []
+  for (const item of sourceMedia(site, row.media)) {
+    if (item.kind === 'image') media.push(item)
+    else media.push({ kind: 'video', url: site === 'x' ? videoLink({ ...row, href }, item) : href, poster: item.poster })
+  }
+  return media.length ? media.slice(0, 4) : undefined
+}
 
 // Only a positive login signal warrants a prompt. Inconclusive checks fall
 // through to the usual login detection on the actual search page.
@@ -163,6 +172,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         return null
       })
     signal.throwIfAborted()
+    if (fullText?.media?.length) row.media = fullText.media
     if (fullText?.excerpt?.trim() && fullText.excerpt.length >= row.excerpt.replace(/(?:…|\.{3})$/, '').length) {
       row.excerpt = fullText.excerpt
       row.publishedAt = fullText.publishedAt ?? row.publishedAt
@@ -173,7 +183,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
   for (const row of rows.values()) {
     const partial = !!row.truncated
     if (partial) coverage.partial++
-    passages.push({ url: row.href, title: row.title, text: row.excerpt, partial, publishedAt: row.publishedAt, origin: site })
+    passages.push({ media: postMedia(site, row), url: row.href, title: row.title, text: row.excerpt, partial, publishedAt: row.publishedAt, origin: site })
   }
   coverage.count = passages.length
   return { passages, coverage, duplicates: duplicateKeys.size }
