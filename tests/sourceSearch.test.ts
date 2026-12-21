@@ -188,7 +188,17 @@ it('lets users cancel or retry even when WebKit never calls back', async () => {
   }
 })
 
-it('pages by 20 unique posts, keeps overflow and cross-page selections, and reuses previous pages', async () => {
+function scrollNearEnd(host: HTMLElement) {
+  const list = host.querySelector<HTMLElement>('.source-list')!
+  Object.defineProperties(list, {
+    clientHeight: { configurable: true, value: 500 },
+    scrollHeight: { configurable: true, get: () => list.querySelectorAll('.source-row').length * 100 },
+  })
+  list.scrollTop = list.scrollHeight - 650
+  afterUiEvent(() => list.dispatchEvent(new Event('scroll')))
+}
+
+it('appends unique posts in batches of 20 and keeps earlier selections while scrolling', async () => {
   const batch = (first: number, last: number) => JSON.stringify({
     status: 'ready', paged: true,
     items: Array.from({ length: last - first + 1 }, (_, i) => ({
@@ -224,23 +234,26 @@ it('pages by 20 unique posts, keeps overflow and cross-page selections, and reus
     expect(titles().at(-1)).toBe('Post 20')
     expect(advance).toHaveBeenCalledTimes(1)
     click('.source-row input')
-    click('.source-pages button:last-child')
+    expect(host.querySelector('.source-pages')).toBeNull()
+    const first = host.querySelector('.source-row')
+    scrollNearEnd(host)
     await settle(50)
-    expect(titles()).toHaveLength(20)
-    expect(titles()[0]).toBe('Post 21')
+    expect(titles()).toHaveLength(40)
+    expect(titles()[20]).toBe('Post 21')
     expect(titles().at(-1)).toBe('Post 40')
     expect(host.querySelector('.source-detail h2')?.textContent).toBe('来源：@u')
-    click('.source-row input')
-    click('.source-pages button:first-child')
-    expect(titles()[0]).toBe('Post 1')
+    click('.source-row:nth-child(21) input')
+    expect(host.querySelector('.source-row')).toBe(first)
     expect(host.querySelector<HTMLInputElement>('.source-row input')!.checked).toBe(true)
-    click('.source-pages button:last-child')
-    expect(titles()[0]).toBe('Post 21')
     expect(poll).toHaveBeenCalledTimes(3)
-    click('.source-pages button:last-child')
+    scrollNearEnd(host)
     await settle(5000)
-    expect(titles()).toEqual(['Post 41'])
-    expect(host.querySelector<HTMLButtonElement>('.source-pages button:last-child')!.disabled).toBe(true)
+    expect(titles()).toHaveLength(41)
+    expect(titles().at(-1)).toBe('Post 41')
+    const calls = poll.mock.calls.length
+    scrollNearEnd(host)
+    await settle(100)
+    expect(poll).toHaveBeenCalledTimes(calls)
     expect(start).toHaveBeenCalledTimes(1)
     click('footer .source-connect')
     expect(onInsert).toHaveBeenCalledWith([
@@ -465,7 +478,7 @@ it('keeps mixed media in order, omitting quoted posts, avatar images and untrust
   expect(answer.media?.map(media => media.kind)).toEqual(['image', 'video'])
 })
 
-it('searches saved sources without opening sites or requesting previews and pages through the local index', async () => {
+it('scrolls through the local index without opening sites or requesting previews', async () => {
   const rows = Array.from({ length: 43 }, (_, i) => ({
     site: 'x' as const, title: 'Entry ' + i, keyword: 'Solana', href: 'https://x.com/author/status/' + i,
     excerpt: 'Rattle…', truncated: true, media: [{ kind: 'image' as const, url: 'https://pbs.twimg.com/media/demo.jpg' }],
@@ -489,11 +502,14 @@ it('searches saved sources without opening sites or requesting previews and page
     expect(host.querySelector('.source-detail img')).toBeNull()
     expect(host.querySelector('.source-detail mark')?.textContent).toBe('Rattle')
     expect(recentSearches()).toHaveLength(0)
-    click('.source-pages button:last-child')
-    await vi.waitFor(() => expect(host.querySelector('.source-pages button:last-child')?.textContent).toBe('下一页'))
+    scrollNearEnd(host)
+    expect(host.querySelectorAll('.source-row')).toHaveLength(40)
+    expect(load).toHaveBeenCalledTimes(1)
+    scrollNearEnd(host)
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(43))
     expect(load).toHaveBeenLastCalledWith({ query: 'Rattle', sites: ['x'] }, 40)
-    click('.source-pages button:last-child')
-    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(3))
+    scrollNearEnd(host)
+    expect(load).toHaveBeenCalledTimes(2)
     for (const action of online) expect(action).not.toHaveBeenCalled()
   } finally {
     dispose()

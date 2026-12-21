@@ -771,6 +771,31 @@ it('restores the entire keyword on reopen and only saves unseen hits on explicit
     await vi.waitFor(() => expect(count()).toContain('143/143'))
     expect(load.mock.calls.map(call => call[1])).toEqual([0, 40, 80, 120])
     expect(host.querySelector('.source-tabs')?.textContent).toContain('知乎 55')
+    expect(host.querySelector('.source-pages')).toBeNull()
+    click('.source-tabs button:last-child')
+    const list = host.querySelector<HTMLElement>('.source-list')!
+    Object.defineProperties(list, {
+      clientHeight: { value: 500 },
+      scrollHeight: { get: () => list.querySelectorAll('.source-row').length * 100 },
+    })
+    const scroll = (to: number) => {
+      list.scrollTop = to
+      afterUiEvent(() => list.dispatchEvent(new Event('scroll')))
+    }
+    click('.source-row:nth-child(17) button')
+    const reading = host.querySelector('.source-prose')
+    scroll(200)
+    expect(list.querySelectorAll('.source-row')).toHaveLength(20)
+    scroll(1400)
+    expect(list.querySelectorAll('.source-row')).toHaveLength(40)
+    expect(list.scrollTop).toBe(1400)
+    scroll(3450)
+    expect(list.querySelectorAll('.source-row')).toHaveLength(55)
+    expect(host.querySelector('.source-prose')).toBe(reading)
+    expect(list.querySelectorAll('.source-row')[16].getAttribute('data-active')).toBe('true')
+    click('.source-tabs button:first-child')
+    expect(list.querySelectorAll('.source-row')).toHaveLength(20)
+    expect(list.scrollTop).toBe(0)
     expect(host.querySelector<HTMLInputElement>('.source-field input')?.value).toBe('Demo')
     expect(siteSearch.check).not.toHaveBeenCalled()
     expect(siteSearch.start).not.toHaveBeenCalled()
@@ -867,7 +892,7 @@ it('counts distinct committed results during refresh and reports an unsuccessful
   }
 })
 
-it('deletes only the right-clicked result for the submitted keyword and can undo after a refresh', async () => {
+it('silently deletes only the right-clicked result and keeps it hidden on refresh', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
   const engine = await import('../src/io/research')
@@ -905,15 +930,10 @@ it('deletes only the right-clicked result for the submitted keyword and can undo
       action: 'dismiss', term: 'rattle', site: 'official', permalink: page.url, hidden: true,
     } }))
     wait.resolve()
-    await vi.waitFor(() => expect(host.querySelector('.source-pages')).toBeNull())
+    await vi.waitFor(() => expect(host.querySelector('.source-running')).toBeNull())
     expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
     expect(host.querySelector('.source-cached')?.textContent).toContain('1/1')
-    click('.source-save-status button')
-    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(2))
-    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
-    remove(0)
-    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(1))
-    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
+    expect(host.querySelector('.source-save-status')).toBeNull()
     native.mockResolvedValue({ items: cached, dismissed: [page.url] })
     type('Rattle')
     click('.source-field button')
@@ -921,8 +941,7 @@ it('deletes only the right-clicked result for the submitted keyword and can undo
     expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
     remove(0)
     await vi.waitFor(() => expect(host.querySelector('.source-row')).toBeNull())
-    click('.source-save-status button')
-    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text))
+    expect(host.querySelector('.source-save-status')).toBeNull()
   } finally {
     wait.resolve()
     localStorage.removeItem('onebox.sourceSearch.recent')

@@ -51,7 +51,6 @@ export default function SourceSearch(props: {
   const [query, setQuery] = createSignal(resume?.query ?? '')
   const [recent, setRecent] = createSignal(history)
   const [result, setResult] = createSignal(blank)
-  const [page, setPage] = createSignal(0)
   const [filter, setFilter] = createSignal<SearchItem['site']>()
   const filtered = (snapshot: SearchSnapshot, site = filter()) => site ? snapshot.rows.filter(row => row.site === site) : snapshot.rows
   const [items, setItems] = createSignal<SearchItem[]>([])
@@ -79,12 +78,11 @@ export default function SourceSearch(props: {
   let session: ReturnType<typeof sourceSession> | undefined
   let disposed = false
   let generation = 0
-  let requested = 0
+  let limit = PAGE_SIZE
   let submitted = ''
   let submittedSites: Site[] = []
   let latest = blank
   const dismissed = new Set<string>()
-  const [removed, setRemoved] = createSignal<SearchItem>()
   const [rowMenu, setRowMenu] = createSignal<{ x: number; y: number; item: SearchItem }>()
   const closeRowMenu = () => setRowMenu(undefined)
   onCleanup(() => {
@@ -98,7 +96,9 @@ export default function SourceSearch(props: {
   createEffect(() => props.visible !== false, visible => {
     if (visible) {
       input.focus()
-      if (resume && !generation) void run(sites(), resume.query, 'restore')
+      if (resume && !generation) queueMicrotask(() => {
+        if (!disposed && !generation) void run(sites(), resume.query, 'restore')
+      })
     } else {
       closeRowMenu()
       closeClipMenu()
@@ -175,11 +175,12 @@ export default function SourceSearch(props: {
     void sourceStore.clear(entry).catch(storageFailed)
   }
   const display = (snapshot: SearchSnapshot, rows = filtered(snapshot), replacement?: number) => {
+    const current = active()
+    // A stream can prepend fresh hits while the reader is already deep in the list.
+    if (current && snapshot !== result()) limit = Math.max(limit, rows.indexOf(current) + 1)
     setResult(snapshot)
     updateStatus(snapshot)
-    const index = Math.min(requested, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1))
-    const batch = rows.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
-    const current = active()
+    const batch = rows.slice(0, limit)
     if (!current || !batch.includes(current)) {
       const refreshed = current && batch.find(row => sourceKey(row) === sourceKey(current))
       if (!refreshed) {
@@ -188,11 +189,9 @@ export default function SourceSearch(props: {
       }
       setActive(refreshed ?? batch[replacement ?? 0] ?? batch.at(-1))
     }
-    setPage(index)
     setItems(batch)
-    return index
   }
-  // Keep the unfiltered snapshot for undo and stable SQLite page offsets.
+  // Keep the unfiltered snapshot so dismissing results does not shift cache offsets.
   const publish = (snapshot: SearchSnapshot, replacement?: number) => {
     latest = snapshot
     if (!dismissed.size) return display(snapshot)
@@ -201,30 +200,48 @@ export default function SourceSearch(props: {
     const matches = filtered(visible)
     if (filter() && !matches.length) {
       setFilter(undefined)
-      requested = 0
+      limit = PAGE_SIZE
     }
-    const index = display(visible, matches.length ? matches : rows, replacement)
+    display(visible, matches.length ? matches : rows, replacement)
     if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(Math.floor(snapshot.rows.length / PAGE_SIZE))
-    return index
   }
-  const dismiss = (item: SearchItem, hidden: boolean) => {
+  const dismiss = (item: SearchItem) => {
     const id = generation
-    void sourceStore.dismiss(submitted, item, hidden).catch(error => {
+    void sourceStore.dismiss(submitted, item, true).catch(error => {
       if (id === generation) storageFailed(error)
     })
     const key = sourceKey(item)
-    if (hidden) dismissed.add(key)
-    else dismissed.delete(key)
-    setRemoved(hidden ? item : undefined)
+    dismissed.add(key)
     setNotice('')
     const current = active()
-    const replace = hidden && current && sourceKey(current) === key
-    requested = publish(latest, replace ? items().indexOf(current) : undefined)
+    publish(latest, current && sourceKey(current) === key ? items().indexOf(current) : undefined)
   }
-  const turnPage = (index: number) => {
-    requested = index
-    display(result())
-    if (result().more && (!research || (index + 1) * PAGE_SIZE >= filtered(result()).length)) session?.next(index)
+  const loadNearEnd = () => {
+    if (!list?.clientHeight || list.scrollHeight - list.scrollTop - list.clientHeight > 240) return
+    const snapshot = result()
+    const rows = filtered(snapshot)
+    if (items().length < rows.length) {
+      limit += PAGE_SIZE
+      setItems(rows.slice(0, limit))
+    } else if (snapshot.more && !snapshot.busy) {
+      limit = Math.max(limit, rows.length + PAGE_SIZE)
+      session?.next(Math.floor(latest.rows.length / PAGE_SIZE))
+    }
+  }
+  // Check again after rendering a batch or resizing. Short lists can have
+  // more results even when there is no scrollbar yet.
+  createEffect(() => [items(), props.visible] as const, ([rows, visible]) => {
+    if (!list || !rows.length || visible === false) return
+    const observer = new ResizeObserver(loadNearEnd)
+    observer.observe(list)
+    return () => observer.disconnect()
+  })
+  const changeFilter = (site?: SearchItem['site']) => {
+    if (site === filter()) return
+    setFilter(site)
+    limit = PAGE_SIZE
+    if (list) list.scrollTop = 0
+    display(result(), site ? filtered(result(), site) : result().rows)
   }
   const reset = (starting = false) => {
     generation++
@@ -234,12 +251,11 @@ export default function SourceSearch(props: {
     }
     const closed = session?.close()
     session = undefined
-    requested = 0
+    limit = PAGE_SIZE
     latest = blank
     savedKeys.clear()
     pendingWrites = 0
     dismissed.clear()
-    setRemoved(undefined)
     closeRowMenu()
     setFilter(undefined)
     display(blank)
@@ -397,7 +413,6 @@ export default function SourceSearch(props: {
     if (saving()) return
     const controller = download = new AbortController()
     setSaving(true)
-    setRemoved(undefined)
     setProgress('')
     setNotice('')
     try {
@@ -445,6 +460,11 @@ export default function SourceSearch(props: {
         </svg>
       </button>
       <strong>{research ? 'Research' : t('Search sources')}</strong>
+      <Show when={items().length && result().busy}>
+        <span class="source-running" role="status">{t('Searching…')}
+          <button onClick={research ? stop : () => void reset()}>{t('Cancel')}</button>
+        </span>
+      </Show>
       <Show when={props.onHistory}><button class="source-archive" onClick={props.onHistory}>{t('Previous reports')}</button></Show>
     </header>
     <div class="source-controls">
@@ -480,7 +500,7 @@ export default function SourceSearch(props: {
             <For each={[undefined, ...SITES] as const}>{site => {
               const count = () => site ? result().rows.filter(row => row.site === site).length : result().rows.length
               return <Show when={count()}><button aria-pressed={filter() === site ? 'true' : 'false'}
-                onClick={() => { setFilter(site); requested = 0; display(result(), site ? filtered(result(), site) : result().rows) }}>
+                onClick={() => changeFilter(site)}>
                 {site ? label(site) : t('All')} {count()}
               </button></Show>
             }}</For>
@@ -548,7 +568,7 @@ export default function SourceSearch(props: {
     </Show>
     <Show when={items().length}>
       <div class="source-results">
-        <div class="source-list" ref={list} onScroll={closeRowMenu}>
+        <div class="source-list" ref={list} onScroll={() => { closeRowMenu(); loadNearEnd() }}>
           <For each={items()}>{item =>
             <div class="source-row" data-active={active()?.href === item.href ? 'true' : 'false'}
               onContextMenu={event => {
@@ -575,7 +595,7 @@ export default function SourceSearch(props: {
         </div>
         <Show when={rowMenu()} keyed>{menu =>
           <ContextMenu class="source-context-menu" at={menu} label={menu.item.title} close={closeRowMenu}
-            actions={[{ label: t('Delete'), run: () => dismiss(menu.item, true) }]} />
+            actions={[{ label: t('Delete'), run: () => dismiss(menu.item) }]} />
         }</Show>
         <Show when={original()} keyed fallback={
           <Show when={detail()} keyed>{item => {
@@ -654,24 +674,6 @@ export default function SourceSearch(props: {
             onExternal={href => props.onExternal?.(href)} onSource={() => setOriginal(undefined)} />}</Show>
       </div>
     </Show>
-    <Show when={items().length && (result().busy || result().more || page() > 0 || filtered(result()).length > PAGE_SIZE)}>
-      <nav class="source-pages" aria-label={t('Result pages')}>
-        <Show when={research && result().busy}>
-          <span>{t('Searching…')}</span>
-          <button onClick={stop}>{t('Cancel')}</button>
-        </Show>
-        <button disabled={page() === 0 || (!research && result().busy)}
-          onClick={() => turnPage(page() - 1)}>{t('Previous page')}</button>
-        <span aria-live="polite">{t('Page {0}', page() + 1)} · {page() * PAGE_SIZE + 1}–{page() * PAGE_SIZE + items().length}</span>
-        <Show when={result().busy && !research} fallback={
-          <button disabled={!result().more && (page() + 1) * PAGE_SIZE >= filtered(result()).length}
-            onClick={() => turnPage(page() + (items().length === PAGE_SIZE ? 1 : 0))}>{t('Next page')}</button>
-        }>
-          <span>{t('Searching…')}</span>
-          <button onClick={() => void reset()}>{t('Cancel')}</button>
-        </Show>
-      </nav>
-    </Show>
     <Show when={selected().length}>
       <footer class="source-actions">
         <button onClick={() => { setSelected([]); setNotice('') }}>{t('Cancel')}</button>
@@ -680,11 +682,6 @@ export default function SourceSearch(props: {
         <button class="source-connect" disabled={saving()} onClick={() => void insert(selected())}>{t('Insert selected ({0})', selected().length)}</button>
       </footer>
     </Show>
-    <Show when={removed()} keyed>{item =>
-      <div class="source-save-status" role="status">
-        {t('Result deleted')} <button onClick={() => dismiss(item, false)}>{t('Undo')}</button>
-      </div>
-    }</Show>
     <Show when={saving() || notice()}>
       <div class="source-save-status" role="status">
         {saving() ? progress() || t('Saving…') : notice()}

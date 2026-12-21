@@ -146,20 +146,8 @@
 .source-panel .source-video button:enabled:hover { background: #191919; }
 .source-panel .source-video button:hover span { background: #000d; }
 .source-actions { justify-content: space-between; padding: 9px 14px; border-top: 1px solid var(--ob-border); }
-.source-pages {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  line-height: 1;
-  gap: 8px;
-  padding: 6px 14px;
-  border-top: 1px solid var(--ob-border);
-  font-variant-numeric: tabular-nums;
-}
-.source-pages button, .source-pages span { display: inline-flex; align-items: center; height: 28px; padding-block: 0; line-height: 1; font-size: 12px; }
-.source-pages span { color: var(--ob-text-secondary); font-size: 12px; }
-.source-pages button:disabled { opacity: .4; cursor: default; }
+.source-running { margin-inline-start: 8px; font-size: 12px; color: var(--ob-text-secondary); }
+.source-running button { width: auto; padding-inline: 8px; color: var(--ob-text); }
 .source-login {
   width: min(620px, 94vw);
   height: min(580px, 88vh);
