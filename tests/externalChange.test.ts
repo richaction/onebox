@@ -932,7 +932,7 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     const contextMenu = () => afterUiEvent(() => element.querySelector('.source-prose p')!.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 215, clientY: 110 })))
     expect(element.querySelector(toolbar)?.textContent).toBe('插入 MD')
-    expect(element.querySelector(toolbar + ' + .source-mark')).toBeTruthy()
+    expect(element.querySelector('.source-commands .source-mark')).toBeNull()
     expect(contextMenu()).toBe(true)
     expect(element.querySelector(menu)).toBeNull()
     const clip = async (text: string, rightClick: boolean) => {

@@ -118,7 +118,7 @@ it('only shows the login dialog on request, resumes the query, and collects acro
     click('.source-notice button')
     await vi.waitFor(() => expect(host.querySelector('.source-row')?.textContent).toContain('One'))
     expect(host.querySelector('.source-row svg[aria-label="X"] path')).toBeTruthy()
-    expect(host.querySelector('.source-tools svg[aria-label="X"] path')).toBeTruthy()
+    expect(host.querySelector('.source-tools .source-mark')).toBeNull()
     expect(start).toHaveBeenNthCalledWith(2, 'x', '笔记 #AI', expect.anything())
     expect(start).toHaveBeenNthCalledWith(3, 'x', '笔记 #AI', undefined)
     expect(host.querySelector('dialog[open]')).toBeNull()
@@ -128,7 +128,8 @@ it('only shows the login dialog on request, resumes the query, and collects acro
     click('button[type=submit]')
     await vi.waitFor(() => expect(host.querySelector('.source-row')?.textContent).toContain('Two'))
     expect(host.querySelector('.source-detail h2')?.textContent).toBe('来源：Two')
-    expect(host.querySelector('.source-tools .source-mark')?.textContent).toBe('知乎')
+    expect(host.querySelector('.source-row .source-mark')?.textContent).toBe('知乎')
+    expect(host.querySelector('.source-tools .source-mark')).toBeNull()
     expect(host.querySelector('.source-mark svg')).toBeNull()
     click('.source-row input')
     click('footer .source-connect')
@@ -435,6 +436,33 @@ it('expands a truncated card, opens its original in the shared browser, and inse
     dispose()
     host.remove()
     for (const mock of mocks) mock.mockRestore()
+  }
+})
+
+it('hides trailing X share links in saved results and MD clips while preserving references and the original', async () => {
+  const href = 'https://x.com/author/status/123'
+  const quote = 'https://x.com/author/status/456?a=example&s=20'
+  const body = '上海网约车\nhttps://x.com/author/status/10\n后续内容\nhttps://example.org/status/789'
+  const excerpt = body + '\n\n' + quote + ' \r\nhttps://twitter.com/other/status/789?s=20'
+  const item = { site: 'x' as const, href, title: 'Author', keyword: '上海网约车', excerpt }
+  const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [item], more: false })
+  const onInsert = vi.fn(() => true)
+  saveSearches([{ query: item.keyword, sites: ['x'], resume: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onInsert, onClose() {} }), host)
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe(body))
+    expect(host.querySelector('.source-row')?.textContent).toContain(body)
+    expect(host.textContent).not.toContain(quote)
+    expect(host.querySelector('.source-open')?.getAttribute('href')).toBe(href)
+    expect(host.querySelector('.source-commands .source-mark')).toBeNull()
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-insert')!.click())
+    expect(onInsert).toHaveBeenCalledWith([expect.objectContaining({ href, excerpt: body })])
+    expect(item.excerpt).toBe(excerpt)
+  } finally {
+    dispose()
+    host.remove()
+    load.mockRestore()
   }
 })
 

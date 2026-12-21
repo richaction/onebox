@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
-import { isAnimation, sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
+import { isAnimation, postLink, sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
 import { searchEngine, translateSource } from '../io/translation'
 import { animationElement, motionToggle } from '../core/video'
 import { showExpandedPreview } from '../core/expandedPreview'
@@ -12,16 +12,31 @@ function pattern(query: string) {
   if (terms.length) return new RegExp('(' + terms.join('|') + ')', 'i')
 }
 
+// X can append a quoted post's share URL on its own line. Keep the cached
+// original and any links within the article intact.
+export function sourceText(item: SearchItem, text = item.excerpt) {
+  if (item.site !== 'x' || !text.includes('/status/')) return text
+  let body = text.trimEnd()
+  while (body) {
+    const start = body.lastIndexOf('\n') + 1
+    const line = body.slice(start).trim()
+    if (/\s/.test(line) || !postLink(line)) break
+    body = body.slice(0, start).trimEnd()
+  }
+  return body
+}
+
 export function sourceSnippet(item: SearchItem, query: string) {
+  const excerpt = sourceText(item)
   const match = pattern(query)
   if (match) {
-    for (const text of [item.excerpt, item.translation]) {
+    for (const text of [excerpt, item.translation && sourceText(item, item.translation)]) {
       if (!text) continue
       const index = text.search(match)
       if (index >= 0) return index > 40 ? '…' + text.slice(index - 32, index + 300) : text.slice(0, 500)
     }
   }
-  return item.excerpt.slice(0, 500)
+  return excerpt.slice(0, 500)
 }
 
 export function Highlight(props: { text: string; query: string }) {
@@ -296,7 +311,7 @@ export function createSourceTranslation(item: SearchItem, save: (text: string) =
     setBusy(true)
     setError('')
     try {
-      const text = await translateSource(item.excerpt, request.signal, engine)
+      const text = await translateSource(sourceText(item), request.signal, engine)
       if (!text || request.signal.aborted) return
       item.translationEngine = engine
       setTranslated(text)

@@ -6,7 +6,7 @@ import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, r
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
-import { Highlight, sourceSnippet, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
+import { Highlight, sourceSnippet, sourceText, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
 import ContextMenu from './ContextMenu'
 import { createSiteLogin } from './SiteLogin'
@@ -500,7 +500,7 @@ export default function SourceSearch(props: {
   const copy = async () => {
     try {
       const full = localOnly() ? selected() : await Promise.all(selected().map(expand))
-      await navigator.clipboard.writeText(full.map(row => [row.title, row.excerpt, row.href].join('\n')).join('\n\n'))
+      await navigator.clipboard.writeText(full.map(row => [row.title, sourceText(row), row.href].join('\n')).join('\n\n'))
       setCopyStatus(t('Copied.'))
     } catch { setCopyStatus(t('Copy failed.')) }
   }
@@ -709,7 +709,7 @@ export default function SourceSearch(props: {
           <Show when={detail()} keyed>{item => {
             const byline = sourceByline(item)
             const translation = createSourceTranslation(item, () => store(submitted, [item]))
-            const displayed = () => translation.translated() || item.excerpt
+            const displayed = () => sourceText(item, translation.translated() || item.excerpt)
             return <article class="source-detail" onScroll={closeClipMenu}>
               <div class="source-page">
                 <div class="source-tools">
@@ -733,7 +733,6 @@ export default function SourceSearch(props: {
                         onMouseDown={event => event.preventDefault()}
                         onClick={() => void insertClip(item, selection(), displayed())}>{t('Insert into MD')}</button>
                     </Show>
-                    <SourceMark site={item.site} />
                   </div>
                 </div>
                 <Show when={translation.error()}><small role="alert">{translation.error()}</small></Show>
