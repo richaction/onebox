@@ -4,7 +4,7 @@ import { isAnimation, postLink, sourceKey, sourceMedia, type RecentSearch, type 
 
 // One record per permalink. A post may be discovered by multiple searches.
 type RecordRow = { id: string; searches: string[]; created: number; item: SearchItem }
-type StoredBatch = { items: SearchItem[]; dismissed?: string[]; remembered?: number }
+type StoredBatch = { items: SearchItem[]; dismissed?: string[]; remembered?: number; scanned?: number; more: boolean }
 const key = (query: string) => query.trim().toLowerCase()
 
 export function mergeSource(previous: SearchItem | undefined, incoming: SearchItem): SearchItem {
@@ -115,19 +115,27 @@ function ordered<T>(run: () => Promise<T>) {
 const filter = ({ query, sites, official }: RecentSearch) => ({ query: key(query), sites: official ? [...sites, 'official'] : sites, link: postLink(query) })
 
 export const sourceStore = {
-  load(entry: RecentSearch, offset = 0): Promise<StoredBatch & { more: boolean }> {
+  load(entry: RecentSearch, offset = 0): Promise<StoredBatch> {
     const search = filter(entry)
     const keyword = search.link ? 'X ' + search.link.split('/').pop() : entry.query
     return ordered(async () => {
-      const { items: rows, dismissed, remembered } = await invoke<StoredBatch>('source_store', {
-        request: { action: 'load', search, offset, limit: batchSize + 1 },
+      const { items: rows, dismissed, remembered, scanned, more } = await invoke<StoredBatch>('source_store', {
+        request: { action: 'load', search, offset, limit: batchSize },
       })
-      const items = rows.slice(0, batchSize).map(row => ({
+      const items = rows.map(row => ({
         ...row, keyword, translation: row.translation ?? undefined,
         media: cachedMedia(row),
       }))
-      return { items, more: rows.length > batchSize, dismissed, remembered }
+      return { items, more, dismissed, remembered, scanned }
     })
+  },
+  missing(entry: RecentSearch) {
+    return ordered(() => invoke<string[]>('source_store', { request: { action: 'missing', search: filter(entry) } }))
+  },
+  published(item: SearchItem, timestamp: string) {
+    return ordered(() => invoke<void>('source_store', {
+      request: { action: 'published', permalink: sourceKey(item), timestamp },
+    }))
   },
   dismiss(query: string, item: SearchItem, hidden: boolean) {
     return ordered(() => invoke<void>('source_store', {

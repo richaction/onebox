@@ -15,7 +15,6 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 export type ResearchActivity = 'running' | 'login' | 'ready' | 'summary' | 'failed'
 
 export default function Research(props: {
-  archiveOnly?: boolean
   visible?: boolean
   onActivity?: (activity?: ResearchActivity) => void
   siteSearch: boolean
@@ -242,8 +241,8 @@ export default function Research(props: {
               setShowHistory(!showHistory())
               scroll.scrollTop = 0
             }}>{t('Recent research')}</button>
-            <Show when={!props.archiveOnly}><button disabled={!!question().trim()} onClick={() => void run(true)}>{t('Check for updates')}</button>
-            <button onClick={() => open()}>＋ {t('New research')}</button></Show>
+            <button disabled={!!question().trim()} onClick={() => void run(true)}>{t('Check for updates')}</button>
+            <button onClick={() => open()}>＋ {t('New research')}</button>
           </div>
         </Show>
       </header>
@@ -252,7 +251,7 @@ export default function Research(props: {
           <Show when={project() && showHistory()}><History /></Show>
           <Show when={report()} keyed fallback={
             <div class="research-intro">
-              <h1>{props.archiveOnly ? t('Previous reports') : t('What would you like to understand?')}</h1>
+              <h1>{t('What would you like to understand?')}</h1>
             </div>
           }>{item => <>
             <Show when={project()!.versions.length > 1}>
@@ -262,7 +261,7 @@ export default function Research(props: {
             </Show>
             <ResearchReport report={item} question={project()!.versions[0].question} onExternal={props.onExternal} />
           </>}</Show>
-          <Show when={!props.archiveOnly}><form class="research-box" onSubmit={event => { event.preventDefault(); if (ready()) void run() }}>
+          <form class="research-box" onSubmit={event => { event.preventDefault(); if (ready()) void run() }}>
             <textarea ref={input} rows={2} maxlength={1400} aria-label={t('Research question')} value={question()}
               disabled={!!status()} placeholder={project() ? t('Ask a follow-up or add a constraint…') : t('Enter keywords or ask a question…')}
               onInput={e => setQuestion(e.currentTarget.value)}
@@ -282,7 +281,7 @@ export default function Research(props: {
           <Show when={error()}><p role="alert">{error()}</p></Show>
           <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
             {t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
-          </small></Show>
+          </small>
           <Show when={report()} keyed>{item =>
             <ResearchEvidence report={item} onExternal={props.onExternal} />
           }</Show>

@@ -885,6 +885,12 @@ it('keeps research alive while editing, announces completion and opens the exact
     expect(element.querySelector('.source-prose')).toBe(prose)
     expect(element.querySelector('.source-field input')).toBe(input)
     expect(run).toHaveBeenCalledOnce()
+    click('.source-field button')
+    click('.sources-heading button')
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(element.querySelector('.research-dot')?.getAttribute('data-state')).toBe('ready'))
+    expect(element.querySelector('.research-notice')).toBeNull()
+    expect(element.querySelector('.source-prose')).toBe(prose)
   } finally {
     localStorage.removeItem('onebox.sourceSearch.recent')
   }

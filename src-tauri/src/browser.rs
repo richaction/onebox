@@ -620,11 +620,15 @@ pub async fn site_detail(app: AppHandle, href: String) -> Result<Option<String>,
 }
 
 #[tauri::command]
-pub async fn site_results(app: AppHandle, site: String, advance: Option<bool>) -> Result<Option<String>, String> {
+pub async fn site_results(app: AppHandle, site: String, advance: Option<bool>, keyword: Option<String>) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
-    return platform::results(&app, &site, advance.unwrap_or(false)).await;
+    {
+        let result = platform::results(&app, &site, advance.unwrap_or(false)).await?;
+        let Some(topic) = keyword.as_deref().and_then(crate::source_relevance::Topic::new) else { return Ok(result) };
+        return result.map(|raw| topic.filter_cards(&site, raw)).transpose();
+    }
     #[cfg(not(target_os = "macos"))]
-    { let _ = (app, site, advance); Ok(None) }
+    { let _ = (app, site, advance, keyword); Ok(None) }
 }
 
 #[tauri::command]

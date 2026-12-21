@@ -56,6 +56,16 @@
   background: var(--ob-text); opacity: .86;
 }
 .source-field button:disabled { opacity: .4; cursor: default; }
+.source-field button[aria-busy="true"] { display: inline-flex; align-items: center; gap: 7px; opacity: 1; white-space: nowrap; }
+.source-field button[aria-busy="true"]::before {
+  content: ''; width: 10px; height: 10px; border: 1.5px solid currentColor; border-right-color: transparent;
+  border-radius: 50%; animation: research-spin .85s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .source-field button[aria-busy="true"]::before { animation: none; } }
+.sources-heading .source-updates {
+  margin-inline-start: auto; width: auto; padding-inline: 9px; font-size: 12px; font-weight: 550;
+  color: light-dark(#156d44, #78dfab); background: light-dark(#16845112, #65d89c1a);
+}
 .source-local, .source-filters { display: flex; align-items: center; gap: 6px; }
 .source-local { cursor: pointer; font-size: 12px; }
 .source-filters { flex-wrap: wrap; margin-top: 9px; color: var(--ob-text-secondary); }
@@ -205,7 +215,6 @@
   width: 22px; height: 22px; border-radius: 50%; font-size: 11px; background: #000a; color: white;
 }
 .source-panel .source-external-video { height: auto; display: grid; justify-items: center; gap: 6px; }
-.sources-heading .source-archive { width: auto; margin-left: auto; padding: 0 10px; color: var(--ob-text-secondary); }
 .source-commands .source-insert {
   padding: 4px 9px; border: 1px solid var(--ob-border); background: var(--ob-bg); color: var(--ob-text);
 }

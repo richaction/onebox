@@ -91,7 +91,7 @@ export const siteSearch = {
   },
   stream: (link: string) => invoke<{ urls: string[]; still?: string }>('x_playback', { link }),
   frame: (bounds?: BrowserBounds, site?: Site | 'login') => invoke('site_search_frame', { bounds, site }),
-  poll: (site: Site | 'login') => invoke<string | null>('site_results', { site }),
+  poll: (site: Site | 'login', keyword?: string) => invoke<string | null>('site_results', { site, keyword }),
   advance: async (site: Site) => {
     const raw = await invoke<string | null>('site_results', { site, advance: true })
     return !!(raw && JSON.parse(raw).moved)

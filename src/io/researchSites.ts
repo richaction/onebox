@@ -121,7 +121,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         coverage.issue = 'timeout'
         return
       }
-      const raw = await wait(siteSearch.poll(site))
+      const raw = await wait(siteSearch.poll(site, publish ? query : undefined))
       signal.throwIfAborted()
       const result = raw && JSON.parse(raw)
       if (result?.status === 'login') {

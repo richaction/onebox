@@ -9,7 +9,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
-import Research, { type ResearchActivity } from './ui/Research'
+import type { ResearchActivity } from './ui/Research'
+import './ui/research.css'
 import SourceSearch from './ui/SourceSearch'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import type { SearchItem } from './io/siteSearch'
@@ -151,9 +152,8 @@ export default function App() {
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
   const [searching, setSearching] = createSignal(false)
   const [researchOpened, setResearchOpened] = createSignal(false)
-  const [archive, setArchive] = createSignal(false)
   const [sourceNote, setSourceNote] = createSignal<string>()
-  const splitSearch = () => searching() && !archive() && !!sourceNote() && sourceNote() === path() && !preview()
+  const splitSearch = () => searching() && !!sourceNote() && sourceNote() === path() && !preview()
   const shareKey = 'onebox:research-note-share'
   let notePane!: HTMLDivElement
   let startWidth = 0
@@ -191,8 +191,13 @@ export default function App() {
     </Show>
   </span>
   const [noticeVisible, setNoticeVisible] = createSignal(false)
+  let quietSearch = false
+  const searchActivity = (activity?: ResearchActivity, quiet = false) => {
+    if (activity === 'running') quietSearch = quiet
+    setResearchActivity(activity)
+  }
   createEffect(researchActivity, activity => {
-    setNoticeVisible(!!activity && activity !== 'running')
+    setNoticeVisible(!quietSearch && !!activity && activity !== 'running')
     if (activity === 'ready' || activity === 'summary' || activity === 'failed') {
       const timer = setTimeout(() => setNoticeVisible(false), 8000)
       return () => clearTimeout(timer)
@@ -367,7 +372,6 @@ export default function App() {
   const sideBrowserAvailable = mac
   createEffect(searching, open => {
     if (!open) {
-      setArchive(false)
       setSourceNote(undefined)
     }
   })
@@ -2168,13 +2172,9 @@ export default function App() {
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
-            <SourceSearch visible={searching() && !archive()} siteSearch={mac} onClose={toggleSearch}
-              onActivity={setResearchActivity} onInsert={insertClip} onHistory={() => setArchive(true)}
+            <SourceSearch visible={searching()} siteSearch={mac} onClose={toggleSearch}
+              onActivity={searchActivity} onInsert={insertClip}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
-            <Show when={archive()}>
-              <Research archiveOnly siteSearch={false} onClose={() => setArchive(false)}
-                onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
-            </Show>
           </Show>
           <Show when={splitSearch()}>
             <div class="research-divider">

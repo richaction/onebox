@@ -63,6 +63,13 @@ pub enum Request {
         offset: u32,
         limit: u32,
     },
+    Missing {
+        search: Search,
+    },
+    Published {
+        permalink: String,
+        timestamp: String,
+    },
     Clear {
         search: Option<Search>,
     },
@@ -79,6 +86,15 @@ pub struct Batch {
     items: Vec<Item>,
     dismissed: Vec<String>,
     remembered: u32,
+    scanned: usize,
+    more: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Results(Batch),
+    Missing(Vec<String>),
 }
 
 fn initialize(db: &Connection) -> Result<()> {
@@ -315,11 +331,53 @@ fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Bat
     } else {
         (vec![], 0)
     };
+    let topic = if search.link.is_none() {
+        crate::source_relevance::Topic::new(&search.query)
+    } else {
+        None
+    };
+    let limit = limit.clamp(1, 100);
+    let mut items = load(db, search, offset, limit + 1)?;
+    let more = items.len() > limit as usize;
+    items.truncate(limit as usize);
+    // Advance by the raw page size, even when every old card was unrelated.
+    let scanned = items.len();
+    if let Some(topic) = topic {
+        items.retain(|row| {
+            topic.matches(
+                &row.site, &row.title, &row.excerpt,
+                row.translation.as_deref().unwrap_or_default(), row.truncated,
+            )
+        });
+    }
     Ok(Batch {
-        items: load(db, search, offset, limit)?,
+        items,
         dismissed,
         remembered,
+        scanned,
+        more,
     })
+}
+
+// Only return keys. Reading bodies, translations and media again can dwarf
+// the entire incremental search when a keyword has a long history.
+fn missing(db: &Connection, search: Search) -> Result<Vec<String>> {
+    let mut stmt = db.prepare(
+        "SELECT p.permalink FROM searches s JOIN posts p ON s.post=p.id
+         WHERE s.term=?1 AND p.site IN (SELECT value FROM json_each(?2))
+           AND (p.truncated OR (p.published_at IS NULL AND p.href NOT LIKE '%/zvideo/%'))
+           AND NOT EXISTS (SELECT 1 FROM dismissed d WHERE d.term=s.term AND d.permalink=p.permalink)"
+    )?;
+    let rows = stmt.query_map(params![search.query, serde_json::json!(search.sites).to_string()], |r| r.get(0))?;
+    rows.collect()
+}
+
+fn published(db: &Connection, permalink: &str, timestamp: &str) -> Result<()> {
+    db.execute(
+        "UPDATE posts SET published_at=?2 WHERE permalink=?1 AND published_at IS NULL",
+        params![permalink, timestamp],
+    )?;
+    Ok(())
 }
 
 fn dismiss(db: &Connection, term: &str, permalink: &str, site: &str, hidden: bool) -> Result<()> {
@@ -366,7 +424,7 @@ fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
 pub async fn source_store(
     webview: Webview,
     request: Request,
-) -> std::result::Result<Option<Batch>, String> {
+) -> std::result::Result<Option<Reply>, String> {
     if webview.label() != "main" {
         return Err("Unknown window".into());
     }
@@ -382,7 +440,9 @@ pub async fn source_store(
                 search,
                 offset,
                 limit,
-            } => batch(&db, search, offset, limit).map(Some),
+            } => batch(&db, search, offset, limit).map(|batch| Some(Reply::Results(batch))),
+            Request::Missing { search } => missing(&db, search).map(|keys| Some(Reply::Missing(keys))),
+            Request::Published { permalink, timestamp } => published(&db, &permalink, &timestamp).map(|_| None),
             Request::Clear { search } => clear(&mut db, search).map(|_| None),
             Request::Dismiss { term, permalink, site, hidden } =>
                 dismiss(&db, &term, &permalink, &site, hidden).map(|_| None),
@@ -431,6 +491,34 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn skips_irrelevant_history_and_only_schedules_missing_visible_fields() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let term = "上海清退网约车";
+        let mut dated = row(1, term, "上海网约车新政");
+        dated.item.published_at = None;
+        let key = dated.id.clone();
+        let mut incomplete = row(2, term, "上海打车难");
+        incomplete.item.truncated = true;
+        let hidden = incomplete.id.clone();
+        save(&mut db, vec![dated, incomplete, row(3, term, "Solana 资产清退")]).unwrap();
+        let first = batch(&db, query(term), 0, 1).unwrap();
+        assert!(first.items.is_empty() && first.more);
+        let next = batch(&db, query(term), first.scanned as u32, 2).unwrap();
+        assert_eq!(next.items.len(), 2);
+        assert!(!next.more);
+        assert_eq!(missing(&db, query(term)).unwrap().len(), 2);
+        dismiss(&db, term, &hidden, "x", true).unwrap();
+        assert_eq!(missing(&db, query(term)).unwrap(), [key.clone()]);
+        published(&db, &key, "2026-12-20T00:00:00.000Z").unwrap();
+        published(&db, &key, "2026-12-21T00:00:00.000Z").unwrap();
+        assert!(missing(&db, query(term)).unwrap().is_empty());
+        let last = load(&db, query(term), 2, 1).unwrap().pop().unwrap();
+        assert_eq!(last.published_at.as_deref(), Some("2026-12-20T00:00:00.000Z"));
+        assert_eq!(last.excerpt, "上海网约车新政");
     }
 
     #[test]

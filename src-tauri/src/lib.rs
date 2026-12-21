@@ -12,6 +12,7 @@ mod markdown;
 mod md_images;
 mod pdf;
 mod research;
+mod source_relevance;
 mod source_store;
 mod staging;
 mod subtitle_plugins;

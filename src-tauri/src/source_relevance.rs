@@ -1,0 +1,161 @@
+//! Apply the same inexpensive check to live platform cards and old keyword associations.
+use serde_json::Value;
+use std::borrow::Cow;
+
+pub(crate) struct Topic {
+    pairs: Vec<String>,
+    ride_hailing: bool,
+}
+
+fn normalize(text: &str) -> Cow<'_, str> {
+    if !text.contains(['網', '約', '車', '機', '運', '計']) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.chars()
+            .map(|c| match c {
+                '網' => '网',
+                '約' => '约',
+                '車' => '车',
+                '機' => '机',
+                '運' => '运',
+                '計' => '计',
+                c => c,
+            })
+            .collect(),
+    )
+}
+
+impl Topic {
+    pub(crate) fn new(keyword: &str) -> Option<Self> {
+        let mut query = normalize(keyword).into_owned();
+        for phrase in ["如何看待", "怎么看", "为什么", "是什么", "怎么样", "有哪些"]
+        {
+            query = query.replace(phrase, " ");
+        }
+        // Chinese queries often have no spaces. Two adjacent pairs can match
+        // a single three-character subject even when the wording is different.
+        let mut pairs = Vec::new();
+        for word in query.split(|c: char| !('\u{3400}'..='\u{9fff}').contains(&c)) {
+            let mut chars = word.chars();
+            let Some(mut prev) = chars.next() else {
+                continue;
+            };
+            for c in chars {
+                if pairs.len() == 64 {
+                    break;
+                }
+                let pair = format!("{prev}{c}");
+                if !pairs.contains(&pair) {
+                    pairs.push(pair);
+                }
+                prev = c;
+            }
+        }
+        (pairs.len() >= 2).then(|| Self {
+            pairs,
+            ride_hailing: query.contains("网约车"),
+        })
+    }
+
+    pub(crate) fn matches(
+        &self,
+        site: &str,
+        title: &str,
+        body: &str,
+        translation: &str,
+        truncated: bool,
+    ) -> bool {
+        // Zhihu answers inherit the question. X titles are author names.
+        let title = if site == "x" { "" } else { title };
+        if site == "official" || (title.is_empty() && body.is_empty() && translation.is_empty()) {
+            return true; // Media-only posts cannot be judged by their text.
+        }
+        let fields = [normalize(title), normalize(body), normalize(translation)];
+        let contains = |term: &str| fields.iter().any(|field| field.contains(term));
+        // A very short preview may end before the subject. Keep a leading
+        // query match until the original is available for a stronger check.
+        if truncated && body.chars().take(60).count() < 60 && contains(&self.pairs[0]) {
+            return true;
+        }
+        if self.ride_hailing {
+            if contains("网约车") {
+                return true;
+            }
+            // A city and a generic action alone are not transport evidence.
+            let aliases = [
+                "滴滴",
+                "打车",
+                "叫车",
+                "等车",
+                "出租汽车",
+                "出租车",
+                "计程车",
+                "司机",
+                "运力",
+                "ride-hailing",
+            ];
+            return aliases.iter().any(|term| contains(term))
+                && (self.pairs.len() == 2 || self.pairs.iter().any(|pair| contains(pair)));
+        }
+        self.pairs
+            .iter()
+            .filter(|pair| contains(pair))
+            .nth(1)
+            .is_some()
+    }
+
+    pub(crate) fn filter_cards(&self, site: &str, raw: String) -> Result<String, String> {
+        let mut data: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let Some(items) = data.get_mut("items").and_then(Value::as_array_mut) else {
+            return Ok(raw);
+        };
+        let total = items.len();
+        items.retain(|item| {
+            self.matches(
+                site,
+                item["title"].as_str().unwrap_or_default(),
+                item["excerpt"].as_str().unwrap_or_default(),
+                "",
+                item["truncated"].as_bool().unwrap_or(false),
+            )
+        });
+        // Keep status and pagination even when an entire viewport is irrelevant.
+        if items.len() == total {
+            Ok(raw)
+        } else {
+            Ok(data.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unrelated_cards_before_they_consume_the_site_quota() {
+        let topic = Topic::new("上海清退网约车").unwrap();
+        let cards = serde_json::json!({"status":"ready", "paged":true, "items":[
+            {"title":"上海网约车", "excerpt":"Solana 协议的资产清退与风险隔离方案"},
+            {"excerpt":"上海地铁清退了退休职工"},
+            {"excerpt":"上海最近打滴滴很难打到车"},
+            {"excerpt":"上海實行網約車新政"},
+            {"excerpt":"关于网约车合规的讨论"}
+        ]});
+        let raw = topic.filter_cards("x", cards.to_string()).unwrap();
+        let kept: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(kept["paged"], true);
+        assert_eq!(
+            kept["items"].as_array().unwrap()[..],
+            cards["items"].as_array().unwrap()[2..]
+        );
+        assert!(topic.matches("zhihu", "上海市出租汽车条例", "有同感", "", false));
+        assert!(topic.matches("x", "author", "", "", false));
+        assert!(topic.matches("x", "author", "上海路边等车", "", false));
+        assert!(topic.matches("x", "author", "新规落地，上海街头…", "", true));
+        let other = Topic::new("深圳地铁涨价").unwrap();
+        assert!(!other.matches("x", "", "黄金涨价", "", false));
+        assert!(other.matches("x", "", "深圳要调整地铁票价", "", false));
+    }
+}

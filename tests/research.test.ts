@@ -778,6 +778,53 @@ it('opens only the selected cached excerpt, saves full text and reopens it witho
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
+it('fills only missing fields after refresh and shares the background read with an article click', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const query = '上海清退网约车'
+  const time = '2026-12-20T07:21:00.000Z'
+  const rows = [1, 2, 3].map(id => ({
+    site: 'zhihu' as const, keyword: query, href: 'https://www.zhihu.com/question/12/answer/' + id,
+    excerpt: '正文' + id, title: query, publishedAt: id === 1 ? time : undefined, truncated: id === 2,
+  }))
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: rows, more: false })
+  const missing = vi.spyOn(sourceStore, 'missing').mockResolvedValueOnce(rows.slice(1).map(row => row.href)).mockResolvedValue([])
+  const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const published = vi.spyOn(sourceStore, 'published').mockResolvedValue(undefined)
+  const reading = Promise.withResolvers<{ excerpt: string; publishedAt: string }>()
+  const detail = vi.spyOn(siteSearch, 'detail').mockImplementationOnce(() => reading.promise)
+    .mockResolvedValue({ excerpt: '不替换已有正文', publishedAt: time })
+  vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"empty"}')
+    .mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"empty"}')
+  saveSearches([{ query, sites: ['zhihu'], resume: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  const onActivity = vi.fn()
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onActivity, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('正文1'))
+    expect(missing).not.toHaveBeenCalled()
+    click('.source-field button')
+    await vi.waitFor(() => expect(detail).toHaveBeenCalledExactlyOnceWith(rows[1].href))
+    expect(siteSearch.poll).toHaveBeenCalledWith('zhihu', query)
+    expect(onActivity).toHaveBeenCalledWith('running', true)
+    expect(onActivity).toHaveBeenLastCalledWith('ready')
+    expect(host.querySelector('.source-updates')).toBeNull()
+    click('.source-row:nth-child(2) button')
+    reading.resolve({ excerpt: '正文2补齐', publishedAt: time })
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('正文2补齐'))
+    expect(save).toHaveBeenCalledExactlyOnceWith(query, [expect.objectContaining({ truncated: false, publishedAt: time })])
+    expect(published).toHaveBeenCalledExactlyOnceWith(rows[2], time)
+    expect(rows[2].excerpt).toBe('正文3')
+    click('.source-field button')
+    await vi.waitFor(() => expect(missing).toHaveBeenCalledTimes(2))
+    expect(detail.mock.calls.map(args => args[0])).toEqual([rows[1].href, rows[2].href])
+    expect(onActivity.mock.calls.filter(([activity]) => activity === 'ready')).toHaveLength(2)
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
+})
+
 it('restores the entire keyword on reopen and only saves unseen hits on explicit search', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
@@ -793,6 +840,7 @@ it('restores the entire keyword on reopen and only saves unseen hits on explicit
     remembered: offset === 0 ? rows.length : 0, dismissed: ['https://x.com/i/status/999'],
   }))
   const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  vi.spyOn(sourceStore, 'missing').mockResolvedValue([])
   const detail = vi.spyOn(siteSearch, 'post')
   const question = vi.spyOn(siteSearch, 'question').mockResolvedValue(undefined)
   const checks = new Set<string>()
@@ -843,11 +891,27 @@ it('restores the entire keyword on reopen and only saves unseen hits on explicit
     expect(siteSearch.check).not.toHaveBeenCalled()
     expect(siteSearch.start).not.toHaveBeenCalled()
     expect(detail).not.toHaveBeenCalled()
+    expect(host.textContent).not.toContain('历史报告')
+    click('.source-tabs button:last-child')
+    click('.source-row:nth-child(12) button')
+    const article = host.querySelector<HTMLElement>('.source-detail')!
+    article.scrollTop = 100
+    scroll(600)
     click('.source-field button')
     await vi.waitFor(() => expect(count()).toContain('144/144'))
+    expect(load).toHaveBeenCalledTimes(4)
+    expect(host.querySelector('.source-detail')).toBe(article)
+    expect(article.scrollTop).toBe(100)
+    expect(list.scrollTop).toBe(600)
+    expect(host.querySelector('.source-tabs [aria-pressed=true]')?.textContent).toContain('知乎')
+    expect(host.querySelector('.source-updates')?.textContent).toContain('新增 1 条')
     expect(siteSearch.start).toHaveBeenCalledTimes(2)
     expect(question).not.toHaveBeenCalled()
     expect(save).toHaveBeenCalledExactlyOnceWith('Demo', [expect.objectContaining(fresh)])
+    click('.source-updates')
+    expect(host.querySelector('.source-updates')).toBeNull()
+    expect(host.querySelector('.source-prose')?.textContent).toContain('New hit')
+    expect(list.scrollTop).toBe(0)
     expect(host.querySelector('.source-row')?.textContent).toContain('New hit')
     expect(host.querySelectorAll('.source-row')[1].textContent).toContain('Saved 0')
     expect(detail).not.toHaveBeenCalled()
@@ -909,6 +973,7 @@ it('signals completion once after both sites and the final save, never for a fil
   const old = { site: 'x' as const, keyword: 'Demo', title: 'Old', excerpt: 'Saved', href: 'https://x.com/old/status/1' }
   vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [old], more: false })
   const save = vi.spyOn(sourceStore, 'save').mockImplementation(() => commit.promise)
+  vi.spyOn(sourceStore, 'missing').mockResolvedValue([])
   const checking = new Set<string>()
   vi.mocked(siteSearch.check).mockImplementation(async site => { checking.add(site) })
   let phase = 0
@@ -931,11 +996,13 @@ it('signals completion once after both sites and the final save, never for a fil
     click('.source-field button')
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
     expect(onActivity).toHaveBeenLastCalledWith('running')
+    expect(host.querySelector('.source-field button[aria-busy=true]')?.textContent).toContain('正在搜索')
     zhihu.resolve('{"status":"empty"}')
     await vi.waitFor(() => expect(host.querySelector('.source-running')).toBeNull())
     expect(completions()).toBe(0)
     commit.resolve()
     await vi.waitFor(() => expect(completions()).toBe(1))
+    expect(host.querySelector('.source-field button')?.textContent).toBe('搜索')
     click('.source-tabs button:last-child')
     expect(completions()).toBe(1)
     phase = 1

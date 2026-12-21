@@ -39,8 +39,7 @@ export default function SourceSearch(props: {
   onClose: () => void
   visible?: boolean
   siteSearch?: boolean
-  onActivity?: (activity?: ResearchActivity) => void
-  onHistory?: () => void
+  onActivity?: (activity?: ResearchActivity, quiet?: boolean) => void
   onInsert: (items: SearchItem[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
 }) {
@@ -62,7 +61,11 @@ export default function SourceSearch(props: {
   const [savedCount, setSavedCount] = createSignal(0)
   const savedKeys = new Set<string>()
   let pendingWrites = 0
-  let searchActive = false
+  const [searchActive, setSearchActive] = createSignal(false)
+  const [updates, setUpdates] = createSignal(0)
+  const unseen = new Set<string>()
+  let tracking = false
+  let loadNext: (() => ReturnType<typeof sourceStore.load>) | undefined
   const [localOnly, setLocalOnly] = createSignal(false)
   const [showMedia, setShowMedia] = createSignal(false)
   const [progress, setProgress] = createSignal('')
@@ -146,20 +149,24 @@ export default function SourceSearch(props: {
     ? t('Search cache full. Clear saved results to cache more. Your notes are unaffected.')
     : t('Local search storage unavailable'))
   const startSearch = () => {
-    searchActive = true
-    props.onActivity?.('running')
+    setSearchActive(true)
+    if (tracking) props.onActivity?.('running', true)
+    else props.onActivity?.('running')
   }
   const clearActivity = () => {
-    searchActive = false
+    setSearchActive(false)
     props.onActivity?.()
   }
-  // Local reads, filter changes and full-text saves can update the counter,
-  // but only a live search can produce a completion notification.
+  // Only a live search can produce a completion notification.
   const updateStatus = (snapshot: SearchSnapshot) => {
     const count = snapshot.rows.reduce((n, row) => n + Number(savedKeys.has(sourceKey(row))), 0)
     setSavedCount(count)
-    if (!searchActive || snapshot.busy || pendingWrites) return
-    searchActive = false
+    if (!session || !searchActive() || snapshot.busy || pendingWrites) return
+    setSearchActive(false)
+    if (research && count && !postLink(submitted) && !storageError()) {
+      const successful = submittedSites.filter(site => !snapshot.issues.some(issue => issue.site === site))
+      if (successful.length) void fillMissing(successful, snapshot.rows)
+    }
     if (snapshot.issues.some(issue => issue.kind === 'login')) props.onActivity?.('login')
     else if (snapshot.issues.length || count !== snapshot.rows.length) props.onActivity?.('failed')
     else props.onActivity?.(count ? 'ready' : 'summary')
@@ -173,8 +180,8 @@ export default function SourceSearch(props: {
     } catch (error) {
       if (id === generation) storageFailed(error)
     } finally {
-      if (id === generation) {
-        if (initial) pendingWrites--
+      if (initial && id === generation) {
+        pendingWrites--
         updateStatus(result())
       }
     }
@@ -184,7 +191,7 @@ export default function SourceSearch(props: {
     void sourceStore.clear(entry).catch(storageFailed)
   }
   const display = (snapshot: SearchSnapshot, rows = filtered(snapshot), replacement?: number) => {
-    const current = active()
+    const current = replacement === undefined ? active() : undefined
     // A stream can prepend fresh hits while the reader is already deep in the list.
     if (current && snapshot !== result()) limit = Math.max(limit, rows.indexOf(current) + 1)
     setResult(snapshot)
@@ -203,8 +210,18 @@ export default function SourceSearch(props: {
   // Keep the unfiltered snapshot so dismissing results does not shift cache offsets.
   const publish = (snapshot: SearchSnapshot, replacement?: number) => {
     latest = snapshot
-    if (!dismissed.size) return display(snapshot)
-    const rows = snapshot.rows.filter(item => !dismissed.has(sourceKey(item)))
+    if (!dismissed.size && !unseen.size) return display(snapshot)
+    // Keep the current list anchored until the reader chooses to see updates.
+    const rows: SearchItem[] = []
+    const added: SearchItem[] = []
+    for (const item of snapshot.rows) {
+      const key = sourceKey(item)
+      if (dismissed.has(key)) continue
+      if (unseen.has(key)) added.push(item)
+      else rows.push(item)
+    }
+    setUpdates(added.length)
+    rows.push(...added)
     const visible = { ...snapshot, rows }
     const matches = filtered(visible)
     if (filter() && !matches.length) {
@@ -213,6 +230,15 @@ export default function SourceSearch(props: {
     }
     display(visible, matches.length ? matches : rows, replacement)
     if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(Math.floor(snapshot.rows.length / PAGE_SIZE))
+  }
+  const revealUpdates = () => {
+    unseen.clear()
+    setUpdates(0)
+    setFilter(undefined)
+    limit = PAGE_SIZE
+    if (list) list.scrollTop = 0
+    const rows = latest.rows.filter(item => !dismissed.has(sourceKey(item)))
+    display({ ...latest, rows }, rows, 0)
   }
   const dismiss = (item: SearchItem) => {
     const id = generation
@@ -263,6 +289,10 @@ export default function SourceSearch(props: {
     session = undefined
     limit = PAGE_SIZE
     latest = blank
+    tracking = false
+    unseen.clear()
+    setUpdates(0)
+    loadNext = undefined
     savedKeys.clear()
     pendingWrites = 0
     dismissed.clear()
@@ -288,7 +318,25 @@ export default function SourceSearch(props: {
     const targets: Site[] = link ? ['x'] : props.siteSearch === false ? [] : values
     if (props.siteSearch && !targets.length) return
     const term = (link || keyword).toLowerCase()
-    if (research && result().busy && submitted.toLowerCase() === term && submittedSites.join() === targets.join()) return
+    const same = research && submitted.toLowerCase() === term && submittedSites.join() === targets.join()
+    if (same && (result().busy || searchActive())) return
+    const save = (rows: SearchItem[]) => {
+      if (tracking) for (const row of rows) unseen.add(sourceKey(row))
+      void store(submitted, rows, true)
+    }
+    if (same && mode === 'search' && !link && result().rows.length && !storageError()) {
+      const previous = latest.rows
+      const more = latest.moreCached ? loadNext : undefined
+      const id = generation
+      tracking = true
+      startSearch()
+      const current = session
+      await current?.close()
+      if (id !== generation || current !== session || !searchActive()) return
+      session = researchResults(submitted, targets, publish, previous, save, more, dismissed)
+      session.start()
+      return
+    }
     const closed = reset(true)
     const id = generation
     submitted = link || keyword
@@ -308,7 +356,7 @@ export default function SourceSearch(props: {
     const load = async (): ReturnType<typeof sourceStore.load> => {
       try {
         const batch = await sourceStore.load(entry, offset)
-        offset += batch.items.length
+        offset += batch.scanned ?? batch.items.length
         if (id === generation) for (const item of batch.items) savedKeys.add(sourceKey(item))
         return batch
       } catch {
@@ -327,14 +375,13 @@ export default function SourceSearch(props: {
       const next = await load()
       if (id !== generation) return
       previous.push(...next.items)
-      more = next.more && next.items.length > 0
+      more = next.more && (next.scanned ?? next.items.length) > 0
     }
-    const save = (rows: SearchItem[]) => void store(entry.query, rows, true)
-    const loadMore = more ? load : undefined
+    loadNext = more ? load : undefined
     const knownLink = research && link && (savedKeys.has(link) || dismissed.has(link))
     session = research && !link && !local
-      ? researchResults(entry.query, targets, publish, previous, save, loadMore, dismissed)
-      : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadMore)
+      ? researchResults(entry.query, targets, publish, previous, save, loadNext, dismissed)
+      : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadNext)
     if (!local && !knownLink) startSearch()
     session.start()
   }
@@ -386,12 +433,11 @@ export default function SourceSearch(props: {
         ? post : await siteSearch.detail(item.href)
       const text = result?.excerpt?.trim()
       const media = item.site === 'official' ? [] : sourceMedia(item.site, result?.media)
-      if (!text && !item.excerpt && media.length) return { ...item, media, truncated: false }
-      if (!text || text.length < min) throw new Error()
-      const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media,
-        publishedAt: publicationTime({ href: item.href, publishedAt: result?.publishedAt ?? item.publishedAt }) }
+      if ((!text && (item.excerpt || !media.length)) || (text && text.length < min)) throw new Error()
+      const full = { ...item, excerpt: text || '', truncated: false, media: media.length ? media : item.media,
+        publishedAt: item.publishedAt ?? publicationTime({ href: item.href, publishedAt: result?.publishedAt }) }
       if (full.missingMedia && !full.media?.length) await refreshMedia(full)
-      if (!disposed && id === generation) store(submitted, [full])
+      if (!disposed && id === generation && !dismissed.has(sourceKey(item))) await store(submitted, [full])
       return full
     })().catch(() => {
       expanded.delete(item)
@@ -399,6 +445,40 @@ export default function SourceSearch(props: {
     })
     expanded.set(item, pending)
     return pending
+  }
+  // One native reader per site. Share reads with article clicks and never
+  // queue an entire search ahead of the article the user wants to open.
+  const fillMissing = async (sites: Site[], rows: SearchItem[]) => {
+    const current = session
+    const valid = () => !disposed && session === current && !searchActive() && !storageError()
+    try {
+      const missing = new Set(await sourceStore.missing({ sites, query: submitted }))
+      if (!missing.size || !valid()) return
+      const queue = rows.filter(item => missing.has(sourceKey(item)))
+      await Promise.all(sites.map(async site => {
+        for (const row of queue) {
+          if (!valid()) return
+          if (row.site !== site || dismissed.has(sourceKey(row))) continue
+          const cached = expanded.get(row)
+          const item = cached ? await cached : row
+          if (!valid()) return
+          if (item.truncated) {
+            if (!cached) await expand(item)
+          } else if (!item.publishedAt) {
+            let time = publicationTime(item)
+            if (!time) {
+              const data = await siteSearch.detail(item.href).catch(() => null)
+              time = publicationTime({ href: item.href, publishedAt: data?.publishedAt })
+            }
+            if (!time || !valid() || dismissed.has(sourceKey(item))) continue
+            await sourceStore.published(item, time)
+            item.publishedAt = time
+          }
+        }
+      }))
+    } catch (error) {
+      if (valid()) storageFailed(error)
+    }
   }
   let readId = 0
   const read = async (item?: SearchItem, fetch = true) => {
@@ -458,6 +538,13 @@ export default function SourceSearch(props: {
     clearActivity()
     publish({ ...latest, busy: false, more: false, moreCached: false })
   }
+  const searching = () => {
+    if (!research || !searchActive()) return false
+    const keyword = query().trim()
+    const link = postLink(keyword)
+    return (link || keyword).toLowerCase() === submitted.toLowerCase()
+      && (!!link || !props.siteSearch || submittedSites.join() === sites().join())
+  }
   const insertClip = async (item: SearchItem, excerpt: string, displayed = item.excerpt) => {
     if (saving() || reading() || item !== detail()) return
     // Resolve media on the original record so an excerpt never replaces cached text.
@@ -481,7 +568,9 @@ export default function SourceSearch(props: {
           <button onClick={research ? stop : () => void reset()}>{t('Cancel')}</button>
         </span>
       </Show>
-      <Show when={props.onHistory}><button class="source-archive" onClick={props.onHistory}>{t('Previous reports')}</button></Show>
+      <Show when={updates() > 0}>
+        <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
+      </Show>
     </header>
     <div class="source-controls">
       <form class="source-field" onSubmit={event => { event.preventDefault(); void run() }}>
@@ -493,7 +582,10 @@ export default function SourceSearch(props: {
             setQuery(event.currentTarget.value)
             if (!event.currentTarget.value && result() !== blank) void reset()
           }} />
-        <button type="submit" disabled={!query().trim() || (props.siteSearch && !sites().length && !postLink(query().trim()))}>{t('Search')}</button>
+        <button type="submit" aria-busy={searching() ? 'true' : 'false'}
+          disabled={searching() || !query().trim() || (props.siteSearch && !sites().length && !postLink(query().trim()))}>
+          {searching() ? t('Searching…') : t('Search')}
+        </button>
       </form>
       <div class="source-filters">
         <Show when={props.siteSearch !== false && (!research || !result().rows.length)}><div class="source-tabs">
