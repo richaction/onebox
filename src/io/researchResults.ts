@@ -1,20 +1,21 @@
 import { t } from '../i18n'
 import { searchOfficial } from './research'
-import { collectSite, needsSignIn } from './researchSites'
+import { collectSite, itemKey, needsSignIn } from './researchSites'
 import { postLink, sourceKey, siteSearch, type Site, type SearchItem } from './siteSearch'
 import { mergeSource } from './sourceStore'
 import type { SearchSnapshot } from './sourceSession'
 
 type Platform = SearchItem['site']
 
-// Each platform publishes independently. A slow or unavailable official lookup
-// must never rewrite the query, delay community results or suppress a post.
+// Each selected platform publishes independently. Official lookup is only a
+// fallback on desktops without native X and Zhihu search.
 export function researchResults(keyword: string, sites: Site[], publish: (state: SearchSnapshot) => void,
   previous: SearchItem[], save: (rows: SearchItem[]) => void,
-  loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>) {
+  loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>, dismissed: ReadonlySet<string> = new Set()) {
   const task = new AbortController()
   const { signal } = task
   const cached = new Map(previous.map(item => [sourceKey(item), item]))
+  const excluded = new Set([...cached.keys(), ...dismissed].map(itemKey))
   const fresh = new Map<string, SearchItem>()
   const pending = new Set<Platform>()
   const issues = new Map<Platform, SearchSnapshot['issues'][number]['kind']>()
@@ -28,12 +29,15 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   }
   const add = (rows: SearchItem[]) => {
     if (signal.aborted) return
-    const batch = rows.map(row => {
+    const batch: SearchItem[] = []
+    for (const row of rows) {
       const id = sourceKey(row)
-      const item = mergeSource(fresh.get(id) ?? cached.get(id), row)
+      if (excluded.has(itemKey(id)) || dismissed.has(id)) continue
+      const item = mergeSource(fresh.get(id), row)
       fresh.set(id, item)
-      return item
-    })
+      batch.push(item)
+    }
+    if (!batch.length) return
     save(batch)
     update()
   }
@@ -67,7 +71,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
       } else if (check && await needsSignIn(site, signal)) {
         issues.set(site, 'login')
       } else {
-        const { coverage } = await collectSite(site, [keyword], new Set(), async () => false, signal, () => {},
+        const { coverage } = await collectSite(site, [keyword], excluded, async () => false, signal, () => {},
           rows => add(rows.map(row => ({ ...row, site, keyword }))))
         if (coverage.issue && coverage.issue !== 'unsupported') issues.set(site, coverage.issue)
       }
@@ -81,14 +85,17 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   }
   return {
     start() {
-      void run('official', false)
+      if (!sites.length) void run('official', false)
       for (const site of sites) void run(site, true)
     },
     next() {
       if (!loadMore || loading || signal.aborted) return
       loading = true
       void loadMore().then(batch => {
-        for (const row of batch.items) cached.set(sourceKey(row), row)
+        for (const row of batch.items) {
+          cached.set(sourceKey(row), row)
+          excluded.add(itemKey(row.href))
+        }
         if (!batch.more) loadMore = undefined
       }).finally(() => { loading = false; update() })
     },

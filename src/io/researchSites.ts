@@ -73,6 +73,10 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
   const collect = (items: Source[], question?: string) => {
     const changes: Source[] = []
     for (const item of sources(site, items)) {
+      const key = itemKey(item.href)
+      // A known answer alone should not cause its question to be re-opened.
+      // An explicit question hit or a new answer can still lead to new replies.
+      if (excluded.has(key)) { duplicateKeys.add(key); continue }
       if (site === 'zhihu') {
         const match = item.href.match(/\/question\/(\d+)(?:\/answer\/(\d+))?$/)
         if (question && match?.[1] !== question) continue
@@ -80,8 +84,6 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         if (!match?.[2] && !item.href.startsWith('https://zhuanlan.zhihu.com/p/') && !(publish && item.href.includes('/zvideo/'))) continue
       }
       if (!item.excerpt && !(publish && (item.media?.length || item.missingMedia || item.title))) continue
-      const key = itemKey(item.href)
-      if (excluded.has(key)) { duplicateKeys.add(key); continue }
       const old = rows.get(key)
       // A video can finish loading after its post text has already appeared.
       if (publish && old && hasMoreMedia(old, item)) {

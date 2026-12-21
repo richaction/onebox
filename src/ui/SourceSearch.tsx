@@ -45,9 +45,11 @@ export default function SourceSearch(props: {
   onExternal?: (url: string) => void
 }) {
   const research = props.siteSearch !== undefined
-  const [sites, setSites] = createSignal<Site[]>(research ? [...SITES] : preferredSites())
-  const [query, setQuery] = createSignal('')
-  const [recent, setRecent] = createSignal(recentSearches())
+  const history = recentSearches()
+  const resume = research && history[0]?.resume ? history[0] : undefined
+  const [sites, setSites] = createSignal<Site[]>(resume?.sites.length ? resume.sites : research ? [...SITES] : preferredSites())
+  const [query, setQuery] = createSignal(resume?.query ?? '')
+  const [recent, setRecent] = createSignal(history)
   const [result, setResult] = createSignal(blank)
   const [page, setPage] = createSignal(0)
   const [filter, setFilter] = createSignal<SearchItem['site']>()
@@ -62,6 +64,7 @@ export default function SourceSearch(props: {
   const savedKeys = new Set<string>()
   let pendingWrites = 0
   const [localOnly, setLocalOnly] = createSignal(false)
+  const restored = new WeakSet<SearchItem>()
   const [showMedia, setShowMedia] = createSignal(false)
   const [progress, setProgress] = createSignal('')
   let download: AbortController | undefined
@@ -78,6 +81,7 @@ export default function SourceSearch(props: {
   let generation = 0
   let requested = 0
   let submitted = ''
+  let submittedSites: Site[] = []
   let latest = blank
   const dismissed = new Set<string>()
   const [removed, setRemoved] = createSignal<SearchItem>()
@@ -92,32 +96,51 @@ export default function SourceSearch(props: {
   // The parent passes a computed prop. Read it in the tracked phase so
   // Solid can initialize it before the focus side effect runs.
   createEffect(() => props.visible !== false, visible => {
-    if (visible) input.focus()
-    else {
+    if (visible) {
+      input.focus()
+      if (resume && !generation) void run(sites(), resume.query, 'restore')
+    } else {
       closeRowMenu()
       closeClipMenu()
       setOriginal(undefined)
       input.blur()
     }
   })
-  const [clipMenu, setClipMenu] = createSignal<{ x: number; y: number; excerpt: string }>()
+  const [clipMenu, setClipMenu] = createSignal<{ x: number; y: number; excerpt: string; range: Range }>()
   const closeClipMenu = () => setClipMenu(undefined)
   let prose: HTMLDivElement | undefined
-  const selection = () => {
+  const proseSelection = () => {
     const selected = document.getSelection()
     const body = prose?.querySelector('.source-prose')
-    if (!body || !selected || selected.isCollapsed || !body.contains(selected.anchorNode) || !body.contains(selected.focusNode)) return ''
-    return selected.toString().trim()
+    if (body && selected?.rangeCount && !selected.isCollapsed &&
+      body.contains(selected.anchorNode) && body.contains(selected.focusNode)) return selected
   }
+  const selection = () => proseSelection()?.toString().trim() ?? ''
   const openClipMenu = (event: MouseEvent) => {
     if (!research || reading() || saving()) return
-    const excerpt = selection()
-    if (!excerpt) return
+    // Catch the secondary press before WebKit changes the selection, including Ctrl-click.
+    if (event.type !== 'contextmenu' && event.button !== 2 && !(event.button === 0 && event.ctrlKey)) return
+    if (clipMenu() && event.type !== 'pointerdown') {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    const selected = proseSelection()
+    const excerpt = selected?.toString().trim()
+    if (!selected || !excerpt) return
     event.preventDefault()
     event.stopPropagation()
-    // Focusing the menu can clear the native selection in WebKit.
-    setClipMenu({ x: event.clientX, y: event.clientY, excerpt })
+    setClipMenu({ x: event.clientX, y: event.clientY, excerpt, range: selected.getRangeAt(0).cloneRange() })
   }
+  // Menu keyboard focus can hide or clear the native selection in WKWebView.
+  createEffect(clipMenu, menu => {
+    if (!menu || !globalThis.CSS?.highlights || !globalThis.Highlight) return
+    const highlight = new globalThis.Highlight(menu.range)
+    CSS.highlights.set('onebox-source-clip', highlight)
+    return () => {
+      if (CSS.highlights.get('onebox-source-clip') === highlight) CSS.highlights.delete('onebox-source-clip')
+    }
+  })
 
   const storageFailed = (error?: unknown) => setStorageError(String(error).includes('search cache full')
     ? t('Search cache full. Clear saved results to cache more. Your notes are unaffected.')
@@ -180,8 +203,9 @@ export default function SourceSearch(props: {
       setFilter(undefined)
       requested = 0
     }
-    if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(0)
-    return display(visible, matches.length ? matches : rows, replacement)
+    const index = display(visible, matches.length ? matches : rows, replacement)
+    if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(Math.floor(snapshot.rows.length / PAGE_SIZE))
+    return index
   }
   const dismiss = (item: SearchItem, hidden: boolean) => {
     const id = generation
@@ -202,8 +226,12 @@ export default function SourceSearch(props: {
     display(result())
     if (result().more && (!research || (index + 1) * PAGE_SIZE >= filtered(result()).length)) session?.next(index)
   }
-  const reset = () => {
+  const reset = (starting = false) => {
     generation++
+    submitted = ''
+    if (!starting && research && recent()[0]?.resume) {
+      setRecent(saveSearches(recent().map(item => ({ ...item, resume: undefined }))))
+    }
     const closed = session?.close()
     session = undefined
     requested = 0
@@ -227,41 +255,64 @@ export default function SourceSearch(props: {
     const next = SITES.filter(value => value === site ? !sites().includes(value) : sites().includes(value))
     if (research || next.length) choose(next)
   }
-  const run = async (values = sites(), text = query()) => {
+  const run = async (values = sites(), text = query(), mode: 'search' | 'history' | 'restore' = 'search') => {
     const keyword = text.trim()
     if (!keyword) return
     const link = postLink(keyword)
     const targets: Site[] = link ? ['x'] : props.siteSearch === false ? [] : values
-    const closed = reset()
+    if (props.siteSearch && !targets.length) return
+    const term = (link || keyword).toLowerCase()
+    if (research && result().busy && submitted.toLowerCase() === term && submittedSites.join() === targets.join()) return
+    const closed = reset(true)
     const id = generation
     submitted = link || keyword
-    const entry = { sites: targets, query: submitted, ...(research && !link && { official: true }) }
-    const local = localOnly()
+    submittedSites = targets
+    const entry = { sites: targets, query: submitted, ...(props.siteSearch === false && !link && { official: true }) }
+    const local = (research && mode !== 'search') || localOnly()
     setStorageError('')
-    if (!local) setRecent(saveSearches([entry, ...recent().filter(item =>
-      item.sites.join() !== targets.join() || item.query !== entry.query)]))
+    if (!localOnly() && mode !== 'restore') {
+      const older = recent().filter(item => item.sites.join() !== targets.join() || item.query.toLowerCase() !== term)
+        .map(({ resume: _, ...item }) => item)
+      setRecent(saveSearches([{ ...entry, ...(research && { resume: true }) }, ...older]))
+    }
     setResult({ ...blank, busy: true })
     props.onActivity?.('running')
     await closed
     if (id !== generation) return
     let offset = 0
-    const load = async () => {
+    const load = async (): ReturnType<typeof sourceStore.load> => {
       try {
         const batch = await sourceStore.load(entry, offset)
         offset += batch.items.length
-        if (id === generation) for (const item of batch.items) savedKeys.add(sourceKey(item))
+        if (id === generation) for (const item of batch.items) {
+          savedKeys.add(sourceKey(item))
+          if (research) restored.add(item)
+        }
         return batch
       } catch {
         if (id === generation) storageFailed()
         return { items: [], more: false }
       }
     }
-    const previous = await load()
+    const first = await load()
     if (id !== generation) return
-    if (research) previous.dismissed?.forEach(key => dismissed.add(key))
-    const begin = entry.official && !local ? researchResults : sourceSession
-    session = begin(entry.query, local ? [] : targets, publish, previous.items,
-      rows => void store(entry.query, rows, true), previous.more ? load : undefined)
+    if (research) first.dismissed?.forEach(key => dismissed.add(key))
+    // Finish reading this keyword's saved hits before new writes can shift
+    // offsets. Leave unrelated full-text matches and the legacy search paged.
+    const previous = [...first.items]
+    let more = first.more
+    while (research && more && offset < (first.remembered ?? 0)) {
+      const next = await load()
+      if (id !== generation) return
+      previous.push(...next.items)
+      more = next.more && next.items.length > 0
+    }
+    const save = (rows: SearchItem[]) => void store(entry.query, rows, true)
+    const loadMore = more ? load : undefined
+    const knownLink = research && link && (savedKeys.has(link) || dismissed.has(link))
+    session = research && !link && !local
+      ? researchResults(entry.query, targets, publish, previous, save, loadMore, dismissed)
+      : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadMore)
     session.start()
   }
   const signIn = async (site: SearchItem['site']) => {
@@ -333,7 +384,7 @@ export default function SourceSearch(props: {
   }
   createEffect(() => [active(), !localOnly()] as const, ([item, online]) => {
     setShowMedia(online)
-    void read(item, online)
+    void read(item, online && !(item && restored.has(item)))
   })
   const copy = async () => {
     try {
@@ -406,7 +457,7 @@ export default function SourceSearch(props: {
             setQuery(event.currentTarget.value)
             if (!event.currentTarget.value && result() !== blank) void reset()
           }} />
-        <button type="submit" disabled={!query().trim()}>{t('Search')}</button>
+        <button type="submit" disabled={!query().trim() || (props.siteSearch && !sites().length && !postLink(query().trim()))}>{t('Search')}</button>
       </form>
       <div class="source-filters">
         <Show when={props.siteSearch !== false && (!research || !result().rows.length)}><div class="source-tabs">
@@ -426,7 +477,7 @@ export default function SourceSearch(props: {
         </label></Show>
         <Show when={research && result().rows.length}>
           <div class="source-tabs">
-            <For each={[undefined, 'official', 'x', 'zhihu'] as const}>{site => {
+            <For each={[undefined, ...SITES] as const}>{site => {
               const count = () => site ? result().rows.filter(row => row.site === site).length : result().rows.length
               return <Show when={count()}><button aria-pressed={filter() === site ? 'true' : 'false'}
                 onClick={() => { setFilter(site); requested = 0; display(result(), site ? filtered(result(), site) : result().rows) }}>
@@ -451,8 +502,9 @@ export default function SourceSearch(props: {
               <div class="source-recent-row">
                 <button class="source-repeat" title={[entry.query, ...entry.sites.map(label)].join(' · ')} onClick={() => {
                   setQuery(entry.query)
-                  choose(entry.sites)
-                  void run(entry.sites, entry.query)
+                  const targets = props.siteSearch && !entry.sites.length ? [...SITES] : entry.sites
+                  choose(targets)
+                  void run(targets, entry.query, 'history')
                 }}>
                   <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
                     <circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" />
@@ -557,11 +609,19 @@ export default function SourceSearch(props: {
                   </div>
                 </div>
                 <Show when={translation.error()}><small role="alert">{translation.error()}</small></Show>
-                <div ref={prose} onContextMenu={openClipMenu}>
+                <div ref={prose} onPointerDown={openClipMenu} onMouseDown={openClipMenu} onContextMenu={openClipMenu}>
                   <SourceBody text={displayed()} query={submitted} translated={!!translation.translated()} open={setOriginal} />
                 </div>
                 <Show when={clipMenu()} keyed>{menu =>
-                  <ContextMenu class="source-context-menu" at={menu} label={t('Selected text')} close={closeClipMenu}
+                  <ContextMenu class="source-context-menu" at={menu} label={t('Selected text')}
+                    close={restore => {
+                      closeClipMenu()
+                      const selected = document.getSelection()
+                      if (restore && selected?.isCollapsed && prose?.contains(menu.range.commonAncestorContainer)) {
+                        selected.removeAllRanges()
+                        selected.addRange(menu.range)
+                      }
+                    }}
                     actions={[
                       { label: t('Insert into MD'), run: () => void insertClip(item, menu.excerpt) },
                       { label: t('Copy'), run: async () => {
@@ -585,7 +645,7 @@ export default function SourceSearch(props: {
                 </Show>
                 <Show when={reading()}><small role="status">{t('Reading…')}</small></Show>
                 <Show when={!reading() && item.truncated}>
-                  <button onClick={() => void read(active())}>{localOnly() ? t('Load full text online') : t('Could not load. Retry')}</button>
+                  <button onClick={() => void read(active())}>{localOnly() || restored.has(item) ? t('Load full text online') : t('Could not load. Retry')}</button>
                 </Show>
               </div>
             </article>

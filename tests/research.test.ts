@@ -698,14 +698,9 @@ it('renders proportional bars with clickable evidence and handles a saved timeli
   expect(host.querySelector('.research-track')).toBeNull()
 })
 
-it('streams original X and Zhihu hits before discovery finishes and never summarizes them', async () => {
+it('streams original X and Zhihu hits without starting official discovery or summaries', async () => {
   const { start, read } = fixture()
   const { researchResults } = await import('../src/io/researchResults')
-  const wait = Promise.withResolvers<void>()
-  read.mockImplementation(async url => {
-    await wait.promise
-    return { ...page, url }
-  })
   const x = 'https://x.com/author/status/123'
   const zh = 'https://www.zhihu.com/question/555'
   const ready = (items: object[]) => JSON.stringify({ status: 'ready', items })
@@ -728,17 +723,67 @@ it('streams original X and Zhihu hits before discovery finishes and never summar
   session.start()
   try {
     await vi.waitFor(() => expect(latest.rows).toHaveLength(3))
-    expect(latest.busy).toBe(true)
     expect(siteSearch.start).toHaveBeenCalledWith('x', 'Rattle', undefined)
     expect(siteSearch.start).toHaveBeenCalledWith('zhihu', 'Rattle', undefined)
     expect(latest.rows.find(item => item.href === x)?.media?.[0].kind).toBe('video')
     expect(latest.rows.filter(item => item.site === 'zhihu')).toHaveLength(2)
     expect(save).toHaveBeenCalled()
-    wait.resolve()
     await vi.waitFor(() => expect(latest.busy).toBe(false))
-    expect(latest.rows.some(item => item.site === 'official')).toBe(true)
-    expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover'])
-  } finally { wait.resolve(); await session.close() }
+    expect(latest.rows.some(item => item.site === 'official')).toBe(false)
+    expect(read).not.toHaveBeenCalled()
+    expect(start).not.toHaveBeenCalled()
+  } finally { await session.close() }
+})
+
+it('restores the entire keyword on reopen and only saves unseen hits on explicit search', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { saveSearches } = await import('../src/io/siteSearch')
+  const rows = Array.from({ length: 143 }, (_, i) => ({
+    site: i < 88 ? 'x' as const : 'zhihu' as const, keyword: 'Demo', title: 'Saved ' + i,
+    href: i < 88 ? 'https://x.com/old/status/' + i : 'https://www.zhihu.com/question/12/answer/' + i,
+    excerpt: 'Saved text ' + i, truncated: i === 0,
+  }))
+  const load = vi.spyOn(sourceStore, 'load').mockImplementation(async (_, offset = 0) => ({
+    items: rows.slice(offset, offset + 40), more: offset + 40 < rows.length,
+    remembered: offset === 0 ? rows.length : 0, dismissed: ['https://x.com/i/status/999'],
+  }))
+  const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const detail = vi.spyOn(siteSearch, 'post')
+  const question = vi.spyOn(siteSearch, 'question').mockResolvedValue(undefined)
+  const checks = new Set<string>()
+  const fresh = { href: 'https://x.com/new/status/1000', title: 'New', excerpt: 'New hit' }
+  vi.mocked(siteSearch.poll).mockImplementation(async site => {
+    if (!checks.has(site)) { checks.add(site); return '{"status":"connected"}' }
+    if (site === 'zhihu') return JSON.stringify({ status: 'ready', items: [rows[142]] })
+    return JSON.stringify({ status: 'ready', items: [
+      { ...fresh, href: 'https://x.com/renamed/status/11' },
+      { ...fresh, href: 'https://x.com/deleted/status/999' }, fresh,
+    ] })
+  })
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const count = () => host.querySelector('.source-cached')?.textContent
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  try {
+    await vi.waitFor(() => expect(count()).toContain('143/143'))
+    expect(load.mock.calls.map(call => call[1])).toEqual([0, 40, 80, 120])
+    expect(host.querySelector('.source-tabs')?.textContent).toContain('知乎 55')
+    expect(host.querySelector<HTMLInputElement>('.source-field input')?.value).toBe('Demo')
+    expect(siteSearch.check).not.toHaveBeenCalled()
+    expect(siteSearch.start).not.toHaveBeenCalled()
+    expect(detail).not.toHaveBeenCalled()
+    click('.source-field button')
+    await vi.waitFor(() => expect(count()).toContain('144/144'))
+    expect(siteSearch.start).toHaveBeenCalledTimes(2)
+    expect(question).not.toHaveBeenCalled()
+    expect(save).toHaveBeenCalledExactlyOnceWith('Demo', [expect.objectContaining(fresh)])
+    expect(host.querySelector('.source-row')?.textContent).toContain('New hit')
+    expect(host.querySelectorAll('.source-row')[1].textContent).toContain('Saved 0')
+    expect(detail).not.toHaveBeenCalled()
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
 it('lets a reader filter unranked sources and load a video only on click', async () => {
@@ -768,20 +813,21 @@ it('lets a reader filter unranked sources and load a video only on click', async
   input.value = 'Rattle'
   afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
   click('.source-field button')
-  await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(5))
-  await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('5/5'))
+  await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('2/2'))
   expect(host.querySelectorAll('.source-row input')).toHaveLength(0)
+  expect([...host.querySelectorAll('.source-tabs button')].map(button => button.textContent)).toEqual(['全部 2', 'X 1', '知乎 1'])
   click('.source-tabs button:last-child')
   expect(host.querySelectorAll('.source-row')).toHaveLength(1)
   expect(host.querySelector('.source-prose')?.textContent).toContain('Different result')
-  click('.source-tabs button:nth-child(3)')
+  click('.source-tabs button:nth-child(2)')
   expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('figure.jpg')
   expect(host.querySelector('.source-video img')?.getAttribute('src')).toContain('poster.jpg')
   expect(stream).not.toHaveBeenCalled()
   expect(host.querySelector('video')).toBeNull()
   click('.source-video button')
   await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('sample.mp4'))
-  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover'])
+  expect(start).not.toHaveBeenCalled()
   localStorage.removeItem('onebox.sourceSearch.recent')
 })
 
@@ -793,8 +839,8 @@ it('counts distinct committed results during refresh and reports an unsuccessful
   const existing = { site: 'official' as const, keyword: 'Demo', title: page.title, href: page.url, excerpt: page.text }
   vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [existing], more: false })
   const commit = Promise.withResolvers<void>()
-  const save = vi.spyOn(sourceStore, 'save').mockResolvedValueOnce(undefined)
-    .mockImplementationOnce(() => commit.promise).mockRejectedValueOnce(new Error('search cache full'))
+  const save = vi.spyOn(sourceStore, 'save').mockImplementationOnce(() => commit.promise)
+    .mockRejectedValueOnce(new Error('search cache full'))
   vi.spyOn(engine, 'searchOfficial').mockImplementation(async (_, __, publish) => {
     publish(page)
     publish(thread)
@@ -809,7 +855,7 @@ it('counts distinct committed results during refresh and reports an unsuccessful
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
     afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-field button')!.click())
     await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('1/3'))
-    expect(save).toHaveBeenCalledTimes(3)
+    expect(save).toHaveBeenCalledTimes(2)
     expect(onActivity).toHaveBeenLastCalledWith('running')
     expect(host.querySelector('[role=alert]')?.textContent).toContain('搜索缓存已满')
     commit.resolve()
@@ -935,12 +981,16 @@ it('restores photos and posters from saved links without persisting playback URL
   ])
   const args = native.mock.calls.find(call => call[0] === 'source_store')![1] as { request: { rows: { item: unknown }[] } }
   expect(JSON.stringify(args)).not.toContain('private')
-  native.mockResolvedValue({ items: args.request.rows.map(row => row.item), dismissed: [] })
+  native.mockResolvedValue({ items: [args.request.rows[0].item], dismissed: [] })
   saveSearches([{ query: 'Rattle', sites: ['zhihu'], official: true }])
   const host = document.body.appendChild(document.createElement('div'))
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
   afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
-  await vi.waitFor(() => expect(host.querySelectorAll('.source-thumbnails img')).toHaveLength(3))
+  await vi.waitFor(() => expect(host.querySelectorAll('.source-thumbnails img')).toHaveLength(2))
+  expect(native).toHaveBeenLastCalledWith('source_store', { request: expect.objectContaining({
+    action: 'load', search: expect.objectContaining({ sites: ['zhihu'] }),
+  }) })
+  expect(siteSearch.check).not.toHaveBeenCalled()
   expect(host.querySelector('.source-photo img')?.getAttribute('src')).toBe(photo)
   expect(host.querySelector('.source-video img')?.getAttribute('src')).toBe(poster)
   expect(host.querySelector('video')).toBeNull()

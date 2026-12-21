@@ -814,12 +814,14 @@ it('enables Research after Chinese input and searches only the selected platform
     expect(zhihu.getAttribute('aria-pressed')).toBe('false')
     click(x)
     expect(x.getAttribute('aria-pressed')).toBe('false')
+    expect(submit.disabled).toBe(true)
     click(zhihu)
     expect(zhihu.getAttribute('aria-pressed')).toBe('true')
     click(submit)
     await vi.waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith('zhihu', keyword, undefined))
     expect(check).toHaveBeenCalledExactlyOnceWith('zhihu')
-    expect(official.mock.calls[0][0]).toBe(keyword)
+    expect(official).not.toHaveBeenCalled()
+    expect(sourceStore.load).toHaveBeenCalledWith({ query: keyword, sites: ['zhihu'] }, 0)
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
@@ -877,6 +879,11 @@ it('keeps research alive while editing, announces completion and opens the exact
     expect(analyze).not.toHaveBeenCalled()
     expect(element.querySelector('.research-notice')).toBeNull()
     expect(element.querySelector('.source-search-toggle .research-dot')).toBeNull()
+    const prose = element.querySelector('.source-prose')
+    click('.sources-heading button')
+    click('.source-search-toggle')
+    expect(element.querySelector('.source-prose')).toBe(prose)
+    expect(element.querySelector('.source-field input')).toBe(input)
     expect(run).toHaveBeenCalledOnce()
   } finally {
     localStorage.removeItem('onebox.sourceSearch.recent')
@@ -934,11 +941,29 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
       afterUiEvent(() => element.querySelector('.source-prose')!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
       expect(element.querySelector('.source-clip, .source-context-menu')).toBeNull()
       if (rightClick) {
-        expect(contextMenu()).toBe(false)
-        expect([...element.querySelectorAll(menu + ' [role=menuitem]')].map(node => node.textContent)).toEqual(['插入 MD', '复制'])
-        selection.removeAllRanges()
-        click(menu + ' [role=menuitem]')
-        expect(element.querySelector(menu)).toBeNull()
+        const highlights = new Map<string, { range: Range }>()
+        vi.stubGlobal('CSS', { highlights })
+        vi.stubGlobal('Highlight', class { constructor(public range: Range) {} })
+        try {
+          const press = (button: number, ctrlKey = false) => afterUiEvent(() => element.querySelector('.source-prose p')!.dispatchEvent(
+            new PointerEvent('pointerdown', { button, ctrlKey, bubbles: true, cancelable: true, clientX: 215, clientY: 110 })))
+          expect(press(0)).toBe(true)
+          expect(press(2)).toBe(false)
+          // WKWebView can clear the native range as the menu takes focus.
+          selection.removeAllRanges()
+          expect(contextMenu()).toBe(false)
+          expect(highlights.get('onebox-source-clip')?.range.toString()).toBe(text)
+          afterUiEvent(() => element.querySelector(menu + ' button')!.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+          expect(selection.toString()).toBe(text)
+          expect(highlights.has('onebox-source-clip')).toBe(false)
+          expect(press(0, true)).toBe(false)
+          expect([...element.querySelectorAll(menu + ' [role=menuitem]')].map(node => node.textContent)).toEqual(['插入 MD', '复制'])
+          selection.removeAllRanges()
+          click(menu + ' [role=menuitem]')
+          expect(element.querySelector(menu)).toBeNull()
+          expect(highlights.has('onebox-source-clip')).toBe(false)
+        } finally { vi.unstubAllGlobals() }
       } else {
         click(toolbar)
       }

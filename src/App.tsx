@@ -150,6 +150,7 @@ export default function App() {
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
   const [searching, setSearching] = createSignal(false)
+  const [researchOpened, setResearchOpened] = createSignal(false)
   const [archive, setArchive] = createSignal(false)
   const [sourceNote, setSourceNote] = createSignal<string>()
   const splitSearch = () => searching() && !archive() && !!sourceNote() && sourceNote() === path() && !preview()
@@ -372,6 +373,7 @@ export default function App() {
   })
   const toggleSearch = () => {
     if (browser()) closeBrowser()
+    setResearchOpened(true)
     if (!researchBusy()) setResearchActivity(undefined)
     setSearching(open => !open)
   }
@@ -2165,7 +2167,7 @@ export default function App() {
           </div>
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
-          <Show when={searching() || !!researchActivity()}>
+          <Show when={researchOpened()}>
             <SourceSearch visible={searching() && !archive()} siteSearch={mac} onClose={toggleSearch}
               onActivity={setResearchActivity} onInsert={insertClip} onHistory={() => setArchive(true)}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />

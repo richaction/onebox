@@ -78,6 +78,7 @@ pub enum Request {
 pub struct Batch {
     items: Vec<Item>,
     dismissed: Vec<String>,
+    remembered: u32,
 }
 
 fn initialize(db: &Connection) -> Result<()> {
@@ -301,16 +302,25 @@ fn load(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Vec<
 // The UI applies these keys to both cached and incoming results. Keep cache offsets
 // stable across deletes and undo, including matches found via the full-text index.
 fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Batch> {
-    let dismissed = if offset == 0 {
+    let (dismissed, remembered) = if offset == 0 {
+        // load() returns this keyword's own results before cross-query FTS hits.
+        // Restore the former in full without preloading the whole text index.
+        let count = db.query_row(
+            "SELECT COUNT(*) FROM searches s JOIN posts p ON p.id=s.post
+             WHERE s.term=?1 AND p.site IN (SELECT value FROM json_each(?2))",
+            params![search.query, serde_json::json!(search.sites).to_string()],
+            |r| r.get(0),
+        )?;
         let mut stmt = db.prepare("SELECT permalink FROM dismissed WHERE term=?")?;
         let keys = stmt.query_map([&search.query], |r| r.get(0))?;
-        keys.collect::<Result<_>>()?
+        (keys.collect::<Result<_>>()?, count)
     } else {
-        vec![]
+        (vec![], 0)
     };
     Ok(Batch {
         items: load(db, search, offset, limit)?,
         dismissed,
+        remembered,
     })
 }
 
@@ -423,6 +433,29 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn counts_all_saved_hits_for_the_requested_sites_before_paging() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut rows: Vec<_> = (1..=88).map(|id| row(id, "topic", "X")).collect();
+        for id in 89..=143 {
+            let mut answer = row(id, "topic", "answer");
+            answer.item.site = "zhihu".into();
+            rows.push(answer);
+        }
+        let mut official = row(144, "topic", "announcement");
+        official.item.site = "official".into();
+        rows.push(official);
+        rows.push(row(145, "other", "topic"));
+        save(&mut db, rows).unwrap();
+        let mut search = query("topic");
+        assert_eq!(batch(&db, query("topic"), 0, 41).unwrap().remembered, 88);
+        search.sites.push("zhihu".into());
+        let first = batch(&db, search, 0, 41).unwrap();
+        assert_eq!(first.items.len(), 41);
+        assert_eq!(first.remembered, 143);
     }
 
     #[test]

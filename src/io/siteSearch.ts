@@ -37,7 +37,7 @@ export function publicationTime(item: Pick<Source, 'href' | 'publishedAt'>) {
   }
 }
 
-export type RecentSearch = { sites: Site[]; query: string; official?: boolean }
+export type RecentSearch = { sites: Site[]; query: string; official?: boolean; resume?: boolean }
 const historyKey = 'onebox.sourceSearch.recent'
 const selectionKey = 'onebox.sourceSearch.sites'
 const historyLimit = 20
@@ -65,7 +65,8 @@ export function recentSearches(): RecentSearch[] {
     return entries.flatMap(entry => {
       const sites = validSites(entry?.sites ?? [entry?.site])
       return (sites.length || entry?.official === true) && typeof entry.query === 'string' && entry.query.trim()
-        ? [{ sites, query: entry.query, ...(entry.official === true && { official: true }) }] : []
+        ? [{ sites, query: entry.query, ...(entry.official === true && { official: true }),
+          ...(entry.resume === true && { resume: true }) }] : []
     }).slice(0, historyLimit)
   } catch { return [] }
 }

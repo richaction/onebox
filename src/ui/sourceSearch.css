@@ -123,6 +123,7 @@
 .source-detail { overflow: auto; overflow-wrap: anywhere; padding: 24px clamp(18px, 4cqw, 64px); user-select: text; }
 .source-page { max-width: var(--ob-content-width); margin-inline: auto; }
 .source-prose > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.source-prose ::highlight(onebox-source-clip) { background-color: var(--ob-selection); }
 .source-prose a { cursor: pointer; }
 .source-panel .source-load-media { color: var(--ob-text-secondary); background: var(--ob-bg-hover); font-size: 12px; padding: 7px 12px; }
 
