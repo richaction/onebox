@@ -908,6 +908,39 @@ it('fills only missing fields after refresh and shares the background read with 
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
+it('returns to a focused new search with default sources and keeps history available offline', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const { recentSearches, saveSearches } = await import('../src/io/siteSearch')
+  const row = { site: 'x' as const, keyword: 'Demo', title: 'Demo', href: 'https://x.com/demo/status/123', excerpt: 'Saved text' }
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [row], more: false })
+  const clear = vi.spyOn(sourceStore, 'clear').mockResolvedValue(undefined)
+  const host = document.body.appendChild(document.createElement('div'))
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  saveSearches([{ query: 'Demo', sites: ['x'], resume: true }, { query: 'Earlier', sites: ['zhihu'] }])
+  try {
+    dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('Saved text'))
+    const button = host.querySelector<HTMLButtonElement>('.sources-heading .source-new')!
+    expect(button.textContent).toContain('新搜索')
+    button.focus()
+    click('.source-new')
+    const input = host.querySelector<HTMLInputElement>('.source-field input')!
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+    expect(host.querySelector('.source-results')).toBeNull()
+    expect(host.querySelectorAll('.source-tabs button[aria-pressed=true]')).toHaveLength(2)
+    expect([...host.querySelectorAll('.source-repeat')].map(el => el.textContent)).toEqual(['Demo', 'Earlier'])
+    expect(recentSearches()[0].resume).toBeUndefined()
+    expect(clear).not.toHaveBeenCalled()
+    click('.source-repeat')
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('Saved text'))
+    expect(input.value).toBe('Demo')
+    expect(siteSearch.start).not.toHaveBeenCalled()
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
+})
+
 it('restores the entire keyword on reopen and only saves unseen hits on explicit search', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')

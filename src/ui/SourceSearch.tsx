@@ -322,6 +322,13 @@ export default function SourceSearch(props: {
     setSites(values)
     if (!research) rememberSites(values)
   }
+  const newSearch = () => {
+    void reset()
+    setQuery('')
+    choose([...SITES])
+    setStorageError('')
+    input.focus()
+  }
   const toggle = (site: Site) => {
     const next = SITES.filter(value => value === site ? !sites().includes(value) : sites().includes(value))
     if (research || next.length) choose(next)
@@ -652,6 +659,14 @@ export default function SourceSearch(props: {
       </Show>
       <Show when={updates() > 0}>
         <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
+      </Show>
+      <Show when={research && result() !== blank}>
+        <button type="button" class="source-new" onClick={newSearch}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+          {t('New search')}
+        </button>
       </Show>
     </header>
     <div class="source-controls">
