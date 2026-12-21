@@ -331,7 +331,11 @@ it('keeps the sidebar steady on open and remembers contextual placement after re
     await vi.advanceTimersByTimeAsync(0)
     expect(names(folder.path)).toEqual([nested.path, subfolder.path, dotfile.path])
 
-    choose(folder.path, '新建文件…')
+    choose(nested.path, '新建文件夹…')
+    const sibling = host.querySelector<HTMLInputElement>('input[aria-label="文件夹名称"]')!
+    expect(sibling.closest('[data-workspace-folder]')?.getAttribute('data-workspace-folder')).toBe(folder.path)
+    afterUiEvent(() => sibling.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    choose(nested.path, '新建文件…')
     const draft = host.querySelector<HTMLInputElement>('input[aria-label="文件名称"]')!
     expect(draft.closest('li')?.previousElementSibling).toBeNull()
     draft.value = 'added.md'
@@ -517,6 +521,7 @@ it('uses the same menu for right click and overflow, with inline creation and co
     afterUiEvent(() => menuItems().find((button) => button.textContent === '打开文件位置')!.click())
     expect(onRevealLocation).toHaveBeenCalledExactlyOnceWith(entry.path)
     afterUiEvent(() => more.click())
+    expect(rightClickLabels.slice(0, 2)).toEqual(['新建文件…', '新建文件夹…'])
     expect(rightClickLabels).toContain('复制路径')
     expect(rightClickLabels).not.toContain('打开此文档')
     expect(rightClickLabels).not.toContain('移动到…')

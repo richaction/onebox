@@ -765,10 +765,18 @@ export default function WorkspaceSidebar(props: {
     if (!entry) return [{ label: t('Add folder…'), run: addFolder }]
     const actions: SidebarAction[] = []
     const available = entry.accessible !== false
+    const parent = parents(entry.path).at(-1) ?? root
+    const items = !entry.directory && selection().has(entry.path)
+      ? selectedEntries() : [{ entry, parent }]
+    if (available && items.length === 1) {
+      const folder = entry.directory ? entry.path : parent
+      actions.push(
+        { label: t('New file…'), run: () => beginCreation(folder, false, trigger) },
+        { label: t('New folder…'), run: () => beginCreation(folder, true, trigger) },
+      )
+    }
     if (available && entry.directory) {
       actions.push(
-        { label: t('New file…'), run: () => beginCreation(entry.path, false, trigger) },
-        { label: t('New folder…'), run: () => beginCreation(entry.path, true, trigger) },
         { label: t('Import files here…'), run: async () => {
           const path = await props.onOpenFile(entry.path)
           if (path) placeFile(entry.path, path)
@@ -782,8 +790,6 @@ export default function WorkspaceSidebar(props: {
       }
     }
     if (available && !isRoot(entry.path)) {
-      const items = !entry.directory && selection().has(entry.path)
-        ? selectedEntries() : [{ entry, parent: parents(entry.path).at(-1) ?? root }]
       const noun = items.length > 1 ? t('{0} selected files', items.length) : entry.directory ? t('Folder') : t('File')
       actions.push(
         { label: t('Copy {0}', noun), run: () => copy(items, false), separator: actions.length > 0 },
