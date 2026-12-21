@@ -883,7 +883,7 @@ it('keeps research alive while editing, announces completion and opens the exact
   }
 })
 
-it('opens the Inbox note on the right and appends only selected passages without losing manual edits', async () => {
+it('clips from the toolbar or selection menu into the Inbox note without losing manual edits', async () => {
   const engine = await import('../src/io/research')
   const notes = await import('../src/core/sourceNotes')
   const { sourceStore } = await import('../src/io/sourceStore')
@@ -912,8 +912,15 @@ it('opens the Inbox note on the right and appends only selected passages without
     click('.source-field button')
     await vi.waitFor(() => expect(element.querySelector('.source-prose p')).toBeTruthy())
     expect(prepare).not.toHaveBeenCalled()
-    expect(element.querySelector('.source-clip')).toBeNull()
-    const clip = async (text: string) => {
+    const toolbar = '.source-commands .source-insert'
+    const menu = '.source-context-menu'
+    const contextMenu = () => afterUiEvent(() => element.querySelector('.source-prose p')!.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 215, clientY: 110 })))
+    expect(element.querySelector(toolbar)?.textContent).toBe('插入 MD')
+    expect(element.querySelector(toolbar + ' + .source-mark')).toBeTruthy()
+    expect(contextMenu()).toBe(true)
+    expect(element.querySelector(menu)).toBeNull()
+    const clip = async (text: string, rightClick: boolean) => {
       const node = element.querySelector('.source-prose p')!.firstChild!
       const pos = node.textContent!.indexOf(text)
       const range = document.createRange()
@@ -923,14 +930,22 @@ it('opens the Inbox note on the right and appends only selected passages without
       selection.removeAllRanges()
       selection.addRange(range)
       afterUiEvent(() => element.querySelector('.source-prose')!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
-      await vi.waitFor(() => expect(element.querySelector('.source-clip button')?.textContent).toBe('插入 MD'))
-      click('.source-clip button')
+      expect(element.querySelector('.source-clip, .source-context-menu')).toBeNull()
+      if (rightClick) {
+        expect(contextMenu()).toBe(false)
+        expect([...element.querySelectorAll(menu + ' [role=menuitem]')].map(node => node.textContent)).toEqual(['插入 MD', '复制'])
+        selection.removeAllRanges()
+        click(menu + ' [role=menuitem]')
+        expect(element.querySelector(menu)).toBeNull()
+      } else {
+        click(toolbar)
+      }
       await vi.waitFor(() => expect(disk.text).toContain(text))
     }
     expect(images).not.toHaveBeenCalled()
     expect(videos).not.toHaveBeenCalled()
     images.mockRejectedValueOnce(new Error('HTTP 403'))
-    await clip('this passage')
+    await clip('this passage', true)
     expect(element.querySelector('.source-save-status')?.textContent).toContain('部分附件下载失败')
     expect(images.mock.calls[0].slice(0, 2)).toEqual([note, 'https://example.org/figure.jpg'])
     expect(videos.mock.calls[0].slice(0, 2)).toEqual([note, 'https://example.org/clip.mp4'])
@@ -943,7 +958,7 @@ it('opens the Inbox note on the right and appends only selected passages without
     expect(disk.text).not.toContain('Before')
     editor.commands.insertContent('手写笔记')
     images.mockResolvedValue([{ name: 'retry', href: 'assets/retry.jpg', image: true }])
-    await clip('another')
+    await clip('another', false)
     expect(videos).toHaveBeenCalledTimes(1)
     expect(images).toHaveBeenCalledTimes(3)
     expect(images.mock.calls[2][1]).toBe('https://example.org/figure.jpg')
@@ -952,6 +967,10 @@ it('opens the Inbox note on the right and appends only selected passages without
     expect(disk.text).toContain('手写笔记')
     expect(disk.text).toContain('this passage')
     expect(disk.text).not.toContain('after')
+    click(toolbar)
+    await vi.waitFor(() => expect(disk.text).toContain('Before this passage then another after'))
+    expect(videos).toHaveBeenCalledTimes(1)
+    expect(images).toHaveBeenCalledTimes(3)
     expect(write.mock.calls.every(call => call[0] === note)).toBe(true)
     expect(element.querySelector('.source-prose p')).toBeTruthy()
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }

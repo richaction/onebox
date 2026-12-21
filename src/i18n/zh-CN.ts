@@ -493,6 +493,7 @@ export const zhCN = {
   'Saved to {0}': '已保存到 {0}',
   'Open source': '打开来源',
   'Insert into MD': '插入 MD',
+  'Insert the selection or the entire result into MD': '插入选中文字，未选中时插入整条内容',
   'Previous reports': '历史报告',
   'Search complete': '搜索完成，查看结果',
   'Import to Markdown': '导入 Markdown',

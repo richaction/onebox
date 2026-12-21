@@ -519,7 +519,7 @@ body {
   color: var(--ob-text-secondary);
 }
 
-.workspace-context-menu {
+.onebox-context-menu {
   position: fixed;
   z-index: 7;
   inset: 0 auto auto 0;
@@ -537,14 +537,14 @@ body {
   box-shadow: var(--ob-shadow-menu);
 }
 
-.workspace-context-menu:lang(en) { width: min(228px, calc(100vw - 16px)); }
+.onebox-context-menu:lang(en) { width: min(228px, calc(100vw - 16px)); }
 
-.workspace-context-menu button {
+.onebox-context-menu button {
   padding: 5px 9px;
   text-align: start;
 }
 
-.workspace-context-menu button:focus {
+.onebox-context-menu button:focus {
   outline: 0;
   background: var(--ob-bg-hover);
 }
@@ -553,7 +553,7 @@ body {
   pointer-events: none;
 }
 
-.workspace-menu-separator,
+.context-menu-separator,
 .markdown-export-menu > [role='separator'] {
   margin: 4px 6px;
   border-block-start: 1px solid var(--ob-table-border);

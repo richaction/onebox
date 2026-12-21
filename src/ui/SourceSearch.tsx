@@ -8,6 +8,7 @@ import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
 import { Highlight, sourceSnippet, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
+import ContextMenu from './ContextMenu'
 import { createSiteLogin } from './SiteLogin'
 import './sourceSearch.css'
 
@@ -85,11 +86,13 @@ export default function SourceSearch(props: {
   createEffect(() => props.visible !== false, visible => {
     if (visible) input.focus()
     else {
+      closeClipMenu()
       setOriginal(undefined)
       input.blur()
     }
   })
-  const [clip, setClip] = createSignal<{ top: number; left: number }>()
+  const [clipMenu, setClipMenu] = createSignal<{ x: number; y: number; excerpt: string }>()
+  const closeClipMenu = () => setClipMenu(undefined)
   let prose: HTMLDivElement | undefined
   const selection = () => {
     const selected = document.getSelection()
@@ -97,21 +100,14 @@ export default function SourceSearch(props: {
     if (!body || !selected || selected.isCollapsed || !body.contains(selected.anchorNode) || !body.contains(selected.focusNode)) return ''
     return selected.toString().trim()
   }
-  const changed = () => {
-    if (!research) return
-    const panel = prose?.closest<HTMLElement>('.source-detail')
-    const selected = document.getSelection()
-    if (!panel || !selected?.rangeCount || !selection()) return setClip(undefined)
-    const range = selected.getRangeAt(0).getBoundingClientRect()
-    const bounds = panel.getBoundingClientRect()
-    const below = range.bottom + 6
-    const top = below + 34 < bounds.bottom ? below : Math.max(bounds.top + 4, range.top - 40)
-    setClip({ top: panel.scrollTop + top - bounds.top,
-      left: Math.max(4, Math.min(panel.clientWidth - 98, range.left - bounds.left + range.width / 2 - 47)) })
-  }
-  if (research) {
-    document.addEventListener('selectionchange', changed)
-    onCleanup(() => document.removeEventListener('selectionchange', changed))
+  const openClipMenu = (event: MouseEvent) => {
+    if (!research || reading() || saving()) return
+    const excerpt = selection()
+    if (!excerpt) return
+    event.preventDefault()
+    event.stopPropagation()
+    // Focusing the menu can clear the native selection in WebKit.
+    setClipMenu({ x: event.clientX, y: event.clientY, excerpt })
   }
 
   const storageFailed = (error?: unknown) => setStorageError(String(error).includes('search cache full')
@@ -259,7 +255,7 @@ export default function SourceSearch(props: {
   let readId = 0
   const read = async (item?: SearchItem, fetch = true) => {
     const id = ++readId
-    setClip(undefined)
+    closeClipMenu()
     setDetail(item)
     setReading(fetch && !!(item?.truncated || item?.missingMedia))
     if (!fetch || (!item?.truncated && !item?.missingMedia)) return
@@ -312,16 +308,14 @@ export default function SourceSearch(props: {
     session = undefined
     display({ ...result(), busy: false, more: false })
   }
-  const insertClip = async (item: SearchItem) => {
-    const excerpt = selection()
-    if (!excerpt || saving() || item !== detail()) return
-    // Resolve against the original record so the selected excerpt can never
-    // replace the complete search result in the cache.
+  const insertClip = async (item: SearchItem, excerpt: string, displayed = item.excerpt) => {
+    if (saving() || reading() || item !== detail()) return
+    // Resolve media on the original record so an excerpt never replaces cached text.
     if (item.missingMedia && !item.media?.length) await refreshMedia(item)
     if (disposed || item !== detail()) return
-    await insert([{ ...item, excerpt, translation: undefined, truncated: false }])
-    if (selection() === excerpt) document.getSelection()?.removeAllRanges()
-    setClip(undefined)
+    await insert([{ ...item, excerpt: excerpt || displayed, translation: undefined,
+      truncated: !excerpt && !!displayed.trim() && item.truncated }])
+    if (excerpt && selection() === excerpt) document.getSelection()?.removeAllRanges()
   }
   return <section class={['source-panel', { 'source-research': research }]} hidden={props.visible === false}
     aria-label={research ? 'Research' : t('Search sources')} data-activate-on-release>
@@ -454,7 +448,8 @@ export default function SourceSearch(props: {
           <Show when={detail()} keyed>{item => {
             const byline = sourceByline(item)
             const translation = createSourceTranslation(item, () => store(submitted, [item]))
-            return <article class="source-detail">
+            const displayed = () => translation.translated() || item.excerpt
+            return <article class="source-detail" onScroll={closeClipMenu}>
               <div class="source-page">
                 <div class="source-tools">
                   <div class="source-byline">
@@ -471,21 +466,29 @@ export default function SourceSearch(props: {
                       </button>
                     </Show>
                     <Show when={!research}><button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Import to Markdown')}</button></Show>
-                    <Show when={research && !item.excerpt.trim() && item.media?.length}>
-                      <button disabled={saving() || reading()} onClick={() => void insert([{ ...item, truncated: false }])}>{t('Insert into MD')}</button>
+                    <Show when={research}>
+                      <button type="button" class="source-insert" title={t('Insert the selection or the entire result into MD')}
+                        disabled={saving() || reading() || (!displayed().trim() && !item.media?.length)}
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => void insertClip(item, selection(), displayed())}>{t('Insert into MD')}</button>
                     </Show>
                     <SourceMark site={item.site} />
                   </div>
                 </div>
                 <Show when={translation.error()}><small role="alert">{translation.error()}</small></Show>
-                <Show when={clip()}>{position =>
-                  <div class="source-clip" style={{ top: position().top + 'px', left: position().left + 'px' }}>
-                    <button disabled={saving() || reading()} onMouseDown={event => event.preventDefault()}
-                      onClick={() => void insertClip(item)}>{t('Insert into MD')}</button>
-                  </div>
+                <div ref={prose} onContextMenu={openClipMenu}>
+                  <SourceBody text={displayed()} query={submitted} translated={!!translation.translated()} open={setOriginal} />
+                </div>
+                <Show when={clipMenu()} keyed>{menu =>
+                  <ContextMenu class="source-context-menu" at={menu} label={t('Selected text')} close={closeClipMenu}
+                    actions={[
+                      { label: t('Insert into MD'), run: () => void insertClip(item, menu.excerpt) },
+                      { label: t('Copy'), run: async () => {
+                        try { await navigator.clipboard.writeText(menu.excerpt) }
+                        catch { setNotice(t('Copy failed.')) }
+                      } },
+                    ]} />
                 }</Show>
-                <div ref={prose} onMouseUp={changed} onKeyUp={changed}><SourceBody text={translation.translated() || item.excerpt} query={submitted}
-                  translated={!!translation.translated()} open={setOriginal} /></div>
                 <Show when={showMedia()} fallback={
                   <Show when={item.media?.length || item.missingMedia}>
                     <button class="source-load-media" onClick={() => {
