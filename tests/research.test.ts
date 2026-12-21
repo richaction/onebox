@@ -12,7 +12,7 @@ const page = { url: 'https://example.org/release', title: 'Release notes', text:
 const thread = { url: 'https://community.example.org/updates', title: 'Test', text: 'Faster. Correction: cold builds unchanged.' }
 const group: Group = { kind: 'correction', finding: 'Cold builds unchanged', citations: [{ id: 2, quote: 'cold builds unchanged' }] }
 const answer = { kind: 'conclusion' as const, text: 'No demonstrated cold build benefit.', groups: [1] }
-const options = { question: 'build cache', earlier: [], web: true, account: 'demo@test' }
+const options = { question: 'build cache', earlier: [], account: 'demo@test' }
 let dispose: (() => void) | undefined
 afterEach(() => {
   dispose?.()
@@ -105,14 +105,16 @@ it('reads originals before discussions, keeps private excerpts out of discovery 
   expect(result.paragraphs).toEqual([answer])
 })
 
-it('reuses previous evidence without new web searches and withholds contradicted claims', async () => {
-  const { state, read } = fixture()
+it('searches again on older offline reports and checks previous evidence when no new sources are found', async () => {
+  const { state, start } = fixture()
   const previous = await research(options, new AbortController().signal, () => {})
-  read.mockClear()
+  start.mockClear()
+  state.empty = true
   state.supported = false
-  await expect(research({ ...options, earlier: [previous], web: false },
+  await expect(research({ ...options, earlier: [{ ...previous, web: false }] },
     new AbortController().signal, () => {})).rejects.toThrow('Reversed claim')
-  expect(read).not.toHaveBeenCalled()
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review'])
+  expect(start.mock.calls[2][1]).toContain(group.citations[0].quote)
 })
 
 it('does not generate a report if there are no readable sources', async () => {
@@ -137,25 +139,21 @@ function mount() {
   return { host, ask, click }
 }
 
-it('keeps the research form focused on the question and online search', async () => {
+it('searches online automatically for new questions and follow-ups without showing a switch', async () => {
   const { start } = fixture()
-  const { host, click, ask } = mount()
+  const { host, ask } = mount()
   expect(host.querySelector('.research-intro p')).toBeNull()
   expect(host.querySelectorAll('.research-box textarea')).toHaveLength(1)
   expect(host.querySelectorAll('.research-box button')).toHaveLength(1)
-  expect(host.querySelector('.research-body')?.textContent).not.toMatch(/搜资料|摘录|各取最多/)
-  click('.research-options input')
+  expect(host.querySelector('.research-box input')).toBeNull()
+  expect(host.querySelector('.research-body')?.textContent).not.toMatch(/联网检索|搜资料|摘录|各取最多/)
   ask('build cache')
-  expect(host.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
-  expect(host.textContent).toContain('开启联网检索')
-  expect(start).not.toHaveBeenCalled()
-  click('.research-options input')
-  click('button[type=submit]')
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
-  click('.research-options input')
   ask('What about CI?')
   await vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(2))
-  expect(start.mock.calls.filter(call => call[4]?.purpose === 'discover')).toHaveLength(2)
+  expect(start.mock.calls.filter(call => call[4]?.purpose === 'discover')).toHaveLength(4)
+  expect(vi.mocked(siteSearch.start).mock.calls.map(call => call[0])).toEqual(['x', 'zhihu', 'x', 'zhihu'])
+  expect(host.querySelector('dialog[open]')).toBeNull()
 })
 
 it('resumes a keyword after login, opens evidence and revises one local project without overwriting on failure', async () => {
@@ -235,13 +233,14 @@ it('resumes X after sign-in, keeps real totals when sparse and continues when a 
   expect(result.gaps.join(' ')).toContain('知乎')
 })
 
-it('shows a platform login only when blocked, skips that site on cancel and still analyzes the remaining material', async () => {
+it('shows a platform login only when blocked, lets the user skip that site and still analyzes the remaining material', async () => {
   fixture()
   vi.mocked(siteSearch.poll).mockImplementation(async site =>
     site === 'login' ? null : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
   const { host, ask, click } = mount()
   ask('build cache')
   await vi.waitFor(() => expect(host.querySelector('.source-login[open]')?.textContent).toContain('x.com'))
+  expect(host.querySelector('.source-login button')?.textContent).toBe('跳过此平台')
   click('.source-login button')
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
   expect(host.querySelector('.source-login')).toBeNull()

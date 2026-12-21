@@ -24,11 +24,13 @@ export function createSiteLogin() {
     setAttempt(request)
   })
   onCleanup(() => current?.finish(false))
-  const Login = () => <Show when={attempt()} keyed>{request => <SiteLogin {...request} />}</Show>
+  const Login = (props: { cancelLabel?: string }) => <Show when={attempt()} keyed>
+    {request => <SiteLogin {...request} cancelLabel={props.cancelLabel} />}
+  </Show>
   return { connect, Login }
 }
 
-function SiteLogin(props: Attempt) {
+function SiteLogin(props: Attempt & { cancelLabel?: string }) {
   let dialog!: HTMLDialogElement
   let page!: HTMLDivElement
   onSettled(() => {
@@ -63,7 +65,7 @@ function SiteLogin(props: Attempt) {
   })
   return <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); props.finish(false) }}>
     <div class="source-actions">
-      <button onClick={() => props.finish(false)}>{t('Cancel')}</button>
+      <button onClick={() => props.finish(false)}>{props.cancelLabel ?? t('Cancel')}</button>
       <strong>{props.site === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
       <button onClick={() => props.finish(true)}>{t('Done')}</button>
     </div>

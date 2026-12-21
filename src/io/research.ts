@@ -13,13 +13,12 @@ export const researchPages = {
 export type Request = {
   question: string
   earlier: Report[]
-  web: boolean
   account: string
   connect?: Connect
 }
 
 export async function research(request: Request, signal: AbortSignal, status: (message: string) => void): Promise<Report> {
-  const { question, earlier, web } = request
+  const { question, earlier } = request
   const model = await preferredModel()
   const checkAccount = async () => {
     signal.throwIfAborted()
@@ -39,62 +38,62 @@ export async function research(request: Request, signal: AbortSignal, status: (m
   const visited = new Set<string>()
   let duplicates = 0
   const coverage: Coverage[] = []
-  if (web) {
-    // Only public first-party pages are used to plan the two platform queries.
-    type Plan = { urls: string[]; xQueries: string[]; zhihuQueries: string[] }
-    const channels = new Set<string>()
-    let plan: Plan = { urls: [], xQueries: [], zhihuQueries: [] }
-    for (const phase of ['website', 'channels'] as const) {
-      status(phase === 'website' ? t('Finding the official website…') : t('Checking official publication channels…'))
-      const baseline = collected.map(({ title, url, text }) => ({ title, url, opening: text.slice(0, 1000) }))
-      plan = await turn<Plan>('discover', { questions, phase, baseline, publicationLinks: [...channels] })
-      const targets: string[] = []
-      for (const value of plan.urls) {
-        const link = publicLink(value)
-        if (!link) continue
-        const key = itemKey(link)
-        if (visited.has(key)) { duplicates++; continue }
-        visited.add(key)
-        targets.push(link)
-        if (targets.length === 4) break
-      }
-      if (targets.length) status(t('Reading {0} public pages…', targets.length))
-      const pages = await Promise.all(targets.map(async url => {
-        try {
-          const post = postLink(url)
-          if (post) {
-            const row = await siteSearch.post(post)
-            if (row.excerpt?.trim()) return { url, title: row.title || 'X', text: row.excerpt, publishedAt: row.publishedAt, partial: row.truncated }
-          } else {
-            const { links, ...page } = await researchPages.read(url)
-            if (phase === 'website') for (const hint of links ?? []) {
-              const link = publicLink(hint)
-              if (link) channels.add(link)
-            }
-            if (page.text.trim() && page.url && publicLink(page.url)) return { ...page, title: page.title || new URL(page.url).hostname }
+
+  // Only public first-party pages are used to plan the two platform queries.
+  type Plan = { urls: string[]; xQueries: string[]; zhihuQueries: string[] }
+  const channels = new Set<string>()
+  let plan: Plan = { urls: [], xQueries: [], zhihuQueries: [] }
+  for (const phase of ['website', 'channels'] as const) {
+    status(phase === 'website' ? t('Finding the official website…') : t('Checking official publication channels…'))
+    const baseline = collected.map(({ title, url, text }) => ({ title, url, opening: text.slice(0, 1000) }))
+    plan = await turn<Plan>('discover', { questions, phase, baseline, publicationLinks: [...channels] })
+    const targets: string[] = []
+    for (const value of plan.urls) {
+      const link = publicLink(value)
+      if (!link) continue
+      const key = itemKey(link)
+      if (visited.has(key)) { duplicates++; continue }
+      visited.add(key)
+      targets.push(link)
+      if (targets.length === 4) break
+    }
+    if (targets.length) status(t('Reading {0} public pages…', targets.length))
+    const pages = await Promise.all(targets.map(async url => {
+      try {
+        const post = postLink(url)
+        if (post) {
+          const row = await siteSearch.post(post)
+          if (row.excerpt?.trim()) return { url, title: row.title || 'X', text: row.excerpt, publishedAt: row.publishedAt, partial: row.truncated }
+        } else {
+          const { links, ...page } = await researchPages.read(url)
+          if (phase === 'website') for (const hint of links ?? []) {
+            const link = publicLink(hint)
+            if (link) channels.add(link)
           }
-        } catch { /* A failed retrieval is a gap, never a source. */ }
-        missed.push(url)
-      }))
-      signal.throwIfAborted()
-      for (const page of pages) if (page) collected.push({ ...page, origin: 'official' })
-    }
-    const excluded = new Set(collected.map(item => itemKey(item.url!)))
-    for (const site of SITES) {
-      await checkAccount()
-      if (!request.connect) {
-        coverage.push({ site, count: 0, partial: 0, queries: [], issue: 'unsupported' })
-        continue
-      }
-      const keywords = site === 'x' ? plan.xQueries : plan.zhihuQueries
-      const queries = [...new Set(keywords.map(value => value.trim().slice(0, 120)).filter(Boolean))].slice(0, 2)
-      if (!queries.length) queries.push(question.slice(0, 120))
-      const result = await collectSite(site, queries, excluded, request.connect, signal, status)
-      coverage.push(result.coverage)
-      duplicates += result.duplicates
-      collected.push(...result.passages)
-    }
+          if (page.text.trim() && page.url && publicLink(page.url)) return { ...page, title: page.title || new URL(page.url).hostname }
+        }
+      } catch { /* A failed retrieval is a gap, never a source. */ }
+      missed.push(url)
+    }))
+    signal.throwIfAborted()
+    for (const page of pages) if (page) collected.push({ ...page, origin: 'official' })
   }
+  const excluded = new Set(collected.map(item => itemKey(item.url!)))
+  for (const site of SITES) {
+    await checkAccount()
+    if (!request.connect) {
+      coverage.push({ site, count: 0, partial: 0, queries: [], issue: 'unsupported' })
+      continue
+    }
+    const keywords = site === 'x' ? plan.xQueries : plan.zhihuQueries
+    const queries = [...new Set(keywords.map(value => value.trim().slice(0, 120)).filter(Boolean))].slice(0, 2)
+    if (!queries.length) queries.push(question.slice(0, 120))
+    const result = await collectSite(site, queries, excluded, request.connect, signal, status)
+    coverage.push(result.coverage)
+    duplicates += result.duplicates
+    collected.push(...result.passages)
+  }
+
   // Reuse only the cited passages. New readings take precedence over old snapshots.
   if (previous) for (const source of previous.sources) {
     const text = previous.groups.flatMap(g => g.citations.filter(c => c.id === source.id).map(c => c.quote)).join('\n')
@@ -111,7 +110,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
     return { ...item, text, partial: text !== item.text || !!item.partial || text.includes('[… omitted …]') }
   })
   const sources = passages.map(({ text: _, ...source }) => source)
-  const base = { question, web, coverage, sources, duplicates, missed, created: Date.now() }
+  const base = { question, web: true, coverage, sources, duplicates, missed, created: Date.now() }
   const batches: (typeof passages)[] = []
   let size = 0
   for (const passage of passages) {

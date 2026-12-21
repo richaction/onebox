@@ -10,10 +10,8 @@
   font: inherit; font-size: 16px; line-height: 1.55; color: inherit; background: transparent; resize: vertical;
   min-height: 54px; max-height: 28vh; user-select: text;
 }
-.research-options, .research-options label, .research-history > div, .research-meta { display: flex; align-items: center; gap: 5px; }
+.research-options, .research-history > div, .research-meta { display: flex; align-items: center; gap: 5px; }
 .research-options { margin-top: 12px; flex-wrap: wrap; color: var(--ob-text-secondary); }
-.research-options label { cursor: pointer; padding-right: 6px; }
-.research-options input { accent-color: var(--ob-text); }
 .research .research-submit { margin-left: auto; color: var(--ob-bg); background: var(--ob-text); padding: 8px 14px; border-radius: 10px; font-weight: 550; }
 .research .research-submit:enabled:hover { background: var(--ob-text); opacity: .86; }
 .research button:disabled { opacity: .45; cursor: default; }

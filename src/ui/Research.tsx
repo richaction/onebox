@@ -18,7 +18,6 @@ export default function Research(props: {
 }) {
   const { connect, Login } = createSiteLogin()
   const [question, setQuestion] = createSignal('')
-  const [web, setWeb] = createSignal(true)
   const [history, setHistory] = createSignal<Project[]>([])
   const [project, setProject] = createSignal<Project>()
   const [version, setVersion] = createSignal(0)
@@ -44,7 +43,6 @@ export default function Research(props: {
   const open = (item?: Project) => {
     setProject(item)
     setVersion(item ? item.versions.length - 1 : 0)
-    setWeb(item?.versions.at(-1)?.web ?? true)
     setQuestion('')
     setError('')
     scroll.scrollTop = 0
@@ -123,7 +121,7 @@ export default function Research(props: {
       if (!email) { dialog.showModal(); return }
       const current = project()
       const earlier = current?.versions ?? []
-      const result = await research({ question: text, earlier, web: web(), account: email,
+      const result = await research({ question: text, earlier, account: email,
         connect: props.siteSearch ? connect : undefined },
         task.signal, setStatus)
       task.signal.throwIfAborted()
@@ -144,7 +142,7 @@ export default function Research(props: {
       setStatus('')
     }
   }
-  const ready = () => !!question().trim() && !status() && (web() || !!project())
+  const ready = () => !!question().trim() && !status()
   return (
     <section class="source-panel research" aria-label="Research" data-activate-on-release>
       <header class="sources-heading">
@@ -183,7 +181,6 @@ export default function Research(props: {
                 }
               }} />
             <div class="research-options">
-              <label><input type="checkbox" checked={web()} disabled={!!status()} onChange={e => setWeb(e.currentTarget.checked)} />{t('Search online')}</label>
               <Show when={!status()} fallback={<button type="button" class="research-submit" onClick={() => controller?.abort()}>{t('Cancel')}</button>}>
                 <button type="submit" class="research-submit" disabled={!ready()}>{project() ? t('Continue research') : t('Start research')} ↑</button>
               </Show>
@@ -192,8 +189,7 @@ export default function Research(props: {
           <Show when={status()}><div class="research-running" role="status">{status()}</div></Show>
           <Show when={error()}><p role="alert">{error()}</p></Show>
           <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
-            {!web() && !project() ? t('Enable online search to start a new report, or open a previous report.')
-              : t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
+            {t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
           </small>
           <Show when={history().length && !project()}>
             <section class="research-history">
@@ -207,7 +203,7 @@ export default function Research(props: {
           </Show>
         </div>
       </div>
-      <Login />
+      <Login cancelLabel={t('Skip this site')} />
       <dialog class="research-login" ref={dialog} onCancel={e => { e.preventDefault(); cancelLogin() }}>
         <strong>{t('Sign in with ChatGPT')}</strong>
         <p>{t('Sign in to analyze sources. Your question will resume after sign-in.')}</p>
