@@ -68,10 +68,15 @@
   margin-inline-start: auto; width: auto; padding-inline: 9px; font-size: 12px; font-weight: 550;
   color: light-dark(#156d44, #78dfab); background: light-dark(#16845112, #65d89c1a);
 }
-.sources-heading .source-new {
+.sources-heading :is(.source-news, .source-new) {
   margin-inline-start: auto; width: auto; padding-inline: 8px; gap: 4px; white-space: nowrap;
 }
-.sources-heading .source-updates + .source-new { margin-inline-start: 4px; }
+.sources-heading :is(.source-updates, .source-news) + :is(.source-news, .source-new) { margin-inline-start: 0; }
+.news-unread { width: 6px; height: 6px; border-radius: 50%; background: light-dark(#d65d16, #ffa664); }
+@container (width < 480px) {
+  .source-research > .sources-heading > strong { display: none; }
+  .source-research > .sources-heading { flex-wrap: wrap; height: auto; min-height: var(--pane-header-height, 47px); }
+}
 .source-local, .source-filters { display: flex; align-items: center; gap: 6px; }
 .source-local { cursor: pointer; font-size: 12px; }
 .source-filters { flex-wrap: wrap; margin-top: 9px; color: var(--ob-text-secondary); }

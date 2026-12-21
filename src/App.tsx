@@ -12,6 +12,7 @@ import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/we
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import SourceSearch from './ui/SourceSearch'
+import { createDailyNews } from './io/dailyNews'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import type { SearchItem } from './io/siteSearch'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
@@ -95,6 +96,7 @@ const WechatPreview = lazy(() => import('./ui/WechatPreview'))
 export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
+  const news = desktop ? createDailyNews() : undefined
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
   let handle: EditorHandle | undefined
@@ -2155,6 +2157,7 @@ export default function App() {
               </svg>
               Research
               <Show when={researchActivity()}><ResearchMark /></Show>
+              <Show when={news?.unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
             </button>
           </Show>
         </header>
@@ -2172,7 +2175,7 @@ export default function App() {
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
-            <SourceSearch visible={searching()} siteSearch={mac} onClose={toggleSearch}
+            <SourceSearch visible={searching()} siteSearch={mac} news={news} onClose={toggleSearch}
               onActivity={searchActivity} onInsert={insertClip}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
           </Show>

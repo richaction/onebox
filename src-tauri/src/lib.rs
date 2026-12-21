@@ -156,6 +156,7 @@ pub fn run() {
             title_bar_button_center,
             set_menu_locale,
             research::research_page,
+            web_page::daily_news_feed,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,

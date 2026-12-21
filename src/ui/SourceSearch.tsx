@@ -1,5 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { researchResults } from '../io/researchResults'
+import type { DailyNews } from '../io/dailyNews'
+import DailyNewsPanel from './DailyNews'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
 import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
@@ -39,6 +41,7 @@ export default function SourceSearch(props: {
   onClose: () => void
   visible?: boolean
   siteSearch?: boolean
+  news?: DailyNews
   onActivity?: (activity?: ResearchActivity, quiet?: boolean) => void
   onInsert: (items: SearchItem[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
@@ -73,6 +76,7 @@ export default function SourceSearch(props: {
   const [saving, setSaving] = createSignal(false)
   const { connect, Login } = createSiteLogin()
   const [original, setOriginal] = createSignal<string>()
+  const [showNews, setShowNews] = createSignal(false)
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
@@ -108,6 +112,7 @@ export default function SourceSearch(props: {
         if (!disposed && !generation) void run(sites(), resume.query, 'restore')
       })
     } else {
+      setShowNews(false)
       closeRowMenu()
       closeClipMenu()
       setOriginal(undefined)
@@ -666,6 +671,12 @@ export default function SourceSearch(props: {
       <Show when={updates() > 0}>
         <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
       </Show>
+      <Show when={props.news}>{news =>
+        <button type="button" class="source-news" onClick={() => { setOriginal(undefined); setShowNews(true) }}>
+          {t('Daily news')}
+          <Show when={news().unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
+        </button>
+      }</Show>
       <Show when={research && result() !== blank}>
         <button type="button" class="source-new" onClick={newSearch}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -906,5 +917,9 @@ export default function SourceSearch(props: {
       </div>
     </Show>
     <Login />
+    <Show when={showNews() && props.news}>{news =>
+      <DailyNewsPanel news={news()} visible={props.visible !== false} back={() => setShowNews(false)}
+        open={url => props.onExternal?.(url)} />
+    }</Show>
   </section>
 }

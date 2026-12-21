@@ -71,7 +71,7 @@ fn public_address(url: &Url) -> Result<(String, u16, IpAddr), String> {
 }
 
 /// One request without following redirects: (status, redirect target, body).
-fn fetch(url: &Url, proxy: &Network) -> Result<(u16, Option<String>, Vec<u8>), String> {
+fn fetch(url: &Url, proxy: &Network, accept: &str) -> Result<(u16, Option<String>, Vec<u8>), String> {
     let (host, port, ip) = public_address(url)?;
     let pin = match ip {
         IpAddr::V4(v) => format!("{host}:{port}:{v}"),
@@ -85,7 +85,7 @@ fn fetch(url: &Url, proxy: &Network) -> Result<(u16, Option<String>, Vec<u8>), S
             "--proto", "=http,https",
             "--connect-timeout", "5", "--max-time", "12",
             "--resolve", &pin,
-            "--header", "Accept: text/html,application/xhtml+xml",
+            "--header", accept,
             "--header", "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
             "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
             "--write-out", "%{stderr}%{http_code} %{redirect_url}",
@@ -211,12 +211,11 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
     result
 }
 
-/// Blocking: call it off the main thread.
-pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
+fn download(href: &str, accept: &str) -> Result<(Url, Vec<u8>), String> {
     let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
     let proxy = Network::resolve();
     for _ in 0..=REDIRECTS {
-        let (status, redirect, body) = fetch(&url, &proxy)?;
+        let (status, redirect, body) = fetch(&url, &proxy, accept)?;
         if (300..400).contains(&status) {
             // Each hop is checked again: a public page may not redirect to an internal one.
             url = url.join(&redirect.ok_or("网页跳转缺少地址")?).map_err(|_| "网页跳转地址无效".to_string())?;
@@ -225,28 +224,56 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
         if !(200..300).contains(&status) {
             return Err(format!("网页返回 {status}"));
         }
-        let html = String::from_utf8_lossy(&body);
-        let (title, text) = if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
-            crate::research::discussion(&html)
-        } else {
-            page_text(&html)
-        };
-        if text.is_empty() {
-            return Err("网页没有可读的正文".into());
-        }
-        // Research selects excerpts across the page, including late corrections.
-        // Keep a bounded payload even for unusually large HTML tables.
-        let text = if text.chars().count() > 64_000 {
-            let opening: String = text.chars().take(48_000).collect();
-            let end: String = text.chars().rev().take(16_000).collect::<Vec<_>>().into_iter().rev().collect();
-            format!("{opening}\n[… omitted …]\n{end}")
-        } else { text };
-        let doc = Document::from(html.as_ref());
-        let links = publication_links(&doc, &url);
-        let media = page_media(&doc, &url);
-        return Ok(PageText { url: url.to_string(), title, text, links, media });
+        return Ok((url, body));
     }
     Err("网页跳转次数过多".into())
+}
+
+// Scheduled requests are fixed public feeds, independent of the user's queries or documents.
+#[tauri::command]
+pub async fn daily_news_feed(webview: tauri::Webview, feed: String) -> Result<String, String> {
+    if webview.label() != "main" {
+        return Err("Invalid window".into());
+    }
+    let href = match feed.as_str() {
+        "baidu" => "https://top.baidu.com/api/board?tab=realtime",
+        "china" => "https://www.chinanews.com.cn/rss/china.xml",
+        "world" => "https://www.chinanews.com.cn/rss/world.xml",
+        "rfi" => "https://www.rfi.fr/cn/rss",
+        "bbc" => "https://feeds.bbci.co.uk/zhongwen/trad/rss.xml",
+        _ => return Err("Unknown feed".into()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, body) = download(href, "Accept: application/rss+xml, application/xml, application/json, */*")?;
+        String::from_utf8(body).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Blocking: call it off the main thread.
+pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
+    let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;
+    let html = String::from_utf8_lossy(&body);
+    let (title, text) = if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
+        crate::research::discussion(&html)
+    } else {
+        page_text(&html)
+    };
+    if text.is_empty() {
+        return Err("网页没有可读的正文".into());
+    }
+    // Research selects excerpts across the page, including late corrections.
+    // Keep a bounded payload even for unusually large HTML tables.
+    let text = if text.chars().count() > 64_000 {
+        let opening: String = text.chars().take(48_000).collect();
+        let end: String = text.chars().rev().take(16_000).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("{opening}\n[… omitted …]\n{end}")
+    } else { text };
+    let doc = Document::from(html.as_ref());
+    let links = publication_links(&doc, &url);
+    let media = page_media(&doc, &url);
+    Ok(PageText { url: url.to_string(), title, text, links, media })
 }
 
 impl PageText {
