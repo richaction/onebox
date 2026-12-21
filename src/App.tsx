@@ -9,7 +9,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
-import SourceSearch from './ui/SourceSearch'
+import Research from './ui/Research'
 import { appendSourceNotes, downloadSourceBlocks, sourceBlocks } from './core/sourceNotes'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
@@ -2006,14 +2006,14 @@ export default function App() {
             title={`${sidebarLabel()}（${mac ? '⌘' : 'Ctrl+'}\\）`} onClick={toggleSidebar}>
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
-          <Show when={sideBrowserAvailable && !preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion()}>
+          <Show when={!preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion()}>
             <button type="button" class="source-search-toggle" data-activate-on-release
-              aria-expanded={searching() ? 'true' : 'false'} title={t('Search sources')}
+              aria-expanded={searching() ? 'true' : 'false'} title="Research"
               onClick={toggleSearch}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
               </svg>
-              {t('Search sources')}
+              Research
             </button>
           </Show>
         </header>
@@ -2031,7 +2031,7 @@ export default function App() {
         </Show>
         <div class="editor-content">
           <Show when={searching()}>
-            <SourceSearch onClose={toggleSearch}
+            <Research onClose={toggleSearch} siteSearch={mac}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))}
               onInsert={async (items, job) => {
                 const editor = handle?.editor

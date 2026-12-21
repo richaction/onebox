@@ -14,7 +14,7 @@ const BODY_LIMIT: u64 = 2 * 1024 * 1024;
 const TEXT_LIMIT: usize = 8_000;
 const REDIRECTS: usize = 3;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct PageText {
     url: String,
     title: String,
@@ -123,7 +123,6 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
         // Pages laid out mostly with divs: the blocks missed most of it, so take all visible text.
         text = visible;
     }
-    let text: String = text.chars().take(TEXT_LIMIT).collect();
     (title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(), text)
 }
 
@@ -141,10 +140,22 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
         if !(200..300).contains(&status) {
             return Err(format!("网页返回 {status}"));
         }
-        let (title, text) = page_text(&String::from_utf8_lossy(&body));
+        let html = String::from_utf8_lossy(&body);
+        let (title, text) = if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
+            crate::research::discussion(&html)
+        } else {
+            page_text(&html)
+        };
         if text.is_empty() {
             return Err("网页没有可读的正文".into());
         }
+        // Research selects excerpts across the page, including late corrections.
+        // Keep a bounded payload even for unusually large HTML tables.
+        let text = if text.chars().count() > 64_000 {
+            let opening: String = text.chars().take(48_000).collect();
+            let end: String = text.chars().rev().take(16_000).collect::<Vec<_>>().into_iter().rev().collect();
+            format!("{opening}\n[… omitted …]\n{end}")
+        } else { text };
         return Ok(PageText { url: url.to_string(), title, text });
     }
     Err("网页跳转次数过多".into())
@@ -153,7 +164,7 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
 impl PageText {
     /// What the AI receives from the tool.
     pub(crate) fn for_model(&self) -> String {
-        format!("Title: {}\nURL: {}\n\n{}", self.title, self.url, self.text)
+        format!("Title: {}\nURL: {}\n\n{}", self.title, self.url, self.text.chars().take(TEXT_LIMIT).collect::<String>())
     }
 }
 

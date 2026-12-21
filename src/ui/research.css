@@ -1,0 +1,48 @@
+.research .sources-heading .research-new { width: auto; margin-left: auto; padding-inline: 10px; }
+.research-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; }
+.research-body { max-width: 688px; margin: auto; padding: 32px clamp(14px, 5cqw, 48px) 72px; overflow-wrap: anywhere; }
+.research-intro { margin: clamp(16px, 16vh, 164px) auto 26px; text-align: center; }
+.research h1 { font-size: clamp(22px, 4cqw, 28px); line-height: 1.35; margin: 0; letter-spacing: -.025em; }
+.research-intro p { font-size: 14px; margin: 10px 0; color: var(--ob-text-secondary); }
+.research-box { background: var(--ob-bg-overlay); border: 1px solid var(--ob-border); border-radius: 16px; padding: 15px 12px 11px; box-shadow: 0 3px 14px #00000008; }
+.research-box:focus-within { border-color: var(--ob-focus); }
+.research-box textarea {
+  display: block; box-sizing: border-box; width: 100%; padding: 2px 6px; border: 0; outline: none;
+  font: inherit; font-size: 16px; line-height: 1.55; color: inherit; background: transparent; resize: vertical;
+  min-height: 54px; max-height: 28vh; user-select: text;
+}
+.research-options, .research-options label, .research-history > div, .research-meta { display: flex; align-items: center; gap: 5px; }
+.research-options { margin-top: 12px; flex-wrap: wrap; color: var(--ob-text-secondary); }
+.research-options label { cursor: pointer; padding-right: 6px; }
+.research-options input { accent-color: var(--ob-text); }
+.research .research-submit { margin-left: auto; color: var(--ob-bg); background: var(--ob-text); padding: 8px 14px; border-radius: 10px; font-weight: 550; }
+.research .research-submit:enabled:hover { background: var(--ob-text); opacity: .86; }
+.research button:disabled { opacity: .45; cursor: default; }
+.research small, .research-history, .research-meta, .research-coverage, .research select { font-size: 12px; color: var(--ob-text-secondary); }
+.research small { display: block; margin: 10px 4px 0; line-height: 1.6; }
+.research [role="alert"] { white-space: pre-line; color: light-dark(#a33627, #ffaaa1); }
+.research-running { margin: 16px 4px; }
+.research-running::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; border: 2px solid var(--ob-border); border-top-color: var(--ob-focus); animation: research-spin .9s linear infinite; }
+@keyframes research-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .research-running::before { animation: none; } }
+.research-history { margin: 36px 0; }
+.research-history h2 { margin-left: 8px; font-size: 13px; font-weight: 550; }
+.research-history button:first-child { text-align: left; flex: 1; font-size: 14px; color: var(--ob-text); padding: 9px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.research select { width: auto; max-width: 100%; margin-bottom: 16px; padding: 5px; background: var(--ob-bg); border: 1px solid var(--ob-border); border-radius: 6px; }
+.research-report { margin-bottom: 28px; font-size: 15px; line-height: 1.8; user-select: text; }
+.research-meta { flex-wrap: wrap; margin: 10px 0 22px; gap: 10px; }
+.research-meta button { margin-left: auto; }
+.research-report h2 { font-size: 16px; margin: 26px 0 6px; }
+.research-report p { margin: 6px 0 12px; white-space: pre-line; }
+.research-answer { font-size: 17px; }
+.research .research-ref { display: inline-block; vertical-align: .18em; margin-left: 4px; padding: 0 5px; color: var(--ob-text); background: var(--ob-bg-hover); font-size: 11px; font-weight: 600; }
+.research .research-ref:enabled:hover { background: var(--ob-bg-active); }
+.research details { padding: 10px 0; border-top: 1px solid var(--ob-border); font-size: 13px; }
+.research summary { cursor: pointer; }
+.research summary strong { margin-right: 6px; }
+.research blockquote { border-left: 2px solid var(--ob-border); margin: 10px; padding-left: 14px; white-space: pre-wrap; }
+.research a { color: var(--ob-text-secondary); text-underline-offset: 3px; }
+.research-excerpt textarea { margin: 6px 0; background: var(--ob-bg-sidebar); font-size: 13px; }
+.research-login { color: var(--ob-text); background: var(--ob-bg-overlay); border: 1px solid var(--ob-border); border-radius: 14px; padding: 24px; max-width: min(360px, 84vw); }
+.research-login strong { font-size: 16px; }
+.research-login::backdrop { background: var(--ob-dialog-scrim); }

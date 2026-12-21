@@ -79,7 +79,16 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 | Text, audio, and video | Preview UTF-8, UTF-16, and GB18030 text and play media such as MP4 and WAV |
 | Archives | Browse ZIP, TAR.GZ, and 7Z archives, preview supported entries, or save individual files to disk |
 
-### Search sources
+### Research
+
+Open **Research** at the top of the window, enter keywords or a question and press Enter. If prompted, sign in with ChatGPT to resume the question.
+
+- **Check the original claim.** Onebox first looks for original publications or documentation, then independent tests, counterexamples and corrections. Each round tries up to eight public pages. Long pages may be excerpted. Onebox flags inaccessible pages and withholds conclusions when no usable evidence is available.
+- **Compare the evidence.** Onebox deduplicates URLs and text. The model groups reposts, filters unsupported reactions and preserves tests under different conditions and corrections. The conclusion comes first. Click a paragraph’s reference number to inspect the excerpt and source. Onebox checks IDs and quotes. A separate model pass reviews support for claims and can still make mistakes.
+- **Follow up.** Ask below the report to revise it and switch between versions. Questions, reports and supporting quotes are stored locally by ChatGPT account. Delete a project under **Recent research**. With **Public web** off, ChatGPT still processes the question, supplied excerpts and relevant prior report content. Research uses multiple model calls against your account quota.
+- **Include material.** Paste an excerpt or, on macOS, use **Search sources**, sign in to a site if needed, select items and click **Add to Research**. Review or edit excerpts before submission. Site sign-in does not automatically share private material.
+
+#### Search sources (macOS)
 
 - Search X or Zhihu, or paste an X post link. Saved results appear first, followed by updates from the sites. Select **Search locally only** to find titles, authors, text, and translations across past searches. Online previews and full articles load on request in this mode.
 - **Temporary preview.** View images and video posters in the results. Video streams load when you press play. For clips up to 50 ms with a poster, clicking enlarges the poster. Imports still use the original video. Choose **Import to Markdown** to download media into the document’s `assets` folder and insert relative links alongside the original text and source link.

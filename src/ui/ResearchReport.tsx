@@ -1,0 +1,72 @@
+import { createSignal, For, Show } from 'solid-js'
+import { groupName, reportText, sectionName, type Report } from '../core/research'
+import { t } from '../i18n'
+
+export default function ResearchReport(props: { report: Report; question: string; onExternal: (url: string) => void }) {
+  const [copy, setCopy] = createSignal('')
+  const report = props.report
+  const reveal = (id: number) => {
+    const row = document.getElementById('research-group-' + id) as HTMLDetailsElement
+    row.open = true
+    row.scrollIntoView?.({ block: 'nearest' })
+    row.querySelector('summary')?.focus()
+  }
+  const copyReport = async () => {
+    try {
+      await navigator.clipboard.writeText(reportText(props.question, report))
+      setCopy(t('Copied.'))
+    } catch { setCopy(t('Copy failed.')) }
+  }
+  return <article class="research-report">
+    <h1>{props.question}</h1>
+    <Show when={report.question !== props.question}><p class="research-follow">{report.question}</p></Show>
+    <div class="research-meta">
+      <time>{new Date(report.created).toLocaleDateString()}</time>
+      <span>{t('{0} sources · {1} evidence groups', report.sources.length, report.groups.length)}</span>
+      <Show when={report.duplicates}><span>{t('{0} duplicates merged', report.duplicates)}</span></Show>
+      <button onClick={copyReport}>{copy() || t('Copy report')}</button>
+    </div>
+    <For each={report.paragraphs}>{(p, index) =>
+      <>
+        <Show when={p.kind !== report.paragraphs[index() - 1]?.kind}><h2>{sectionName(p.kind)}</h2></Show>
+        <p class={p.kind === 'conclusion' ? 'research-answer' : ''}>{p.text}
+          <For each={[...new Set(p.groups)]}>{id =>
+            <button class="research-ref" title={report.groups[id - 1].finding} aria-label={t('View reference {0}', id)}
+              onClick={() => reveal(id)}>{id}</button>
+          }</For>
+        </p>
+      </>
+    }</For>
+    <Show when={report.gaps.length}>
+      <h2>{t('Open questions')}</h2>
+      <For each={report.gaps}>{gap => <p>{gap}</p>}</For>
+    </Show>
+    <Show when={report.groups.length}>
+      <h2>{t('Evidence')}</h2>
+      <For each={report.groups}>{(group, i) =>
+        <details id={'research-group-' + (i() + 1)}>
+          <summary><strong>{i() + 1} · {groupName(group.kind)}</strong> {group.finding}</summary>
+          <For each={group.citations}>{citation => {
+            const source = report.sources[citation.id - 1]
+            return <blockquote>
+              {citation.quote}
+              <footer><Show when={source.url} fallback={source.title}>{url =>
+                <a href={url()} onClick={event => { event.preventDefault(); props.onExternal(url()) }}>{source.title} ↗</a>
+              }</Show></footer>
+            </blockquote>
+          }}</For>
+        </details>
+      }</For>
+    </Show>
+    <details class="research-coverage">
+      <summary>{t('Materials reviewed and access gaps')}</summary>
+      <p>{report.web ? t('Public pages and supplied excerpts. Coverage may be partial.') : t('Only supplied and previously cited excerpts.')}</p>
+      <For each={report.sources}>{source =>
+        <div><Show when={source.url} fallback={source.title}>{url =>
+          <a href={url()} onClick={event => { event.preventDefault(); props.onExternal(url()) }}>{source.title} ↗</a>
+        }</Show><Show when={source.partial}> · {t('Partial text')}</Show></div>
+      }</For>
+      <For each={report.missed}>{url => <div>{t('Not read')} · {url}</div>}</For>
+    </details>
+  </article>
+}

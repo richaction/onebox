@@ -29,6 +29,7 @@ function SourceMark(props: { site: Site }) {
 
 export default function SourceSearch(props: {
   onClose: () => void
+  onResearch?: (items: SearchItem[]) => void
   onInsert: (items: SearchItem[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
 }) {
@@ -471,6 +472,9 @@ export default function SourceSearch(props: {
       <footer class="source-actions">
         <button onClick={() => { setSelected([]); setNotice('') }}>{t('Cancel')}</button>
         <button onClick={copy}>{t('Copy selected sources')}</button>
+        <Show when={props.onResearch}>
+          <button disabled={saving()} onClick={() => props.onResearch?.(selected())}>{t('Add to Research')}</button>
+        </Show>
         <span role="status">{copyStatus()}</span>
         <button class="source-connect" disabled={saving()} onClick={() => void insert(selected())}>{t('Insert selected ({0})', selected().length)}</button>
       </footer>

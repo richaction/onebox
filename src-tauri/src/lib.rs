@@ -11,6 +11,7 @@ mod export;
 mod markdown;
 mod md_images;
 mod pdf;
+mod research;
 mod source_store;
 mod staging;
 mod subtitle_plugins;
@@ -153,6 +154,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             title_bar_button_center,
             set_menu_locale,
+            research::research_page,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,
