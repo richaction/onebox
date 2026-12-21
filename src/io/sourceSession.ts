@@ -7,7 +7,6 @@ export type SearchSnapshot = {
   rows: SearchItem[]
   busy: boolean
   more: boolean
-  cached?: number
   moreCached?: boolean
   issues: { site: SearchItem['site']; kind: Issue }[]
 }
@@ -66,7 +65,7 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
       })
     }
     publish({
-      rows: rows.concat(history), cached: history.length, moreCached: !!loadMore,
+      rows: rows.concat(history), moreCached: !!loadMore,
       busy: loadingCache || streams.some(s => s.loading),
       more: !!loadMore || available.some(s => s.queue.length || !s.done),
       issues: streams.flatMap(s => s.issue ? [{ site: s.site, kind: s.issue }] : []),

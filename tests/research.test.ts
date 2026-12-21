@@ -769,6 +769,7 @@ it('lets a reader filter unranked sources and load a video only on click', async
   afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
   click('.source-field button')
   await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(5))
+  await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('5/5'))
   expect(host.querySelectorAll('.source-row input')).toHaveLength(0)
   click('.source-tabs button:last-child')
   expect(host.querySelectorAll('.source-row')).toHaveLength(1)
@@ -782,6 +783,135 @@ it('lets a reader filter unranked sources and load a video only on click', async
   await vi.waitFor(() => expect(host.querySelector('video')?.src).toContain('sample.mp4'))
   expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover'])
   localStorage.removeItem('onebox.sourceSearch.recent')
+})
+
+it('counts distinct committed results during refresh and reports an unsuccessful write', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const engine = await import('../src/io/research')
+  const existing = { site: 'official' as const, keyword: 'Demo', title: page.title, href: page.url, excerpt: page.text }
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [existing], more: false })
+  const commit = Promise.withResolvers<void>()
+  const save = vi.spyOn(sourceStore, 'save').mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(() => commit.promise).mockRejectedValueOnce(new Error('search cache full'))
+  vi.spyOn(engine, 'searchOfficial').mockImplementation(async (_, __, publish) => {
+    publish(page)
+    publish(thread)
+    publish({ ...thread, url: 'https://example.org/another' })
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const onActivity = vi.fn()
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: false, onActivity, onClose() {}, onInsert: () => false }), host)
+  try {
+    const input = host.querySelector('input')!
+    input.value = 'Demo'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-field button')!.click())
+    await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('1/3'))
+    expect(save).toHaveBeenCalledTimes(3)
+    expect(onActivity).toHaveBeenLastCalledWith('running')
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('搜索缓存已满')
+    commit.resolve()
+    await vi.waitFor(() => expect(host.querySelector('.source-cached')?.textContent).toContain('2/3'))
+    expect(onActivity).toHaveBeenLastCalledWith('failed')
+  } finally {
+    commit.resolve()
+    localStorage.removeItem('onebox.sourceSearch.recent')
+  }
+})
+
+it('deletes only the right-clicked result for the submitted keyword and can undo after a refresh', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const engine = await import('../src/io/research')
+  const ipc = await import('../src/io/invoke')
+  const wait = Promise.withResolvers<void>()
+  vi.spyOn(engine, 'searchOfficial').mockImplementation(async (_, __, publish) => {
+    await wait.promise
+    publish(page)
+  })
+  const cached = [page, thread].map(p => ({ site: 'official', title: p.title, href: p.url, excerpt: p.text }))
+  const native = vi.spyOn(ipc, 'invoke').mockResolvedValue({ items: cached, dismissed: [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: false, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  const type = (text: string) => {
+    const input = host.querySelector('input')!
+    input.value = text
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+  }
+  const remove = (index: number) => {
+    const target = host.querySelectorAll('.source-row button')[index]
+    expect(afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu',
+      { bubbles: true, cancelable: true, clientX: 123, clientY: 45 })))).toBe(false)
+    expect(host.querySelector('.source-context-menu')?.textContent).toBe('删除')
+    click('.source-context-menu [role=menuitem]')
+  }
+  try {
+    type('Rattle')
+    click('.source-field button')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(2))
+    type('different draft')
+    remove(0)
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(1))
+    await vi.waitFor(() => expect(native).toHaveBeenCalledWith('source_store', { request: {
+      action: 'dismiss', term: 'rattle', site: 'official', permalink: page.url, hidden: true,
+    } }))
+    wait.resolve()
+    await vi.waitFor(() => expect(host.querySelector('.source-pages')).toBeNull())
+    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
+    expect(host.querySelector('.source-cached')?.textContent).toContain('1/1')
+    click('.source-save-status button')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(2))
+    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
+    remove(0)
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(1))
+    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
+    native.mockResolvedValue({ items: cached, dismissed: [page.url] })
+    type('Rattle')
+    click('.source-field button')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(1))
+    expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text)
+    remove(0)
+    await vi.waitFor(() => expect(host.querySelector('.source-row')).toBeNull())
+    click('.source-save-status button')
+    await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toContain(thread.text))
+  } finally {
+    wait.resolve()
+    localStorage.removeItem('onebox.sourceSearch.recent')
+  }
+})
+
+it('skips a dismissed cached page and leaves a platform filter when its last hit is deleted', async () => {
+  fixture().state.loggedIn = false
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const x = { site: 'x' as const, keyword: 'demo', title: 'Demo', excerpt: 'test', href: 'https://x.com/name/status/123' }
+  const load = vi.spyOn(sourceStore, 'load')
+    .mockResolvedValueOnce({ items: [x], more: true, dismissed: ['https://x.com/i/status/123'] })
+    .mockResolvedValue({ items: [
+      { ...x, href: 'https://x.com/author/status/124' },
+      { ...x, site: 'zhihu', excerpt: 'Other answer', href: 'https://www.zhihu.com/question/1/answer/2' },
+    ], more: false })
+  vi.spyOn(sourceStore, 'dismiss').mockResolvedValue(undefined)
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
+  try {
+    const input = host.querySelector('input')!
+    input.value = 'demo'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    click('.source-field button')
+    await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(2))
+    expect(load.mock.calls.map(call => call[1])).toEqual([0, 1])
+    click('.source-tabs button:nth-child(2)')
+    expect(host.querySelectorAll('.source-row')).toHaveLength(1)
+    afterUiEvent(() => host.querySelector('.source-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+    click('.source-context-menu button')
+    expect(host.querySelector('.source-tabs button[aria-pressed=true]')?.textContent).toContain('全部 1')
+    expect(host.querySelector('.source-prose')?.textContent).toContain('Other answer')
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
 it('restores photos and posters from saved links without persisting playback URLs or fetching video', async () => {
@@ -805,7 +935,7 @@ it('restores photos and posters from saved links without persisting playback URL
   ])
   const args = native.mock.calls.find(call => call[0] === 'source_store')![1] as { request: { rows: { item: unknown }[] } }
   expect(JSON.stringify(args)).not.toContain('private')
-  native.mockResolvedValue(args.request.rows.map(row => row.item))
+  native.mockResolvedValue({ items: args.request.rows.map(row => row.item), dismissed: [] })
   saveSearches([{ query: 'Rattle', sites: ['zhihu'], official: true }])
   const host = document.body.appendChild(document.createElement('div'))
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)

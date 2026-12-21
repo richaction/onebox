@@ -22,7 +22,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   const update = () => {
     if (signal.aborted) return
     const history = [...cached.values()].filter(item => !fresh.has(sourceKey(item)))
-    publish({ rows: [...fresh.values(), ...history], cached: history.length,
+    publish({ rows: [...fresh.values(), ...history],
       issues: [...issues].map(([site, kind]) => ({ site, kind })), busy: pending.size > 0 || loading,
       more: !!loadMore, moreCached: !!loadMore })
   }

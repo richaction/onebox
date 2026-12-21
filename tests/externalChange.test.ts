@@ -887,7 +887,7 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
   const engine = await import('../src/io/research')
   const notes = await import('../src/core/sourceNotes')
   const { sourceStore } = await import('../src/io/sourceStore')
-  const note = root + '/Inbox/2026-12-21_Rattle.md'
+  const note = '/Inbox/2026-12-21_Rattle.md'
   const prepare = vi.spyOn(notes, 'prepareSourceNote').mockResolvedValue(note)
   const images = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([{ name: 'figure', href: 'assets/figure.jpg', image: true }])
   const videos = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({ name: 'clip', href: 'assets/clip.mp4', poster: 'assets/poster.jpg' })
@@ -901,11 +901,13 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     ] })
   })
   const { write, disk } = setup('第一版')
+  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, folders: ['/Inbox'], entries: [doc] })
   const element = mount()
   const editor = await openDocument(element)
   const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
   try {
     click('.source-search-toggle')
+    expect(element.querySelector('.research-divider')).toBeNull()
     const input = element.querySelector<HTMLInputElement>('.source-field input')!
     input.value = 'Rattle'
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
@@ -951,9 +953,25 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     expect(videos.mock.calls[0].slice(0, 2)).toEqual([note, 'https://example.org/clip.mp4'])
     for (const path of ['assets/clip.mp4', 'assets/poster.jpg', 'assets/figure.jpg']) expect(disk.text).toContain(path)
     expect(disk.text).not.toContain('https://example.org/clip.mp4')
-    expect(prepare).toHaveBeenCalledWith('Rattle', root)
+    expect(prepare).toHaveBeenCalledWith('Rattle', '/Inbox')
     expect(element.querySelector('.editor-search-split .source-results')).toBeTruthy()
     expect(element.querySelector('.editor-current-content')?.hasAttribute('inert')).toBe(false)
+    const split = element.querySelector<HTMLElement>('.editor-search-split')!
+    const pane = split.querySelector<HTMLElement>('.editor-current-content')!
+    const divider = split.querySelector<HTMLElement>('.research-divider [role=separator]')!
+    vi.spyOn(split, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 600))
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(650, 0, 350, 600))
+    divider.setPointerCapture = () => {}
+    divider.hasPointerCapture = () => false
+    const pointer = (type: string, clientX: number) => afterUiEvent(() => divider.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, button: 0, buttons: 1, clientX, bubbles: true, cancelable: true })))
+    pointer('pointerdown', 650)
+    pointer('pointermove', 550)
+    expect(pane.style.getPropertyValue('--note-share')).toBe('45%')
+    pointer('pointermove', 700)
+    pointer('pointerup', 700)
+    expect(pane.style.getPropertyValue('--note-share')).toBe('30%')
+    expect(localStorage.getItem('onebox:research-note-share')).toBe('0.3')
     expect(disk.text).toContain('https://example.org/original')
     expect(disk.text).not.toContain('Before')
     editor.commands.insertContent('手写笔记')
@@ -973,5 +991,8 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     expect(images).toHaveBeenCalledTimes(3)
     expect(write.mock.calls.every(call => call[0] === note)).toBe(true)
     expect(element.querySelector('.source-prose p')).toBeTruthy()
-  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
+  } finally {
+    localStorage.removeItem('onebox.sourceSearch.recent')
+    localStorage.removeItem('onebox:research-note-share')
+  }
 })

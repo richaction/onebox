@@ -223,8 +223,14 @@
 .source-panel .source-commands .source-insert:enabled:hover { text-decoration: none; background: var(--ob-bg-hover); }
 .source-panel .source-context-menu { width: min(150px, calc(100vw - 16px)); user-select: none; }
 .editor-search-split > .source-research {
-  position: relative; inset: auto; flex: 1.85; min-width: 0; border-right: 1px solid var(--ob-border);
+  position: relative; inset: auto; flex: 1; min-width: 0; border-right: 1px solid var(--ob-border);
 }
-.editor-search-split > .editor-current-content { flex: 1; }
+.research-divider { position: relative; flex: none; width: 0; z-index: 3; }
+.research-divider .panel-divider { inset-inline-start: -5px; width: 10px; }
+.research-divider .panel-divider::after { inset-inline: 4px auto; }
+.editor-search-split > .editor-current-content {
+  flex: 0 0 clamp(min(280px, 30%), var(--note-share), max(45%, 100% - 480px));
+}
+.editor-search-split .source-tabs { flex-wrap: wrap; }
 .editor-search-split .source-results { grid-template-columns: minmax(138px, 35%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .editor-search-split .source-list { border-right: 1px solid var(--ob-border); border-bottom: 0; }

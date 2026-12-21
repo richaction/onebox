@@ -49,6 +49,7 @@ import type { AssetCheckActions } from './ui/AssetCheckDialog'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
 import WorkspaceResizeHandle, { initialSidebarWidth } from './ui/WorkspaceResizeHandle'
+import PanelDivider from './ui/PanelDivider'
 
 const SAVE_DEBOUNCE_MS = 800
 const LARGE_DOC_SIZE = 100_000 // ProseMirror content size, available without serializing.
@@ -152,6 +153,21 @@ export default function App() {
   const [archive, setArchive] = createSignal(false)
   const [sourceNote, setSourceNote] = createSignal<string>()
   const splitSearch = () => searching() && !archive() && !!sourceNote() && sourceNote() === path() && !preview()
+  const shareKey = 'onebox:research-note-share'
+  let notePane!: HTMLDivElement
+  let startWidth = 0
+  let splitWidth = 0
+  let savedShare = 0
+  try { savedShare = Number(localStorage.getItem(shareKey)) } catch { /* Use the default split. */ }
+  const [noteShare, setNoteShare] = createSignal(savedShare >= 0.25 && savedShare <= 0.7 ? savedShare : 1 / 2.85)
+  const resizeNote = (dragging: boolean) => {
+    if (dragging) {
+      startWidth = notePane.getBoundingClientRect().width
+      splitWidth = notePane.parentElement!.getBoundingClientRect().width
+    } else {
+      try { localStorage.setItem(shareKey, String(noteShare())) } catch { /* Keep the session split. */ }
+    }
+  }
   let insertingClip = false
   const [researchActivity, setResearchActivity] = createSignal<ResearchActivity>()
   const researchBusy = () => researchActivity() === 'running' || researchActivity() === 'login'
@@ -849,17 +865,23 @@ export default function App() {
   // Open the daily note in the normal editor. All clips, manual edits, undo
   // and conflict detection go through the same document and save queue.
   const attached = new Map<string, string[]>()
+  const noteRoot = () => {
+    const current = workspace()
+    if (!current) return
+    const folders = [current.root, ...(current.folders ?? [])]
+    return folders.find(folder => nameOf(folder).toLowerCase() === 'inbox') ?? current.root
+  }
   const insertClip = async (items: SearchItem[], job?: SourceDownload) => {
     const item = items[0]
     if (items.length !== 1 || (!item.excerpt.trim() && !item.media?.length) || pendingOpen() || loading() || titleWrite || titleDue) return false
-    const root = workspace()?.root
+    const root = noteRoot()
     let target = ''
     const ok = await runFileAction(async current => {
       insertingClip = true
       try {
         if (!await flush()) return false
         target = await prepareSourceNote(item.keyword, root)
-        if (!target || disposed || !searching() || workspace()?.root !== root || pendingOpen()) return false
+        if (!target || disposed || !searching() || noteRoot() !== root || pendingOpen()) return false
         if (path() !== target && !await readDocument(current, target)) return false
         if (readonly() || disposed || path() !== target || pendingOpen() || gallery()?.layout()) return false
         setPreview(undefined)
@@ -2152,7 +2174,16 @@ export default function App() {
                 onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
             </Show>
           </Show>
-          <div inert={(searching() && !splitSearch()) || !!selectionPreview()}
+          <Show when={splitSearch()}>
+            <div class="research-divider">
+              <PanelDivider label={t('Resize Research and Markdown')} controls="research-note"
+                onResizing={resizeNote} onResizeBy={delta => {
+                  if (splitWidth) setNoteShare(Math.max(0.25, Math.min(0.7, (startWidth + delta) / splitWidth)))
+                }} />
+            </div>
+          </Show>
+          <div ref={notePane} id="research-note" style={{ '--note-share': `${noteShare() * 100}%` }}
+            inert={(searching() && !splitSearch()) || !!selectionPreview()}
             class={['editor-current-content', { 'editor-current-content-covered': (searching() && !splitSearch()) || !!selectionPreview() }]}>
             <div class="editor-document" inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>

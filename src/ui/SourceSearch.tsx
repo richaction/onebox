@@ -58,6 +58,9 @@ export default function SourceSearch(props: {
   const [copyStatus, setCopyStatus] = createSignal('')
   const [notice, setNotice] = createSignal('')
   const [storageError, setStorageError] = createSignal('')
+  const [savedCount, setSavedCount] = createSignal(0)
+  const savedKeys = new Set<string>()
+  let pendingWrites = 0
   const [localOnly, setLocalOnly] = createSignal(false)
   const [showMedia, setShowMedia] = createSignal(false)
   const [progress, setProgress] = createSignal('')
@@ -75,6 +78,11 @@ export default function SourceSearch(props: {
   let generation = 0
   let requested = 0
   let submitted = ''
+  let latest = blank
+  const dismissed = new Set<string>()
+  const [removed, setRemoved] = createSignal<SearchItem>()
+  const [rowMenu, setRowMenu] = createSignal<{ x: number; y: number; item: SearchItem }>()
+  const closeRowMenu = () => setRowMenu(undefined)
   onCleanup(() => {
     disposed = true
     download?.abort()
@@ -86,6 +94,7 @@ export default function SourceSearch(props: {
   createEffect(() => props.visible !== false, visible => {
     if (visible) input.focus()
     else {
+      closeRowMenu()
       closeClipMenu()
       setOriginal(undefined)
       input.blur()
@@ -113,17 +122,38 @@ export default function SourceSearch(props: {
   const storageFailed = (error?: unknown) => setStorageError(String(error).includes('search cache full')
     ? t('Search cache full. Clear saved results to cache more. Your notes are unaffected.')
     : t('Local search storage unavailable'))
-  const store = (query: string, items: SearchItem[]) => {
-    void sourceStore.save(query, items).catch(storageFailed)
+  // Count only keys read from SQLite or acknowledged after a committed write.
+  // A fresh hit may replace a cached row without changing its identity.
+  const updateStatus = (snapshot: SearchSnapshot) => {
+    const count = snapshot.rows.reduce((n, row) => n + Number(savedKeys.has(sourceKey(row))), 0)
+    setSavedCount(count)
+    if (snapshot === blank) props.onActivity?.()
+    else if (snapshot.busy || pendingWrites) props.onActivity?.('running')
+    else if (snapshot.rows.length) props.onActivity?.(count === snapshot.rows.length ? 'ready' : 'failed')
+    else props.onActivity?.(snapshot.issues.length ? 'failed' : 'summary')
+  }
+  const store = async (query: string, items: SearchItem[], initial = false) => {
+    const id = generation
+    if (initial) pendingWrites++
+    try {
+      await sourceStore.save(query, items)
+      if (id === generation) for (const item of items) savedKeys.add(sourceKey(item))
+    } catch (error) {
+      if (id === generation) storageFailed(error)
+    } finally {
+      if (id === generation) {
+        if (initial) pendingWrites--
+        updateStatus(result())
+      }
+    }
   }
   const forget = (entry?: RecentSearch) => {
     setRecent(saveSearches(entry ? recent().filter(item => item !== entry) : []))
     void sourceStore.clear(entry).catch(storageFailed)
   }
-  const display = (snapshot: SearchSnapshot, rows = filtered(snapshot)) => {
+  const display = (snapshot: SearchSnapshot, rows = filtered(snapshot), replacement?: number) => {
     setResult(snapshot)
-    if (snapshot === blank) props.onActivity?.()
-    else props.onActivity?.(snapshot.busy ? 'running' : snapshot.rows.length ? 'ready' : snapshot.issues.length ? 'failed' : 'summary')
+    updateStatus(snapshot)
     const index = Math.min(requested, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1))
     const batch = rows.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE)
     const current = active()
@@ -131,12 +161,41 @@ export default function SourceSearch(props: {
       const refreshed = current && batch.find(row => sourceKey(row) === sourceKey(current))
       if (!refreshed) {
         setOriginal(undefined)
-        if (list) list.scrollTop = 0
+        if (list && replacement === undefined) list.scrollTop = 0
       }
-      setActive(refreshed ?? batch[0])
+      setActive(refreshed ?? batch[replacement ?? 0] ?? batch.at(-1))
     }
     setPage(index)
     setItems(batch)
+    return index
+  }
+  // Keep the unfiltered snapshot for undo and stable SQLite page offsets.
+  const publish = (snapshot: SearchSnapshot, replacement?: number) => {
+    latest = snapshot
+    if (!dismissed.size) return display(snapshot)
+    const rows = snapshot.rows.filter(item => !dismissed.has(sourceKey(item)))
+    const visible = { ...snapshot, rows }
+    const matches = filtered(visible)
+    if (filter() && !matches.length) {
+      setFilter(undefined)
+      requested = 0
+    }
+    if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(0)
+    return display(visible, matches.length ? matches : rows, replacement)
+  }
+  const dismiss = (item: SearchItem, hidden: boolean) => {
+    const id = generation
+    void sourceStore.dismiss(submitted, item, hidden).catch(error => {
+      if (id === generation) storageFailed(error)
+    })
+    const key = sourceKey(item)
+    if (hidden) dismissed.add(key)
+    else dismissed.delete(key)
+    setRemoved(hidden ? item : undefined)
+    setNotice('')
+    const current = active()
+    const replace = hidden && current && sourceKey(current) === key
+    requested = publish(latest, replace ? items().indexOf(current) : undefined)
   }
   const turnPage = (index: number) => {
     requested = index
@@ -148,6 +207,12 @@ export default function SourceSearch(props: {
     const closed = session?.close()
     session = undefined
     requested = 0
+    latest = blank
+    savedKeys.clear()
+    pendingWrites = 0
+    dismissed.clear()
+    setRemoved(undefined)
+    closeRowMenu()
     setFilter(undefined)
     display(blank)
     setNotice('')
@@ -184,6 +249,7 @@ export default function SourceSearch(props: {
       try {
         const batch = await sourceStore.load(entry, offset)
         offset += batch.items.length
+        if (id === generation) for (const item of batch.items) savedKeys.add(sourceKey(item))
         return batch
       } catch {
         if (id === generation) storageFailed()
@@ -192,9 +258,10 @@ export default function SourceSearch(props: {
     }
     const previous = await load()
     if (id !== generation) return
+    if (research) previous.dismissed?.forEach(key => dismissed.add(key))
     const begin = entry.official && !local ? researchResults : sourceSession
-    session = begin(entry.query, local ? [] : targets, display, previous.items,
-      rows => store(entry.query, rows), previous.more ? load : undefined)
+    session = begin(entry.query, local ? [] : targets, publish, previous.items,
+      rows => void store(entry.query, rows, true), previous.more ? load : undefined)
     session.start()
   }
   const signIn = async (site: SearchItem['site']) => {
@@ -279,6 +346,7 @@ export default function SourceSearch(props: {
     if (saving()) return
     const controller = download = new AbortController()
     setSaving(true)
+    setRemoved(undefined)
     setProgress('')
     setNotice('')
     try {
@@ -306,7 +374,7 @@ export default function SourceSearch(props: {
     if (!current) return
     void current.close()
     session = undefined
-    display({ ...result(), busy: false, more: false })
+    publish({ ...latest, busy: false, more: false, moreCached: false })
   }
   const insertClip = async (item: SearchItem, excerpt: string, displayed = item.excerpt) => {
     if (saving() || reading() || item !== detail()) return
@@ -367,7 +435,9 @@ export default function SourceSearch(props: {
             }}</For>
           </div>
         </Show>
-        <Show when={result().cached}><small class="source-cached">{t('{0} saved results', result().cached! + (result().moreCached ? '+' : ''))}</small></Show>
+        <Show when={result().rows.length}>
+          <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
+        </Show>
       </div>
       <Show when={storageError()}><small role="alert">{storageError()}</small></Show>
       <Show when={result() === blank && recent().length}>
@@ -426,9 +496,16 @@ export default function SourceSearch(props: {
     </Show>
     <Show when={items().length}>
       <div class="source-results">
-        <div class="source-list" ref={list}>
+        <div class="source-list" ref={list} onScroll={closeRowMenu}>
           <For each={items()}>{item =>
-            <div class="source-row" data-active={active()?.href === item.href ? 'true' : 'false'}>
+            <div class="source-row" data-active={active()?.href === item.href ? 'true' : 'false'}
+              onContextMenu={event => {
+                if (!research) return
+                event.preventDefault()
+                event.stopPropagation()
+                const rect = event.currentTarget.getBoundingClientRect()
+                setRowMenu({ item, x: event.clientX || rect.left + 12, y: event.clientY || rect.top + 12 })
+              }}>
               <Show when={!research}><input type="checkbox" aria-label={item.title} checked={selected().some(row => sourceKey(row) === sourceKey(item))}
                 onChange={event => {
                   setCopyStatus('')
@@ -444,6 +521,10 @@ export default function SourceSearch(props: {
             </div>
           }</For>
         </div>
+        <Show when={rowMenu()} keyed>{menu =>
+          <ContextMenu class="source-context-menu" at={menu} label={menu.item.title} close={closeRowMenu}
+            actions={[{ label: t('Delete'), run: () => dismiss(menu.item, true) }]} />
+        }</Show>
         <Show when={original()} keyed fallback={
           <Show when={detail()} keyed>{item => {
             const byline = sourceByline(item)
@@ -539,6 +620,11 @@ export default function SourceSearch(props: {
         <button class="source-connect" disabled={saving()} onClick={() => void insert(selected())}>{t('Insert selected ({0})', selected().length)}</button>
       </footer>
     </Show>
+    <Show when={removed()} keyed>{item =>
+      <div class="source-save-status" role="status">
+        {t('Result deleted')} <button onClick={() => dismiss(item, false)}>{t('Undo')}</button>
+      </div>
+    }</Show>
     <Show when={saving() || notice()}>
       <div class="source-save-status" role="status">
         {saving() ? progress() || t('Saving…') : notice()}

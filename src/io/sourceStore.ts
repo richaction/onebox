@@ -114,19 +114,24 @@ function ordered<T>(run: () => Promise<T>) {
 const filter = ({ query, sites, official }: RecentSearch) => ({ query: key(query), sites: official ? [...sites, 'official'] : sites, link: postLink(query) })
 
 export const sourceStore = {
-  load(entry: RecentSearch, offset = 0): Promise<{ items: SearchItem[]; more: boolean }> {
+  load(entry: RecentSearch, offset = 0): Promise<{ items: SearchItem[]; more: boolean; dismissed?: string[] }> {
     const search = filter(entry)
     const keyword = search.link ? 'X ' + search.link.split('/').pop() : entry.query
     return ordered(async () => {
-      const rows = await invoke<SearchItem[]>('source_store', {
+      const { items: rows, dismissed } = await invoke<{ items: SearchItem[]; dismissed: string[] }>('source_store', {
         request: { action: 'load', search, offset, limit: batchSize + 1 },
       })
       const items = rows.slice(0, batchSize).map(row => ({
         ...row, keyword, translation: row.translation ?? undefined,
         media: cachedMedia(row),
       }))
-      return { items, more: rows.length > batchSize }
+      return { items, more: rows.length > batchSize, dismissed }
     })
+  },
+  dismiss(query: string, item: SearchItem, hidden: boolean) {
+    return ordered(() => invoke<void>('source_store', {
+      request: { action: 'dismiss', term: key(query), permalink: sourceKey(item), site: item.site, hidden },
+    }))
   },
   save(query: string, items: SearchItem[]) {
     const created = Date.now()
