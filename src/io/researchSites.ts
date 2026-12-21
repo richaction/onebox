@@ -1,0 +1,127 @@
+import { t } from '../i18n'
+import type { Coverage, Passage } from '../core/research'
+import { postLink, siteSearch, sources, type Site, type Source } from './siteSearch'
+
+export const SITE_LIMIT = 50
+export type Connect = (site: Site, query: string, signal: AbortSignal) => Promise<boolean>
+export const siteName = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
+export const itemKey = (href: string) => postLink(href) ?? href.match(/\/answer\/(\d+)$/)?.[0] ?? href
+
+// A question is a route to answers, not a sample. Keep result and question
+// pages in one per-site ledger so that overlapping feeds cannot inflate counts.
+export async function collectSite(site: Site, queries: string[], excluded: Set<string>, connect: Connect,
+  signal: AbortSignal, status: (message: string) => void) {
+  const rows = new Map<string, Source>()
+  const topics = new Set<string>()
+  const opened = new Set<string>()
+  const coverage: Coverage = { site, queries: [], count: 0, partial: 0 }
+  let deadline = Date.now() + 120000
+  let prompted = false
+  const duplicateKeys = new Set<string>()
+  const full = () => rows.size >= SITE_LIMIT
+  const progress = () => status(t('Searching {0} · {1} of 50', siteName(site), rows.size))
+  const collect = (items: Source[], question?: string) => {
+    for (const item of sources(site, items)) {
+      if (site === 'zhihu') {
+        const match = item.href.match(/\/question\/(\d+)(?:\/answer\/(\d+))?$/)
+        if (question && match?.[1] !== question) continue
+        if (match) topics.add(match[1])
+        if (!match?.[2] && !item.href.startsWith('https://zhuanlan.zhihu.com/p/')) continue
+      }
+      if (!item.excerpt) continue
+      const key = itemKey(item.href)
+      if (excluded.has(key)) { duplicateKeys.add(key); continue }
+      const old = rows.get(key)
+      if (old) {
+        if ((old.truncated && !item.truncated) || (old.truncated === item.truncated && old.excerpt.length < item.excerpt.length)) rows.set(key, item)
+      } else if (!full()) rows.set(key, item)
+    }
+    progress()
+  }
+  const scan = async (query: string, question?: string) => {
+    const start = () => question ? siteSearch.question(question) : siteSearch.start(site, query, undefined)
+    signal.throwIfAborted()
+    await start()
+    let stalled = 0
+    let lastUpdate = Date.now()
+    while (!full()) {
+      signal.throwIfAborted()
+      if (Date.now() - lastUpdate > 18000 && question && Date.now() < deadline) return
+      if (Date.now() >= deadline || Date.now() - lastUpdate > 18000) {
+        coverage.issue = 'timeout'
+        return
+      }
+      const raw = await siteSearch.poll(site)
+      signal.throwIfAborted()
+      const result = raw && JSON.parse(raw)
+      if (result?.status === 'login') {
+        const paused = Date.now()
+        if (prompted || !await connect(site, query, signal)) { coverage.issue = 'login'; return }
+        prompted = true
+        signal.throwIfAborted()
+        deadline += Date.now() - paused
+        lastUpdate = Date.now()
+        await start()
+        continue
+      }
+      if (result?.status === 'empty') return
+      if (result?.status === 'error') { coverage.issue = 'error'; return }
+      if (result?.status === 'ready') {
+        const before = rows.size + topics.size
+        collect(result.items, question)
+        if (full() || !result.paged) return
+        const moved = await siteSearch.advance(site)
+        if (rows.size + topics.size > before) lastUpdate = Date.now()
+        stalled = moved || rows.size + topics.size > before ? 0 : stalled + 1
+        if (stalled >= 6) return
+      }
+      await new Promise(resolve => setTimeout(resolve, 450))
+    }
+  }
+
+  progress()
+  try {
+    for (const query of queries) {
+      if (full() || coverage.issue) break
+      coverage.queries.push(query)
+      await scan(query)
+      for (const id of topics) {
+        if (full() || coverage.issue) break
+        if (opened.has(id)) continue
+        opened.add(id)
+        await scan(query, id)
+      }
+    }
+  } catch {
+    signal.throwIfAborted()
+    coverage.issue = 'error'
+  } finally {
+    await siteSearch.frame(undefined, site).catch(() => {})
+  }
+  signal.throwIfAborted()
+  // Prefer the full post/answer to a truncated card. The site detail reader
+  // is serial and bound to this browser session. Keep partial text labelled
+  // when the site cannot serve the original within the reading budget.
+  const clipped = [...rows.values()].filter(row => row.truncated)
+  const readUntil = Date.now() + 90000
+  for (const [index, row] of clipped.entries()) {
+    signal.throwIfAborted()
+    if (Date.now() >= readUntil) break
+    status(t('Reading {0} originals · {1}/{2}', siteName(site), index + 1, clipped.length))
+    const fullText = await siteSearch.detail(row.href).catch(() => null)
+    signal.throwIfAborted()
+    if (fullText?.excerpt?.trim() && fullText.excerpt.length >= row.excerpt.replace(/(?:…|\.{3})$/, '').length) {
+      row.excerpt = fullText.excerpt
+      row.publishedAt = fullText.publishedAt ?? row.publishedAt
+      row.truncated = false
+    }
+  }
+  const passages: Passage[] = []
+  for (const row of rows.values()) {
+    const partial = !!row.truncated
+    if (partial) coverage.partial++
+    passages.push({ url: row.href, title: row.title, text: row.excerpt, partial, publishedAt: row.publishedAt, origin: site })
+  }
+  coverage.count = passages.length
+  return { passages, coverage, duplicates: duplicateKeys.size }
+}

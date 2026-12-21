@@ -1,8 +1,9 @@
 // Advance less than a viewport to keep overlapping results for deduplication.
 (() => {
-  const selector = location.origin === 'https://x.com' ? 'article, [role="article"]'
+  const question = location.origin === 'https://www.zhihu.com' && /^\/question\/\d+\/?$/.test(location.pathname)
+  const selector = question ? '.AnswerItem' : location.origin === 'https://x.com' ? 'article, [role="article"]'
     : location.origin === 'https://www.zhihu.com' ? '.SearchResult-Card .ContentItem, .List-item .ContentItem' : null
-  if (!selector || location.pathname !== '/search') return null
+  if (!selector || (!question && location.pathname !== '/search')) return null
   const nodes = document.querySelectorAll(selector)
   let pane = nodes[nodes.length - 1]?.parentElement
   while (pane && !(pane.scrollHeight > pane.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(pane).overflowY))) {

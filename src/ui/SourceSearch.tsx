@@ -6,6 +6,7 @@ import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
 import { Highlight, sourceSnippet, SourceBody, SourcePreview, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
+import { createSiteLogin } from './SiteLogin'
 import './sourceSearch.css'
 
 const label = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
@@ -49,51 +50,25 @@ export default function SourceSearch(props: {
   const [progress, setProgress] = createSignal('')
   let download: AbortController | undefined
   const [saving, setSaving] = createSignal(false)
-  const [login, setLogin] = createSignal<Site>()
+  const { connect, Login } = createSiteLogin()
   const [original, setOriginal] = createSignal<string>()
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new WeakMap<SearchItem, Promise<SearchItem>>()
   let input!: HTMLInputElement
-  let dialog!: HTMLDialogElement
-  let loginPage!: HTMLDivElement
   let list: HTMLDivElement | undefined
   let session: ReturnType<typeof sourceSession> | undefined
   let disposed = false
   let generation = 0
   let requested = 0
-  let loginId = 0
-  let loginTimer: ReturnType<typeof setTimeout>
   let submitted = ''
-  const bounds = () => {
-    const { x, y, width, height } = loginPage.getBoundingClientRect()
-    return { x, y, width, height }
-  }
-  const closeLogin = () => {
-    loginId++
-    clearTimeout(loginTimer)
-    if (dialog?.open) dialog.close()
-    setLogin(undefined)
-    return siteSearch.frame(undefined, 'login').catch(() => {})
-  }
   onCleanup(() => {
     disposed = true
     download?.abort()
     generation++
-    loginId++
-    clearTimeout(loginTimer)
     void session?.close()
   })
-  onSettled(() => {
-    input.focus()
-    const place = () => {
-      if (dialog.open) void siteSearch.frame(bounds()).catch(() => {})
-    }
-    const resize = new ResizeObserver(place)
-    resize.observe(loginPage)
-    window.addEventListener('resize', place)
-    return () => { resize.disconnect(); window.removeEventListener('resize', place) }
-  })
+  onSettled(() => { input.focus() })
 
   const storageFailed = () => setStorageError(true)
   const store = (query: string, items: SearchItem[]) => {
@@ -175,28 +150,9 @@ export default function SourceSearch(props: {
       rows => store(entry.query, rows), previous.more ? load : undefined)
     session.start()
   }
-  const resume = async (site: Site) => {
+  const signIn = async (site: Site) => {
     const current = session
-    await closeLogin()
-    if (session === current) current?.retry(site)
-  }
-  const connect = async (site: Site) => {
-    const id = ++loginId
-    setLogin(site)
-    dialog.showModal()
-    const poll = async () => {
-      if (loginId !== id) return
-      try {
-        const raw = await siteSearch.poll('login')
-        if (loginId !== id) return
-        if (raw && JSON.parse(raw).status === 'connected') return void resume(site)
-        loginTimer = setTimeout(poll, 300)
-      } catch { if (loginId === id) void closeLogin() }
-    }
-    try {
-      await siteSearch.start(site, submitted, bounds())
-      await poll()
-    } catch { if (loginId === id) void closeLogin() }
+    if (await connect(site, submitted) && !disposed && session === current) current?.retry(site)
   }
 
   // Share one public lookup between failed images and missing video posters.
@@ -380,7 +336,7 @@ export default function SourceSearch(props: {
               <Show when={!items().length && issue.site === 'x'}>
                 <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
               </Show>
-              <button onClick={() => void connect(issue.site)}>{t('Sign in on {0}', label(issue.site))}</button>
+              <button onClick={() => void signIn(issue.site)}>{t('Sign in on {0}', label(issue.site))}</button>
             </Show>
           </div>
         }</For>
@@ -485,16 +441,6 @@ export default function SourceSearch(props: {
         <Show when={saving()}><button onClick={() => download?.abort()}>{t('Cancel')}</button></Show>
       </div>
     </Show>
-    <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); void closeLogin() }}>
-      <div class="source-actions">
-        <button onClick={() => void closeLogin()}>{t('Cancel')}</button>
-        <strong>{login() === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
-        <button onClick={() => login() && void resume(login()!)}>{t('Done')}</button>
-      </div>
-      <Show when={login() === 'x'}>
-        <p class="source-login-help">{t('Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.')}</p>
-      </Show>
-      <div class="source-login-page" ref={loginPage} />
-    </dialog>
+    <Login />
   </section>
 }

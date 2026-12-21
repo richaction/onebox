@@ -4,11 +4,12 @@ import { render } from '@solidjs/web'
 import { checkedDraft, checkedGroups, distinctPassages, limitPassage, type Group } from '../src/core/research'
 import { ai, type AiEvent } from '../src/io/ai'
 import { research, researchPages } from '../src/io/research'
+import { siteSearch } from '../src/io/siteSearch'
 import Research from '../src/ui/Research'
 import { afterUiEvent } from './uiEvents'
 
 const page = { url: 'https://example.org/release', title: 'Release notes', text: 'Faster with warm cache.' }
-const thread = { url: 'https://news.ycombinator.com/item?id=123', title: 'Test', text: 'Faster. Correction: cold builds unchanged.' }
+const thread = { url: 'https://community.example.org/updates', title: 'Test', text: 'Faster. Correction: cold builds unchanged.' }
 const group: Group = { kind: 'correction', finding: 'Cold builds unchanged', citations: [{ id: 2, quote: 'cold builds unchanged' }] }
 const answer = { kind: 'conclusion' as const, text: 'No demonstrated cold build benefit.', groups: [1] }
 const options = { question: 'build cache', attachments: [], earlier: [], web: true, account: 'demo@test' }
@@ -34,6 +35,9 @@ function fixture() {
     listeners.add(handler)
     return () => listeners.delete(handler)
   })
+  vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'poll').mockResolvedValue('{"status":"empty"}')
   const read = vi.spyOn(researchPages, 'read').mockImplementation(async url => {
     if (url.endsWith('missing')) throw new Error()
     if (url === thread.url) return thread
@@ -42,10 +46,13 @@ function fixture() {
   const start = vi.spyOn(ai, 'start').mockImplementation(async (threadId, text, _model, _effort, config) => {
     const payload = JSON.parse(text)
     const data = {
-      discover: { urls: state.empty ? [] : payload.phase === 'primary'
+      discover: { xQueries: ['build cache'], zhihuQueries: ['构建缓存'], urls: state.empty ? [] : payload.phase === 'website'
         ? [page.url, page.url + '?utm_source=test', 'file:///tmp/no']
         : [thread.url, 'https://example.org/copy', 'https://example.org/missing'] },
-      extract: { groups: [group] },
+      extract: { groups: !payload.passages || payload.passages.some((p: { id: number }) => p.id === 2) ? [group] : [{
+        ...group, finding: 'Observation ' + payload.passages[0].id,
+        citations: [{ id: payload.passages[0].id, quote: payload.passages[0].text.slice(0, 32) }],
+      }] },
       research: { paragraphs: [answer], gaps: ['One case only'] },
       review: { supported: state.supported, reason: 'Reversed claim' },
     }
@@ -149,4 +156,68 @@ it('resumes a keyword after login, opens evidence and revises one local project 
   await vi.waitFor(() => expect(reopened.host.querySelectorAll('.research-history > div')).toHaveLength(1))
   reopened.click('.research-history button')
   expect(reopened.host.querySelector('.research-follow')?.textContent).toBe('What about CI?')
+})
+
+it('visits actual official channels, then takes 50 X posts and 50 individual answers from one Zhihu question', async () => {
+  const { read, start } = fixture()
+  const order: string[] = []
+  read.mockImplementation(async url => {
+    order.push(url === page.url ? 'website' : 'channel')
+    return url === page.url ? { ...page, links: ['https://community.example.org/updates'] } : { ...thread, url }
+  })
+  vi.mocked(siteSearch.start).mockImplementation(async (site, query) => { order.push(site + ':' + query) })
+  const ready = (items: object[], paged = false) => JSON.stringify({ status: 'ready', items, paged })
+  const list = (base: string, first: number, count: number) => Array.from({ length: count }, (_, i) => ({
+    title: 'Test', excerpt: base + (first + i) + '验证条件'.repeat(500), href: base + (first + i),
+  }))
+  const x = 'https://x.com/test/status/'
+  const zh = 'https://www.zhihu.com/question/42'
+  vi.spyOn(siteSearch, 'advance').mockResolvedValue(true)
+  vi.spyOn(siteSearch, 'question').mockImplementation(async id => { order.push('topic:' + id) })
+  vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce(ready(list(x, 1, 25), true))
+    .mockResolvedValueOnce(ready(list(x, 20, 40)))
+    .mockResolvedValueOnce(ready([{ title: 'Question', href: zh }, ...list(zh + '/answer/', 1, 1)]))
+    .mockResolvedValueOnce(ready(list(zh + '/answer/', 1, 65)))
+  const result = await research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
+  expect(order).toEqual(['website', 'channel', 'channel', 'channel', 'x:build cache', 'zhihu:构建缓存', 'topic:42'])
+  expect(JSON.parse(start.mock.calls[1][1]).publicationLinks).toEqual(['https://community.example.org/updates'])
+  expect(result.coverage?.map(entry => entry.count)).toEqual([50, 50])
+  const batches = start.mock.calls.filter(call => call[4]?.purpose === 'extract')
+  expect(batches.length).toBeGreaterThan(1)
+  expect(batches.flatMap(call => JSON.parse(call[1]).passages)).toHaveLength(102)
+  for (const call of start.mock.calls) expect(new TextEncoder().encode(call[1]).length).toBeLessThan(130000)
+  expect(result.groups.at(-1)!.citations[0].id).toBeGreaterThan(50)
+  expect(result.sources.filter(source => source.origin === 'zhihu')).toHaveLength(50)
+  expect(result.sources.some(source => source.url === zh)).toBe(false)
+  expect(result.sources.some(source => source.url === zh + '/answer/50')).toBe(true)
+  expect(result.sources.some(source => source.url === x + '51')).toBe(false)
+})
+
+it('resumes X after sign-in, keeps real totals when sparse and continues when a site is skipped', async () => {
+  fixture()
+  const connect = vi.fn(async (site: string) => site === 'x')
+  vi.mocked(siteSearch.poll)
+    .mockResolvedValueOnce('{"status":"login"}')
+    .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://x.com/user/status/123","excerpt":"short…","truncated":true}]}')
+    .mockResolvedValueOnce('{"status":"login"}')
+  vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: 'short but useful' })
+  const result = await research({ ...options, connect }, new AbortController().signal, () => {})
+  expect(connect.mock.calls.map(args => args[0])).toEqual(['x', 'zhihu'])
+  expect(result.coverage).toMatchObject([{ site: 'x', count: 1, partial: 0 }, { site: 'zhihu', count: 0, issue: 'login' }])
+  expect(result.gaps.join(' ')).toContain('知乎')
+})
+
+it('shows a platform login only when blocked, skips that site on cancel and still analyzes the remaining material', async () => {
+  fixture()
+  vi.mocked(siteSearch.poll).mockImplementation(async site =>
+    site === 'login' ? null : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
+  const { host, ask, click } = mount()
+  ask('build cache')
+  await vi.waitFor(() => expect(host.querySelector('.source-login[open]')?.textContent).toContain('x.com'))
+  click('.source-login button')
+  await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  expect(host.querySelector('.source-login')).toBeNull()
+  expect(siteSearch.start).toHaveBeenLastCalledWith('zhihu', '构建缓存', undefined)
+  expect(host.querySelector('.research-meta')?.textContent).toContain('X 0/50')
 })

@@ -548,9 +548,16 @@ pub async fn browser_close(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn site_search(app: AppHandle, site: String, query: String, login: Option<Bounds>) -> Result<(), String> {
+pub async fn site_search(app: AppHandle, site: String, query: String, login: Option<Bounds>, question: Option<String>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        if let Some(id) = question {
+            if site != "zhihu" || login.is_some() || id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+                return Err("无效的资料链接".into());
+            }
+            let url = parse(&format!("https://www.zhihu.com/question/{id}"))?;
+            return platform::search(app, &site, url, None).await;
+        }
         let address = match (site.as_str(), login.is_some()) {
             ("x", true) => "https://x.com/i/flow/login",
             ("zhihu", true) => "https://www.zhihu.com/signin",
@@ -563,7 +570,7 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
         return platform::search(app, &site, url, login).await;
     }
     #[cfg(not(target_os = "macos"))]
-    { let _ = (app, site, query, login); Err("当前平台不支持站内搜索".into()) }
+    { let _ = (app, site, query, login, question); Err("当前平台不支持站内搜索".into()) }
 }
 
 fn source_url(href: &str) -> Result<Url, String> {

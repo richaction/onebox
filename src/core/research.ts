@@ -1,6 +1,15 @@
 import { t } from '../i18n'
+import type { Site } from '../io/siteSearch'
 
-export type Passage = { title: string; url?: string; text: string; supplied?: boolean; partial?: boolean }
+export type Coverage = {
+  site: Site
+  queries: string[]
+  count: number
+  partial: number
+  issue?: 'timeout' | 'login' | 'error' | 'unsupported'
+}
+
+export type Passage = { title: string; url?: string; text: string; supplied?: boolean; partial?: boolean; publishedAt?: string; origin?: Site | 'official' }
 export type Source = Omit<Passage, 'text'> & { id: number }
 export type Group = {
   kind: 'primary' | 'practice' | 'counter' | 'correction' | 'context'
@@ -17,6 +26,7 @@ export type Report = Draft & {
   missed: string[]
   duplicates: number
   web: boolean
+  coverage?: Coverage[]
 }
 export type Project = { id: string; versions: Report[] }
 

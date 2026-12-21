@@ -693,3 +693,19 @@ it('uses the selected offline engine without sending any text to GPT, even on fa
     expect(thread).not.toHaveBeenCalled()
   } finally { thread.mockRestore(); setup.mockRestore(); run.mockRestore() }
 })
+
+it('identifies separate Zhihu answers within a question and ignores unrelated links, comments and sidebars', () => {
+  const result = snapshot(`<h1>构建缓存</h1>
+    <div class="AnswerItem"><meta itemprop="url" content="https://www.zhihu.com/question/42/answer/1">
+      <div class="AuthorInfo-name">作者</div><div class="RichContent-inner"><div class="RichText">独立实测</div></div>
+      <div class="Comment">irrelevant</div></div>
+    <div class="AnswerItem" data-zop='{"itemId":"2"}'><div class="RichContent-inner">另一条回答</div></div>
+    <div class="AnswerItem"><meta itemprop="url" content="https://www.zhihu.com/question/43/answer/3">
+      <div class="RichText">其他问题</div></div>
+    <aside><div class="AnswerItem" data-zop='{"itemId":4}'><div class="RichText">侧边推荐</div></div></aside>`,
+  'https://www.zhihu.com/question/42')
+  expect(sources('zhihu', result.items)).toEqual([
+    { title: '构建缓存 · 作者', href: 'https://www.zhihu.com/question/42/answer/1', excerpt: '独立实测' },
+    { title: '构建缓存', href: 'https://www.zhihu.com/question/42/answer/2', excerpt: '另一条回答' },
+  ])
+})

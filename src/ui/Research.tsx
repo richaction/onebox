@@ -3,6 +3,7 @@ import { t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
 import type { Passage, Project } from '../core/research'
+import { createSiteLogin } from './SiteLogin'
 import SourceSearch from './SourceSearch'
 import ResearchReport from './ResearchReport'
 import './research.css'
@@ -11,6 +12,7 @@ const historyKey = (email: string) => 'onebox.research.v1.' + email
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export default function Research(props: Parameters<typeof SourceSearch>[0] & { siteSearch: boolean }) {
+  const { connect, Login } = createSiteLogin()
   const [question, setQuestion] = createSignal('')
   const [picker, setPicker] = createSignal(false)
   const [attachments, setAttachments] = createSignal<Passage[]>([])
@@ -113,14 +115,15 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
     const task = controller = new AbortController()
     setError('')
     setStatus(t('Preparing research…'))
-    const deadline = setTimeout(() => task.abort('timeout'), 300000)
+    const deadline = setTimeout(() => task.abort('timeout'), 900000)
     try {
       const email = await account()
       task.signal.throwIfAborted()
       if (!email) { dialog.showModal(); return }
       const current = project()
       const earlier = current?.versions ?? []
-      const result = await research({ question: text, earlier, attachments: attachments(), web: web(), account: email },
+      const result = await research({ question: text, earlier, attachments: attachments(), web: web(), account: email,
+        connect: props.siteSearch ? connect : undefined },
         task.signal, setStatus)
       task.signal.throwIfAborted()
       if (!result.paragraphs.length) {
@@ -165,7 +168,8 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
           <Show when={report()} keyed fallback={
             <div class="research-intro">
               <h1>{t('What would you like to understand?')}</h1>
-              <p>{t('Check original sources, compare real experiences and find counterexamples.')}</p>
+              <p>{props.siteSearch ? t('Official website and announcements → X → Zhihu · Up to 50 results per community')
+                : t('Check the official website and publication channels.')}</p>
             </div>
           }>{item => <>
             <Show when={project()!.versions.length > 1}>
@@ -194,7 +198,7 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
               </details>
             }</For>
             <div class="research-options">
-              <label><input type="checkbox" checked={web()} disabled={!!status()} onChange={e => setWeb(e.currentTarget.checked)} />{t('Public web')}</label>
+              <label><input type="checkbox" checked={web()} disabled={!!status()} onChange={e => setWeb(e.currentTarget.checked)} />{t('Search online')}</label>
               <Show when={props.siteSearch}>
                 <button type="button" disabled={!!status()} onClick={() => setPicker(true)}>{t('Search sources')}</button>
               </Show>
@@ -206,7 +210,7 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
           </form>
           <Show when={status()}><div class="research-running" role="status">{status()}</div></Show>
           <Show when={error()}><p role="alert">{error()}</p></Show>
-          <small>{project() ? t('Follow-ups revise the latest report. ') : ''}{t('ChatGPT analyzes your question and included excerpts. Reports are saved locally.')}</small>
+          <small>{project() ? t('Follow-ups revise the latest report. ') : ''}{web() && props.siteSearch ? t('ChatGPT analyzes public posts, answers and added excerpts. Reports are saved locally.') : t('ChatGPT analyzes your question and included excerpts. Reports are saved locally.')}</small>
           <Show when={history().length && !project()}>
             <section class="research-history">
               <h2>{t('Recent research')}</h2>
@@ -219,6 +223,7 @@ export default function Research(props: Parameters<typeof SourceSearch>[0] & { s
           </Show>
         </div>
       </div>
+      <Login />
       <dialog class="research-login" ref={dialog} onCancel={e => { e.preventDefault(); cancelLogin() }}>
         <strong>{t('Sign in with ChatGPT')}</strong>
         <p>{t('Sign in to analyze sources. Your question will resume after sign-in.')}</p>

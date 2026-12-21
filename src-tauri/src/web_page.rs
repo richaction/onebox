@@ -19,6 +19,7 @@ pub(crate) struct PageText {
     url: String,
     title: String,
     text: String,
+    links: Vec<String>,
 }
 
 fn public(ip: IpAddr) -> bool {
@@ -126,6 +127,31 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
     (title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect(), text)
 }
 
+// Public navigation links are discovery hints only. Never forward query
+// parameters, fragments, embedded credentials or links inside user comments.
+fn publication_links(html: &str, base: &Url) -> Vec<String> {
+    let doc = Document::from(html);
+    let mut links = Vec::new();
+    for node in doc.select("footer a[href], header a[href], nav a[href], a[rel~=me]").iter() {
+        let Some(href) = node.attr("href") else { continue };
+        let Ok(mut target) = base.join(&href) else { continue };
+        if target.scheme() != "https" || target.password().is_some() || !target.username().is_empty() {
+            continue;
+        }
+        target.set_query(None);
+        target.set_fragment(None);
+        if target.origin() == base.origin() {
+            let label = format!("{} {}", target.path(), node.text()).to_lowercase();
+            if !["blog", "news", "press", "release", "changelog", "community", "announcement", "公告", "动态", "发布", "社区", "博客"]
+                .iter().any(|word| label.contains(word)) { continue }
+        }
+        let value = target.to_string();
+        if value.len() <= 256 && !links.contains(&value) { links.push(value) }
+        if links.len() >= 24 { break }
+    }
+    links
+}
+
 /// Blocking: call it off the main thread.
 pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
     let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
@@ -156,7 +182,8 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
             let end: String = text.chars().rev().take(16_000).collect::<Vec<_>>().into_iter().rev().collect();
             format!("{opening}\n[… omitted …]\n{end}")
         } else { text };
-        return Ok(PageText { url: url.to_string(), title, text });
+        let links = publication_links(&html, &url);
+        return Ok(PageText { url: url.to_string(), title, text, links });
     }
     Err("网页跳转次数过多".into())
 }
@@ -171,6 +198,15 @@ impl PageText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovers_first_party_channels_without_assuming_a_platform() {
+        let base = Url::parse("https://example.org").unwrap();
+        let html = r#"<nav><a href="/news">News</a><a href="/login">Login</a></nav>
+            <footer><a href="https://social.example.org/team?track=1">Team</a>
+            <a href="https://user:pw@other.example.org/">Private</a></footer>"#;
+        assert_eq!(publication_links(html, &base), ["https://example.org/news", "https://social.example.org/team"]);
+    }
 
     #[test]
     fn reads_main_text_in_order_without_scripts_or_menus() {

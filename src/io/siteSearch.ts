@@ -82,6 +82,7 @@ export function saveSearches(entries: RecentSearch[]) {
 export const siteSearch = {
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
+  question: (question: string) => invoke('site_search', { site: 'zhihu', query: '', question }),
   detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media' | 'publishedAt'> | null> => {
     const raw = await invoke<string | null>('site_detail', { href })
     return raw ? JSON.parse(raw) : null

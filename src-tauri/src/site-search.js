@@ -8,9 +8,39 @@
   if (/^\/(signin|login|i\/flow\/login|i\/jf\/onboarding\/web)(\/|$)/.test(location.pathname)) {
     return state('login')
   }
-  if (location.pathname !== '/search') return null
   const text = node => (node?.innerText || node?.textContent || '').trim()
   const items = []
+  const question = !x && location.pathname.match(/^\/question\/(\d+)\/?$/)?.[1]
+  if (question) {
+    const title = text(find('.QuestionHeader-title, h1')) || document.title
+    for (const node of document.querySelectorAll('.AnswerItem')) {
+      if (node.closest('aside, .Question-sideColumn') || node.parentElement?.closest('.AnswerItem')) continue
+      const permalink = node.querySelector('meta[itemprop="url"]')?.content ||
+        node.querySelector('a.QuestionItem-time, .ContentItem-time a[href*="/answer/"], a[itemprop="url"]')?.href
+      let id
+      if (permalink) {
+        let link
+        try { link = new URL(permalink, location.origin) } catch { continue }
+        if (link.origin !== location.origin || !link.pathname.startsWith('/question/' + question + '/answer/')) continue
+        id = link.pathname.match(/\/answer\/(\d+)\/?$/)?.[1]
+      }
+      if (!id) id = node.getAttribute('data-zop')?.match(/"itemId"\s*:\s*"?(\d+)/)?.[1]
+      if (!id) continue
+      const excerpt = text(node.querySelector('.RichContent-inner .RichText, .RichContent-inner, .RichText'))
+      if (!excerpt) continue
+      const author = text(node.querySelector('.AuthorInfo-name'))
+      const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
+      const truncated = excerpt.length > 250000 || !!node.querySelector('.RichContent.is-collapsed, .ContentItem-expandButton')
+      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt,
+        href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
+      if (items.length >= 120) break
+    }
+    if (items.length) return JSON.stringify({ status: 'ready', items, paged: true })
+    if (find('.SignFlow, .SignContainer, .Modal-signFlow')) return state('login')
+    if (find('.EmptyState')) return state('empty')
+    return null
+  }
+  if (location.pathname !== '/search') return null
   const nodes = document.querySelectorAll(x ? 'article, [role="article"]' : '.SearchResult-Card .ContentItem, .List-item .ContentItem')
   for (const node of nodes) {
     // Zhihu keeps earlier pages mounted. Skip cards far above this viewport.

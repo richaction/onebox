@@ -1,5 +1,6 @@
 import { createSignal, For, Show } from 'solid-js'
 import { groupName, reportText, sectionName, type Report } from '../core/research'
+import { siteName } from '../io/researchSites'
 import { t } from '../i18n'
 
 export default function ResearchReport(props: { report: Report; question: string; onExternal: (url: string) => void }) {
@@ -23,6 +24,9 @@ export default function ResearchReport(props: { report: Report; question: string
     <div class="research-meta">
       <time>{new Date(report.created).toLocaleDateString()}</time>
       <span>{t('{0} sources · {1} evidence groups', report.sources.length, report.groups.length)}</span>
+      <For each={report.coverage ?? []}>{entry =>
+        <span>{siteName(entry.site)} {entry.count}/50</span>
+      }</For>
       <Show when={report.duplicates}><span>{t('{0} duplicates merged', report.duplicates)}</span></Show>
       <button onClick={copyReport}>{copy() || t('Copy report')}</button>
     </div>
@@ -61,8 +65,11 @@ export default function ResearchReport(props: { report: Report; question: string
     <details class="research-coverage">
       <summary>{t('Materials reviewed and access gaps')}</summary>
       <p>{report.web ? t('Public pages and supplied excerpts. Coverage may be partial.') : t('Only supplied and previously cited excerpts.')}</p>
+      <For each={report.coverage ?? []}>{entry =>
+        <div>{siteName(entry.site)} · {entry.queries.join(' / ')} · {t('{0} results, including {1} partial excerpts', entry.count, entry.partial)}</div>
+      }</For>
       <For each={report.sources}>{source =>
-        <div><Show when={source.url} fallback={source.title}>{url =>
+        <div>{source.origin && (source.origin === 'official' ? t('Official channels') : siteName(source.origin)) + ' · '}<Show when={source.url} fallback={source.title}>{url =>
           <a href={url()} onClick={event => { event.preventDefault(); props.onExternal(url()) }}>{source.title} ↗</a>
         }</Show><Show when={source.partial}> · {t('Partial text')}</Show></div>
       }</For>
