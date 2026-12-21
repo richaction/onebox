@@ -141,6 +141,8 @@
 }
 .source-reading::before { width: .8em; height: .8em; border-width: 2px; }
 .source-prose > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-clip-highlight] .source-prose::selection,
+[data-clip-highlight] .source-prose *::selection { background-color: transparent; }
 .source-prose ::highlight(onebox-source-clip) { background-color: var(--ob-selection); }
 .source-prose a { cursor: pointer; }
 .source-panel .source-load-media { color: var(--ob-text-secondary); background: var(--ob-bg-hover); font-size: 12px; padding: 7px 12px; }

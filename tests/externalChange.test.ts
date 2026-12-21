@@ -955,20 +955,26 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
             new PointerEvent('pointerdown', { button, ctrlKey, bubbles: true, cancelable: true, clientX: 215, clientY: 110 })))
           expect(press(0)).toBe(true)
           expect(press(2)).toBe(false)
-          // WKWebView can clear the native range as the menu takes focus.
+          // WebKit can select just the word under the pointer on right-click.
+          const word = range.cloneRange()
+          word.setEnd(node, pos + 4)
           selection.removeAllRanges()
+          selection.addRange(word)
           expect(contextMenu()).toBe(false)
+          expect(element.querySelector('[data-clip-highlight] .source-prose')).toBeTruthy()
           expect(highlights.get('onebox-source-clip')?.range.toString()).toBe(text)
           afterUiEvent(() => element.querySelector(menu + ' button')!.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
           expect(selection.toString()).toBe(text)
           expect(highlights.has('onebox-source-clip')).toBe(false)
+          expect(element.querySelector('[data-clip-highlight]')).toBeNull()
           expect(press(0, true)).toBe(false)
-          expect([...element.querySelectorAll(menu + ' [role=menuitem]')].map(node => node.textContent)).toEqual(['插入 MD', '复制'])
+          expect([...element.querySelectorAll(menu + ' [role=menuitem]')].map(node => node.textContent)).toEqual(['插入 MD'])
           selection.removeAllRanges()
           click(menu + ' [role=menuitem]')
           expect(element.querySelector(menu)).toBeNull()
           expect(highlights.has('onebox-source-clip')).toBe(false)
+          expect(element.querySelector('[data-clip-highlight]')).toBeNull()
         } finally { vi.unstubAllGlobals() }
       } else {
         click(toolbar)

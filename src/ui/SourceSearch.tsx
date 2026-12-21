@@ -139,13 +139,18 @@ export default function SourceSearch(props: {
     event.stopPropagation()
     setClipMenu({ x: event.clientX, y: event.clientY, excerpt, range: selected.getRangeAt(0).cloneRange() })
   }
-  // Menu keyboard focus can hide or clear the native selection in WKWebView.
+  // WebKit may clear the selection or narrow it to the word under the pointer.
+  // While the menu has focus, paint only the captured range.
   createEffect(clipMenu, menu => {
-    if (!menu || !globalThis.CSS?.highlights || !globalThis.Highlight) return
+    const container = prose
+    const highlights = globalThis.CSS?.highlights
+    if (!menu || !container || !highlights || !globalThis.Highlight) return
     const highlight = new globalThis.Highlight(menu.range)
-    CSS.highlights.set('onebox-source-clip', highlight)
+    highlights.set('onebox-source-clip', highlight)
+    container.setAttribute('data-clip-highlight', '')
     return () => {
-      if (CSS.highlights.get('onebox-source-clip') === highlight) CSS.highlights.delete('onebox-source-clip')
+      container.removeAttribute('data-clip-highlight')
+      if (highlights.get('onebox-source-clip') === highlight) highlights.delete('onebox-source-clip')
     }
   })
 
@@ -821,18 +826,12 @@ export default function SourceSearch(props: {
                     close={restore => {
                       closeClipMenu()
                       const selected = document.getSelection()
-                      if (restore && selected?.isCollapsed && prose?.contains(menu.range.commonAncestorContainer)) {
+                      if (restore && selected && selected.toString().trim() !== menu.excerpt && prose?.contains(menu.range.commonAncestorContainer)) {
                         selected.removeAllRanges()
                         selected.addRange(menu.range)
                       }
                     }}
-                    actions={[
-                      { label: t('Insert into MD'), run: () => void insertClip(item, menu.excerpt) },
-                      { label: t('Copy'), run: async () => {
-                        try { await navigator.clipboard.writeText(menu.excerpt) }
-                        catch { setNotice(t('Copy failed.')) }
-                      } },
-                    ]} />
+                    actions={[{ label: t('Insert into MD'), run: () => void insertClip(item, menu.excerpt) }]} />
                 }</Show>
                 <Show when={showMedia()} fallback={
                   <Show when={item.media?.length || item.missingMedia}>
