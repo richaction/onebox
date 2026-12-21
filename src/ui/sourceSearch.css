@@ -89,6 +89,8 @@
 .source-issues, .source-issue, .source-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
 .source-issues { padding: 0 12px 8px; color: var(--ob-text-secondary); }
 .source-issues button { color: var(--ob-text); background: var(--ob-bg-hover); }
+.source-read-issue { margin-top: 12px; color: var(--ob-text-secondary); font-size: 14px; }
+.source-read-issue button { color: var(--ob-text); }
 .source-mark {
   display: inline-flex;
   align-items: center;

@@ -76,6 +76,7 @@ export default function SourceSearch(props: {
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
+  const readFailures = new WeakMap<SearchItem, 'login' | 'paid' | 'timeout' | 'incomplete'>()
   const backfill = new Map<Site, Map<string, SearchItem>>()
   const attempted = new Set<string>()
   const working = new Set<Site>()
@@ -449,12 +450,15 @@ export default function SourceSearch(props: {
     if (cached) return Promise.resolve(cached)
     const id = generation
     const pending = (async () => {
-      const min = item.excerpt.replace(/(?:展开)?阅读全文$/, '').trim().replace(/(?:…|\.\.\.)$/, '').trim().length
+      // Zhihu search prefixes previews with the author, which is absent from the answer body.
+      const snippet = item.excerpt.replace(/(?:展开)?阅读全文\s*$/, '').trim().replace(/(?:…|\.\.\.)$/, '').trim()
+      const min = (item.site === 'zhihu' ? snippet.replace(/^[^：:\n]{1,32}[：:]\s*/, '') : snippet).length
       const post = item.site === 'x' ? await publicPost(item).catch(() => null) : null
       if (disposed || id !== generation || dismissed.has(key)) return item
       const preview = post?.excerpt?.trim()
       const result = preview && !post?.truncated && preview.length >= min && !/(?:…|\.\.\.)$/.test(preview)
         ? post : await siteSearch.detail(item.href)
+      if (!result) throw new Error('detail-timeout')
       const text = result?.excerpt?.trim()
       const media = item.site === 'official' ? [] : sourceMedia(item.site, result?.media)
       if ((!text && (item.excerpt || !media.length)) || (text && text.length < min)) throw new Error()
@@ -467,7 +471,9 @@ export default function SourceSearch(props: {
         void store(submitted, [full])
       }
       return full
-    })().catch(() => {
+    })().catch(error => {
+      readFailures.set(item, error?.message === 'site-login' ? 'login' : error?.message === 'site-paid' ? 'paid'
+        : error?.message === 'detail-timeout' ? 'timeout' : 'incomplete')
       if (id === generation) expanded.delete(key)
       return item
     })
@@ -863,7 +869,20 @@ export default function SourceSearch(props: {
                 </Show>
                 <Show when={reading()}><div class="source-reading" role="status">{t('Reading…')}</div></Show>
                 <Show when={!reading() && item.truncated}>
-                  <button onClick={() => void read(active())}>{localOnly() ? t('Load full text online') : t('Could not load. Retry')}</button>
+                  <Show when={!localOnly()} fallback={<button onClick={() => void read(active())}>{t('Load full text online')}</button>}>
+                    <div class="source-read-issue" role="status">
+                      <Show when={readFailures.get(item) === 'login'} fallback={<>
+                        {readFailures.get(item) === 'paid' ? t('Zhihu requires a subscription or purchase to read more.')
+                          : readFailures.get(item) === 'timeout' ? t('Full text timed out. Showing the preview.') : t('Full text unavailable. Showing the preview.')}
+                        <button onClick={() => void read(active())}>{t('Retry')}</button>
+                      </>}>
+                        <button onClick={async () => {
+                          if (item.site !== 'official' && await connect(item.site, submitted) && !disposed && item === detail()) void read(active())
+                        }}>{t('Sign in on {0}', label(item.site))}</button>
+                      </Show>
+                      <button onClick={() => setOriginal(item.href)}>{t('Original source')}</button>
+                    </div>
+                  </Show>
                 </Show>
               </div>
             </article>

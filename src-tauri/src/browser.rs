@@ -405,7 +405,12 @@ mod platform {
             // The DOM can be ready while unrelated subresources are still loading.
             if let Some(expected) = &detail {
                 let Some(current) = url_of(unsafe { view.web.URL() }) else { return };
-                if current.origin() != expected.origin() || current.path() != expected.path() { return }
+                if current.host_str() == Some("www.zhihu.com") && current.path() == "/signin"
+                    && matches!(expected.host_str(), Some("www.zhihu.com" | "zhuanlan.zhihu.com")) {
+                    let _ = send.send(Some(r#"{"status":"login"}"#.into()));
+                    return;
+                }
+                if current.origin() != expected.origin() || current.path().trim_end_matches('/') != expected.path().trim_end_matches('/') { return }
             }
             let send = RefCell::new(Some(send));
             let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {

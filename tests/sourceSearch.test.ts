@@ -466,6 +466,25 @@ it('hides trailing X share links in saved results and MD clips while preserving 
   }
 })
 
+it('reads the exact Zhihu answer despite quoted links, long IDs and collapsed text', () => {
+  const extract = reader(readFileSync(new URL('../src-tauri/src/site-detail.js', import.meta.url), 'utf8'))
+  const page = document.implementation.createHTMLDocument('')
+  const href = new URL('https://www.zhihu.com/question/33/answer/1234567890123456789')
+  page.body.innerHTML = `<div class="AnswerItem" data-zop='{"itemId":1}'>
+    <div class="RichContent-inner"><a href="${href}">unrelated</a></div></div>
+    <div class="AnswerItem" data-zop='{"itemId": "1234567890123456789"}'>
+      <div class="RichContent is-collapsed"><div class="RichContent-inner">
+        <div class="RichText">正确正文</div></div><button class="ContentItem-expandButton">阅读全文</button></div></div>`
+  const expand = page.querySelector('button')!
+  expand.onclick = () => expand.parentElement!.classList.remove('is-collapsed')
+  expect(extract(page, href)).toBeNull()
+  expect(JSON.parse(extract(page, href)).excerpt).toBe('正确正文')
+  expand.textContent = '开通盐选会员，阅读全文'
+  expect(JSON.parse(extract(page, href))).toEqual({ status: 'paid' })
+  page.body.innerHTML = '<div class="Modal-signFlow"></div>'
+  expect(JSON.parse(extract(page, href))).toEqual({ status: 'login' })
+})
+
 it('extracts just the requested original and renders full source paragraphs with their link', () => {
   const detailCode = readFileSync(new URL('../src-tauri/src/site-detail.js', import.meta.url), 'utf8')
   const extract = reader(detailCode)

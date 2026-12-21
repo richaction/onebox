@@ -15,6 +15,7 @@ function pattern(query: string) {
 // X can append a quoted post's share URL on its own line. Keep the cached
 // original and any links within the article intact.
 export function sourceText(item: SearchItem, text = item.excerpt) {
+  if (item.site === 'zhihu' && item.truncated) return text.replace(/(?:展开)?阅读全文\s*$/, '').trimEnd()
   if (item.site !== 'x' || !text.includes('/status/')) return text
   let body = text.trimEnd()
   while (body) {

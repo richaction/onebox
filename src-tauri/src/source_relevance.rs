@@ -5,6 +5,7 @@ use std::borrow::Cow;
 pub(crate) struct Topic {
     pairs: Vec<String>,
     ride_hailing: bool,
+    location: Option<&'static str>,
 }
 
 fn normalize(text: &str) -> Cow<'_, str> {
@@ -52,9 +53,19 @@ impl Topic {
                 prev = c;
             }
         }
+        // Keep explicit place names mandatory. A pair such as 网约 plus 约车
+        // describes the subject but provides no evidence about the city.
+        let mut cities = [
+            "上海", "北京", "天津", "重庆", "深圳", "广州", "杭州", "武汉", "成都", "南京", "苏州",
+            "西安", "长沙", "郑州", "合肥", "青岛", "宁波", "东莞", "佛山", "厦门",
+        ]
+        .into_iter()
+        .filter(|city| query.contains(city));
+        let location = cities.next().filter(|_| cities.next().is_none());
         (pairs.len() >= 2).then(|| Self {
             pairs,
             ride_hailing: query.contains("网约车"),
+            location,
         })
     }
 
@@ -68,14 +79,29 @@ impl Topic {
     ) -> bool {
         // Zhihu answers inherit the question. X titles are author names.
         let title = if site == "x" { "" } else { title };
-        if site == "official" || (title.is_empty() && body.is_empty() && translation.is_empty()) {
-            return true; // Media-only posts cannot be judged by their text.
+        if site == "official" {
+            return true;
         }
         let fields = [normalize(title), normalize(body), normalize(translation)];
         let contains = |term: &str| fields.iter().any(|field| field.contains(term));
+        if let Some(city) = self.location {
+            let alias = city == "上海"
+                && ["沪上", "在沪", "沪牌", "沪籍", "Shanghai"]
+                    .iter()
+                    .any(|s| contains(s));
+            if !contains(city) && !alias {
+                return false;
+            }
+        } else if fields.iter().all(|field| field.is_empty()) {
+            return true;
+        }
         // A very short preview may end before the subject. Keep a leading
         // query match until the original is available for a stronger check.
-        if truncated && body.chars().take(60).count() < 60 && contains(&self.pairs[0]) {
+        if truncated
+            && !self.ride_hailing
+            && body.chars().take(60).count() < 60
+            && contains(&self.pairs[0])
+        {
             return true;
         }
         if self.ride_hailing {
@@ -148,12 +174,24 @@ mod tests {
         assert_eq!(kept["paged"], true);
         assert_eq!(
             kept["items"].as_array().unwrap()[..],
-            cards["items"].as_array().unwrap()[2..]
+            cards["items"].as_array().unwrap()[2..4]
         );
         assert!(topic.matches("zhihu", "上海市出租汽车条例", "有同感", "", false));
-        assert!(topic.matches("x", "author", "", "", false));
+        assert!(!topic.matches("x", "author", "", "", false));
         assert!(topic.matches("x", "author", "上海路边等车", "", false));
-        assert!(topic.matches("x", "author", "新规落地，上海街头…", "", true));
+        assert!(!topic.matches("x", "author", "新规落地，上海街头…", "", true));
+        assert!(!topic.matches(
+            "zhihu",
+            "湖北武汉一网约车在万圣夜驶入人流拥挤路段",
+            "618：这件事荒谬…",
+            "",
+            true
+        ));
+        assert!(topic.matches("zhihu", "上海清退无证网约车", "我也遇到了", "", true));
+        assert!(topic.matches("x", "", "在沪网约车新规", "", false));
+        assert!(Topic::new("网约车")
+            .unwrap()
+            .matches("zhihu", "武汉网约车", "", "", true));
         let other = Topic::new("深圳地铁涨价").unwrap();
         assert!(!other.matches("x", "", "黄金涨价", "", false));
         assert!(other.matches("x", "", "深圳要调整地铁票价", "", false));

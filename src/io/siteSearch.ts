@@ -87,7 +87,10 @@ export const siteSearch = {
   question: (question: string) => invoke('site_search', { site: 'zhihu', query: '', question }),
   detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media' | 'publishedAt'> | null> => {
     const raw = await invoke<string | null>('site_detail', { href })
-    return raw ? JSON.parse(raw) : null
+    const data = raw ? JSON.parse(raw) : null
+    if (data?.status === 'login') throw new Error('site-login')
+    if (data?.status === 'paid') throw new Error('site-paid')
+    return data
   },
   stream: (link: string) => invoke<{ urls: string[]; still?: string }>('x_playback', { link }),
   frame: (bounds?: BrowserBounds, site?: Site | 'login') => invoke('site_search_frame', { bounds, site }),
