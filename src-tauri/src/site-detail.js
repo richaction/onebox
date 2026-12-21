@@ -33,6 +33,8 @@
     body = answer?.querySelector('.RichContent-inner .RichText, .RichContent-inner')
   }
   const text = (body?.innerText || body?.textContent || '').trim()
-  if (!text || text.length > 250000 || /(?:显示更多|展开阅读全文|Show more|Read more)$/i.test(text)) return null
-  return JSON.stringify({ excerpt: text, publishedAt, media: mediaFor(root || body, !!root) })
+  if (!body && !root) return null
+  const media = mediaFor(root || body, !!root)
+  if ((!text && !media.length) || text.length > 250000 || /(?:显示更多|展开阅读全文|Show more|Read more)$/i.test(text)) return null
+  return JSON.stringify({ excerpt: text, publishedAt, media })
 })()

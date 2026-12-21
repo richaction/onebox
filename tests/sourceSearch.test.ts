@@ -12,7 +12,7 @@ import { downloadSourceBlocks, sourceBlocks } from '../src/core/sourceNotes'
 import { serializeMarkdownForFile } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
 import { afterUiEvent } from './uiEvents'
-import { postLink, publicationTime, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
+import { isAnimation, postLink, publicationTime, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
 import SourceSearch from '../src/ui/SourceSearch'
 
 afterEach(() => {
@@ -730,4 +730,87 @@ it('centers the original Zhihu QR widget and keeps its live refresh button', asy
   expect(page.querySelectorAll('img')).toHaveLength(1)
   expect(page.querySelector('form')).not.toBeNull()
   expect(page.querySelectorAll('#onebox-zhihu-layout')).toHaveLength(1)
+})
+
+it('distinguishes X animation posters, Zhihu GIFs and marked WebP from regular video and photos', () => {
+  const x = snapshot(`<article><a href="https://x.com/test/status/33"><time>1h</time></a>
+    <div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/tweet_video_thumb/demo.jpg"></div>
+    <video poster="https://pbs.twimg.com/ext_tw_video_thumb/demo.jpg" loop muted></video>
+    </article>`, 'https://x.com/search')
+  const media = sources('x', x.items)[0].media!
+  expect(media.map(m => m.kind)).toEqual(['video', 'video'])
+  expect(media.map(isAnimation)).toEqual([true, false])
+  const zh = snapshot(`<div class="AnswerItem" data-zop='{"itemId":"42"}'><div class="RichText">
+    <img data-actualsrc="https://pic1.zhimg.com/demo.gif" data-original="https://pic1.zhimg.com/poster.jpg">
+    <figure class="GifPlayer"><img src="https://pic1.zhimg.com/moving.webp"></figure>
+    <img src="https://pic1.zhimg.com/still.webp"></div></div>`, 'https://www.zhihu.com/question/31')
+  const pictures = sources('zhihu', zh.items)[0].media!
+  expect(pictures[0]).toMatchObject({ url: 'https://pic1.zhimg.com/demo.gif' })
+  expect(pictures.map(isAnimation)).toEqual([true, true, false])
+})
+
+it('loads motion on visibility, pauses offscreen and imports MP4 animations as looping local media', async () => {
+  const item = { site: 'x' as const, keyword: 'demo', title: 'Demo', href: 'https://x.com/test/status/33', excerpt: 'Demo',
+    media: [
+      { kind: 'video' as const, index: 1, animated: true, poster: 'https://pbs.twimg.com/media/cover.jpg' },
+      { kind: 'image' as const, url: 'https://pbs.twimg.com/media/demo.gif' },
+      { kind: 'video' as const, index: 3, poster: 'https://pbs.twimg.com/ext_tw_video_thumb/demo.jpg' },
+    ] }
+  const visibility = new Map<Element, (shown: boolean) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    target!: Element
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.target = target
+      visibility.set(target, shown => this.callback([{ isIntersecting: shown } as IntersectionObserverEntry], this as unknown as IntersectionObserver))
+    }
+    disconnect() { visibility.delete(this.target) }
+  })
+  const stream = vi.spyOn(siteSearch, 'stream').mockResolvedValue({ urls: ['https://video.twimg.com/tweet_video/a.mp4'] })
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const video = vi.spyOn(desktopAttachments, 'downloadVideo').mockResolvedValue({ name: 'demo', href: 'assets/demo.mp4', poster: 'assets/demo.jpg' })
+  const image = vi.spyOn(desktopAttachments, 'downloadImages').mockResolvedValue([{ name: 'gif', href: 'assets/demo.gif', image: true }])
+  const mocks = [play, pause, stream, video, image, vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [item], more: false }),
+    vi.spyOn(ai, 'account').mockResolvedValue(null), vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)]
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(SourceSearch, { siteSearch: false, onInsert: () => false, onClose() {} }), host)
+  try {
+    const input = host.querySelector('input')!
+    input.value = 'demo'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('[type=submit]')!.click())
+    await vi.waitFor(() => expect(host.querySelectorAll('.has-animation b')).toHaveLength(2))
+    expect(host.querySelector('.source-row')?.textContent).toContain('动图 × 2 · 视频 × 1')
+    expect(host.querySelector('.source-photo img')).toBeNull()
+    expect(stream).not.toHaveBeenCalled()
+    const show = (shown: boolean) => afterUiEvent(() => visibility.forEach(update => update(shown)))
+    show(true)
+    await vi.waitFor(() => expect(play).toHaveBeenCalled())
+    expect(stream).toHaveBeenCalledExactlyOnceWith(item.href + '/video/1')
+    const motion = host.querySelector('video')!
+    expect(motion.muted && motion.loop && motion.playsInline).toBe(true)
+    expect(host.querySelectorAll('video')).toHaveLength(1)
+    expect(host.querySelector('.source-photo img')?.getAttribute('src')).toContain('demo.gif')
+    expect(video).not.toHaveBeenCalled()
+    expect(image).not.toHaveBeenCalled()
+    show(false)
+    expect(pause).toHaveBeenCalled()
+    expect(host.querySelector('.source-photo img')).toBeNull()
+    show(true)
+    expect(play).toHaveBeenCalledTimes(2)
+    expect(stream).toHaveBeenCalledTimes(1)
+    const blocks = await downloadSourceBlocks([{ ...item, media: item.media.slice(0, 2) }], '/work/demo.md',
+      { signal: new AbortController().signal, progress: vi.fn() })
+    const markdown = serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content: blocks }))
+    expect(markdown).toContain('assets/demo.mp4 "onebox-animation"')
+    expect(markdown).toContain('assets/demo.gif')
+    expect(markdown).not.toContain('twimg')
+  } finally {
+    dispose()
+    host.remove()
+    vi.unstubAllGlobals()
+    for (const mock of mocks) mock.mockRestore()
+  }
+  expect(visibility.size).toBe(0)
 })

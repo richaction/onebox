@@ -1,5 +1,5 @@
 import { mergeSource } from './sourceStore'
-import { postLink, siteSearch, sourceKey, sources, type SearchItem, type Site, type Source } from './siteSearch'
+import { hasMoreMedia, postLink, siteSearch, sourceKey, sources, type SearchItem, type Site, type Source } from './siteSearch'
 
 export const PAGE_SIZE = 20
 export type Issue = 'timeout' | 'error' | 'login' | 'account'
@@ -79,7 +79,7 @@ export function sourceSession(keyword: string, sites: Site[], publish: (state: S
       const key = sourceKey(item)
       // Lazy media can appear after the text on a later poll of the same card.
       const earlier = seen.get(key)
-      if (earlier && (earlier.media?.length ?? 0) >= (item.media?.length ?? 0)
+      if (earlier && !hasMoreMedia(earlier, item)
         && !(earlier.truncated && !item.truncated) && earlier.excerpt.length >= item.excerpt.length) continue
       const row = mergeSource(earlier ?? cached.get(key), {
         ...item, site: s.site, keyword: link ? 'X ' + link.split('/').pop() : keyword,

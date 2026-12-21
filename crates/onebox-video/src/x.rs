@@ -160,7 +160,10 @@ pub(super) fn post_previews(post: &Value) -> Vec<Value> {
             let url = cdn_url(&item["media_url_https"], "pbs.twimg.com").map(String::from);
             match item["type"].as_str()? {
                 "photo" => Some(serde_json::json!({"kind": "image", "url": url?})),
-                "video" | "animated_gif" => Some(serde_json::json!({
+                "animated_gif" => Some(serde_json::json!({
+                    "kind": "video", "animated": true, "poster": url, "index": index + 1
+                })),
+                "video" => Some(serde_json::json!({
                     "kind": "video", "poster": url, "index": index + 1
                 })),
                 _ => None,
@@ -425,11 +428,13 @@ mod tests {
             {"type": "photo", "media_url_https": "https://pbs.twimg.com/media/img.jpg"},
             {"type": "video", "media_url_https": "https://pbs.twimg.com/media/thumb.jpg",
                 "video_info": {"variants": [{"url": "https://video.twimg.com/movie.mp4"}]}},
-            {"type": "photo", "media_url_https": "https://other.invalid/fake.jpg"}
+            {"type": "photo", "media_url_https": "https://other.invalid/fake.jpg"},
+            {"type": "animated_gif", "media_url_https": "https://pbs.twimg.com/media/gif.jpg"}
         ]});
         assert_eq!(post_previews(&post), vec![
             json!({"kind": "image", "url": "https://pbs.twimg.com/media/img.jpg"}),
             json!({"kind": "video", "poster": "https://pbs.twimg.com/media/thumb.jpg", "index": 2}),
+            json!({"kind": "video", "animated": true, "poster": "https://pbs.twimg.com/media/gif.jpg", "index": 4}),
         ]);
     }
 

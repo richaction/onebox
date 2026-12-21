@@ -6,9 +6,19 @@ use tauri::{Manager, Webview};
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Media {
-    Image { url: String },
+    Image {
+        url: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        animated: Option<bool>,
+    },
     // Deliberately omit signed playback URLs.
-    Video { index: u8, poster: Option<String>, page: Option<String> },
+    Video {
+        index: u8,
+        poster: Option<String>,
+        page: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        animated: Option<bool>,
+    },
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -339,6 +349,7 @@ mod tests {
                     index: 1,
                     poster: None,
                     page: None,
+                    animated: None,
                 }]),
             },
         }
@@ -350,6 +361,25 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn animation_flags_round_trip_but_signed_streams_do_not() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut record = row(1, "key", "Demo");
+        record.item.media = Some(serde_json::from_str(r#"[
+            {"kind":"image","url":"https://example.org/still.webp"},
+            {"kind":"image","url":"https://example.org/motion.webp","animated":true},
+            {"kind":"video","index":1,"animated":true,"stream":"https://example.org/private"}
+        ]"#).unwrap());
+        save(&mut db, vec![record]).unwrap();
+        let results = load(&db, query("key"), 0, 10).unwrap();
+        let media = serde_json::to_value(&results[0].media).unwrap();
+        assert!(media[0].get("animated").is_none());
+        assert_eq!(media[1]["animated"], true);
+        assert_eq!(media[2]["animated"], true);
+        assert!(media[2].get("stream").is_none());
     }
 
     #[test]

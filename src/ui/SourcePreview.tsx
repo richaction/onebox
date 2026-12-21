@@ -1,7 +1,8 @@
-import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
-import { sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
+import { isAnimation, sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
 import { searchEngine, translateSource } from '../io/translation'
+import { animationElement, motionToggle } from '../core/video'
 import { showExpandedPreview } from '../core/expandedPreview'
 
 function pattern(query: string) {
@@ -56,15 +57,56 @@ function previewLink(media: SourceMedia) {
   if (id) return 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg'
 }
 
+// A background tab can remain intersecting even while nothing is visible.
+function watchMotion(target: () => HTMLElement, update: (visible: boolean) => void) {
+  onSettled(() => {
+    let inside = typeof IntersectionObserver === 'undefined'
+    const sync = () => update(inside && !document.hidden)
+    const observer = inside ? undefined : new IntersectionObserver(entries => {
+      inside = entries.at(-1)?.isIntersecting ?? false
+      sync()
+    })
+    observer?.observe(target())
+    document.addEventListener('visibilitychange', sync)
+    if (inside) sync()
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      observer?.disconnect()
+    }
+  })
+}
+
+// Native GIF/WebP images have no pause API. Unmount the image while keeping
+// its footprint so a scroll never pulls the next animation into view.
+function MotionPicture(props: { url: string; thumbnail?: boolean; onError: () => void }) {
+  let frame!: HTMLSpanElement
+  const [visible, setVisible] = createSignal(false)
+  watchMotion(() => frame, shown => {
+    if (!props.thumbnail && !shown && frame.offsetHeight) frame.style.height = frame.offsetHeight + 'px'
+    setVisible(shown)
+  })
+  return <span ref={frame} class="source-motion-picture">
+    <Show when={visible()}>
+      <img src={props.url} decoding="async" referrerpolicy="no-referrer" alt={t('Animated image')}
+        onLoad={() => { frame.style.height = '' }} onError={props.onError} />
+    </Show>
+  </span>
+}
+
 // Render a small strip from the cached links. Never request a stream in the list.
 export function SourceThumbnails(props: { item: SearchItem }) {
   return <div class="source-thumbnails" aria-hidden="true">
     <For each={props.item.media?.slice(0, 3)}>{media => {
       const url = previewLink(media)
-      return <Show when={url}>
-        <div class={{ 'has-video': media.kind === 'video' }}>
-          <img loading="lazy" decoding="async" src={url} alt="" referrerpolicy="no-referrer"
-            onError={event => { event.currentTarget.parentElement!.hidden = true }} />
+      const animated = isAnimation(media)
+      const [failed, setFailed] = createSignal(false)
+      return <Show when={animated || (url && !failed())}>
+        <div class={{ 'has-video': !animated && media.kind === 'video', 'has-animation': animated }}>
+          <Show when={!failed() && url}>{src => animated && media.kind === 'image'
+            ? <MotionPicture url={src()} thumbnail onError={() => setFailed(true)} />
+            : <img loading="lazy" decoding="async" src={src()} alt="" referrerpolicy="no-referrer" onError={() => setFailed(true)} />
+          }</Show>
+          <Show when={animated}><b>GIF</b></Show>
         </div>
       </Show>
     }}</For>
@@ -102,14 +144,41 @@ function PreviewImage(props: PreviewProps & { index: number }) {
     <button onClick={() => { retried = false; setFailed(false) }}>{t('Retry image preview')}</button>
   }>
     <button class="source-photo" aria-label={t('Enlarge image preview')} onClick={e => { close = enlargeImage(e.currentTarget, url(), () => { close = undefined }) }}>
-      <img loading="lazy" referrerpolicy="no-referrer" src={url()} alt={t('Image')} onError={recover} />
+      {isAnimation(props.media) ? <MotionPicture url={url()} onError={recover} />
+        : <img loading="lazy" referrerpolicy="no-referrer" src={url()} alt={t('Image')} onError={recover} />}
     </button>
   </Show>
+}
+
+function MotionPlayer(props: { url: string; visible: boolean; poster?: string; onError: () => void }) {
+  const player = animationElement(document, '')
+  player.autoplay = false
+  player.preload = 'none'
+  if (props.poster) player.poster = props.poster
+  player.onerror = props.onError
+  player.src = props.url
+  const toggle = motionToggle(player)
+  let pausedByUser = false
+  toggle.addEventListener('click', () => { pausedByUser = player.paused })
+  createEffect(() => props.visible, active => {
+    if (!active) player.pause()
+    else if (!pausedByUser) void player.play().catch(() => {})
+  })
+  onCleanup(() => {
+    player.onerror = null
+    player.pause()
+    player.removeAttribute('src')
+    player.load()
+  })
+  return <div class="animation-frame">{player}{toggle}</div>
 }
 
 function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { kind: 'video' }>; refresh: PreviewProps['refresh'] }) {
   const [url, setUrl] = createSignal('')
   const [poster, setPoster] = createSignal(props.media.poster)
+  const animated = isAnimation(props.media)
+  const [visible, setVisible] = createSignal(false)
+  let frame!: HTMLDivElement
   const [loading, setLoading] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   let disposed = false
@@ -149,7 +218,7 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
       if (result.still) {
         setStill(result.still)
         setPoster(result.still)
-        enlarge()
+        if (!animated) enlarge()
         return
       }
       const first = remaining.shift()
@@ -168,16 +237,22 @@ function PreviewVideo(props: { item: SearchItem; media: Extract<SourceMedia, { k
       void play(true)
     } else setFailed(true)
   }
-  return <div class="source-video">
-    <Show when={url()} fallback={
+  if (animated) watchMotion(() => frame, active => {
+    setVisible(active)
+    if (active && !url() && !failed() && !still()) void play(false)
+  })
+  return <div ref={frame} class="source-video">
+    <Show when={url()} keyed fallback={
       <button ref={el => { button = el }} type="button" disabled={loading()} aria-label={still() ? t('Enlarge image preview') : t('Play video')} onClick={() => void play(failed())}>
         <Show when={poster()}><img loading="lazy" src={poster()} alt="" referrerpolicy="no-referrer" onError={() => { if (still()) { closeStill?.(); setStill(''); playbackFailed() } else void cover() }} /></Show>
         <Show when={!still()}><span>{loading() ? '…' : failed() ? t('Retry') :
           <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M5 3a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 5 17Z" /></svg>}</span></Show>
       </button>
     }>
-      <video ref={element => { player = element }} src={url()} controls playsinline autoplay poster={poster()}
-        onError={playbackFailed} />
+      {src => animated
+        ? <MotionPlayer url={src} visible={visible()} poster={poster()} onError={playbackFailed} />
+        : <video ref={element => { player = element }} src={src} controls playsinline autoplay poster={poster()}
+          onError={playbackFailed} />}
     </Show>
     <Show when={failed()}><small role="status">{t('Video unavailable. View the original.')}</small></Show>
   </div>

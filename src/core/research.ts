@@ -9,7 +9,7 @@ export type Coverage = {
   issue?: 'timeout' | 'login' | 'error' | 'unsupported'
 }
 
-export type ResearchMedia = { kind: 'image' | 'video'; url: string; title?: string; poster?: string }
+export type ResearchMedia = { kind: 'image' | 'video'; url: string; title?: string; poster?: string; animated?: boolean }
 export type Passage = { fingerprint?: string; media?: ResearchMedia[]; title: string; url?: string; text: string; partial?: boolean; publishedAt?: string; origin?: Site | 'official' }
 export type Source = Omit<Passage, 'text'> & { id: number }
 export type Group = {
@@ -240,7 +240,7 @@ export function pageMedia(page: Passage): ResearchMedia[] | undefined {
       const cover = item.kind === 'video' && item.poster && publicLink(item.poster)
       const image = cover && new URL(cover)
       const safe = image && image.origin === base.origin && !image.search && /\.(png|jpe?g|webp|avif)$/i.test(image.pathname)
-      media.push({ kind: item.kind, title: item.title, url, ...(safe && { poster: image.href }) })
+      media.push({ kind: item.kind, title: item.title, url, ...(file && item.animated === true && { animated: true }), ...(safe && { poster: image.href }) })
     }
     if (media.length >= 4) break
   }

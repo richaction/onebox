@@ -53,9 +53,9 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
             if (!page.url || official.signal.aborted) return
             const x = postLink(page.url)
             const media = page.media?.map((m, index) => m.kind === 'image'
-              ? { kind: 'image' as const, url: m.url, title: m.title }
+              ? { kind: 'image' as const, url: m.url, title: m.title, animated: m.animated }
               : { kind: 'video' as const, index: x ? Number(m.url.split('/').pop()) || index + 1 : index + 1,
-                title: m.title, poster: m.poster, page: x ? undefined : m.url })
+                title: m.title, poster: m.poster, animated: m.animated, page: x ? undefined : m.url })
             const href = x ? page.url.split(/[?#]/)[0].replace(/\/(?:photo|video)\/\d+\/?$/, '') : page.url
             add([{ site: x ? 'x' : site, keyword, href, title: page.title, excerpt: page.text,
               publishedAt: page.publishedAt, media }])

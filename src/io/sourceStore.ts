@@ -1,6 +1,6 @@
 import { invoke } from './invoke'
 import { pageMedia, publicLink, type ResearchMedia } from '../core/research'
-import { postLink, sourceKey, sourceMedia, type RecentSearch, type SearchItem } from './siteSearch'
+import { isAnimation, postLink, sourceKey, sourceMedia, type RecentSearch, type SearchItem } from './siteSearch'
 
 // One record per permalink. A post may be discovered by multiple searches.
 type RecordRow = { id: string; searches: string[]; created: number; item: SearchItem }
@@ -13,7 +13,13 @@ export function mergeSource(previous: SearchItem | undefined, incoming: SearchIt
   return {
     ...incoming, excerpt, truncated: keepFull ? false : incoming.truncated,
     publishedAt: incoming.publishedAt ?? previous.publishedAt,
-    media: incoming.media ?? previous.media,
+    media: incoming.media?.map((media, index) => {
+      const old = previous.media?.[index]
+      if (!old || !isAnimation(old) || isAnimation(media)) return media
+      const same = media.kind === 'image' ? old.kind === 'image' && old.url === media.url
+        : old.kind === 'video' && old.index === media.index && old.page === media.page && old.poster === media.poster
+      return same ? { ...media, animated: true } : media
+    }) ?? previous.media,
     translationEngine: incoming.translation ? incoming.translationEngine : excerpt === previous.excerpt ? previous.translationEngine : undefined,
     translation: incoming.translation ?? (excerpt === previous.excerpt ? previous.translation : undefined),
   }
@@ -30,10 +36,13 @@ function thumbnail(value: string) {
 }
 
 function metadata(item: SearchItem): SearchItem {
-  return { ...item, media: item.media?.map(media => media.kind === 'image'
-    ? { kind: 'image', url: thumbnail(media.url) }
-    : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster),
-      ...(item.site === 'official' && media.page && { page: media.page }) }) }
+  return { ...item, media: item.media?.map(media => {
+    const motion = isAnimation(media) ? { animated: true } : {}
+    return media.kind === 'image'
+      ? { kind: 'image', url: thumbnail(media.url), ...motion }
+      : { kind: 'video', index: media.index, poster: media.poster && thumbnail(media.poster), ...motion,
+        ...(item.site === 'official' && media.page && { page: media.page }) }
+  }) }
 }
 
 function cachedMedia(row: SearchItem) {
@@ -42,10 +51,10 @@ function cachedMedia(row: SearchItem) {
   const url = publicLink(row.href)
   if (!url) return
   const media = row.media.flatMap<ResearchMedia>(m => m.kind === 'image' ? [m]
-    : m.page ? [{ kind: 'video', url: m.page, poster: m.poster }] : [])
+    : m.page ? [{ kind: 'video', url: m.page, poster: m.poster, animated: m.animated }] : [])
   return pageMedia({ url, title: row.title, text: '', media })?.map((m, index) => m.kind === 'image'
-    ? { kind: 'image' as const, url: m.url }
-    : { kind: 'video' as const, index: index + 1, page: m.url, poster: m.poster })
+    ? { kind: 'image' as const, url: m.url, animated: m.animated }
+    : { kind: 'video' as const, index: index + 1, page: m.url, poster: m.poster, animated: m.animated })
 }
 
 const batchSize = 40

@@ -37,11 +37,12 @@
       if (!id) id = node.getAttribute('data-zop')?.match(/"itemId"\s*:\s*"?(\d+)/)?.[1]
       if (!id) continue
       const excerpt = text(node.querySelector('.RichContent-inner .RichText, .RichContent-inner, .RichText'))
-      if (!excerpt) continue
+      const media = mediaFor(node, false)
+      if (!excerpt && !media.length) continue
       const author = text(node.querySelector('.AuthorInfo-name'))
       const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
       const truncated = excerpt.length > 250000 || !!node.querySelector('.RichContent.is-collapsed, .ContentItem-expandButton')
-      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media: mediaFor(node, false),
+      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media,
         href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
       if (items.length >= 120) break
     }

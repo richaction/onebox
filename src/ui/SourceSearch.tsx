@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'sol
 import { researchResults } from '../io/researchResults'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
-import { postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
+import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
@@ -15,9 +15,13 @@ const label = (site: SearchItem['site']) => site === 'official' ? t('Official ch
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
 function mediaLabel(item: SearchItem) {
-  const images = item.media?.filter(media => media.kind === 'image').length ?? 0
-  const videos = (item.media?.length ?? 0) - images
-  return [images && t('Image') + ' × ' + images, videos && t('Video') + ' × ' + videos].filter(Boolean).join(' · ')
+  const counts = { image: 0, animation: 0, video: 0 }
+  for (const media of item.media ?? []) counts[isAnimation(media) ? 'animation' : media.kind]++
+  return [
+    counts.image && t('Image') + ' × ' + counts.image,
+    counts.animation && t('Animated image') + ' × ' + counts.animation,
+    counts.video && t('Video') + ' × ' + counts.video,
+  ].filter(Boolean).join(' · ')
 }
 
 function SourceMark(props: { site: SearchItem['site'] }) {
@@ -235,8 +239,9 @@ export default function SourceSearch(props: {
       const post = item.site === 'x' ? await publicPost(item).catch(() => null) : null
       const result = post?.excerpt?.trim() && post.excerpt.trim().length >= min ? post : await siteSearch.detail(item.href)
       const text = result?.excerpt?.trim()
-      if (!text || text.length < min) throw new Error()
       const media = item.site === 'official' ? [] : sourceMedia(item.site, result?.media)
+      if (!text && !item.excerpt && media.length) return { ...item, media, truncated: false }
+      if (!text || text.length < min) throw new Error()
       const full = { ...item, excerpt: text, truncated: false, media: media.length ? media : item.media,
         publishedAt: publicationTime({ href: item.href, publishedAt: result?.publishedAt ?? item.publishedAt }) }
       if (full.missingMedia && !full.media?.length) await refreshMedia(full)
@@ -465,7 +470,7 @@ export default function SourceSearch(props: {
                     </Show>
                     <Show when={!research}><button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Import to Markdown')}</button></Show>
                     <Show when={research && !item.excerpt.trim() && item.media?.length}>
-                      <button disabled={saving() || reading()} onClick={() => void insert([item])}>{t('Insert into MD')}</button>
+                      <button disabled={saving() || reading()} onClick={() => void insert([{ ...item, truncated: false }])}>{t('Insert into MD')}</button>
                     </Show>
                     <SourceMark site={item.site} />
                   </div>

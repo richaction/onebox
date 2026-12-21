@@ -28,6 +28,8 @@ struct PageMedia {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    animated: Option<bool>,
     url: String,
     title: String,
 }
@@ -196,8 +198,11 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
                     && url.username().is_empty() && url.password().is_none() && url.as_str().len() <= 1024)
                 .map(|mut url| { url.set_fragment(None); url.to_string() })
         } else { None };
+        let marked = "[data-animated='true'], [data-type='gif']";
+        let animated = (node.is(marked) || node.ancestors(None).filter("video, figure").is(marked)).then_some(true);
         result.push(PageMedia {
             poster,
+            animated,
             kind: if image { "image" } else { "video" }, url,
             title: title.trim().chars().take(100).collect(),
         });
@@ -265,7 +270,7 @@ mod tests {
           <a href="https://www.youtube.com.evil.org/watch?v=x">Fake</a>
           <video src="/play.mp4?token=secret"></video>
           <img src="/screen.jpg" alt="Settings screenshot"><img src="/separator.jpg" alt="">
-          <video poster="/cover.jpg"><source src="/demo.mp4"></video></main>"#;
+          <video data-animated="true" poster="/cover.jpg"><source src="/demo.mp4"></video></main>"#;
         let media = page_media(&Document::from(html), &base);
         assert_eq!(media.len(), 4);
         assert_eq!(media[0].url, "https://example.org/diagram.png");
@@ -273,6 +278,7 @@ mod tests {
         assert_eq!(media[1].title, "Demo");
         assert_eq!(media[2].title, "Settings screenshot");
         assert_eq!(media[3].url, "https://example.org/demo.mp4");
+        assert_eq!(media[3].animated, Some(true));
         assert_eq!(media[3].poster.as_deref(), Some("https://example.org/cover.jpg"));
     }
 

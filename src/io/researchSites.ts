@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import type { Coverage, Passage, ResearchMedia } from '../core/research'
-import { postLink, siteSearch, sourceMedia, sources, videoLink, type Site, type Source } from './siteSearch'
+import { hasMoreMedia, isAnimation, postLink, siteSearch, sourceMedia, sources, videoLink, type Site, type Source } from './siteSearch'
 
 export const SITE_LIMIT = 50
 const idleLimit = 18000
@@ -30,7 +30,7 @@ export function postMedia(site: Site, row: Source, href = row.href) {
   for (const item of sourceMedia(site, row.media)) {
     if (item.kind === 'image') media.push(item)
     else media.push({ kind: 'video', url: site === 'x' ? videoLink({ ...row, href }, item) : href, poster: item.poster,
-      ...(item.title && { title: item.title }) })
+      ...(isAnimation(item) && { animated: true }), ...(item.title && { title: item.title }) })
   }
   return media.length ? media.slice(0, 4) : undefined
 }
@@ -84,7 +84,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
       if (excluded.has(key)) { duplicateKeys.add(key); continue }
       const old = rows.get(key)
       // A video can finish loading after its post text has already appeared.
-      if (publish && old && (item.media?.length ?? 0) > (old.media?.length ?? 0)) {
+      if (publish && old && hasMoreMedia(old, item)) {
         const updated = { ...(item.excerpt.length >= old.excerpt.length ? item : old), media: item.media, missingMedia: false }
         rows.set(key, updated)
         changes.push(updated)

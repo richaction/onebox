@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/core'
 import { schema } from './schema'
 import { serializeDocument } from './serializeDocument'
-import { resolveSourceVideo, sourceByline, videoLink, videoWatchPage, type SearchItem } from '../io/siteSearch'
+import { isAnimation, resolveSourceVideo, sourceByline, videoLink, videoWatchPage, type SearchItem } from '../io/siteSearch'
 import { desktopAttachments } from '../io/tauri'
 import { videoParagraph } from './video'
 import type { ImageReferences } from './attachmentLinks'
@@ -79,7 +79,7 @@ export async function downloadSourceBlocks(items: SearchItem[], document: string
           if (!link) throw new Error(t('Video unavailable. View the original.'))
           const video = await desktopAttachments.downloadVideo(document, link, id, progress)
           job.attached?.set(key, video.poster ? [video.href, video.poster] : [video.href])
-          blocks.push(videoParagraph({ ...video, name: video.poster ? '' : video.name }))
+          blocks.push(videoParagraph({ ...video, animated: video.animated || isAnimation(media), name: video.poster ? '' : video.name }))
         }
       } catch (error) {
         job.signal.throwIfAborted()

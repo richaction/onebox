@@ -11,8 +11,14 @@
     const video = el.matches('video') ? el : el.querySelector('video')
     const image = el.matches('img') ? el : el.querySelector('img')
     const group = el.closest('a[href*="/video/"], .VideoCard, .VideoAnswerPlayer, .ZVideoItem') || el.closest('[data-testid="videoPlayer"]')
-    const isVideo = !!video || !!group
-    const url = image?.getAttribute('data-original') || image?.getAttribute('data-actualsrc') || image?.src
+    // Zhihu can show a static frame while keeping the GIF in data-actualsrc.
+    const actual = image?.getAttribute('data-actualsrc')
+    const original = image?.getAttribute('data-original')
+    const url = [actual, original, image?.src].find(src => src && /\.gif(?:[?#]|$)/i.test(src)) || original || actual || image?.src
+    const isVideo = !!video || !!group || (x && url?.startsWith('https://pbs.twimg.com/tweet_video_thumb/'))
+    const animated = el.closest('.GifPlayer, .GifPlayer-wrapper, [data-animated="true"], [data-type="gif"]') ||
+      group?.querySelector('[aria-label="GIF"], [data-testid="gifIndicator"]')
+    const motion = animated ? { animated: true } : {}
     const key = group || video || url
     if (seen.has(key)) continue
     seen.add(key)
@@ -22,8 +28,8 @@
     if (isVideo) {
       const index = Number(group?.href?.match(/\/video\/(\d+)/)?.[1]) || media.length + 1
       const stream = [video?.currentSrc, video?.src, video?.querySelector('source')?.src].find(src => src?.startsWith('https://'))
-      media.push({ kind: 'video', poster: video?.poster || video?.getAttribute('poster') || url, index, stream, title })
-    } else if (url) media.push({ kind: 'image', url, title })
+      media.push({ kind: 'video', poster: video?.poster || video?.getAttribute('poster') || url, index, stream, title, ...motion })
+    } else if (url) media.push({ kind: 'image', url, title, ...motion })
     if (media.length === 20) break
   }
   return media
