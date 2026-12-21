@@ -783,6 +783,46 @@ it('relinks a missing asset in its source document while preserving the page fra
   expect(scan).toHaveBeenCalledTimes(2)
 })
 
+it('enables Research after Chinese input and searches only the selected platforms', async () => {
+  const { siteSearch } = await import('../src/io/siteSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const engine = await import('../src/io/research')
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mac OS X')
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [], more: false })
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const official = vi.spyOn(engine, 'searchOfficial').mockResolvedValue(undefined)
+  const check = vi.spyOn(siteSearch, 'check').mockResolvedValue(undefined)
+  const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'poll').mockResolvedValueOnce('{"status":"connected"}').mockResolvedValue('{"status":"empty"}')
+  setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  const click = (button: HTMLButtonElement) => afterUiEvent(() => button.click())
+  try {
+    click(element.querySelector<HTMLButtonElement>('.source-search-toggle')!)
+    const input = element.querySelector<HTMLInputElement>('.source-field input')!
+    const submit = element.querySelector<HTMLButtonElement>('.source-field button')!
+    const [x, zhihu] = element.querySelectorAll<HTMLButtonElement>('.source-tabs button')
+    expect(document.activeElement).toBe(input)
+    expect(submit.disabled).toBe(true)
+    const keyword = '上海清退网约车'
+    input.value = keyword
+    afterUiEvent(() => input.dispatchEvent(new InputEvent('input', { bubbles: true, data: keyword })))
+    expect(submit.disabled).toBe(false)
+    click(zhihu)
+    expect(zhihu.getAttribute('aria-pressed')).toBe('false')
+    click(x)
+    expect(x.getAttribute('aria-pressed')).toBe('false')
+    click(zhihu)
+    expect(zhihu.getAttribute('aria-pressed')).toBe('true')
+    click(submit)
+    await vi.waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith('zhihu', keyword, undefined))
+    expect(check).toHaveBeenCalledExactlyOnceWith('zhihu')
+    expect(official.mock.calls[0][0]).toBe(keyword)
+  } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
+})
+
 it('keeps research alive while editing, announces completion and opens the exact result', async () => {
   const { ai } = await import('../src/io/ai')
   const engine = await import('../src/io/research')

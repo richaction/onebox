@@ -183,8 +183,10 @@ export default function App() {
   })
   // The side browser: a page opened from a document link, with the link's text while it still exists.
   const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
+  createEffect(() => [path(), loading(), preview(), sourceNote()] as const, ([current, opening, entry, note]) => {
+    if (!insertingClip && (note !== current || entry || opening)) setSearching(false)
+  })
   createEffect(() => [path(), loading(), preview()] as const, () => {
-    if (!insertingClip && !(sourceNote() === path() && !preview() && !loading())) setSearching(false)
     setWechat(undefined)
     // The page stays when the document changes; it no longer points back into this document.
     setBrowser((current) => current && { request: current.request })

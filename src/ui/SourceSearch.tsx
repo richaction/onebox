@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { researchResults } from '../io/researchResults'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
@@ -80,9 +80,11 @@ export default function SourceSearch(props: {
     generation++
     void session?.close()
   })
-  onSettled(() => { if (props.visible !== false) input.focus() })
-  createEffect(() => props.visible, visible => {
-    if (visible === false) {
+  // The parent passes a computed prop. Read it in the tracked phase so
+  // Solid can initialize it before the focus side effect runs.
+  createEffect(() => props.visible !== false, visible => {
+    if (visible) input.focus()
+    else {
       setOriginal(undefined)
       input.blur()
     }
@@ -162,7 +164,7 @@ export default function SourceSearch(props: {
   }
   const toggle = (site: Site) => {
     const next = SITES.filter(value => value === site ? !sites().includes(value) : sites().includes(value))
-    if (next.length) choose(next)
+    if (research || next.length) choose(next)
   }
   const run = async (values = sites(), text = query()) => {
     const keyword = text.trim()
@@ -266,9 +268,9 @@ export default function SourceSearch(props: {
     setDetail(full)
     setReading(false)
   }
-  createEffect(active, item => {
-    setShowMedia(!localOnly())
-    void read(item, !localOnly())
+  createEffect(() => [active(), !localOnly()] as const, ([item, online]) => {
+    setShowMedia(online)
+    void read(item, online)
   })
   const copy = async () => {
     try {
@@ -348,7 +350,7 @@ export default function SourceSearch(props: {
         <Show when={props.siteSearch !== false && (!research || !result().rows.length)}><div class="source-tabs">
           <For each={SITES}>{site =>
             <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
-              disabled={sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
+              disabled={!research && sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
               <Show when={sites().includes(site)}><span aria-hidden="true">✓ </span></Show>{label(site)}
             </button>
           }</For>
