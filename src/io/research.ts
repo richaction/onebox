@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { checkedDraft, checkedGroups, distinctPassages, limitPassage, publicLink, type Coverage, type Draft, type Group, type Passage, type Report } from '../core/research'
+import { checkedDraft, checkedGroups, distinctPassages, limitPassage, matchesSources, publicLink, type Coverage, type Draft, type Group, type Passage, type Report } from '../core/research'
 import { invoke } from './invoke'
 import { ai } from './ai'
 import { collectSite, itemKey, needsSignIn, siteName, type Connect } from './researchSites'
@@ -18,6 +18,41 @@ export type Request = {
 }
 
 export async function research(request: Request, signal: AbortSignal, status: (message: string) => void): Promise<Report> {
+  const collected: Passage[] = []
+  const missed: string[] = []
+  const coverage: Coverage[] = []
+  const progress = { collected, missed, coverage, duplicates: 0 }
+  try {
+    return await runResearch(request, signal, status, progress)
+  } catch (error) {
+    // A failed model turn cannot erase material already read. Never recover
+    // a cancelled task or expose its source text to another account.
+    if (!collected.length || (signal.aborted && signal.reason !== 'timeout')) throw error
+    if ((await ai.account())?.email !== request.account) throw error
+    if (signal.aborted && signal.reason !== 'timeout') throw error
+    const readings = distinctPassages(collected)
+    const sources = readings.map(({ text: _, ...source }) => source)
+    return {
+      question: request.question, created: Date.now(), web: true, coverage, missed, sources,
+      duplicates: progress.duplicates + collected.length - readings.length,
+      summary: t('Analysis was interrupted. The original excerpts are available below.'),
+      paragraphs: [], groups: excerptsFrom(readings), gaps: [signal.reason === 'timeout'
+        ? t('The 15-minute limit was reached.') : t('The analysis could not be verified. Ask a follow-up to retry.')],
+    }
+  }
+}
+
+function excerptsFrom(readings: (Passage & { id: number })[], groups: Group[] = []): Group[] {
+  const entries = groups.length ? groups.map(g => g.citations) : readings.slice(0, 5).map(p =>
+    [{ id: p.id, quote: p.text.split('\n[… omitted …]\n')[0].slice(0, 240) }])
+  return entries.map(citations => ({
+    kind: 'context', finding: readings[citations[0].id - 1].title, citations,
+  }))
+}
+
+async function runResearch(request: Request, signal: AbortSignal, status: (message: string) => void,
+  progress: { collected: Passage[]; missed: string[]; coverage: Coverage[]; duplicates: number }): Promise<Report> {
+  const { collected, missed, coverage } = progress
   const { question, earlier } = request
   const skipped = new Set<Site>()
   if (request.connect) {
@@ -46,11 +81,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
   }
   const questions = [...earlier.map(version => version.question), question]
   const previous = earlier.at(-1)
-  const collected: Passage[] = []
-  const missed: string[] = []
   const visited = new Set<string>()
-  let duplicates = 0
-  const coverage: Coverage[] = []
 
   // Only public first-party pages are used to plan the two platform queries.
   type Plan = { urls: string[]; xQueries: string[]; zhihuQueries: string[] }
@@ -65,7 +96,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
       const link = publicLink(value)
       if (!link) continue
       const key = itemKey(link)
-      if (visited.has(key)) { duplicates++; continue }
+      if (visited.has(key)) { progress.duplicates++; continue }
       visited.add(key)
       targets.push(link)
       if (targets.length === 4) break
@@ -103,7 +134,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
     if (!queries.length) queries.push(question.slice(0, 120))
     const result = await collectSite(site, queries, excluded, request.connect, signal, status)
     coverage.push(result.coverage)
-    duplicates += result.duplicates
+    progress.duplicates += result.duplicates
     collected.push(...result.passages)
   }
 
@@ -113,7 +144,7 @@ export async function research(request: Request, signal: AbortSignal, status: (m
     if (text) collected.push({ ...source, text, partial: true })
   }
   const unique = distinctPassages(collected)
-  duplicates += collected.length - unique.length
+  const duplicates = progress.duplicates + collected.length - unique.length
   // Keep official context and long answers readable even with 100 results.
   // Batch by actual JSON bytes, retaining global source IDs across turns.
   const encoder = new TextEncoder()
@@ -132,35 +163,34 @@ export async function research(request: Request, signal: AbortSignal, status: (m
     batches.at(-1)!.push(passage)
     size += length
   }
-  const extracted: Group[] = []
-  for (const [index, batch] of batches.entries()) {
-    status(t('Merging repeated claims and filtering for new evidence…') + ' ' + (index + 1) + '/' + batches.length)
-    const { groups } = await turn<{ groups: Group[] }>('extract', { questions, passages: batch })
-    const ids = new Set(batch.map(item => item.id))
-    if (groups.some(group => group.citations.some(c => !ids.has(c.id)))) throw new Error(t('A citation could not be matched to its source.'))
-    extracted.push(...groups)
-  }
-  const groups = checkedGroups(extracted, passages)
   const gaps = coverage.flatMap(({ site, issue }) => {
     if (!issue) return []
     const reason = issue === 'unsupported' ? t('Site search unavailable') : issue === 'login' ? t('Sign in to view results.')
       : issue === 'timeout' ? t('Search timed out.') : t('Could not read results.')
     return [siteName(site) + ' · ' + reason]
   })
-  if (!groups.length) return { ...base, groups, paragraphs: [], gaps: [t('No usable evidence was found. Try a more specific question.'), ...gaps] }
+  const extracted: Group[] = []
+  for (const [index, batch] of batches.entries()) {
+    status(t('Merging repeated claims and filtering for new evidence…') + ' ' + (index + 1) + '/' + batches.length)
+    const { groups } = await turn<{ groups: Group[] }>('extract', { questions, passages: batch })
+    const ids = new Set(batch.map(item => item.id))
+    for (const group of groups) {
+      if (group.citations.every(c => ids.has(c.id)) && matchesSources(group, passages)) extracted.push(group)
+      else if (!gaps.includes(t('Unmatched quotes were excluded.'))) gaps.push(t('Unmatched quotes were excluded.'))
+    }
+  }
+  const groups = checkedGroups(extracted, passages)
   const evidence = groups.map((group, i) => ({ ...group, id: i + 1 }))
   const cited = new Set(groups.flatMap(g => g.citations.map(c => c.id)))
-  status(t('Comparing evidence and drawing conclusions…'))
-  const proposed = await turn<Draft>('research', {
-    questions, previous: previous?.paragraphs.map(p => p.text), coverage, evidence,
-    sources: sources.filter(source => cited.has(source.id)).map(({ id, title, origin, partial, publishedAt }) =>
-      ({ id, title, origin, partial, publishedAt })),
-  })
-  const draft = checkedDraft(proposed, groups.length)
-  if (draft.paragraphs.length) {
+  const relevant = passages.filter(source => cited.has(source.id))
+  // The writer and reviewer see the same publication metadata. A platform
+  // name or timestamp does not need to appear in the quoted body.
+  const input = { questions, evidence, sources: relevant.map(({ id, title, origin, partial, publishedAt }) =>
+    ({ id, title, origin, partial, publishedAt })) }
+  type Review = { supported: boolean; reason: string; confirmed: number[]; uncertainties: string[] }
+  const reviewDraft = async (draft: Draft) => {
     status(t('Checking claims against the original passages…'))
-    const reviewInput = { questions, evidence, draft }
-    const relevant = passages.filter(source => cited.has(source.id))
+    const reviewInput = { ...input, draft }
     const budget = Math.floor((115000 - bytes(reviewInput)) / relevant.length)
     const context = relevant.map(({ id, text, partial }) => {
       if (bytes(text) <= budget) return { id, text, partial }
@@ -175,11 +205,49 @@ export async function research(request: Request, signal: AbortSignal, status: (m
         return normalized.slice(Math.max(0, start - radius), start + value.length + radius)
       }).join('\n[… omitted …]\n') }
     })
-    const review = await turn<{ supported: boolean; reason: string }>('review', { ...reviewInput, passages: context })
-    if (review.supported !== true) throw new Error(t('Report withheld after review. {0}', review.reason))
+    return turn<Review>('review', { ...reviewInput, passages: context })
+  }
+
+  let revision: { draft: Draft; feedback: string } | undefined
+  if (groups.length && !groups.some(group => group.kind === 'primary')) gaps.unshift(t('Original sources could not be verified.'))
+  // One bounded repair using the same evidence. A rejected draft never becomes
+  // evidence for its replacement or for a future follow-up.
+  for (let attempt = 0; groups.length && attempt < 2; attempt++) {
+    status(revision ? t('Removing unverified details and revising the conclusion…') : t('Comparing evidence and drawing conclusions…'))
+    const proposed = await turn<Draft>('research', {
+      ...input, previous: previous?.paragraphs.map(p => p.text), coverage, revision,
+    })
+    let draft: Draft
+    try {
+      draft = checkedDraft(proposed, groups.length)
+    } catch {
+      revision = { draft: proposed, feedback: 'Correct the citation IDs and start with a supported conclusion.' }
+      continue
+    }
+    if (!draft.paragraphs.length) {
+      gaps.push(...draft.gaps)
+      break
+    }
+    const review = await reviewDraft(draft)
+    await checkAccount()
+    if (review.supported === true) return { ...base, groups, paragraphs: draft.paragraphs, gaps: [...gaps, ...draft.gaps] }
+    // Only use paragraphs explicitly verified as safe on their own. Never
+    // promote an isolated fact to a conclusion or display rejected findings.
+    const confirmed = draft.paragraphs.filter((_, i) => review.confirmed?.includes(i + 1))
+    if (confirmed[0]?.kind === 'conclusion') {
+      const ids = [...new Set(confirmed.flatMap(p => p.groups))]
+      const paragraphs = confirmed.map(p => ({ ...p, groups: p.groups.map(id => ids.indexOf(id) + 1) }))
+      return { ...base, groups: ids.map(id => groups[id - 1]), paragraphs,
+        gaps: [...gaps, t('Only independently verified points are shown.'), ...(review.uncertainties ?? [])] }
+    }
+    revision = { draft, feedback: review.reason }
+    if (attempt === 1) gaps.push(...(review.uncertainties ?? []))
   }
   await checkAccount()
-  gaps.push(...draft.gaps)
-  if (!groups.some(group => group.kind === 'primary')) gaps.unshift(t('Original sources could not be verified.'))
-  return { ...base, groups, paragraphs: draft.paragraphs, gaps }
+  // Preserve useful, verifiable material even if no conclusion is defensible.
+  // Use literal excerpts here, never an unapproved model-written finding.
+  const summary = sources.length
+    ? t('The available sources do not establish a reliable conclusion. Review the excerpts below or narrow the question.')
+    : t('No readable sources were found. Try adding a product name, official website or time range.')
+  return { ...base, summary, paragraphs: [], groups: excerptsFrom(passages, groups), gaps: [...new Set(gaps)] }
 }

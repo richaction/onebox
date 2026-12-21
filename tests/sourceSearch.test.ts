@@ -720,3 +720,13 @@ it('checks sign-in markers without reading the feed or inferring a session from 
   expect(snapshot('<div class="AppHeader-profile">Name</div>', zhihu)).toEqual({ status: 'connected' })
   expect(snapshot('<div class="AppHeader-profile"></div>', 'https://other.example/')).toBeNull()
 })
+
+it('centers the original Zhihu QR widget and keeps its live refresh button', async () => {
+  const page = document.implementation.createHTMLDocument('')
+  watchLogin(page, new URL('https://www.zhihu.com/signin'))
+  page.body.innerHTML = '<div class="Qrcode"><img alt="二维码"><button>Refresh</button></div><form></form>'
+  await vi.waitFor(() => expect(page.querySelector('[data-onebox-qr] button')?.textContent).toBe('Refresh'))
+  expect(page.querySelectorAll('img')).toHaveLength(1)
+  expect(page.querySelector('form')).not.toBeNull()
+  expect(page.querySelectorAll('#onebox-zhihu-layout')).toHaveLength(1)
+})

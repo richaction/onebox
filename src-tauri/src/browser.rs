@@ -408,7 +408,8 @@ mod platform {
             let script = NSString::from_str(if detail.is_some() {
                 concat!("(mediaFor => (", include_str!("site-detail.js"), "))(", include_str!("site-media.js"), ")")
             } else if view.login {
-                r#"document.documentElement?.hasAttribute('data-onebox-resume') ? '{"status":"connected"}' : null"#
+                r#"document.documentElement?.hasAttribute('data-onebox-resume') ? '{"status":"connected"}'
+                    : document.querySelector('[data-onebox-qr]') ? '{"status":"qr"}' : null"#
             } else if advance {
                 include_str!("site-scroll.js")
             } else {

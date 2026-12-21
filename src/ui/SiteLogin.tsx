@@ -31,11 +31,16 @@ export function createSiteLogin() {
 }
 
 function SiteLogin(props: Attempt & { cancelLabel?: string }) {
+  const zhihu = props.site === 'zhihu'
+  const [full, setFull] = createSignal(false)
   let dialog!: HTMLDialogElement
   let page!: HTMLDivElement
   onSettled(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
+    // If Zhihu changes its markup or asks for extra verification, leave
+    // the full sign-in page accessible instead of showing a cropped form.
+    const fallback = zhihu ? setTimeout(() => setFull(true), 6000) : undefined
     const bounds = () => {
       const { x, y, width, height } = page.getBoundingClientRect()
       return { x, y, width, height }
@@ -47,7 +52,9 @@ function SiteLogin(props: Attempt & { cancelLabel?: string }) {
       try {
         const raw = await siteSearch.poll('login')
         if (stopped) return
-        if (raw && JSON.parse(raw).status === 'connected') return props.finish(true)
+        const state = raw && JSON.parse(raw).status
+        if (state === 'connected') return props.finish(true)
+        if (state === 'qr') clearTimeout(fallback)
         timer = setTimeout(poll, 300)
       } catch { props.finish(false) }
     }
@@ -58,20 +65,32 @@ function SiteLogin(props: Attempt & { cancelLabel?: string }) {
     return () => {
       stopped = true
       clearTimeout(timer)
+      clearTimeout(fallback)
       resize.disconnect()
       window.removeEventListener('resize', place)
       dialog.close()
     }
   })
-  return <dialog class="source-login" ref={dialog} onCancel={event => { event.preventDefault(); props.finish(false) }}>
+  return <dialog class={['source-login', { 'zhihu-login': zhihu, 'zhihu-full': full() }]} ref={dialog} onCancel={event => { event.preventDefault(); props.finish(false) }}>
     <div class="source-actions">
       <button onClick={() => props.finish(false)}>{props.cancelLabel ?? t('Cancel')}</button>
-      <strong>{props.site === 'x' ? 'x.com' : t('Scan with Zhihu') + ' · www.zhihu.com'}</strong>
+      <strong>{zhihu ? 'www.zhihu.com' : 'x.com'}</strong>
       <button onClick={() => props.finish(true)}>{t('Done')}</button>
     </div>
     <Show when={props.site === 'x'}>
       <p class="source-login-help">{t('Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.')}</p>
     </Show>
+    <Show when={zhihu && !full()}>
+      <div class="zhihu-instructions">
+        <strong>{t('Scan with Zhihu')}</strong>
+        <span>{t('This window closes after sign-in.')}</span>
+      </div>
+    </Show>
     <div class="source-login-page" ref={page} />
+    <Show when={zhihu}>
+      <button class="zhihu-method" onClick={() => setFull(!full())}>
+        {full() ? t('Scan with Zhihu') : t('Other sign-in options')}
+      </button>
+    </Show>
   </dialog>
 }

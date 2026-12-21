@@ -51,6 +51,7 @@ export async function needsSignIn(site: Site, signal: AbortSignal) {
 export async function collectSite(site: Site, queries: string[], excluded: Set<string>, connect: Connect,
   signal: AbortSignal, status: (message: string) => void) {
   const rows = new Map<string, Source>()
+  const bodies = new Set<string>()
   const topics = new Set<string>()
   const opened = new Set<string>()
   const coverage: Coverage = { site, queries: [], count: 0, partial: 0 }
@@ -58,7 +59,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
   let prompted = false
   const duplicateKeys = new Set<string>()
   const full = () => rows.size >= SITE_LIMIT
-  const progress = () => status(t('Searching {0} · {1} of 50', siteName(site), rows.size))
+  const progress = () => status(t('Searching {0} · {1} results', siteName(site), rows.size))
   const collect = (items: Source[], question?: string) => {
     for (const item of sources(site, items)) {
       if (site === 'zhihu') {
@@ -71,9 +72,15 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
       const key = itemKey(item.href)
       if (excluded.has(key)) { duplicateKeys.add(key); continue }
       const old = rows.get(key)
-      if (old) {
-        if ((old.truncated && !item.truncated) || (old.truncated === item.truncated && old.excerpt.length < item.excerpt.length)) rows.set(key, item)
-      } else if (!full()) rows.set(key, item)
+      if (old && !((old.truncated && !item.truncated) ||
+        (old.truncated === item.truncated && old.excerpt.length < item.excerpt.length))) continue
+      if (!old && full()) continue
+      // Truncated previews may share an opening yet reach different conclusions.
+      const body = item.excerpt.replace(/\s+/gu, ' ')
+      if (!item.truncated && bodies.has(body)) { duplicateKeys.add(key); continue }
+      if (old && !old.truncated) bodies.delete(old.excerpt.replace(/\s+/gu, ' '))
+      if (!item.truncated) bodies.add(body)
+      rows.set(key, item)
     }
     progress()
   }
@@ -110,10 +117,12 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
         const before = rows.size + topics.size
         collect(result.items, question)
         if (full() || !result.paged) return
-        if (rows.size + topics.size > before) lastUpdate = Date.now()
-        const moved = await wait(siteSearch.advance(site))
-        stalled = moved || rows.size + topics.size > before ? 0 : stalled + 1
-        if (stalled >= 6) return
+        // A moving scroll bar alone is not progress.
+        if (rows.size + topics.size > before) {
+          lastUpdate = Date.now()
+          stalled = 0
+        } else if (++stalled >= 3) return
+        await wait(siteSearch.advance(site))
       }
       await new Promise(resolve => setTimeout(resolve, 450))
     }

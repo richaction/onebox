@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
@@ -12,7 +12,11 @@ import './research.css'
 const historyKey = (email: string) => 'onebox.research.v1.' + email
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
+export type ResearchActivity = 'running' | 'login' | 'ready' | 'failed'
+
 export default function Research(props: {
+  visible?: boolean
+  onActivity?: (activity?: ResearchActivity) => void
   siteSearch: boolean
   onClose: () => void
   onExternal: (url: string) => void
@@ -35,6 +39,29 @@ export default function Research(props: {
   let loginId: string | undefined
   let unsubscribe: (() => void) | undefined
   let accountRequest = 0
+  const visible = () => props.visible !== false
+  let resume: (() => void) | undefined
+  createEffect(visible, shown => {
+    if (shown) {
+      resume?.()
+      if (!controller) input.focus()
+    } else input.blur()
+  })
+  // Never put a native login window over an unrelated document.
+  const waitForPanel = async (signal: AbortSignal) => {
+    props.onActivity?.('login')
+    if (!visible()) {
+      const pending = Promise.withResolvers<void>()
+      resume = pending.resolve
+      signal.addEventListener('abort', resume, { once: true })
+      try { await pending.promise }
+      finally {
+        signal.removeEventListener('abort', resume)
+        resume = undefined
+      }
+    }
+    signal.throwIfAborted()
+  }
 
   const saveHistory = (entries: Project[]) => {
     setHistory(entries)
@@ -47,7 +74,7 @@ export default function Research(props: {
     setQuestion('')
     setError('')
     scroll.scrollTop = 0
-    input.focus()
+    if (visible()) input.focus()
   }
   const account = async () => {
     const current = ++accountRequest
@@ -56,6 +83,7 @@ export default function Research(props: {
     if (email !== owner) {
       if (owner) {
         controller?.abort()
+        props.onActivity?.()
         open()
       }
       owner = email
@@ -87,7 +115,6 @@ export default function Research(props: {
     }
   }
   onSettled(() => {
-    input.focus()
     void account().catch(() => {})
     void ai.events(event => {
       if (event.method === 'account/login/completed' && signing() &&
@@ -113,6 +140,8 @@ export default function Research(props: {
     const text = question().trim()
     if (!text || controller || dialog.open) return
     const task = controller = new AbortController()
+    props.onActivity?.('running')
+    let outcome: ResearchActivity | undefined
     setError('')
     setStatus(t('Preparing research…'))
     // Waiting for a platform sign-in is user time. Preserve the remaining
@@ -125,8 +154,10 @@ export default function Research(props: {
       clearTimeout(deadline)
       remaining -= performance.now() - started
       try {
+        await waitForPanel(signal)
         return await connect(site, query, signal)
       } finally {
+        if (!signal.aborted) props.onActivity?.('running')
         started = performance.now()
         if (!signal.aborted) deadline = setTimeout(expire, Math.max(0, remaining))
       }
@@ -134,33 +165,37 @@ export default function Research(props: {
     try {
       const email = await account()
       task.signal.throwIfAborted()
-      if (!email) { dialog.showModal(); return }
+      if (!email) {
+        clearTimeout(deadline)
+        await waitForPanel(task.signal)
+        dialog.showModal()
+        return
+      }
       const current = project()
       const earlier = current?.versions ?? []
       const result = await research({ question: text, earlier, account: email,
         connect: props.siteSearch ? signInToSite : undefined },
         task.signal, setStatus)
-      task.signal.throwIfAborted()
-      if (!result.paragraphs.length) {
-        const gap = result.gaps.join(' ') || t('No usable evidence was found. Try a more specific question.')
-        setError([gap, ...result.missed.map(url => t('Not read') + ' · ' + url)].join('\n'))
-        return
-      }
+      if (task.signal.reason !== 'timeout' || !result.summary) task.signal.throwIfAborted()
+      if (disposed || owner !== email) return
       const updated = { id: current?.id ?? crypto.randomUUID(), versions: [...earlier, result] }
+      outcome = 'ready'
       open(updated)
       saveHistory([updated, ...history().filter(row => row.id !== updated.id)])
     } catch (reason) {
+      if (!task.signal.aborted || task.signal.reason === 'timeout') outcome = 'failed'
       if (!disposed && !task.signal.aborted) setError(message(reason))
       if (!disposed && task.signal.reason === 'timeout') setError(t('Research timed out after 15 minutes during “{0}”.', status()))
     } finally {
       clearTimeout(deadline)
       controller = undefined
       setStatus('')
+      if (!disposed) props.onActivity?.(visible() ? undefined : outcome)
     }
   }
   const ready = () => !!question().trim() && !status()
   return (
-    <section class="source-panel research" aria-label="Research" data-activate-on-release>
+    <section class="source-panel research" hidden={!visible()} aria-label="Research" data-activate-on-release>
       <header class="sources-heading">
         <button onClick={props.onClose} aria-label={t('Back')}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -168,8 +203,11 @@ export default function Research(props: {
           </svg>
         </button>
         <strong>Research</strong>
-        <Show when={project()}>
-          <button class="research-new" disabled={!!status()} onClick={() => open()}>＋ {t('New research')}</button>
+        <Show when={status()}>
+          <button class="research-new" onClick={props.onClose}>{t('Run in background')}</button>
+        </Show>
+        <Show when={project() && !status()}>
+          <button class="research-new" onClick={() => open()}>＋ {t('New research')}</button>
         </Show>
       </header>
       <div class="research-scroll" ref={scroll}>

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createComponent } from 'solid-js'
+import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 import { checkedDraft, checkedGroups, distinctPassages, limitPassage, type Group } from '../src/core/research'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -25,7 +25,7 @@ afterEach(() => {
 function fixture() {
   const listeners = new Set<(event: AiEvent) => void>()
   const emit = (event: AiEvent) => listeners.forEach(handler => handler(event))
-  const state = { loggedIn: true, supported: true, empty: false }
+  const state = { loggedIn: true, supported: true, empty: false, partial: false, repair: false }
   vi.spyOn(ai, 'account').mockImplementation(async () => state.loggedIn ? { email: options.account, plan: 'test' } : null)
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'mock' }])
   vi.spyOn(ai, 'newThread').mockResolvedValue('research')
@@ -54,8 +54,10 @@ function fixture() {
         ...group, finding: 'Observation ' + payload.passages[0].id,
         citations: [{ id: payload.passages[0].id, quote: payload.passages[0].text.slice(0, 32) }],
       }] },
-      research: { paragraphs: [answer], gaps: ['One case only'] },
-      review: { supported: state.supported, reason: 'Reversed claim' },
+      research: { paragraphs: (state.partial || state.repair) && !payload.revision
+        ? [answer, { kind: 'facts', text: 'Released on 2 June.', groups: [1] }] : [answer], gaps: ['One case only'] },
+      review: { supported: state.supported || (state.repair && payload.draft?.paragraphs.length === 1),
+        reason: 'Unverified date', confirmed: state.partial ? [1] : [], uncertainties: ['The date could not be established.'] },
     }
     const response = data[config?.purpose as keyof typeof data]
     emit({ method: 'item/completed', params: { threadId, turnId: 'turn',
@@ -112,19 +114,22 @@ it('searches again on older offline reports and checks previous evidence when no
   start.mockClear()
   state.empty = true
   state.supported = false
-  await expect(research({ ...options, earlier: [{ ...previous, web: false }] },
-    new AbortController().signal, () => {})).rejects.toThrow('Reversed claim')
-  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review'])
+  const result = await research({ ...options, earlier: [{ ...previous, web: false }] },
+    new AbortController().signal, () => {})
+  expect(result.paragraphs).toEqual([])
+  expect(result.groups[0].citations[0].quote).toBe(group.citations[0].quote)
+  expect(result.summary).toContain('原文')
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review', 'research', 'review'])
   expect(start.mock.calls[2][1]).toContain(group.citations[0].quote)
 })
 
-it('does not generate a report if there are no readable sources', async () => {
+it('returns a search summary without inventing claims when there are no readable sources', async () => {
   const { state, start } = fixture()
   state.empty = true
   const result = await research(options, new AbortController().signal, () => {})
   expect(start).toHaveBeenCalledTimes(2)
   expect(result.paragraphs).toEqual([])
-  expect(result.gaps.length).toBeGreaterThan(0)
+  expect(result.summary).toContain('没有读到')
 })
 
 function mount() {
@@ -157,7 +162,7 @@ it('searches online automatically for new questions and follow-ups without showi
   expect(host.querySelector('dialog[open]')).toBeNull()
 })
 
-it('resumes a keyword after login, opens evidence and revises one local project without overwriting on failure', async () => {
+it('resumes a keyword after login, opens evidence and keeps prior versions when a follow-up can only show original excerpts', async () => {
   const { state, emit, start } = fixture()
   state.loggedIn = false
   const { host, ask, click } = mount()
@@ -175,12 +180,18 @@ it('resumes a keyword after login, opens evidence and revises one local project 
   await vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(2))
   state.supported = false
   ask('Now what?')
-  await vi.waitFor(() => expect(host.querySelector('[role=alert]')?.textContent).toContain('Reversed claim'))
-  expect(host.querySelectorAll('option')).toHaveLength(2)
+  await vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(3))
+  expect(host.querySelector('[role=alert]')).toBeNull()
+  expect(host.querySelector('.research-answer')?.textContent).toContain('原文')
+  expect(host.querySelector('details[open]')?.textContent).toContain('cold builds unchanged')
   dispose!()
   const reopened = mount()
   await vi.waitFor(() => expect(reopened.host.querySelectorAll('.research-history > div')).toHaveLength(1))
   reopened.click('.research-history button')
+  expect(reopened.host.querySelector('.research-follow')?.textContent).toBe('Now what?')
+  const versions = reopened.host.querySelector('select')!
+  versions.value = '1'
+  afterUiEvent(() => versions.dispatchEvent(new Event('change', { bubbles: true })))
   expect(reopened.host.querySelector('.research-follow')?.textContent).toBe('What about CI?')
 })
 
@@ -255,7 +266,7 @@ it('checks both sessions before discovery and never searches or prompts again fo
   expect(host.querySelector('.source-login')).toBeNull()
   expect(siteSearch.start).toHaveBeenCalledTimes(2)
   expect(siteSearch.start).toHaveBeenLastCalledWith('zhihu', '构建缓存', undefined)
-  expect(host.querySelector('.research-meta')?.textContent).toContain('X 0/50')
+  expect(host.querySelector('.research-meta')?.textContent).toContain('X 0')
 })
 
 it('keeps the research running when a login prompt is left open beyond 15 minutes', async () => {
@@ -366,5 +377,102 @@ it('resumes the remaining research budget after sign-in and reports the timed-ou
     expect(ai.stop).toHaveBeenCalledOnce()
   } finally {
     vi.useRealTimers()
+  }
+})
+
+it('keeps a verified conclusion when only the date is unsupported and sends source metadata to review', async () => {
+  const { state, start, read } = fixture()
+  state.supported = false
+  state.partial = true
+  read.mockImplementation(async url => url === thread.url
+    ? { ...thread, publishedAt: '2026-06-01T00:00:00Z' } : page)
+  const result = await research(options, new AbortController().signal, () => {})
+  expect(result.paragraphs).toEqual([answer])
+  expect(result.gaps).toContain('The date could not be established.')
+  const review = JSON.parse(start.mock.calls.at(-1)![1])
+  expect(review.sources[0]).toMatchObject({ origin: 'official', publishedAt: '2026-06-01T00:00:00Z' })
+  expect(JSON.stringify(result)).not.toContain('Released on 2 June')
+})
+
+it('revises an unsupported draft once, independently verifies it and does not repeat searches', async () => {
+  const { state, start } = fixture()
+  state.supported = false
+  state.repair = true
+  const result = await research(options, new AbortController().signal, () => {})
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['discover', 'discover', 'extract', 'research', 'review', 'research', 'review'])
+  expect(JSON.parse(start.mock.calls[5][1]).revision.feedback).toBe('Unverified date')
+  expect(result.paragraphs).toEqual([answer])
+  expect(JSON.stringify(result)).not.toContain('Released on 2 June')
+})
+
+it('finishes sparse feeds early even when scrolling moves but the same text keeps returning', async () => {
+  fixture()
+  let id = 0
+  vi.mocked(siteSearch.poll).mockImplementation(async site => site === 'x'
+    ? JSON.stringify({ status: 'ready', paged: true, items: [{ href: 'https://x.com/u/status/' + ++id, excerpt: 'Repeated text' }] })
+    : '{"status":"empty"}')
+  const advance = vi.spyOn(siteSearch, 'advance').mockResolvedValue(true)
+  vi.useFakeTimers()
+  try {
+    const pending = research({ ...options, connect: vi.fn() }, new AbortController().signal, () => {})
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(advance).toHaveBeenCalledTimes(3)
+    const report = await pending
+    expect(report.coverage?.map(c => c.count)).toEqual([1, 0])
+    expect(report.coverage?.[0].issue).toBeUndefined()
+    expect(report.paragraphs).toEqual([answer])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('defers a background sign-in prompt until the panel returns, then resumes without restarting', async () => {
+  const { start } = fixture()
+  const [visible, show] = createSignal(true)
+  const activity = vi.fn()
+  const check = Promise.withResolvers<void>()
+  vi.mocked(siteSearch.check).mockImplementation(async () => check.promise)
+  vi.mocked(siteSearch.poll).mockImplementation(async site =>
+    site === 'login' ? null : site === 'zhihu' ? '{"status":"login"}' : '{"status":"empty"}')
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(Research, {
+    siteSearch: true, get visible() { return visible() }, onClose: () => show(false), onExternal() {}, onActivity: activity,
+  }), host)
+  const input = host.querySelector('textarea')!
+  input.value = 'Test'
+  afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+  afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  await vi.waitFor(() => expect(siteSearch.check).toHaveBeenCalledTimes(2))
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.research-new')!.click())
+  check.resolve()
+  await vi.waitFor(() => expect(activity).toHaveBeenLastCalledWith('login'))
+  expect(host.querySelector('.source-login')).toBeNull()
+  expect(start).not.toHaveBeenCalled()
+  afterUiEvent(() => show(true))
+  await vi.waitFor(() => expect(host.querySelector('.zhihu-login[open]')).not.toBeNull())
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.zhihu-method')!.click())
+  expect(host.querySelector('.zhihu-full')).not.toBeNull()
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-login button')!.click())
+  await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  expect(siteSearch.check).toHaveBeenCalledTimes(2)
+})
+
+it('keeps source excerpts on a late timeout but respects cancellation and account changes', async () => {
+  const { state } = fixture()
+  for (const reason of ['timeout', 'cancel', 'account']) {
+    const task = new AbortController()
+    const run = research(options, task.signal, stage => {
+      if (!stage.includes('复核')) return
+      if (reason === 'account') state.loggedIn = false
+      else task.abort(reason)
+    })
+    if (reason === 'timeout') {
+      const report = await run
+      expect(report.summary).toContain('中断')
+      expect(report.paragraphs).toEqual([])
+      expect(report.groups[0].citations[0].quote).toBe(page.text)
+      expect(JSON.stringify(report)).not.toContain(answer.text)
+    } else if (reason === 'cancel') await expect(run).rejects.toBe('cancel')
+    else await expect(run).rejects.toThrow()
   }
 })

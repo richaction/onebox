@@ -15,7 +15,12 @@ vi.mock('@tauri-apps/api/path', { spy: true })
 vi.mock('@tauri-apps/api/core', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/core')>(), isTauri: () => true, invoke: async () => null,
 }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: async () => () => {} }) }))
+let requestClose: (event: { preventDefault(): void }) => Promise<void>
+const minimize = vi.fn(async () => {})
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+  onCloseRequested: async (handler: typeof requestClose) => { requestClose = handler; return () => {} },
+  minimize,
+}) }))
 let dragEvent: ((event: { payload: DragDropEvent }) => void) | undefined
 vi.mock('@tauri-apps/api/webview', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/webview')>(),
@@ -776,4 +781,55 @@ it('relinks a missing asset in its source document while preserving the page fra
   click('.asset-check-row details button + button')
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith(doc.path, expect.stringContaining('assets/new.pdf#page=3'), '第一版'))
   expect(scan).toHaveBeenCalledTimes(2)
+})
+
+it('keeps research alive while editing, announces completion and opens the exact result', async () => {
+  const { ai } = await import('../src/io/ai')
+  const engine = await import('../src/io/research')
+  const account = 'background@test'
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: account, plan: 'test' })
+  vi.spyOn(ai, 'events').mockResolvedValue(() => {})
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof engine.research>>>()
+  const run = vi.spyOn(engine, 'research').mockImplementation(() => pending.promise)
+  setup('第一版')
+  const element = mount()
+  const editor = await openDocument(element)
+  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLButtonElement>(selector)!.click())
+  try {
+    click('.source-search-toggle')
+    const input = element.querySelector<HTMLTextAreaElement>('.research textarea')!
+    input.value = 'Rattle'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    afterUiEvent(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+    click('.research-new')
+    expect(element.querySelector('.research[hidden]')).not.toBeNull()
+    expect(element.querySelector('.research-dot')?.getAttribute('data-state')).toBe('running')
+    click('.source-search-toggle')
+    expect(element.querySelector('.research textarea')).toBe(input)
+    expect(input.value).toBe('Rattle')
+    click('.sources-heading button')
+    const dialog = await import('@tauri-apps/plugin-dialog')
+    vi.mocked(dialog.message).mockResolvedValueOnce('最小化并继续研究')
+    const preventDefault = vi.fn()
+    await requestClose({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(minimize).toHaveBeenCalledOnce()
+    editor.view.focus()
+    editor.commands.insertContent('后台编辑')
+    expect(run.mock.calls[0][1].aborted).toBe(false)
+    pending.resolve({ question: 'Rattle', web: true, created: Date.now(), groups: [], sources: [], missed: [],
+      gaps: [], duplicates: 0, paragraphs: [{ kind: 'conclusion', text: 'Verified result', groups: [] }] })
+    await vi.waitFor(() => expect(element.querySelector('.research-notice')?.textContent).toContain('研究完成'))
+    expect(document.activeElement).toBe(editor.view.dom)
+    expect(editor.getText()).toContain('后台编辑')
+    expect(element.querySelector('.source-search-toggle .research-dot')?.getAttribute('data-state')).toBe('ready')
+    click('.research-notice button')
+    expect(element.querySelector('.research-answer')?.textContent).toContain('Verified result')
+    expect(element.querySelector('.research-notice')).toBeNull()
+    expect(element.querySelector('.source-search-toggle .research-dot')).toBeNull()
+    expect(run).toHaveBeenCalledOnce()
+  } finally {
+    localStorage.removeItem('onebox.research.v1.' + account)
+  }
 })

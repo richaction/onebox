@@ -25,11 +25,12 @@ export default function ResearchReport(props: { report: Report; question: string
       <time>{new Date(report.created).toLocaleDateString()}</time>
       <span>{t('{0} sources · {1} evidence groups', report.sources.length, report.groups.length)}</span>
       <For each={report.coverage ?? []}>{entry =>
-        <span>{siteName(entry.site)} {entry.count}/50</span>
+        <span>{siteName(entry.site)} {entry.count}</span>
       }</For>
       <Show when={report.duplicates}><span>{t('{0} duplicates merged', report.duplicates)}</span></Show>
       <button onClick={copyReport}>{copy() || t('Copy report')}</button>
     </div>
+    <Show when={report.summary}><p class="research-answer">{report.summary}</p></Show>
     <For each={report.paragraphs}>{(p, index) =>
       <>
         <Show when={p.kind !== report.paragraphs[index() - 1]?.kind}><h2>{sectionName(p.kind)}</h2></Show>
@@ -48,7 +49,7 @@ export default function ResearchReport(props: { report: Report; question: string
     <Show when={report.groups.length}>
       <h2>{t('Evidence')}</h2>
       <For each={report.groups}>{(group, i) =>
-        <details id={'research-group-' + (i() + 1)}>
+        <details open={!!report.summary && i() < 3} id={'research-group-' + (i() + 1)}>
           <summary><strong>{i() + 1} · {groupName(group.kind)}</strong> {group.finding}</summary>
           <For each={group.citations}>{citation => {
             const source = report.sources[citation.id - 1]
@@ -62,7 +63,7 @@ export default function ResearchReport(props: { report: Report; question: string
         </details>
       }</For>
     </Show>
-    <details class="research-coverage">
+    <details class="research-coverage" open={!!report.summary}>
       <summary>{t('Materials reviewed and access gaps')}</summary>
       <p>{report.web ? t('Some sources may contain only part of the original text or discussion.') : t('Only previously cited passages were used.')}</p>
       <For each={report.coverage ?? []}>{entry =>

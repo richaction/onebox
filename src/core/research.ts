@@ -19,6 +19,7 @@ export type Group = {
 export type Paragraph = { kind: 'conclusion' | 'facts' | 'analysis' | 'action'; text: string; groups: number[] }
 export type Draft = { paragraphs: Paragraph[]; gaps: string[] }
 export type Report = Draft & {
+  summary?: string
   question: string
   created: number
   sources: Source[]
@@ -71,14 +72,18 @@ export function limitPassage(text: string, budget: number) {
   return opening + cut + ending
 }
 
+export function matchesSources(group: Group, sources: Passage[]) {
+  return group.citations.length > 0 && group.citations.every(({ id, quote }) =>
+    Number.isSafeInteger(id) && !!normalize(quote) && !!sources[id - 1] &&
+    sources[id - 1].text.split(cut).some(part => normalize(part).includes(normalize(quote))))
+}
+
 export function checkedGroups(groups: Group[], sources: Passage[]) {
   const merged = new Map<string, Group>()
   for (const group of groups) {
     const finding = normalize(group.finding)
     if (!finding) continue
-    if (!group.citations.length || group.citations.some(({ id, quote }) =>
-      !Number.isSafeInteger(id) || !normalize(quote) || !sources[id - 1] ||
-      !sources[id - 1].text.split(cut).some(part => normalize(part).includes(normalize(quote))))) {
+    if (!matchesSources(group, sources)) {
       throw new Error(t('A citation could not be matched to its source.'))
     }
     const key = group.kind + ':' + finding
@@ -122,6 +127,7 @@ export const groupName = (kind: Group['kind']) => ({
 
 export function reportText(question: string, report: Report) {
   const lines = [question, ...(report.question === question ? [] : [report.question])]
+  if (report.summary) lines.push(report.summary)
   for (const p of report.paragraphs) lines.push(sectionName(p.kind), p.text + ' ' + p.groups.map(id => '[' + id + ']').join(' '))
   if (report.gaps.length) lines.push(t('Open questions'), ...report.gaps)
   report.groups.forEach((group, i) => {

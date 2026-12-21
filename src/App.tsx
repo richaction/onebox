@@ -9,12 +9,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
-import Research from './ui/Research'
+import Research, { type ResearchActivity } from './ui/Research'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { open, save } from '@tauri-apps/plugin-dialog'
+import { message as showMessage, open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
 import type { Node, Slice } from '@tiptap/pm/model'
 import { replacePastedImageSources } from './core/pastedImages'
@@ -146,6 +146,25 @@ export default function App() {
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
   const [searching, setSearching] = createSignal(false)
+  const [researchActivity, setResearchActivity] = createSignal<ResearchActivity>()
+  const researchBusy = () => researchActivity() === 'running' || researchActivity() === 'login'
+  const researchLabel = () => {
+    switch (researchActivity()) {
+      case 'running': return t('Research in progress')
+      case 'login': return t('Sign in to continue research')
+      case 'ready': return t('Research complete')
+      case 'failed': return t('Research interrupted')
+      default: return 'Research'
+    }
+  }
+  const [noticeVisible, setNoticeVisible] = createSignal(false)
+  createEffect(researchActivity, activity => {
+    setNoticeVisible(!!activity && activity !== 'running')
+    if (activity === 'ready' || activity === 'failed') {
+      const timer = setTimeout(() => setNoticeVisible(false), 8000)
+      return () => clearTimeout(timer)
+    }
+  })
   // The side browser: a page opened from a document link, with the link's text while it still exists.
   const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
   createEffect(() => [path(), loading(), preview()] as const, () => {
@@ -313,6 +332,7 @@ export default function App() {
   const sideBrowserAvailable = mac
   const toggleSearch = () => {
     if (browser()) closeBrowser()
+    if (!researchBusy()) setResearchActivity(undefined)
     setSearching(open => !open)
   }
   let browserRequests = 0
@@ -1661,7 +1681,7 @@ export default function App() {
     }
     const { subtitleOperationInProgress } = await import('./io/videoSubtitles')
     if (subtitleOperationInProgress()) throw new Error(t('Wait for the caption task to finish'))
-    if (document.querySelector('.ai-send-stop, .editor-inline-ai, .video-job[data-state="busy"], .video-caption-edit')) {
+    if (researchBusy() || document.querySelector('.ai-send-stop, .editor-inline-ai, .video-job[data-state="busy"], .video-caption-edit')) {
       throw new Error(t('Finish the current AI task, media import or caption edit before reloading.'))
     }
     if (restoringWorkspace() || workspaceImporting() || workspaceMoving() || busy || developmentPreparing || !handle) {
@@ -1782,10 +1802,29 @@ export default function App() {
     }
     window.addEventListener('focus', onWindowFocus)
     const fileDrops = desktop ? listenForFileDrops().catch(() => { setFailure(t('Import failed')) }) : undefined
+    let decidingClose = false
     const listener = getCurrentWindow().onCloseRequested(async (event) => {
-      if (busy || !handle) {
+      if (busy || !handle || decidingClose) {
         event.preventDefault()
         return
+      }
+      if (researchBusy()) {
+        decidingClose = true
+        try {
+          const yes = t('Minimize and continue')
+          const no = t('Stop and quit')
+          const choice = await showMessage(t('Research is still running. Quitting Onebox will stop it.'), {
+            title: 'Onebox', buttons: { yes, no, cancel: t('Cancel') },
+          })
+          if (choice !== no && choice !== 'No') {
+            event.preventDefault()
+            if (choice === yes || choice === 'Yes') await getCurrentWindow().minimize()
+            return
+          }
+        } catch {
+          event.preventDefault()
+          return
+        } finally { decidingClose = false }
       }
       if (!await saveTitle()) {
         event.preventDefault()
@@ -2005,14 +2044,17 @@ export default function App() {
             title={`${sidebarLabel()}（${mac ? '⌘' : 'Ctrl+'}\\）`} onClick={toggleSidebar}>
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
-          <Show when={!preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion()}>
+          <Show when={!!researchActivity() || searching() || (!preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion())}>
             <button type="button" class="source-search-toggle" data-activate-on-release
-              aria-expanded={searching() ? 'true' : 'false'} title="Research"
+              aria-expanded={searching() ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
               onClick={toggleSearch}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
               </svg>
               Research
+              <Show when={researchActivity()}>{activity =>
+                <span class="research-dot" data-state={activity()} aria-hidden="true" />
+              }</Show>
             </button>
           </Show>
         </header>
@@ -2029,8 +2071,8 @@ export default function App() {
           </div>
         </Show>
         <div class="editor-content">
-          <Show when={searching()}>
-            <Research onClose={toggleSearch} siteSearch={mac}
+          <Show when={searching() || !!researchActivity()}>
+            <Research visible={searching()} onActivity={setResearchActivity} onClose={toggleSearch} siteSearch={mac}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
           </Show>
           <div inert={searching() || !!selectionPreview()}
@@ -2141,6 +2183,15 @@ export default function App() {
           )}</Show>
         </div>
       </div>
+      <Show when={noticeVisible() && !searching() && !selectionPreview() && !!researchActivity()}>
+        <div class="research-notice" role="status">
+          <button type="button" onClick={toggleSearch}>
+            <span class="research-dot" data-state={researchActivity()} />
+            {researchLabel()} <span aria-hidden="true">→</span>
+          </button>
+          <button type="button" aria-label={t('Dismiss notification')} onClick={() => setNoticeVisible(false)}>×</button>
+        </div>
+      </Show>
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? t('Loading') : saving() ? t('Saving') : workspaceMoving() ? t('Moving') : workspaceImporting() ? t('Importing') : activeFile() && (preview() || readonly()) ? t('Read-only') : ''}</span>

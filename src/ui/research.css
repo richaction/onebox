@@ -42,3 +42,27 @@
 .research-login { color: var(--ob-text); background: var(--ob-bg-overlay); border: 1px solid var(--ob-border); border-radius: 14px; padding: 24px; max-width: min(360px, 84vw); }
 .research-login strong { font-size: 16px; }
 .research-login::backdrop { background: var(--ob-dialog-scrim); }
+
+.source-panel.research[hidden] { display: none; }
+.research-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: light-dark(#188459, #66c79c); margin-inline: 2px;
+}
+.research-dot[data-state="login"], .research-dot[data-state="failed"] { background: light-dark(#be6719, #ffb16f); }
+.research-dot[data-state="running"] {
+  width: 9px; height: 9px; background: transparent; border: 1.5px solid currentColor;
+  border-right-color: transparent; animation: research-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .research-dot[data-state="running"] { animation: none; } }
+.research-notice {
+  position: fixed; z-index: 20; bottom: 42px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; padding: 4px; border-radius: 12px;
+  color: var(--ob-text); background: var(--ob-bg-overlay); border: 1px solid var(--ob-border);
+  box-shadow: 0 4px 20px #0002; font-size: 13px;
+}
+.research-notice button {
+  display: inline-flex; align-items: center; gap: 9px; white-space: nowrap;
+  background: transparent; color: inherit; font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 10px;
+}
+.research-notice button:last-child { color: var(--ob-text-secondary); }
+.research-notice button:hover { background: var(--ob-bg-hover); }
