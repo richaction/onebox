@@ -26,7 +26,9 @@ function Visual(props: { visual: ReportVisual; reveal: (id: number) => void }) {
   </figure>
 }
 
-export default function ResearchReport(props: { report: Report; question: string; onExternal: (url: string) => void }) {
+type ReportProps = { report: Report; onExternal: (url: string) => void }
+
+export default function ResearchReport(props: ReportProps & { question: string }) {
   const [copy, setCopy] = createSignal('')
   const report = props.report
   const media = reportMedia(report)
@@ -105,6 +107,12 @@ export default function ResearchReport(props: { report: Report; question: string
       <h2>{t('Open questions')}</h2>
       <For each={report.gaps}>{gap => <p>{gap}</p>}</For>
     </Show>
+  </article>
+}
+
+export function ResearchEvidence(props: ReportProps) {
+  const report = props.report
+  return <section class="research-evidence">
     <Show when={report.groups.length}>
       <h2>{t('Evidence')}</h2>
       <For each={report.groups}>{(group, i) =>
@@ -140,5 +148,5 @@ export default function ResearchReport(props: { report: Report; question: string
       }</For>
       <For each={report.missed}>{url => <div>{t('Not read')} · {url}</div>}</For>
     </details>
-  </article>
+  </section>
 }

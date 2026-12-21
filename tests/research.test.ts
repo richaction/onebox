@@ -6,7 +6,7 @@ import { ai, type AiEvent } from '../src/io/ai'
 import { research, researchPages } from '../src/io/research'
 import { siteSearch } from '../src/io/siteSearch'
 import Research from '../src/ui/Research'
-import ResearchReport from '../src/ui/ResearchReport'
+import ResearchReport, { ResearchEvidence } from '../src/ui/ResearchReport'
 import { afterUiEvent } from './uiEvents'
 
 const page = { url: 'https://example.org/release', title: 'Release notes', text: 'Faster with warm cache.' }
@@ -158,7 +158,12 @@ it('searches online automatically for new questions and follow-ups without showi
   expect(host.querySelector('.research-body')?.textContent).not.toMatch(/联网检索|搜资料|摘录|各取最多/)
   ask('build cache')
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  const order = () => [...host.querySelectorAll('.research-report, .research-box, .research-running, .research-evidence, .research-coverage')]
+    .map(element => element.className)
+  expect(order()).toEqual(['research-report', 'research-box', 'research-evidence', 'research-coverage'])
   ask('What about CI?')
+  expect(host.querySelector('.research-box .research-submit')?.textContent).toContain('取消')
+  expect(order()).toEqual(['research-report', 'research-box', 'research-running', 'research-evidence', 'research-coverage'])
   await vi.waitFor(() => expect(host.querySelectorAll('option')).toHaveLength(2))
   expect(start.mock.calls.filter(call => call[4]?.purpose === 'discover')).toHaveLength(4)
   expect(vi.mocked(siteSearch.start).mock.calls.map(call => call[0])).toEqual(['x', 'zhihu', 'x', 'zhihu'])
@@ -292,14 +297,13 @@ it('keeps the research running when a login prompt is left open beyond 15 minute
     await vi.advanceTimersByTimeAsync(16 * 60000)
     afterUiEvent(() => {})
     expect(host.querySelector('.source-login[open]')).not.toBeNull()
-    click('.source-login button')
-    await vi.advanceTimersByTimeAsync(100)
-    afterUiEvent(() => {})
-    expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text)
-    expect(host.querySelector('[role=alert]')).toBeNull()
   } finally {
     vi.useRealTimers()
   }
+  // Fingerprinting completes asynchronously outside the simulated clock.
+  click('.source-login button')
+  await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  expect(host.querySelector('[role=alert]')).toBeNull()
 })
 
 it('continues to Zhihu and reviews the evidence even if X stops responding', async () => {
@@ -677,7 +681,10 @@ it('renders proportional bars with clickable evidence and handles a saved timeli
   const groups = ['20ms', '10ms'].map(quote => ({ ...group, citations: [{ id: 1, quote }] }))
   const report = { question: 'Timing', created: 1, web: true, duplicates: 0, missed: [], gaps: [], paragraphs: [answer],
     sources: [{ id: 1, title: 'Results' }], groups, visual }
-  const show = () => render(() => createComponent(ResearchReport, { report, question: report.question, onExternal: vi.fn() }), host)
+  const show = () => render(() => [
+    createComponent(ResearchReport, { report, question: report.question, onExternal: vi.fn() }),
+    createComponent(ResearchEvidence, { report, onExternal: vi.fn() }),
+  ], host)
   dispose = show()
   expect([...host.querySelectorAll<HTMLElement>('.research-track span')].map(node => node.style.width)).toEqual(['100%', '50%'])
   host.querySelectorAll<HTMLButtonElement>('.research-visual button')[1].click()

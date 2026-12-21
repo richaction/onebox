@@ -5,7 +5,7 @@ import { research } from '../io/research'
 import type { Connect } from '../io/researchSites'
 import { researchKey, type Project } from '../core/research'
 import { createSiteLogin } from './SiteLogin'
-import ResearchReport from './ResearchReport'
+import ResearchReport, { ResearchEvidence } from './ResearchReport'
 import './sourceSearch.css'
 import './research.css'
 
@@ -282,6 +282,9 @@ export default function Research(props: {
           <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
             {t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
           </small>
+          <Show when={report()} keyed>{item =>
+            <ResearchEvidence report={item} onExternal={props.onExternal} />
+          }</Show>
           <Show when={history().length && !project()}><History /></Show>
         </div>
       </div>

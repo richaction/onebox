@@ -33,11 +33,13 @@
 .research-history button:first-child :is(strong, span) { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .research-history button:first-child strong { font-size: 14px; font-weight: 550; color: var(--ob-text); }
 .research select { width: auto; max-width: 100%; margin-bottom: 16px; padding: 5px; background: var(--ob-bg); border: 1px solid var(--ob-border); border-radius: 6px; }
-.research-report { margin-bottom: 28px; font-size: 15px; line-height: 1.8; user-select: text; }
+.research-report, .research-evidence { font-size: 15px; line-height: 1.8; user-select: text; }
+.research-report { margin-bottom: 28px; }
+.research-evidence { margin-top: 28px; }
 .research-meta { flex-wrap: wrap; margin: 10px 0 22px; gap: 10px; }
 .research-meta button { margin-left: auto; }
-.research-report h2 { font-size: 16px; margin: 26px 0 6px; }
-.research-report p { margin: 6px 0 12px; white-space: pre-line; }
+.research-report h2, .research-evidence h2 { font-size: 16px; margin: 26px 0 6px; }
+.research-report p, .research-evidence p { margin: 6px 0 12px; white-space: pre-line; }
 .research-answer { font-size: 17px; }
 .research .research-ref { display: inline-block; vertical-align: .18em; margin-left: 4px; padding: 0 5px; color: var(--ob-text); background: var(--ob-bg-hover); font-size: 11px; font-weight: 600; }
 .research .research-ref:enabled:hover { background: var(--ob-bg-active); }
