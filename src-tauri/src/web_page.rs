@@ -237,13 +237,25 @@ fn x_trends(html: &str) -> Result<String, String> {
     let latest = timeline.iter().next().ok_or("X trends unavailable")?;
     let timestamp = latest.select("h3").attr("data-timestamp")
         .and_then(|s| s.parse::<f64>().ok()).ok_or("Missing trend timestamp")?;
-    let mut seen = std::collections::HashSet::new();
-    let mut topics = Vec::new();
-    let mut snapshots = timeline.iter().take(7).peekable();
+    #[derive(serde::Serialize)]
+    struct Trend {
+        title: String,
+        count: Option<u64>,
+        rank: usize,
+        previous: Option<usize>,
+        timestamp: f64,
+        appearances: usize,
+        peak: usize,
+    }
+    let mut seen = std::collections::HashMap::<String, usize>::new();
+    let mut topics = Vec::<Trend>::new();
+    // Older snapshots are a reserve only when the current edition has too few new topics.
+    let mut snapshots = timeline.iter().take(24).peekable();
     while let Some(card) = snapshots.next() {
         let Some(at) = card.select("h3").attr("data-timestamp")
             .and_then(|s| s.parse::<f64>().ok()) else { continue };
-        if !(0.0..=21600.0).contains(&(timestamp - at)) { continue }
+        if !(0.0..86400.0).contains(&(timestamp - at)) { continue }
+        let mut in_snapshot = std::collections::HashSet::new();
         let previous: Vec<_> = snapshots.peek().map(|older| {
             older.select(".trend-card__list .trend-link").iter()
                 .take(50).map(|a| a.text().trim().to_lowercase()).collect()
@@ -251,12 +263,20 @@ fn x_trends(html: &str) -> Result<String, String> {
         for (i, row) in card.select(".trend-card__list li").iter().take(50).enumerate() {
             let title = row.select(".trend-link").text().trim().to_owned();
             let key = title.to_lowercase();
-            if title.is_empty() || title.len() > 500 || !seen.insert(key.clone()) { continue }
+            if title.is_empty() || title.len() > 500 || !in_snapshot.insert(key.clone()) { continue }
+            if let Some(&index) = seen.get(&key) {
+                let topic = &mut topics[index];
+                topic.appearances += 1;
+                topic.peak = topic.peak.min(i + 1);
+                continue;
+            }
             let count = row.select(".tweet-count").attr("data-count").and_then(|s| s.parse::<u64>().ok());
             let before = previous.iter().position(|name| *name == key).map(|n| n + 1);
-            topics.push(serde_json::json!({
-                "title": title, "count": count, "rank": i + 1, "previous": before, "timestamp": at
-            }));
+            seen.insert(key, topics.len());
+            topics.push(Trend {
+                title, count, rank: i + 1, previous: before, timestamp: at,
+                appearances: 1, peak: i + 1,
+            });
         }
     }
     Ok(serde_json::json!({"timestamp":timestamp, "data":topics}).to_string())
@@ -350,6 +370,8 @@ mod tests {
         assert_eq!(rows[2]["timestamp"], 1797903869.023);
         assert_eq!(rows[0]["count"], 45989);
         assert_eq!(rows[0]["previous"], 2);
+        assert_eq!(rows[0]["appearances"], 2);
+        assert_eq!(rows[0]["peak"], 1);
         assert!(rows[1]["count"].is_null());
         assert!(x_trends("<h1>No timeline</h1>").is_err());
     }

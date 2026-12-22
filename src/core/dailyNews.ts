@@ -1,6 +1,9 @@
 export const feeds = ['weibo', 'x', 'zhihu'] as const
 export type Feed = typeof feeds[number]
 export const hours = [8, 12, 18] as const
+export const minimumStories = 50
+const targetStories = 100
+const hour = 3600000
 export type Headline = {
   feed: Feed
   url: string
@@ -11,6 +14,8 @@ export type Headline = {
   posts?: number
   answers?: number
   previous?: number
+  appearances?: number
+  peak?: number
   earlier?: number
 }
 export type Quote = { text: string; url: string }
@@ -20,7 +25,27 @@ export type Edition = {
   candidates?: Partial<Record<Feed, number>>
 }
 export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number }
-export const topicSummary = (story: Story, row: Headline) => row.summary || story.listings.find(item => item.summary)?.summary || story.quote?.text
+
+// Interleave original sentences so one long introduction cannot bury the
+// second source. Keep different figures and qualifications intact.
+export function topicSummary(story: Story, row: Headline) {
+  const sources = [row, ...story.listings.filter(item => item.url !== row.url)]
+  const parts = sources.map(item => item.summary.split(/(?<=[。！？!?])|(?<=\.)\s+/u))
+  const seen = new Set([normalized(row.title)])
+  const sentences: string[] = []
+  for (let i = 0; i < Math.max(...parts.map(p => p.length)); i++) {
+    for (const source of parts) {
+      const sentence = source[i]?.trim()
+      if (!sentence) continue
+      const key = normalized(sentence)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      sentences.push(sentence)
+    }
+    if (sentences.join(' ').length >= 220) break
+  }
+  return sentences.length ? excerpt(sentences.join(' '), 220) : story.quote?.text
+}
 
 export function quoteSite(url: string) {
   if (/^https:\/\/x\.com\/(?:\w+|i\/web)\/status\/\d+\/?$/.test(url)) return 'x'
@@ -63,9 +88,9 @@ export function allowedStory(feed: Feed, link: string) {
 }
 
 const plain = (value: unknown) => typeof value === 'string' ? value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : ''
-function excerpt(text: string) {
-  if (text.length <= 160) return text
-  const first = text.slice(0, 160)
+function excerpt(text: string, limit = 160) {
+  if (text.length <= limit) return text
+  const first = text.slice(0, limit)
   const end = first.lastIndexOf('。')
   return end >= 40 ? first.slice(0, end + 1) : first + '…'
 }
@@ -83,24 +108,26 @@ export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
     if (!Number.isFinite(age) || age < -5 * 60000 || age > 6 * 3600000) return []
   }
   const rows: Headline[] = []
-  for (const [i, item] of data.data.slice(0, feed === 'x' ? 350 : 100).entries()) {
+  for (const [i, item] of data.data.slice(0, feed === 'x' ? 24 * 50 : 100).entries()) {
     const title = plain(item?.title)
     if (!title || title.length > 300) continue
     const url = feed === 'weibo' ? 'https://s.weibo.com/weibo?q=' + encodeURIComponent(title)
       : feed === 'x' ? 'https://x.com/search?q=' + encodeURIComponent(title)
       : typeof item.link === 'string' ? item.link.split(/[?#]/)[0] : ''
     if (!allowedStory(feed, url)) continue
-    const summary = plain(item.detail)
-    const row: Headline = { feed, url, title, summary: summary === title ? '' : excerpt(summary), rank: i + 1 }
+    const summary = plain(item.detail) || plain(item.description) || plain(item.summary)
+    const row: Headline = { feed, url, title, summary: normalized(summary) === normalized(title) ? '' : excerpt(summary), rank: i + 1 }
     if (feed === 'x') {
       if (item.timestamp != null && item.timestamp !== data.timestamp) {
         const at = item.timestamp * 1000
-        if (!Number.isFinite(at) || at > data.timestamp * 1000 || now - at > 6 * 3600000) continue
+        if (!Number.isFinite(at) || at > data.timestamp * 1000 || now - at >= 24 * hour) continue
         row.earlier = at
       }
       row.rank = count(item.rank) ?? row.rank
       row.posts = count(item.count)
       row.previous = count(item.previous)
+      row.appearances = count(item.appearances)
+      row.peak = count(item.peak)
     } else if (feed === 'weibo') {
       row.heatLabel = count(item.hot_value)?.toLocaleString('en-US')
     } else {
@@ -142,6 +169,25 @@ export function boardOrder(a: Headline, b: Headline) {
     || a.rank - b.rank || feeds.indexOf(a.feed) - feeds.indexOf(b.feed)
 }
 
+// Use a bounded preference in the combined feed only. ASCII word boundaries
+// keep "AI" in a Chinese headline while excluding names such as Shanghai.
+const ai = /人工智能|大模型|生成式模型|智能体|深度学习|机器学习|算力|具身智能|通义千问|豆包模型|智谱|文心一言|大语言模型|\b(?:ai|agi|llms?|openai|chatgpt|gpt|anthropic|claude|deepseek|qwen|grok|gemini|copilot|codex|artificial intelligence|machine learning|generativeai)\b/i
+const tech = /科技|芯片|半导体|光刻机|机器人|自动驾驶|新能源车|量子计算|航天|火箭|卫星|英伟达|新款手机|操作系统|开源|数据中心|网络安全|\b(?:nvidia|gpu|chipsets?|semiconductors?|robotics|iphone|spacex|starlink|cybersecurity|technology|quantum computing)\b/i
+
+function preference(listings: Headline[]) {
+  const text = listings.map(row => row.title).join(' ')
+  return ai.test(text) ? 1.8 : tech.test(text) ? 1.4 : 1
+}
+
+export function rankStories(stories: Story[]) {
+  return stories.map(story => {
+    const active = story.listings.filter(row => !row.earlier)
+    const base = active.length ? 100 / (active[0].rank + 3) + (active.length - 1) * 12 : 0
+    const context = active.some(row => row.summary) ? 1.12 : 1
+    return { story, score: base * preference(active) * context }
+  }).sort((a, b) => b.score - a.score).slice(0, targetStories).map(row => row.story)
+}
+
 export function brief(rows: Headline[], history: Edition[], now: number): Story[] {
   const slot = newsSlot(now)
   // Once a week holds thousands of headlines, compare only possible matches.
@@ -170,7 +216,10 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
   }
   for (const row of [...rows].sort(boardOrder)) {
     // Take the full current boards. Only backfill from earlier X snapshots as needed.
-    if (row.earlier && groups.length >= 130) break
+    if (row.earlier) {
+      const age = now - row.earlier
+      if (age >= 24 * hour || groups.length >= (age > 6 * hour ? minimumStories : targetStories)) break
+    }
     const key = fingerprint(row)
     const group = groups.find(matches => matches.keys.some(other => sameEvent(other, key)))
     if (group?.keys.some(other => other.item.feed === row.feed)) continue
@@ -190,13 +239,12 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
   }
   // The three platforms use incompatible metrics. Compare ranks and independent
   // appearances, and show each raw metric only alongside its own platform.
-  return groups.map(({ keys, update }) => {
+  return rankStories(groups.map(({ keys, update }) => {
     const listings = keys.map(key => key.item)
     const best = listings[0].rank
     const active = listings.filter(row => !row.earlier).length
-    const score = active ? 100 / (best + 3) + (active - 1) * 12 : 0
     const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
-    return { story: { listings, heat, update, quote }, score }
-  }).sort((a, b) => b.score - a.score).map(row => row.story)
+    return { listings, heat, update, quote }
+  }))
 }

@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
-import { allowedStory, brief, feeds, newsSlot, quoteSite, readFeed, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
+import { allowedStory, brief, feeds, minimumStories, newsSlot, quoteSite, rankStories, readFeed, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 
 const key = 'onebox.daily-news.v2'
@@ -16,6 +16,7 @@ function restore(): Edition[] {
         && story.listings.length && story.listings.every(row =>
         feeds.includes(row.feed) && allowedStory(row.feed, row.url) && Number.isInteger(row.rank)
         && typeof row.title === 'string' && typeof row.summary === 'string'))).slice(0, 21)
+      .map(e => ({ ...e, stories: rankStories(e.stories) }))
   } catch { return [] }
 }
 
@@ -72,7 +73,9 @@ export function createDailyNews() {
     const history = editions()
     const current = history.find(entry => entry.slot === slot)
     // Upgrade the current ten-per-board edition once, retaining older briefs.
-    const sources = refresh || !current?.candidates ? feeds : current.missing
+    const topUp = current && current.stories.length < minimumStories && !current.missing.length
+      && now - current.fetched >= retryDelay
+    const sources = refresh || topUp || !current?.candidates ? feeds : current.missing
     if (!sources.length || (!force && (attempts >= 3 || now < retryAt))) return
     running = true
     attempts++
@@ -99,8 +102,22 @@ export function createDailyNews() {
         else candidates[feed] ??= retained.filter(row => row.feed === feed).length
       })
       const latest = editions()
+      // A thin edition can grow on a later poll. Keep topics that just
+      // dropped out of the rankings, and mark their original snapshot time.
+      if (topUp) {
+        const incoming = new Set(rows.map(row => row.url))
+        for (const row of current.stories.flatMap(story => story.listings)) {
+          if (!incoming.has(row.url) && !missing.includes(row.feed)) {
+            retained.push({ ...row, earlier: row.earlier ?? current.fetched })
+            candidates[row.feed] = (candidates[row.feed] ?? 0) + 1
+          }
+        }
+      }
       const stories = brief([...retained, ...rows], latest, now)
+      const added = !current || stories.some(story => !current.stories.some(old =>
+        old.listings.some(row => row.url === story.listings[0].url)))
       const edition = { slot, fetched: now, stories, missing, candidates }
+      if (!added && current.fetched <= read()) markRead(now)
       persist([edition, ...latest.filter(e => e.slot !== slot && e.slot > now - week)].slice(0, 21))
     } finally {
       retryAt = Date.now() + retryDelay

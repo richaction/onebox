@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { boardOrder, feeds, hours, quoteSite, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { boardOrder, feeds, hours, quoteSite, topicSummary, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
 import './dailyNews.css'
@@ -43,7 +43,7 @@ export default function DailyNewsPanel(props: {
     const feed = filter()
     const rows = (current()?.stories ?? []).flatMap(story => {
       const row = feed ? story.listings.find(item => item.feed === feed) : story.listings[0]
-      return row ? [{ story, row, summary: row.summary ? row : story.listings.find(item => item.summary) }] : []
+      return row ? [{ story, row, summary: topicSummary(story, row) }] : []
     })
     return feed ? rows.sort((a, b) => boardOrder(a.row, b.row)) : rows
   })
@@ -125,9 +125,10 @@ export default function DailyNewsPanel(props: {
                   <Show when={!summary && !story.quote}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
-              <Show when={summary}>{source => <p>
-                {source().feed !== row.feed && publisher[source().feed] + ' · '}{source().summary}
-              </p>}</Show>
+              <Show when={summary && !story.quote}><p>{summary}</p></Show>
+              <Show when={!summary && row.appearances && row.appearances > 1 && row.peak}>
+                <p class="daily-trend">{t('In the past 24 hours, this topic appeared in {0} hourly X rankings and peaked at #{1}.', row.appearances, row.peak)}</p>
+              </Show>
               <Show when={story.quote}>{quote => <p>
                 <a class="daily-quote" href={quote().url} onClick={event => { event.preventDefault(); props.open(quote().url) }}>
                   {t('{0} excerpt', quoteSite(quote().url) === 'x' ? 'X' : t('Zhihu'))} ↗
@@ -137,7 +138,7 @@ export default function DailyNewsPanel(props: {
                 <For each={story.listings}>{listing =>
                   <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
                     {publisher[listing.feed]}
-                    <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', clock(time()))}</Show>
+                    <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', (date(time()) === day() ? '' : date(time()) + ' ') + clock(time()))}</Show>
                     {' #'}{listing.rank}
                     <Show when={metric(listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
@@ -152,7 +153,7 @@ export default function DailyNewsPanel(props: {
             </div>
           </article>
         }</For>
-        <Show when={stories().length}><footer class="daily-info">{t('Ranked by platform position and cross-platform coverage.')} · 60s / Trends24</footer></Show>
+        <Show when={stories().length}><footer class="daily-info">{t('Ranked by popularity and cross-platform coverage, with a preference for AI and technology.')} · 60s / Trends24</footer></Show>
       </div>
     </div>
   </section>

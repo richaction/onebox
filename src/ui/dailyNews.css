@@ -30,6 +30,7 @@
 .daily-body .daily-quote, .daily-context .daily-quote { color: var(--ob-text-secondary); font-size: 13px; margin-inline-end: 3px; }
 .daily-body a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .daily-body p { font-size: 14px; line-height: 1.75; margin: 6px 0; }
+.daily-body .daily-trend { color: var(--ob-text-secondary); }
 .daily-meta { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-top: 5px; color: var(--ob-text-secondary); font-size: 12px; }
 .daily-meta a { font-weight: 500; }
 .daily-meta a[data-feed=weibo] { color: light-dark(#b3482c, #ff9c83); }
