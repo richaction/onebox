@@ -1,20 +1,22 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { boardOrder, feeds, hours, quoteSite, topicSummary, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { allStories, boardOrder, feeds, hours, quoteSite, topicSummary, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
-import type { DailyNews } from '../io/dailyNews'
+import { defaultAccounts, parseAccounts, type DailyNews } from '../io/dailyNews'
+import { createSiteLogin } from './SiteLogin'
 import './dailyNews.css'
 
 const label = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
-const publisher = { weibo: t('Weibo Hot'), x: t('X worldwide'), zhihu: t('Zhihu Hot') }
+const publisher = { x: t('X highlights'), zhihu: t('Zhihu Hot') }
 const date = (slot: number) => new Date(slot).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 const clock = (timestamp: number) => new Date(timestamp).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function metric(row: Headline) {
-  if (row.feed === 'weibo') return row.heatLabel && t('Heat {0}', row.heatLabel)
-  if (row.feed === 'zhihu') return [row.heatLabel, row.answers && t('{0} answers', row.answers.toLocaleString(locale))].filter(Boolean).join(' · ')
-  const change = row.previous && row.previous - row.rank
-  return [row.posts && t('{0} posts', row.posts.toLocaleString(locale)),
-    change && (change > 0 ? '↑ ' : '↓ ') + Math.abs(change)].filter(Boolean).join(' · ')
+  if (row.feed === 'zhihu') return [row.heatLabel, row.newViews && t('{0} new views', row.newViews.toLocaleString(locale)),
+    row.answers && t('{0} answers', row.answers.toLocaleString(locale))].filter(Boolean).join(' · ')
+  return [row.published && date(row.published) + ' ' + clock(row.published),
+    row.likes && t('{0} likes', row.likes.toLocaleString(locale)),
+    row.reposts && t('{0} reposts', row.reposts.toLocaleString(locale)),
+    row.boost && t('{0}× median engagement', row.boost.toFixed(1))].filter(Boolean).join(' · ')
 }
 
 export default function DailyNewsPanel(props: {
@@ -26,7 +28,11 @@ export default function DailyNewsPanel(props: {
   explore: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
+  const { connect, Login } = createSiteLogin()
   let resume = untrack(() => props.resume)
+  const [editing, setEditing] = createSignal(false)
+  const [draft, setDraft] = createSignal('')
+  const [saveFailed, setSaveFailed] = createSignal(false)
   const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
   const [filter, setFilter] = createSignal<Feed | undefined>(resume?.filter)
   const current = () => news.editions().find(e => e.slot === chosen()) ?? news.editions()[0]
@@ -34,14 +40,14 @@ export default function DailyNewsPanel(props: {
   const day = () => current() ? date(current().slot) : ''
   const counts = createMemo(() => {
     const edition = current()
-    const totals = { weibo: 0, x: 0, zhihu: 0 }
-    for (const story of edition?.stories ?? []) for (const row of story.listings) totals[row.feed]++
+    const totals = { x: 0, zhihu: 0 }
+    for (const story of allStories(edition)) for (const row of story.listings) totals[row.feed]++
     return { ...totals, combined: edition?.stories.length ?? 0,
       candidates: feeds.reduce((sum, feed) => sum + (edition?.candidates?.[feed] ?? 0), 0) }
   })
   const stories = createMemo(() => {
     const feed = filter()
-    const rows = (current()?.stories ?? []).flatMap(story => {
+    const rows = (feed ? allStories(current()) : current()?.stories ?? []).flatMap(story => {
       const row = feed ? story.listings.find(item => item.feed === feed) : story.listings[0]
       return row ? [{ story, row, summary: topicSummary(story, row) }] : []
     })
@@ -71,6 +77,11 @@ export default function DailyNewsPanel(props: {
         <button class="source-updates" onClick={() => setChosen(news.editions()[0].slot)}>{t('Latest brief')} ↑</button>
       </Show>
       <Show when={current() === news.editions()[0]}>
+        <button class="daily-accounts" aria-expanded={editing() ? 'true' : 'false'} onClick={() => {
+          setDraft(news.accounts().map(name => '@' + name).join(' '))
+          setSaveFailed(false)
+          setEditing(!editing())
+        }}>{t('X accounts')}</button>
         <button class="daily-refresh" aria-label={t('Refresh trends')} title={t('Refresh trends')}
           disabled={news.busy()} onClick={news.refresh}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -81,6 +92,21 @@ export default function DailyNewsPanel(props: {
     </header>
     <div class="daily-scroll" ref={scroller}>
       <div class="daily-body">
+        <Show when={editing()}>
+          <form class="daily-settings" onSubmit={event => {
+            event.preventDefault()
+            if (news.saveAccounts(draft())) setEditing(false)
+            else setSaveFailed(true)
+          }}>
+            <label>{t('Track up to 24 public X accounts. Separate handles with spaces.')}
+              <textarea rows={3} value={draft()} onInput={e => setDraft(e.currentTarget.value)} spellcheck={false} />
+            </label>
+            <Show when={saveFailed()}><span role="alert">{t('Could not save accounts.')}</span></Show>
+            <button type="button" onClick={() => setDraft(defaultAccounts)}>{t('Use default accounts')}</button>
+            <button type="button" onClick={() => setEditing(false)}>{t('Cancel')}</button>
+            <button type="submit" disabled={news.busy() || !parseAccounts(draft())}>{t('Save')}</button>
+          </form>
+        </Show>
         <nav class="source-tabs">
           <For each={hours}>{hour => {
             const edition = () => news.editions().find(e => date(e.slot) === day() && new Date(e.slot).getHours() === hour)
@@ -97,7 +123,7 @@ export default function DailyNewsPanel(props: {
           <For each={[undefined, ...feeds]}>{feed =>
             <button type="button" data-feed={feed} aria-pressed={filter() === feed ? 'true' : 'false'}
               onClick={() => setFilter(feed)}>{feed ? publisher[feed] : t('Top trends')}
-              <Show when={current()}> <span>{feed ? counts()[feed] : counts().combined}</span></Show>
+              <Show when={current()}> <span>{String(feed ? counts()[feed] : counts().combined)}</span></Show>
             </button>
           }</For>
           <Show when={current() && !news.busy()}>
@@ -111,6 +137,9 @@ export default function DailyNewsPanel(props: {
         <Show when={!news.busy() && (news.failed() || (current() === news.editions()[0] && current()?.missing.length))}>
           <div class="daily-info" role="status">
             {news.failed() ? t('Latest brief unavailable.') : t('Unavailable now · {0}', current().missing.map(f => publisher[f]).join(' / '))}
+            <Show when={news.needsXLogin()}>
+              <button onClick={async () => { if (await connect('x', '')) news.retry() }}>{t('Sign in on {0}', 'X')}</button>
+            </Show>
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
@@ -138,9 +167,6 @@ export default function DailyNewsPanel(props: {
                 </a>
               </h3>
               <Show when={summary && !story.quote}><p>{summary}</p></Show>
-              <Show when={!summary && row.appearances && row.appearances > 1 && row.peak}>
-                <p class="daily-trend">{t('In the past 24 hours, this topic appeared in {0} hourly X rankings and peaked at #{1}.', row.appearances, row.peak)}</p>
-              </Show>
               <Show when={story.quote}>{quote => <p>
                 <a class="daily-quote" href={quote().url} onClick={event => { event.preventDefault(); props.open(quote().url) }}>
                   {t('{0} excerpt', quoteSite(quote().url) === 'x' ? 'X' : t('Zhihu'))} ↗
@@ -149,9 +175,9 @@ export default function DailyNewsPanel(props: {
               <div class="daily-meta">
                 <For each={story.listings}>{listing =>
                   <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
-                    {publisher[listing.feed]}
+                    {listing.feed === 'x' ? 'X · @' + listing.url.split('/')[3] : listing.hourly ? t('Zhihu hourly') : publisher.zhihu}
                     <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', (date(time()) === day() ? '' : date(time()) + ' ') + clock(time()))}</Show>
-                    {' #'}{listing.rank}
+                    <Show when={listing.feed === 'zhihu' && !listing.hourly}>{' #'}{listing.rank}</Show>
                     <Show when={metric(listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
                 }</For>
@@ -172,8 +198,11 @@ export default function DailyNewsPanel(props: {
             </div>
           </article>
         }</For>
-        <Show when={stories().length}><footer class="daily-info">{t('Ranked by popularity and cross-platform coverage, with a preference for AI and technology.')} · 60s / Trends24</footer></Show>
+        <Show when={stories().length}><footer class="daily-info">{filter() === 'x' ? t('Recent original posts ranked by engagement, relative performance and recency.')
+          : filter() === 'zhihu' ? t('Zhihu hot list via 60s, supplemented by Zhihu’s hourly question ranking.')
+          : t('Top 100 new topics, prioritizing AI and technology. Source tabs also show previously covered items.')}</footer></Show>
       </div>
     </div>
+    <Login />
   </section>
 }

@@ -10,7 +10,14 @@
 .daily-body select { margin-inline-start: auto; font: inherit; color: inherit; background: var(--ob-bg); border: 1px solid var(--ob-border); padding: 4px; border-radius: 6px; }
 .daily-body nav button:disabled { color: var(--ob-text-secondary); opacity: .6; }
 .daily-body nav button span { font-size: 12px; font-variant-numeric: tabular-nums; }
-.sources-heading .daily-refresh { margin-inline-start: auto; color: var(--ob-text-secondary); }
+.daily-settings { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding-bottom: 16px; color: var(--ob-text-secondary); font-size: 13px; }
+.daily-settings label { width: 100%; }
+.daily-settings textarea { display: block; margin-top: 8px; width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--ob-border); background: var(--ob-bg); border-radius: 8px; font: inherit; color: var(--ob-text); line-height: 1.6; resize: vertical; }
+.daily-settings button:first-of-type { margin-inline-end: auto; }
+.daily-settings button[type=submit] { background: var(--ob-text); color: var(--ob-bg); }
+.daily-settings button:disabled { opacity: .5; }
+.sources-heading .daily-accounts { margin-inline-start: auto; font-size: 13px; }
+.sources-heading .daily-refresh { color: var(--ob-text-secondary); }
 .sources-heading .daily-refresh:disabled svg { animation: research-spin 1s linear infinite; }
 .daily-info, .daily-filters .source-reading { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
 .daily-filters { display: flex; align-items: center; gap: 2px; margin: 14px 0 3px; border-bottom: 1px solid var(--ob-border); flex-wrap: wrap; }
@@ -33,7 +40,6 @@
 .daily-body .daily-trend { color: var(--ob-text-secondary); }
 .daily-meta { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-top: 5px; color: var(--ob-text-secondary); font-size: 12px; }
 .daily-meta a { font-weight: 500; }
-.daily-meta a[data-feed=weibo] { color: light-dark(#b3482c, #ff9c83); }
 .daily-meta a[data-feed=zhihu] { color: light-dark(#2865ba, #87b9ff); }
 .daily-meta a[data-feed=x] { color: var(--ob-text); }
 .daily-meta span { color: var(--ob-text-secondary); font-weight: 400; }

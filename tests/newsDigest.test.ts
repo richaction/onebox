@@ -10,7 +10,7 @@ import { afterUiEvent } from './uiEvents'
 const now = new Date(2026, 11, 22, 12, 30).getTime()
 const href = 'https://x.com/example/status/1234'
 const generated = { title: '新芯片进入测试', summary: '新款芯片进入公开测试，首批测试结果将在下月公布。', source: href }
-const makeHot = (title: string) => JSON.stringify({ data: [{ title, hot_value: 31533 }] })
+const makeHot = (title: string) => JSON.stringify({ data: [{ detail: title, link: href, created: now }] })
 const site = 'https://www.zhihu.com/question/423'
 const question = JSON.stringify({ data: [{ title: '新发现', link: site, detail: '一项由研究人员开展的新实验有了最新进展。' }] })
 let dispose: () => void
@@ -18,7 +18,7 @@ let news: DailyNews
 
 function fixture() {
   vi.spyOn(Date, 'now').mockReturnValue(now)
-  vi.spyOn(newsFeed, 'load').mockImplementation(async f => f === 'weibo' ? makeHot('芯片测试') : f === 'zhihu' ? question : '')
+  vi.spyOn(newsFeed, 'load').mockImplementation(async f => f === 'x' ? makeHot('芯片测试') : f === 'zhihu' ? question : '')
   const account = vi.spyOn(ai, 'account').mockResolvedValue({ email: 'user@example.org', plan: 'test' })
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'first', isDefault: true }, { model: 'preferred' }])
   localStorage.setItem('onebox.ai.model', 'preferred')
@@ -51,7 +51,7 @@ function fixture() {
 afterEach(() => {
   dispose?.()
   vi.restoreAllMocks()
-  for (const key of ['onebox.ai.model', 'onebox.daily-news.v2', 'onebox.daily-news.v2.read']) localStorage.removeItem(key)
+  for (const key of ['onebox.ai.model', 'onebox.daily-news.v3', 'onebox.daily-news.v3.read']) localStorage.removeItem(key)
   document.body.replaceChildren()
 })
 
@@ -64,7 +64,7 @@ it('uses the selected GPT model and caches attributed summaries, preserving the 
   expect(config).toEqual({ purpose: 'briefing' })
   expect(input).not.toContain('user@example.org')
   const batch = JSON.parse(input).stories
-  const id = batch.findIndex((row: { listings: {feed: string}[] }) => row.listings[0].feed === 'weibo')
+  const id = batch.findIndex((row: { listings: {feed: string}[] }) => row.listings[0].feed === 'x')
   finish([{ id, ...generated }, { id: 1 - id, ...generated, title: '新实验取得进展', source: '' }])
   await vi.waitFor(() => expect(news.digest.status()).toBe('idle'))
   const story = news.editions()[0].stories[id]
@@ -105,7 +105,7 @@ it('does not attach late results to a replacement headline or run two batches co
   const { mount, start, finish } = fixture()
   mount()
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
-  vi.spyOn(newsFeed, 'load').mockImplementation(async f => f === 'weibo' ? makeHot('体育赛事') : '')
+  vi.spyOn(newsFeed, 'load').mockImplementation(async f => f === 'x' ? makeHot('体育赛事') : '')
   news.refresh()
   await vi.waitFor(() => expect(news.editions()[0].stories.some(s => s.listings[0].title === '体育赛事')).toBe(true))
   expect(start).toHaveBeenCalledTimes(1)
@@ -116,8 +116,8 @@ it('does not attach late results to a replacement headline or run two batches co
 
 it('saves each completed batch and resumes only missing summaries after restarting', async () => {
   const { mount, start, finish } = fixture()
-  const data = Array.from({ length: 13 }, (_, i) => ({ title: '新闻' + i }))
-  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'weibo' ? JSON.stringify({ data }) : '')
+  const data = Array.from({ length: 13 }, (_, i) => ({ detail: '新闻' + i, link: href + i, created: now }))
+  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'x' ? JSON.stringify({ data }) : '')
   mount()
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
   expect(JSON.parse(start.mock.calls[0][1]).stories).toHaveLength(12)
@@ -131,4 +131,20 @@ it('saves each completed batch and resumes only missing summaries after restarti
   expect(JSON.parse(start.mock.calls[2][1]).stories).toHaveLength(1)
   finish([{ id: 0, ...generated }])
   await vi.waitFor(() => expect(news.editions()[0].stories.filter(s => s.digest)).toHaveLength(13))
+})
+
+it('prioritizes original X posts and also summarizes fresh material outside the combined cutoff', async () => {
+  const { mount, start, finish } = fixture()
+  const rows = Array.from({ length: 100 }, (_, i) => ({ title: '话题' + i, link: site + i }))
+  vi.spyOn(newsFeed, 'load').mockImplementation(async f => f === 'x' ? makeHot('芯片测试') : JSON.stringify({ data: rows }))
+  mount()
+  for (let i = 1; i <= 9; i++) {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(i))
+    const batch = JSON.parse(start.mock.calls[i - 1][1]).stories
+    if (i === 1) expect(batch[0].listings[0]).toMatchObject({ url: href, at: new Date(now).toISOString() })
+    finish(batch.map(({ id }: { id: number }) => ({ id, ...generated })))
+  }
+  await vi.waitFor(() => expect(news.digest.status()).toBe('idle'))
+  expect(news.editions()[0].stories).toHaveLength(100)
+  expect(news.editions()[0].extra?.[0].digest).toEqual(generated)
 })

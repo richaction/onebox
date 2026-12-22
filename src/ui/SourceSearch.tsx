@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
-import { topicQuote, topicSummary, type Topic } from '../core/dailyNews'
+import { allStories, topicQuote, topicSummary, type Topic } from '../core/dailyNews'
 import DailyNewsPanel from './DailyNews'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
@@ -82,8 +82,8 @@ export default function SourceSearch(props: {
   const [topicDraft, setTopicDraft] = createSignal(false)
   const [topic, setTopic] = createSignal<Topic>()
   const [returnTo, setReturnTo] = createSignal<Topic>()
-  const currentStory = (context: Topic) => props.news?.editions().find(e => e.slot === context.slot)
-    ?.stories.find(s => s.listings.some(row => row.url === context.row.url)) ?? context.story
+  const currentStory = (context: Topic) => allStories(props.news?.editions().find(e => e.slot === context.slot))
+    .find(s => s.listings.some(row => row.url === context.row.url)) ?? context.story
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
@@ -356,7 +356,7 @@ export default function SourceSearch(props: {
   }
   const exploreTopic = (context: Topic) => {
     setTopic(context)
-    setQuery(context.row.title)
+    setQuery(context.row.feed === 'x' ? context.story.digest?.title ?? context.row.title : context.row.title)
     setTopicDraft(true)
     if (!sites().length) choose([...SITES])
     setShowNews(false)

@@ -229,80 +229,25 @@ fn download(href: &str, accept: &str) -> Result<(Url, Vec<u8>), String> {
     Err("网页跳转次数过多".into())
 }
 
-// The same page includes hourly snapshots. Keep each topic's most recent
-// appearance, without issuing a request per hour or adding up repeat counts.
-fn x_trends(html: &str) -> Result<String, String> {
-    let doc = Document::from(html);
-    let timeline = doc.select("#timeline-container .list-container");
-    let latest = timeline.iter().next().ok_or("X trends unavailable")?;
-    let timestamp = latest.select("h3").attr("data-timestamp")
-        .and_then(|s| s.parse::<f64>().ok()).ok_or("Missing trend timestamp")?;
-    #[derive(serde::Serialize)]
-    struct Trend {
-        title: String,
-        count: Option<u64>,
-        rank: usize,
-        previous: Option<usize>,
-        timestamp: f64,
-        appearances: usize,
-        peak: usize,
-    }
-    let mut seen = std::collections::HashMap::<String, usize>::new();
-    let mut topics = Vec::<Trend>::new();
-    // Older snapshots are a reserve only when the current edition has too few new topics.
-    let mut snapshots = timeline.iter().take(24).peekable();
-    while let Some(card) = snapshots.next() {
-        let Some(at) = card.select("h3").attr("data-timestamp")
-            .and_then(|s| s.parse::<f64>().ok()) else { continue };
-        if !(0.0..86400.0).contains(&(timestamp - at)) { continue }
-        let mut in_snapshot = std::collections::HashSet::new();
-        let previous: Vec<_> = snapshots.peek().map(|older| {
-            older.select(".trend-card__list .trend-link").iter()
-                .take(50).map(|a| a.text().trim().to_lowercase()).collect()
-        }).unwrap_or_default();
-        for (i, row) in card.select(".trend-card__list li").iter().take(50).enumerate() {
-            let title = row.select(".trend-link").text().trim().to_owned();
-            let key = title.to_lowercase();
-            if title.is_empty() || title.len() > 500 || !in_snapshot.insert(key.clone()) { continue }
-            if let Some(&index) = seen.get(&key) {
-                let topic = &mut topics[index];
-                topic.appearances += 1;
-                topic.peak = topic.peak.min(i + 1);
-                continue;
-            }
-            let count = row.select(".tweet-count").attr("data-count").and_then(|s| s.parse::<u64>().ok());
-            let before = previous.iter().position(|name| *name == key).map(|n| n + 1);
-            seen.insert(key, topics.len());
-            topics.push(Trend {
-                title, count, rank: i + 1, previous: before, timestamp: at,
-                appearances: 1, peak: i + 1,
-            });
-        }
-    }
-    Ok(serde_json::json!({"timestamp":timestamp, "data":topics}).to_string())
-}
+mod daily_feeds;
 
 // Scheduled requests are fixed public feeds, independent of the user's queries or documents.
 #[tauri::command]
-pub async fn daily_news_feed(webview: tauri::Webview, feed: String) -> Result<String, String> {
+pub async fn daily_news_feed(webview: tauri::Webview, app: tauri::AppHandle, feed: String, accounts: Option<Vec<String>>) -> Result<String, String> {
     if webview.label() != "main" {
         return Err("Invalid window".into());
     }
-    tauri::async_runtime::spawn_blocking(move || fetch_daily_news(&feed))
+    let accounts = accounts.unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let posts = if feed == "x" {
+        daily_feeds::validate(&accounts)?;
+        crate::browser::news_posts(&app, &accounts).await
+    } else { Some(vec![]) };
+    #[cfg(not(target_os = "macos"))]
+    let posts = Some(vec![]);
+    tauri::async_runtime::spawn_blocking(move || daily_feeds::fetch(&feed, &accounts, posts))
         .await
         .map_err(|e| e.to_string())?
-}
-
-fn fetch_daily_news(feed: &str) -> Result<String, String> {
-    let href = match feed {
-        "weibo" => "https://60s.viki.moe/v2/weibo",
-        "x" => "https://trends24.in/",
-        "zhihu" => "https://60s.viki.moe/v2/zhihu",
-        _ => return Err("Unknown feed".into()),
-    };
-    let (_, body) = download(href, "Accept: application/json, text/html, */*")?;
-    let raw = String::from_utf8(body).map_err(|e| e.to_string())?;
-    if feed == "x" { x_trends(&raw) } else { Ok(raw) }
 }
 
 /// Blocking: call it off the main thread.
@@ -340,41 +285,6 @@ impl PageText {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore = "reads three live public trends feeds"]
-    fn live_daily_news() {
-        for feed in ["weibo", "x", "zhihu"] {
-            let raw = fetch_daily_news(feed).unwrap();
-            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
-            let rows = parsed["data"].as_array().unwrap();
-            assert!(rows.iter().any(|row| row["title"].as_str().is_some_and(|s| !s.is_empty())));
-            println!("{feed}: {}", rows.len());
-        }
-    }
-
-    #[test]
-    fn keeps_latest_rank_per_x_topic_and_recent_departures() {
-        let html = r#"<div id="timeline-container">
-          <div class=list-container><h3 data-timestamp=1797907469.023></h3><ol class=trend-card__list>
-          <li><a class=trend-link>#Topic</a><span class=tweet-count data-count=45989>46K</span></li>
-          <li><a class=trend-link>New</a></li></ol></div>
-          <div class=list-container><h3 data-timestamp=1797903869.023></h3><ol class=trend-card__list>
-          <li><a class=trend-link>Old</a></li><li><a class=trend-link>#topic</a></li></ol></div>
-          <div class=list-container><h3 data-timestamp=1797803869.023></h3><ol class=trend-card__list>
-          <li><a class=trend-link>Stale</a></li></ol></div></div>"#;
-        let parsed: serde_json::Value = serde_json::from_str(&x_trends(html).unwrap()).unwrap();
-        let rows = parsed["data"].as_array().unwrap();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[2]["title"], "Old");
-        assert_eq!(rows[2]["timestamp"], 1797903869.023);
-        assert_eq!(rows[0]["count"], 45989);
-        assert_eq!(rows[0]["previous"], 2);
-        assert_eq!(rows[0]["appearances"], 2);
-        assert_eq!(rows[0]["peak"], 1);
-        assert!(rows[1]["count"].is_null());
-        assert!(x_trends("<h1>No timeline</h1>").is_err());
-    }
 
     #[test]
     fn keeps_article_figures_and_video_links_without_fetching_embeds() {

@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onSettled } from 'solid-js'
-import { digestKey, newsSlot, validDigest, type Digest, type Edition, type Story } from '../core/dailyNews'
+import { allStories, digestKey, newsSlot, validDigest, type Digest, type Edition, type Story } from '../core/dailyNews'
 import { ai, type AiModel } from './ai'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
@@ -10,8 +10,8 @@ const batchSize = 12
 async function summarize(batch: Story[], fetched: number, model: AiModel, signal: AbortSignal) {
   // Never send the user's Research queries, saved excerpts, local files or account data.
   const stories = batch.map((story, id) => ({
-    id, listings: story.listings.map(({ feed, title, summary, url, earlier }) =>
-      ({ feed, title, summary, url, at: new Date(earlier ?? fetched).toISOString() })),
+    id, listings: story.listings.map(({ feed, title, summary, url, published, earlier }) =>
+      ({ feed, title, summary, url, at: new Date(published ?? earlier ?? fetched).toISOString() })),
   }))
   const output = await structuredTurn<Output>('briefing', JSON.stringify({ stories }), model, signal)
   if (!Array.isArray(output?.stories)) throw new Error('Invalid briefing')
@@ -49,7 +49,10 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
       setStatus('idle')
     }
     if (controller || (!retry && status() !== 'idle')) return
-    const pending = edition.stories.filter(s => s.digest === undefined && !s.quote)
+    const pending = allStories(edition).filter(s => s.digest === undefined && !s.quote)
+    // Keep the first batches of original posts independent of slower question lookups.
+    const hasPost = (story: Story) => story.listings.some(row => row.feed === 'x')
+    pending.sort((a, b) => Number(hasPost(b)) - Number(hasPost(a)))
     if (!pending.length) return
     const task = new AbortController()
     controller = task
@@ -68,14 +71,14 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
         const current = latest()
         if (task.signal.aborted || current?.slot !== edition.slot) return
         // A refresh or user search can complete while GPT is working.
-        const stories = current.stories.map(story => {
+        const apply = (story: Story) => {
           if (story.digest !== undefined || story.quote) return story
           const digest = results.get(digestKey(story))
           return digest === undefined ? story : { ...story, digest }
-        })
+        }
         if (!results.size) throw new Error('Empty briefing')
         if (results.size !== batch.length) incomplete = true
-        save({ ...current, stories })
+        save({ ...current, stories: current.stories.map(apply), extra: current.extra?.map(apply) })
       }
       setStatus(incomplete ? 'failed' : 'idle')
     } catch {

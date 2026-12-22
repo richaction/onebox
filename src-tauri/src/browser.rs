@@ -88,6 +88,7 @@ mod platform {
         // Main-thread only: AppKit objects never leave the main thread.
         static X_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_NEWS: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -291,6 +292,7 @@ mod platform {
     fn source_slot(site: &str) -> Result<Slot, String> {
         match site {
             "x" => Ok(&X_RESULTS),
+            "x-news" => Ok(&X_NEWS),
             "zhihu" => Ok(&ZHIHU_RESULTS),
             "login" => Ok(&LOGIN),
             _ => Err("未知搜索来源".into()),
@@ -384,7 +386,7 @@ mod platform {
         let result = tokio::time::timeout(std::time::Duration::from_secs(9), async {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                if let Some(text) = evaluate(&app, slot, false, Some(url.clone())).await? {
+                if let Some(text) = evaluate(&app, slot, false, Some(url.clone()), false).await? {
                     return Ok(Some(text));
                 }
             }
@@ -394,10 +396,10 @@ mod platform {
     }
 
     pub async fn results(app: &AppHandle, site: &str, advance: bool) -> Result<Option<String>, String> {
-        evaluate(app, source_slot(site)?, advance, None).await
+        evaluate(app, source_slot(site)?, advance, None, site == "x-news").await
     }
 
-    async fn evaluate(app: &AppHandle, slot: Slot, advance: bool, detail: Option<Url>) -> Result<Option<String>, String> {
+    async fn evaluate(app: &AppHandle, slot: Slot, advance: bool, detail: Option<Url>, news: bool) -> Result<Option<String>, String> {
         let (send, receive) = oneshot::channel();
         on_main(app, move |_| slot.with(|slot| {
             let view = slot.borrow();
@@ -424,6 +426,8 @@ mod platform {
                     : document.querySelector('[data-onebox-qr]') ? '{"status":"qr"}' : null"#
             } else if advance {
                 include_str!("site-scroll.js")
+            } else if news {
+                include_str!("news-posts.js")
             } else {
                 concat!("(mediaFor => (", include_str!("site-search.js"), "))(", include_str!("site-media.js"), ")")
             });
@@ -593,6 +597,39 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
     }
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, site, query, login, question, check); Err("当前平台不支持站内搜索".into()) }
+}
+
+// Keep background briefings separate from interactive Research and its cleanup.
+#[cfg(target_os = "macos")]
+pub(crate) async fn news_posts(app: &AppHandle, accounts: &[String]) -> Option<Vec<serde_json::Value>> {
+    let mut login = false;
+    let mut posts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    'groups: for group in accounts.chunks(6) {
+        let authors = group.iter().map(|a| format!("from:{a}")).collect::<Vec<_>>().join(" OR ");
+        let mut url = Url::parse("https://x.com/search?f=live").unwrap();
+        url.query_pairs_mut().append_pair("q", &format!("({authors}) -filter:replies -filter:retweets"));
+        if platform::search(app.clone(), "x-news", url, None).await.is_err() { break }
+        let mut idle = 0;
+        for _ in 0..16 {
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            let Ok(Some(raw)) = platform::results(app, "x-news", false).await else { continue };
+            let Ok(page) = serde_json::from_str::<serde_json::Value>(&raw) else { break };
+            if page["status"] == "login" { login = true; break 'groups }
+            let Some(batch) = page["posts"].as_array() else { break };
+            let before = posts.len();
+            for post in batch {
+                let Some(id) = post["id_str"].as_str() else { continue };
+                if !post["user"]["screen_name"].as_str().is_some_and(|s| group.iter().any(|a| a.eq_ignore_ascii_case(s))) { continue }
+                if seen.insert(id.to_owned()) { posts.push(post.clone()); }
+            }
+            idle = if posts.len() == before { idle + 1 } else { 0 };
+            if idle >= 3 { break }
+            let _ = platform::results(app, "x-news", true).await;
+        }
+    }
+    let _ = platform::search_frame(app, None, Some("x-news".into())).await;
+    if login && posts.is_empty() { None } else { Some(posts) }
 }
 
 fn source_url(href: &str) -> Result<Url, String> {

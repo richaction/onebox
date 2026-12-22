@@ -1,4 +1,4 @@
-export const feeds = ['weibo', 'x', 'zhihu'] as const
+export const feeds = ['x', 'zhihu'] as const
 export type Feed = typeof feeds[number]
 export const hours = [8, 12, 18] as const
 export const minimumStories = 50
@@ -11,11 +11,13 @@ export type Headline = {
   summary: string
   rank: number
   heatLabel?: string
-  posts?: number
+  likes?: number
+  reposts?: number
+  boost?: number
+  published?: number
   answers?: number
-  previous?: number
-  appearances?: number
-  peak?: number
+  hourly?: boolean
+  newViews?: number
   earlier?: number
 }
 export type Quote = { text: string; url: string }
@@ -27,8 +29,13 @@ export type Story = {
 }
 export type Edition = {
   slot: number; fetched: number; stories: Story[]; missing: Feed[]
+  extra?: Story[]
   candidates?: Partial<Record<Feed, number>>
 }
+export function allStories(edition?: Edition) {
+  return edition ? edition.stories.concat(edition.extra ?? []) : []
+}
+
 export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number }
 
 // Interleave original sentences so one long introduction cannot bury the
@@ -86,9 +93,9 @@ export function validDigest(value: Digest, story: Story) {
   if (typeof value?.title !== 'string' || typeof value.summary !== 'string' || typeof value.source !== 'string') return false
   if (!value.title.trim() || value.title.length > 100 || value.summary.trim().length < 10 || value.summary.length > 320
     || /[<>\r\n]|https?:\/\//i.test(value.title + value.summary) || normalized(value.title) === normalized(value.summary)) return false
-  if (!value.source) return story.listings.some(row => row.summary.length >= 10)
+  if (!value.source) return story.listings.some(row => row.summary.length >= 10 || (row.feed === 'x' && row.title.length >= 10))
   if (value.source.length > 512 || /\s/.test(value.source)) return false
-  return !!quoteSite(value.source) || /^https:\/\/(?:www\.zhihu\.com\/question\/\d+|(?:www\.)?weibo\.com\/\d+\/[A-Za-z0-9]+|m\.weibo\.cn\/(?:detail|status)\/\d+)\/?$/.test(value.source)
+  return !!quoteSite(value.source) || /^https:\/\/www\.zhihu\.com\/question\/\d+\/?$/.test(value.source)
 }
 
 export function newsSlot(now: number) {
@@ -103,8 +110,7 @@ export function allowedStory(feed: Feed, link: string) {
   const url = new URL(link)
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return false
   if (feed === 'zhihu') return url.hostname === 'www.zhihu.com' && /^\/question\/\d+\/?$/.test(url.pathname)
-  return url.hostname === (feed === 'weibo' ? 's.weibo.com' : 'x.com') &&
-    url.pathname === (feed === 'weibo' ? '/weibo' : '/search') && !!url.searchParams.get('q')
+  return feed === 'x' && quoteSite(link) === 'x'
 }
 
 const plain = (value: unknown) => typeof value === 'string' ? value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : ''
@@ -123,37 +129,30 @@ function count(value: unknown) {
 export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
   const data = JSON.parse(raw)
   if (!Array.isArray(data?.data)) return []
-  if (feed === 'x') {
-    const age = now - data.timestamp * 1000
-    if (!Number.isFinite(age) || age < -5 * 60000 || age > 6 * 3600000) return []
-  }
   const rows: Headline[] = []
-  for (const [i, item] of data.data.slice(0, feed === 'x' ? 24 * 50 : 100).entries()) {
-    const title = plain(item?.title)
+  const seen = new Set<string>()
+  for (const item of data.data.slice(0, 150)) {
+    const url = typeof item?.link === 'string' ? item.link.split(/[?#]/)[0] : ''
+    if (!allowedStory(feed, url) || seen.has(url)) continue
+    const detail = plain(item.detail).replace(/https?:\/\/t\.co\/\w+/gi, '').trim()
+    const title = feed === 'x' ? excerpt(detail.split(/(?<=[。！？])|(?<=[.!?])\s/)[0], 72) : plain(item.title)
     if (!title || title.length > 300) continue
-    const url = feed === 'weibo' ? 'https://s.weibo.com/weibo?q=' + encodeURIComponent(title)
-      : feed === 'x' ? 'https://x.com/search?q=' + encodeURIComponent(title)
-      : typeof item.link === 'string' ? item.link.split(/[?#]/)[0] : ''
-    if (!allowedStory(feed, url)) continue
-    const summary = plain(item.detail) || plain(item.description) || plain(item.summary)
-    const row: Headline = { feed, url, title, summary: normalized(summary) === normalized(title) ? '' : excerpt(summary), rank: i + 1 }
+    const summary = normalized(detail) === normalized(title) ? '' : excerpt(detail, feed === 'x' ? 1000 : 200)
+    const row: Headline = { feed, url, title, summary, rank: rows.length + 1 }
     if (feed === 'x') {
-      if (item.timestamp != null && item.timestamp !== data.timestamp) {
-        const at = item.timestamp * 1000
-        if (!Number.isFinite(at) || at > data.timestamp * 1000 || now - at >= 24 * hour) continue
-        row.earlier = at
-      }
-      row.rank = count(item.rank) ?? row.rank
-      row.posts = count(item.count)
-      row.previous = count(item.previous)
-      row.appearances = count(item.appearances)
-      row.peak = count(item.peak)
-    } else if (feed === 'weibo') {
-      row.heatLabel = count(item.hot_value)?.toLocaleString('en-US')
+      const published = count(item.created)
+      if (!published || published > now + 300000 || now - published > 48 * hour) continue
+      row.published = published
+      row.likes = count(item.likes)
+      row.reposts = count(item.reposts)
+      if (Number.isFinite(item.boost) && item.boost >= 2) row.boost = item.boost
     } else {
       row.answers = count(item.answer_cnt)
       row.heatLabel = plain(item.hot_value_desc).slice(0, 24)
+      row.hourly = item.hourly === true
+      row.newViews = count(item.newViews)
     }
+    seen.add(url)
     rows.push(row)
   }
   return rows
@@ -195,7 +194,7 @@ const ai = /人工智能|大模型|生成式模型|智能体|深度学习|机器
 const tech = /科技|芯片|半导体|光刻机|机器人|自动驾驶|新能源车|量子计算|航天|火箭|卫星|英伟达|新款手机|操作系统|开源|数据中心|网络安全|\b(?:nvidia|gpu|chipsets?|semiconductors?|robotics|iphone|spacex|starlink|cybersecurity|technology|quantum computing)\b/i
 
 function preference(listings: Headline[]) {
-  const text = listings.map(row => row.title).join(' ')
+  const text = listings.map(row => row.title + ' ' + row.summary).join(' ')
   return ai.test(text) ? 1.8 : tech.test(text) ? 1.4 : 1
 }
 
@@ -232,12 +231,15 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
   const groups: { keys: Fingerprint[]; update: boolean }[] = []
   const quotes = new Map<string, Quote>()
   const digests = new Map<string, Digest | null>()
-  for (const story of history.find(e => e.slot === slot)?.stories ?? []) {
-    if (story.quote) for (const row of story.listings) quotes.set(row.url, story.quote)
-    if (story.digest !== undefined) digests.set(digestKey(story), story.digest)
+  for (const edition of history) for (const story of allStories(edition)) {
+    if (story.quote) for (const row of story.listings) if (!quotes.has(row.url)) quotes.set(row.url, story.quote)
+    if (story.digest !== undefined) {
+      const key = digestKey(story)
+      if (!digests.has(key)) digests.set(key, story.digest)
+    }
   }
   for (const row of [...rows].sort(boardOrder)) {
-    // Take the full current boards. Only backfill from earlier X snapshots as needed.
+    // Backfill a thin edition with items from the previous poll of this slot.
     if (row.earlier) {
       const age = now - row.earlier
       if (age >= 24 * hour || groups.length >= (age > 6 * hour ? minimumStories : targetStories)) break
@@ -259,16 +261,38 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
       group.update ||= update
     } else groups.push({ keys: [key], update })
   }
-  // The three platforms use incompatible metrics. Compare ranks and independent
+  // The two platforms use incompatible metrics. Compare ranks and independent
   // appearances, and show each raw metric only alongside its own platform.
   return rankStories(groups.map(({ keys, update }) => {
     const listings = keys.map(key => key.item)
     const best = listings[0].rank
     const active = listings.filter(row => !row.earlier).length
-    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 ? 3 : best <= 10 ? 2 : 1
+    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 || listings.some(row => row.boost) ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
     const story: Story = { listings, heat, update, quote }
     if (digests.size) story.digest = digests.get(digestKey(story))
     return story
   }))
+}
+
+// A platform tab is a snapshot, not a filter over the top 100 new stories.
+// Keep items excluded by the weekly repeat check or the combined cutoff here.
+export function boardExtras(rows: Headline[], combined: Story[], history: Edition[]) {
+  const included = new Set(combined.flatMap(s => s.listings.map(row => row.url)))
+  const cache = new Map<string, Story>()
+  for (const edition of history) for (const story of allStories(edition)) {
+    if (story.listings.length === 1 && (story.digest !== undefined || story.quote)) {
+      const key = digestKey(story)
+      if (!cache.has(key)) cache.set(key, story)
+    }
+  }
+  const extra: Story[] = []
+  for (const row of rows) {
+    if (included.has(row.url) || row.earlier) continue
+    included.add(row.url)
+    const story: Story = { listings: [row], heat: row.rank <= 3 || row.boost ? 3 : row.rank <= 10 ? 2 : 1, update: false }
+    const cached = cache.get(digestKey(story))
+    extra.push({ ...story, digest: cached?.digest, quote: cached?.quote })
+  }
+  return extra
 }
