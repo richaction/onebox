@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
-import { allowedStory, brief, feeds, newsSlot, readFeed, type Edition, type Feed } from '../core/dailyNews'
+import { allowedStory, brief, feeds, newsSlot, quoteSite, readFeed, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 
 const key = 'onebox.daily-news.v2'
@@ -12,7 +12,8 @@ function restore(): Edition[] {
     const data: Edition[] = JSON.parse(localStorage.getItem(key) ?? '[]')
     return data.filter(e => e.slot > Date.now() - week && e.slot <= Date.now() && Array.isArray(e.missing)
       && e.missing.every(feed => feeds.includes(feed))
-      && e.stories.every(story => story.listings.length && story.listings.every(row =>
+      && e.stories.every(story => (!story.quote || (quoteSite(story.quote.url) && typeof story.quote.text === 'string'))
+        && story.listings.length && story.listings.every(row =>
         feeds.includes(row.feed) && allowedStory(row.feed, row.url) && Number.isInteger(row.rank)
         && typeof row.title === 'string' && typeof row.summary === 'string'))).slice(0, 21)
   } catch { return [] }
@@ -41,6 +42,24 @@ export function createDailyNews() {
     setRead(fetched)
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
+  function persist(updated: Edition[]) {
+    setEditions(updated)
+    try { localStorage.setItem(key, JSON.stringify(updated)) } catch { /* Keep the edition in memory. */ }
+  }
+  function addQuote(topic: Topic, quote: Quote) {
+    const edition = editions().find(e => e.slot === topic.slot)
+    const story = edition?.stories.find(s => s.listings.some(row => row.url === topic.row.url))
+    if (!edition || !story || story.quote || story.listings.some(row => row.summary) || !quoteSite(quote.url)) return
+    const stories = edition.stories.map(s => s === story ? { ...s, quote } : s)
+    persist(editions().map(e => e === edition ? { ...e, stories } : e))
+  }
+  function removeQuote(url: string) {
+    const link = url.split(/[?#]/)[0]
+    if (!editions().some(e => e.stories.some(s => s.quote?.url === link))) return
+    persist(editions().map(e => ({
+      ...e, stories: e.stories.map(s => s.quote?.url === link ? { ...s, quote: undefined } : s),
+    })))
+  }
   async function check(force = false, refresh = false) {
     const now = Date.now()
     const slot = newsSlot(now)
@@ -52,7 +71,8 @@ export function createDailyNews() {
     }
     const history = editions()
     const current = history.find(entry => entry.slot === slot)
-    const sources = refresh ? feeds : current?.missing ?? feeds
+    // Upgrade the current ten-per-board edition once, retaining older briefs.
+    const sources = refresh || !current?.candidates ? feeds : current.missing
     if (!sources.length || (!force && (attempts >= 3 || now < retryAt))) return
     running = true
     attempts++
@@ -73,11 +93,15 @@ export function createDailyNews() {
       // Retain the other platforms on partial retries, regrouping shared topics.
       const retained = current?.stories.flatMap(s => s.listings).filter(row =>
         !sources.includes(row.feed) || missing.includes(row.feed)) ?? []
-      const stories = brief([...retained, ...rows], history, now)
-      const edition = { slot, fetched: now, stories, missing }
-      const updated = [edition, ...history.filter(e => e.slot !== slot && e.slot > now - week)].slice(0, 21)
-      setEditions(updated)
-      try { localStorage.setItem(key, JSON.stringify(updated)) } catch { /* Keep the edition in memory. */ }
+      const candidates = { ...current?.candidates }
+      sources.forEach((feed, i) => {
+        if (batches[i].length) candidates[feed] = batches[i].length
+        else candidates[feed] ??= retained.filter(row => row.feed === feed).length
+      })
+      const latest = editions()
+      const stories = brief([...retained, ...rows], latest, now)
+      const edition = { slot, fetched: now, stories, missing, candidates }
+      persist([edition, ...latest.filter(e => e.slot !== slot && e.slot > now - week)].slice(0, 21))
     } finally {
       retryAt = Date.now() + retryDelay
       running = false
@@ -98,5 +122,5 @@ export function createDailyNews() {
     }
   })
   onCleanup(() => { disposed = true })
-  return { editions, unread, markRead, busy, failed, retry: () => void check(true, failed()), refresh: () => void check(true, true) }
+  return { editions, unread, markRead, busy, failed, addQuote, removeQuote, retry: () => void check(true, failed()), refresh: () => void check(true, true) }
 }

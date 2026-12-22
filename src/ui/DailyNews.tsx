@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { feeds, hours, type Feed, type Headline } from '../core/dailyNews'
+import { boardOrder, feeds, hours, quoteSite, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
 import './dailyNews.css'
@@ -22,27 +22,38 @@ export default function DailyNewsPanel(props: {
   visible: boolean
   back: () => void
   open: (url: string) => void
-  explore: (title: string) => void
+  resume?: Topic
+  explore: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
-  const [chosen, setChosen] = createSignal<number>()
-  const [filter, setFilter] = createSignal<Feed>()
+  let resume = untrack(() => props.resume)
+  const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
+  const [filter, setFilter] = createSignal<Feed | undefined>(resume?.filter)
   const current = () => news.editions().find(e => e.slot === chosen()) ?? news.editions()[0]
   const days = () => [...new Set(news.editions().map(e => date(e.slot)))]
   const day = () => current() ? date(current().slot) : ''
+  const counts = createMemo(() => {
+    const edition = current()
+    const totals = { weibo: 0, x: 0, zhihu: 0 }
+    for (const story of edition?.stories ?? []) for (const row of story.listings) totals[row.feed]++
+    return { ...totals, combined: edition?.stories.length ?? 0,
+      candidates: feeds.reduce((sum, feed) => sum + (edition?.candidates?.[feed] ?? 0), 0) }
+  })
   const stories = createMemo(() => {
     const feed = filter()
     const rows = (current()?.stories ?? []).flatMap(story => {
       const row = feed ? story.listings.find(item => item.feed === feed) : story.listings[0]
       return row ? [{ story, row, summary: row.summary ? row : story.listings.find(item => item.summary) }] : []
     })
-    return feed ? rows.sort((a, b) => a.row.rank - b.row.rank) : rows
+    return feed ? rows.sort((a, b) => boardOrder(a.row, b.row)) : rows
   })
   let scroller!: HTMLDivElement
-  createEffect(() => current()?.slot, slot => {
+  const slot = createMemo(() => current()?.slot)
+  createEffect(() => [slot(), filter()] as const, ([slot]) => {
     if (slot) {
       setChosen(slot)
-      scroller.scrollTop = 0
+      scroller.scrollTop = resume?.slot === slot ? resume.scroll : 0
+      resume = undefined
     }
   })
   createEffect(() => props.visible && current()?.fetched, fetched => {
@@ -85,10 +96,15 @@ export default function DailyNewsPanel(props: {
         <div class="daily-filters">
           <For each={[undefined, ...feeds]}>{feed =>
             <button type="button" data-feed={feed} aria-pressed={filter() === feed ? 'true' : 'false'}
-              onClick={() => setFilter(feed)}>{feed ? publisher[feed] : t('Top trends')}</button>
+              onClick={() => setFilter(feed)}>{feed ? publisher[feed] : t('Top trends')}
+              <Show when={current()}> <span>{feed ? counts()[feed] : counts().combined}</span></Show>
+            </button>
           }</For>
           <Show when={current() && !news.busy()}>
-            <span class="daily-info">{t('Fetched at {0}', clock(current().fetched))}</span>
+            <span class="daily-info">
+              <Show when={counts().candidates}>{t('{0} candidates', counts().candidates)} · </Show>
+              {t('Fetched at {0}', clock(current().fetched))}
+            </span>
           </Show>
           <Show when={news.busy()}><span class="source-reading" role="status">{t('Fetching news…')}</span></Show>
         </div>
@@ -101,25 +117,32 @@ export default function DailyNewsPanel(props: {
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
         <For each={stories()}>{({ row, story, summary }, i) =>
           <article>
-            <span class="daily-rank" data-level={story.heat}>{String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
+            <span class="daily-rank" data-level={story.heat}>{filter() && row.earlier ? '—' : String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
               <h3>
                 <a href={row.url} onClick={event => { event.preventDefault(); props.open(row.url) }}>
                   {story.update && t('Update · ')}{row.title}
-                  <Show when={!summary}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
+                  <Show when={!summary && !story.quote}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
               <Show when={summary}>{source => <p>
                 {source().feed !== row.feed && publisher[source().feed] + ' · '}{source().summary}
               </p>}</Show>
+              <Show when={story.quote}>{quote => <p>
+                <a class="daily-quote" href={quote().url} onClick={event => { event.preventDefault(); props.open(quote().url) }}>
+                  {t('{0} excerpt', quoteSite(quote().url) === 'x' ? 'X' : t('Zhihu'))} ↗
+                </a> {quote().text}
+              </p>}</Show>
               <div class="daily-meta">
                 <For each={story.listings}>{listing =>
                   <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
-                    {publisher[listing.feed]} #{listing.rank}
+                    {publisher[listing.feed]}
+                    <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', clock(time()))}</Show>
+                    {' #'}{listing.rank}
                     <Show when={metric(listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
                 }</For>
-                <button type="button" class="daily-explore" onClick={() => props.explore(row.title)}>
+                <button type="button" class="daily-explore" onClick={() => props.explore({ slot: current().slot, row, story, filter: filter(), scroll: scroller.scrollTop })}>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                     <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
                   </svg>

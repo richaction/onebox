@@ -1,9 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
-import { brief, feeds, newsSlot, readFeed, type Headline } from '../src/core/dailyNews'
+import { brief, feeds, newsSlot, readFeed, topicQuote, type Headline } from '../src/core/dailyNews'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import SourceSearch from '../src/ui/SourceSearch'
+import { siteSearch } from '../src/io/siteSearch'
+import { sourceStore } from '../src/io/sourceStore'
 import { afterUiEvent } from './uiEvents'
 
 const at = (h: number, m = 0, d = 2) => new Date(2026, 11, d, h, m).getTime()
@@ -17,6 +19,7 @@ const worldwide = (now: number) => JSON.stringify({ timestamp: now / 1000, data:
 
 afterEach(() => {
   vi.restoreAllMocks()
+  localStorage.removeItem('onebox.sourceSearch.recent')
   localStorage.removeItem('onebox.daily-news.v2')
   localStorage.removeItem('onebox.daily-news.v2.read')
   document.body.replaceChildren()
@@ -98,6 +101,7 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     click('.daily-filters [data-feed=zhihu]')
     click('.daily-explore')
     expect(search.value).toBe('世界新闻有哪些最新进展？')
+    expect(host.querySelector('.daily-context')?.textContent).toContain('一段新闻摘要')
     expect(host.querySelector('.daily-news')).toBeNull()
     expect(host.querySelectorAll('.source-tabs button')).toHaveLength(2)
     expect(host.querySelector('.source-field button')?.getAttribute('aria-busy')).toBe('false')
@@ -157,5 +161,72 @@ it('keeps cached rankings through a failed refresh and retries all three boards'
     expect(load.mock.calls.map(call => call[0])).toEqual(feeds)
     expect(news.editions()[0].stories).toHaveLength(3)
     expect(news.editions()[0].stories[0].listings[0].heatLabel).toBe('67,890')
+  } finally { dispose() }
+})
+
+it('takes all current rankings and uses only recent X departures to backfill after merging and deduplication', () => {
+  const now = at(12)
+  const timestamp = now / 1000
+  const weibo = readFeed('weibo', JSON.stringify({ data: Array.from({ length: 50 }, (_, i) => ({ title: '热词' + i })) }), now)
+  const x = readFeed('x', JSON.stringify({ timestamp, data: [
+    ...Array.from({ length: 120 }, (_, i) => ({ title: '#Topic' + i, rank: i % 50 + 1, timestamp: timestamp - Math.floor(i / 50) * 3600 })),
+    { title: '#Expired', rank: 1, timestamp: timestamp - 7 * 3600 },
+  ] }), now)
+  const questions = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) =>
+    ({ title: i === 0 ? '热词0' : '问题' + i, detail: '事件经过', link: link + i })) }), now)
+  expect(x).toHaveLength(120)
+  const prior = { slot: at(8), fetched: at(8), stories: brief(weibo.slice(1, 11), [], at(8)), missing: [] }
+  const stories = brief([...weibo, ...x, ...questions], [prior], now)
+  expect(stories).toHaveLength(130)
+  expect(stories[0].listings.map(row => row.feed)).toEqual(['weibo', 'zhihu'])
+  expect(stories[0].listings[1].summary).toBe('事件经过')
+  expect(stories.filter(s => s.listings[0].earlier)).toHaveLength(11)
+  expect(stories.at(-1)!.listings[0].earlier).toBe(at(11))
+  expect(stories.flatMap(s => s.listings).filter(row => row.feed === 'weibo')).toHaveLength(40)
+  expect(brief(weibo.slice(1, 11), [prior], now)).toEqual([])
+})
+
+it('offers a related search and brings an attributed matching excerpt back to the same board', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(at(12))
+  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'weibo' ? hot : feed === 'x' ? worldwide(at(12)) : zhihu)
+  const href = 'https://x.com/alice/status/123'
+  const excerpt = '关于热门事件的具体情况，记者在现场采访了三位当事人。'
+  const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ more: false, items: [
+    { site: 'x', keyword: '热门事件', title: 'Alice', href, excerpt },
+  ] })
+  vi.spyOn(siteSearch, 'check').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'poll').mockResolvedValue('{"status":"empty"}')
+  const host = document.body.appendChild(document.createElement('div'))
+  let news!: DailyNews
+  const dispose = render(() => {
+    news = createDailyNews()
+    return createComponent(SourceSearch, { news, siteSearch: true, onInsert: () => false, onClose() {} })
+  }, host)
+  try {
+    await vi.waitFor(() => expect(news.editions()[0]?.stories).toHaveLength(3))
+    const story = news.editions()[0].stories[0]
+    expect(topicQuote(story, 'https://x.com.evil.org/alice/status/123', excerpt)).toBeUndefined()
+    expect(topicQuote(story, href, '完全无关的内容，无论字数多长都不应该选为该条热点的摘要。')).toBeUndefined()
+    const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+    click('.source-news')
+    expect(host.querySelector('.daily-filters .daily-info')!.textContent).toContain('3')
+    click('.daily-filters [data-feed=weibo]')
+    click('.daily-explore')
+    expect(load).not.toHaveBeenCalled()
+    expect(host.querySelector('.daily-context')!.textContent).toContain('热门事件')
+    afterUiEvent(() => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await vi.waitFor(() => expect(news.editions()[0].stories[0].quote?.url).toBe(href))
+    expect(load).toHaveBeenCalledWith({ query: '热门事件', sites: ['x', 'zhihu'] }, 0)
+    click('.daily-context button')
+    expect(host.querySelector('.daily-filters [data-feed=weibo]')!.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.daily-quote')!.getAttribute('href')).toBe(href)
+    expect(host.querySelector('.daily-story p')!.textContent).toContain(excerpt)
+    news.refresh()
+    await vi.waitFor(() => expect(news.busy()).toBe(false))
+    expect(news.editions()[0].stories[0].quote?.text).toBe(excerpt)
+    afterUiEvent(() => news.removeQuote(href))
+    expect(news.editions()[0].stories[0].quote).toBeUndefined()
   } finally { dispose() }
 })

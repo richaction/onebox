@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
+import { topicQuote, topicSummary, type Topic } from '../core/dailyNews'
 import DailyNewsPanel from './DailyNews'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
@@ -79,6 +80,10 @@ export default function SourceSearch(props: {
   const [original, setOriginal] = createSignal<string>()
   const [showNews, setShowNews] = createSignal(false)
   const [topicDraft, setTopicDraft] = createSignal(false)
+  const [topic, setTopic] = createSignal<Topic>()
+  const [returnTo, setReturnTo] = createSignal<Topic>()
+  const currentStory = (context: Topic) => props.news?.editions().find(e => e.slot === context.slot)
+    ?.stories.find(s => s.listings.some(row => row.url === context.row.url)) ?? context.story
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
@@ -218,6 +223,19 @@ export default function SourceSearch(props: {
     if (current && snapshot !== result()) limit = Math.max(limit, rows.indexOf(current) + 1)
     setResult(snapshot)
     updateStatus(snapshot)
+    const context = topic()
+    if (context && !topicDraft() && !snapshot.busy) {
+      const story = currentStory(context)
+      if (!topicSummary(story, context.row)) {
+        for (const item of snapshot.rows) {
+          const quote = topicQuote(story, item.href, sourceText(item))
+          if (quote) {
+            props.news?.addQuote(context, quote)
+            break
+          }
+        }
+      }
+    }
     const batch = rows.slice(0, limit)
     if (!current || !batch.includes(current)) {
       const refreshed = current && batch.find(row => sourceKey(row) === sourceKey(current))
@@ -269,6 +287,7 @@ export default function SourceSearch(props: {
     })
     const key = sourceKey(item)
     dismissed.add(key)
+    props.news?.removeQuote(item.href)
     setNotice('')
     const current = active()
     publish(latest, current && sourceKey(current) === key ? items().indexOf(current) : undefined)
@@ -303,6 +322,7 @@ export default function SourceSearch(props: {
   const reset = (starting = false) => {
     generation++
     setTopicDraft(false)
+    if (!starting) setTopic(undefined)
     expanded.clear()
     backfill.clear()
     attempted.clear()
@@ -334,8 +354,9 @@ export default function SourceSearch(props: {
     setSites(values)
     if (!research) rememberSites(values)
   }
-  const exploreTopic = (title: string) => {
-    setQuery(title)
+  const exploreTopic = (context: Topic) => {
+    setTopic(context)
+    setQuery(context.row.title)
     setTopicDraft(true)
     if (!sites().length) choose([...SITES])
     setShowNews(false)
@@ -361,6 +382,7 @@ export default function SourceSearch(props: {
     const term = (link || keyword).toLowerCase()
     const same = research && submitted.toLowerCase() === term && submittedSites.join() === targets.join()
     if (same && (result().busy || searchActive())) return
+    if (mode !== 'search' || (!topicDraft() && !same)) setTopic(undefined)
     setTopicDraft(false)
     const save = (rows: SearchItem[]) => {
       if (tracking) for (const row of rows) unseen.add(sourceKey(row))
@@ -668,7 +690,7 @@ export default function SourceSearch(props: {
       truncated: !clip && !!displayed.trim() && item.truncated }])
     if (clip && proseSelection()?.clip.excerpt === clip.excerpt) document.getSelection()?.removeAllRanges()
   }
-  return <section class={['source-panel', { 'source-research': research }]} hidden={props.visible === false}
+  return <section class={['source-panel', { 'source-research': research, 'daily-draft': topicDraft() }]} hidden={props.visible === false}
     aria-label={research ? 'Research' : t('Search sources')} data-activate-on-release>
     <header class="sources-heading">
       <button type="button" onClick={props.onClose} aria-label={t('Back')} title={t('Back')}>
@@ -686,7 +708,7 @@ export default function SourceSearch(props: {
         <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
       </Show>
       <Show when={props.news}>{news =>
-        <button type="button" class="source-news" onClick={() => { setOriginal(undefined); setShowNews(true) }}>
+        <button type="button" class="source-news" onClick={() => { setReturnTo(undefined); setOriginal(undefined); setShowNews(true) }}>
           {t('Daily news')}
           <Show when={news().unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
         </button>
@@ -701,6 +723,24 @@ export default function SourceSearch(props: {
       </Show>
     </header>
     <div class="source-controls">
+      <Show when={topic()}>{context => <div class="daily-context">
+        <button type="button" title={t('Back to this topic')} onClick={() => {
+          setReturnTo(context())
+          setOriginal(undefined)
+          setShowNews(true)
+        }}>‹ {t('Daily news')} · {context().row.title}</button>
+        <Show when={topicSummary(currentStory(context()), context().row)}>{summary =>
+          <p>
+            <Show when={currentStory(context()).quote}>{quote =>
+              <a class="daily-quote" href={quote().url} onClick={event => {
+                event.preventDefault()
+                props.onExternal?.(quote().url)
+              }}>{t('Original source')} ↗</a>
+            }</Show>
+            {summary()}
+          </p>
+        }</Show>
+      </div>}</Show>
       <form class="source-field" onSubmit={event => { event.preventDefault(); void run() }}>
         <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
           <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
@@ -708,7 +748,11 @@ export default function SourceSearch(props: {
         <input type="search" ref={input} value={query()} aria-label={t('Keywords')} placeholder={t('Search X or Zhihu, or paste an X post link')}
           onInput={event => {
             setQuery(event.currentTarget.value)
-            if (!event.currentTarget.value && result() !== blank) void reset()
+            if (!event.currentTarget.value) {
+              setTopic(undefined)
+              setTopicDraft(false)
+              if (result() !== blank) void reset()
+            } else if (!topicDraft() && event.currentTarget.value !== submitted) setTopic(undefined)
           }} />
         <button type="submit" aria-busy={searching() ? 'true' : 'false'}
           disabled={searching() || !query().trim() || (props.siteSearch && !sites().length && !postLink(query().trim()))}>
@@ -742,7 +786,7 @@ export default function SourceSearch(props: {
             }}</For>
           </div>
         </Show>
-        <Show when={result().rows.length}>
+        <Show when={!topicDraft() && result().rows.length}>
           <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
         </Show>
       </div>
@@ -758,7 +802,7 @@ export default function SourceSearch(props: {
         return <small class="source-plan" role="status" title={description()}>{description()}</small>
       }}</Show>
       <Show when={storageError()}><small role="alert">{storageError()}</small></Show>
-      <Show when={result() === blank && recent().length}>
+      <Show when={!topicDraft() && result() === blank && recent().length}>
         <section class="source-recent" aria-label={t('Recent searches')}>
           <header>
             <span>{t('Recent searches')}</span>
@@ -944,7 +988,7 @@ export default function SourceSearch(props: {
     <Login />
     <Show when={showNews() && props.news}>{news =>
       <DailyNewsPanel news={news()} visible={props.visible !== false} back={() => setShowNews(false)}
-        open={url => props.onExternal?.(url)} explore={exploreTopic} />
+        resume={returnTo()} open={url => props.onExternal?.(url)} explore={exploreTopic} />
     }</Show>
   </section>
 }

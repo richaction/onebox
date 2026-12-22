@@ -229,27 +229,36 @@ fn download(href: &str, accept: &str) -> Result<(Url, Vec<u8>), String> {
     Err("网页跳转次数过多".into())
 }
 
-// Trends24 lists worldwide X snapshots newest first. Only send the latest
-// topics and their rank in the preceding snapshot across the desktop bridge.
+// The same page includes hourly snapshots. Keep each topic's most recent
+// appearance, without issuing a request per hour or adding up repeat counts.
 fn x_trends(html: &str) -> Result<String, String> {
     let doc = Document::from(html);
     let timeline = doc.select("#timeline-container .list-container");
-    let mut cards = timeline.iter();
-    let latest = cards.next().ok_or("X trends unavailable")?;
+    let latest = timeline.iter().next().ok_or("X trends unavailable")?;
     let timestamp = latest.select("h3").attr("data-timestamp")
         .and_then(|s| s.parse::<f64>().ok()).ok_or("Missing trend timestamp")?;
-    let previous: Vec<_> = cards.next().map(|card| {
-        card.select(".trend-card__list .trend-link").iter()
-            .take(50).map(|a| a.text().trim().to_owned()).collect()
-    }).unwrap_or_default();
-    let topics: Vec<_> = latest.select(".trend-card__list li").iter().take(50).enumerate()
-        .filter_map(|(i, row)| {
+    let mut seen = std::collections::HashSet::new();
+    let mut topics = Vec::new();
+    let mut snapshots = timeline.iter().take(7).peekable();
+    while let Some(card) = snapshots.next() {
+        let Some(at) = card.select("h3").attr("data-timestamp")
+            .and_then(|s| s.parse::<f64>().ok()) else { continue };
+        if !(0.0..=21600.0).contains(&(timestamp - at)) { continue }
+        let previous: Vec<_> = snapshots.peek().map(|older| {
+            older.select(".trend-card__list .trend-link").iter()
+                .take(50).map(|a| a.text().trim().to_lowercase()).collect()
+        }).unwrap_or_default();
+        for (i, row) in card.select(".trend-card__list li").iter().take(50).enumerate() {
             let title = row.select(".trend-link").text().trim().to_owned();
-            if title.is_empty() || title.len() > 500 { return None }
+            let key = title.to_lowercase();
+            if title.is_empty() || title.len() > 500 || !seen.insert(key.clone()) { continue }
             let count = row.select(".tweet-count").attr("data-count").and_then(|s| s.parse::<u64>().ok());
-            let before = previous.iter().position(|name| *name == title).map(|n| n + 1);
-            Some(serde_json::json!({"title":title, "count":count, "rank":i+1, "previous":before}))
-        }).collect();
+            let before = previous.iter().position(|name| *name == key).map(|n| n + 1);
+            topics.push(serde_json::json!({
+                "title": title, "count": count, "rank": i + 1, "previous": before, "timestamp": at
+            }));
+        }
+    }
     Ok(serde_json::json!({"timestamp":timestamp, "data":topics}).to_string())
 }
 
@@ -325,16 +334,20 @@ mod tests {
     }
 
     #[test]
-    fn extracts_only_latest_x_topics_with_previous_positions() {
+    fn keeps_latest_rank_per_x_topic_and_recent_departures() {
         let html = r#"<div id="timeline-container">
           <div class=list-container><h3 data-timestamp=1797907469.023></h3><ol class=trend-card__list>
           <li><a class=trend-link>#Topic</a><span class=tweet-count data-count=45989>46K</span></li>
           <li><a class=trend-link>New</a></li></ol></div>
-          <div class=list-container><ol class=trend-card__list>
-          <li><a class=trend-link>Old</a></li><li><a class=trend-link>#Topic</a></li></ol></div></div>"#;
+          <div class=list-container><h3 data-timestamp=1797903869.023></h3><ol class=trend-card__list>
+          <li><a class=trend-link>Old</a></li><li><a class=trend-link>#topic</a></li></ol></div>
+          <div class=list-container><h3 data-timestamp=1797803869.023></h3><ol class=trend-card__list>
+          <li><a class=trend-link>Stale</a></li></ol></div></div>"#;
         let parsed: serde_json::Value = serde_json::from_str(&x_trends(html).unwrap()).unwrap();
         let rows = parsed["data"].as_array().unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2]["title"], "Old");
+        assert_eq!(rows[2]["timestamp"], 1797903869.023);
         assert_eq!(rows[0]["count"], 45989);
         assert_eq!(rows[0]["previous"], 2);
         assert!(rows[1]["count"].is_null());
