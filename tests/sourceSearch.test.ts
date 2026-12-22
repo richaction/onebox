@@ -13,6 +13,7 @@ import { serializeMarkdownForFile } from '../src/core/markdown'
 import { schema } from '../src/core/schema'
 import { afterUiEvent } from './uiEvents'
 import { isAnimation, postLink, publicationTime, recentSearches, saveSearches, siteSearch, sources } from '../src/io/siteSearch'
+import { selectedPassage } from '../src/ui/SourcePreview'
 import SourceSearch from '../src/ui/SourceSearch'
 
 afterEach(() => {
@@ -483,6 +484,17 @@ it('reads the exact Zhihu answer despite quoted links, long IDs and collapsed te
   expect(JSON.parse(extract(page, href))).toEqual({ status: 'paid' })
   page.body.innerHTML = '<div class="Modal-signFlow"></div>'
   expect(JSON.parse(extract(page, href))).toEqual({ status: 'login' })
+})
+
+it('captures the position and paragraph break of a selection across highlighted matches', () => {
+  const prose = document.createElement('div')
+  prose.innerHTML = '<p>重复</p><p>开始<mark>重复</mark></p><p>末尾</p>'
+  const range = document.createRange()
+  range.setStart(prose.querySelector('mark')!.firstChild!, 0)
+  range.setEnd(prose.lastChild!.firstChild!, 1)
+  expect(selectedPassage(prose, range)).toEqual({
+    excerpt: '重复\n\n末', passage: { text: '重复\n\n开始重复\n\n末尾', from: 6 },
+  })
 })
 
 it('extracts just the requested original and renders full source paragraphs with their link', () => {

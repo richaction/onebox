@@ -50,6 +50,29 @@ export function Highlight(props: { text: string; query: string }) {
   return <>{parts()}</>
 }
 
+// A DOM Range omits paragraph breaks in some WebViews. Measure each endpoint
+// in the displayed text, including any keyword highlights and inline links.
+export function selectedPassage(body: HTMLElement, range: Range) {
+  const paragraphs = Array.from(body.querySelectorAll('p'))
+  const lines = paragraphs.map(p => p.textContent ?? '')
+  const text = lines.join('\n\n')
+  function offset(container: Node, index: number) {
+    if (container === body) return index ? lines.slice(0, index).join('\n\n').length + 2 : 0
+    const row = paragraphs.findIndex(p => p.contains(container))
+    if (row < 0) return
+    const before = range.cloneRange()
+    before.selectNodeContents(paragraphs[row])
+    before.setEnd(container, index)
+    return (row ? lines.slice(0, row).join('\n\n').length + 2 : 0) + before.toString().length
+  }
+  const start = offset(range.startContainer, range.startOffset)
+  const end = offset(range.endContainer, range.endOffset)
+  if (start === undefined || end === undefined) return
+  const raw = text.slice(start, end)
+  const excerpt = raw.trim()
+  if (excerpt) return { excerpt, passage: { text, from: start + raw.length - raw.trimStart().length } }
+}
+
 // Use the editor's typography without interpreting remote text as HTML or embedding media.
 export function SourceBody(props: { text: string; query: string; open: (url: string) => void; translated: boolean }) {
   const paragraphs = () => props.text.trim().split(/\n(?:[ \t]*\n)+/).filter(Boolean).map(line => {

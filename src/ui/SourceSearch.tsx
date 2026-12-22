@@ -6,9 +6,10 @@ import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
 import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
+import type { SourceClip } from '../core/sourceClips'
 import type { SourceDownload } from '../core/sourceNotes'
 import { sourceStore } from '../io/sourceStore'
-import { Highlight, sourceSnippet, sourceText, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
+import { Highlight, selectedPassage, sourceSnippet, sourceText, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
 import ContextMenu from './ContextMenu'
 import { createSiteLogin } from './SiteLogin'
@@ -43,7 +44,7 @@ export default function SourceSearch(props: {
   siteSearch?: boolean
   news?: DailyNews
   onActivity?: (activity?: ResearchActivity, quiet?: boolean) => void
-  onInsert: (items: SearchItem[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
+  onInsert: (items: SourceClip[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
 }) {
   const research = props.siteSearch !== undefined
@@ -119,16 +120,20 @@ export default function SourceSearch(props: {
       input.blur()
     }
   })
-  const [clipMenu, setClipMenu] = createSignal<{ x: number; y: number; excerpt: string; range: Range }>()
+  type Clip = NonNullable<ReturnType<typeof selectedPassage>>
+  const [clipMenu, setClipMenu] = createSignal<{ x: number; y: number; clip: Clip; range: Range }>()
   const closeClipMenu = () => setClipMenu(undefined)
   let prose: HTMLDivElement | undefined
   const proseSelection = () => {
     const selected = document.getSelection()
-    const body = prose?.querySelector('.source-prose')
+    const body = prose?.querySelector<HTMLElement>('.source-prose')
     if (body && selected?.rangeCount && !selected.isCollapsed &&
-      body.contains(selected.anchorNode) && body.contains(selected.focusNode)) return selected
+      body.contains(selected.anchorNode) && body.contains(selected.focusNode)) {
+      const range = selected.getRangeAt(0).cloneRange()
+      const clip = selectedPassage(body, range)
+      if (clip) return { range, clip }
+    }
   }
-  const selection = () => proseSelection()?.toString().trim() ?? ''
   const openClipMenu = (event: MouseEvent) => {
     if (!research || reading() || saving()) return
     // Catch the secondary press before WebKit changes the selection, including Ctrl-click.
@@ -139,11 +144,10 @@ export default function SourceSearch(props: {
       return
     }
     const selected = proseSelection()
-    const excerpt = selected?.toString().trim()
-    if (!selected || !excerpt) return
+    if (!selected) return
     event.preventDefault()
     event.stopPropagation()
-    setClipMenu({ x: event.clientX, y: event.clientY, excerpt, range: selected.getRangeAt(0).cloneRange() })
+    setClipMenu({ x: event.clientX, y: event.clientY, ...selected })
   }
   // WebKit may clear the selection or narrow it to the word under the pointer.
   // While the menu has focus, paint only the captured range.
@@ -604,7 +608,7 @@ export default function SourceSearch(props: {
       setCopyStatus(t('Copied.'))
     } catch { setCopyStatus(t('Copy failed.')) }
   }
-  const insert = async (entries: SearchItem[]) => {
+  const insert = async (entries: SourceClip[]) => {
     if (saving()) return
     const controller = download = new AbortController()
     setSaving(true)
@@ -645,14 +649,14 @@ export default function SourceSearch(props: {
     return (link || keyword).toLowerCase() === submitted.toLowerCase()
       && (!!link || !props.siteSearch || submittedSites.join() === sites().join())
   }
-  const insertClip = async (item: SearchItem, excerpt: string, displayed = item.excerpt) => {
+  const insertClip = async (item: SearchItem, clip: Clip | undefined, displayed = item.excerpt) => {
     if (saving() || reading() || item !== detail()) return
     // Resolve media on the original record so an excerpt never replaces cached text.
     if (item.missingMedia && !item.media?.length) await refreshMedia(item)
     if (disposed || item !== detail()) return
-    await insert([{ ...item, excerpt: excerpt || displayed, translation: undefined,
-      truncated: !excerpt && !!displayed.trim() && item.truncated }])
-    if (excerpt && selection() === excerpt) document.getSelection()?.removeAllRanges()
+    await insert([{ ...item, excerpt: displayed, ...clip, translation: undefined,
+      truncated: !clip && !!displayed.trim() && item.truncated }])
+    if (clip && proseSelection()?.clip.excerpt === clip.excerpt) document.getSelection()?.removeAllRanges()
   }
   return <section class={['source-panel', { 'source-research': research }]} hidden={props.visible === false}
     aria-label={research ? 'Research' : t('Search sources')} data-activate-on-release>
@@ -856,7 +860,7 @@ export default function SourceSearch(props: {
                       <button type="button" class="source-insert" title={t('Insert the selection or the entire result into MD')}
                         disabled={saving() || reading() || (!displayed().trim() && !item.media?.length)}
                         onMouseDown={event => event.preventDefault()}
-                        onClick={() => void insertClip(item, selection(), displayed())}>{t('Insert into MD')}</button>
+                        onClick={() => void insertClip(item, proseSelection()?.clip, displayed())}>{t('Insert into MD')}</button>
                     </Show>
                   </div>
                 </div>
@@ -869,12 +873,12 @@ export default function SourceSearch(props: {
                     close={restore => {
                       closeClipMenu()
                       const selected = document.getSelection()
-                      if (restore && selected && selected.toString().trim() !== menu.excerpt && prose?.contains(menu.range.commonAncestorContainer)) {
+                      if (restore && selected && proseSelection()?.clip.excerpt !== menu.clip.excerpt && prose?.contains(menu.range.commonAncestorContainer)) {
                         selected.removeAllRanges()
                         selected.addRange(menu.range)
                       }
                     }}
-                    actions={[{ label: t('Insert into MD'), run: () => void insertClip(item, menu.excerpt) }]} />
+                    actions={[{ label: t('Insert into MD'), run: () => void insertClip(item, menu.clip) }]} />
                 }</Show>
                 <Show when={showMedia()} fallback={
                   <Show when={item.media?.length || item.missingMedia}>

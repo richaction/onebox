@@ -71,7 +71,7 @@ export function createViewportObserver(
       for (let index = first; index < blocks.length; index++) {
         const block = blocks[index]
         if (block.getBoundingClientRect().top > bottom) break
-        next.add(blockPosOf(view, block))
+        if (!block.classList.contains('md-heading-hidden')) next.add(blockPosOf(view, block))
       }
     }
     // 与 plugin 的【权威】可见集比较，不自存一份 prev。plugin 会在每个 docChanged

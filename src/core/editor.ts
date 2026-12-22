@@ -13,7 +13,7 @@ import { HeadingShortcuts, MarkdownTaskInput, slashHintPlugin, ViewportGroupEdit
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, linkPosition, type LinkPreviewOptions } from './footnoteNavigation'
 import { documentFindPlugin } from './documentFind'
-import { sourceSectionsPlugin } from './sourceSections'
+import { headingSectionsPlugin } from './headingSections'
 import { browserSourcePlugin } from './browserSource'
 import { editorImage, type ImageDimensions } from './editorImage'
 import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage } from './imageAssetCache'
@@ -182,7 +182,7 @@ export function createEditor(opts: {
         aiInlineSourcePlugin(),
         browserSourcePlugin(),
         documentFindPlugin(),
-        sourceSectionsPlugin(),
+        headingSectionsPlugin(),
         listSelectionPlugin(opts.scrollRoot),
         imageRangeSelectionPlugin(),
         new Plugin({

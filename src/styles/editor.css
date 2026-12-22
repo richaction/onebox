@@ -3850,7 +3850,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 .md-find input:focus { outline: 1px solid var(--ob-text-secondary); }
 .md-find span { padding-inline: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.md-find button, .md-find-toggle, .md-fold, .md-fold-all {
+.md-find button, .md-find-toggle, .md-fold {
   display: inline-grid;
   place-content: center;
   flex: none;
@@ -3864,37 +3864,15 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font: 16px/1 var(--ob-font-sans, sans-serif);
   cursor: pointer;
 }
-.md-find button:hover, .md-find-toggle:is(:hover, [aria-expanded=true]), .md-fold:hover, .md-fold-all:hover {
+.md-find button:hover, .md-find-toggle:is(:hover, [aria-expanded=true]), .md-fold:hover {
   color: var(--ob-text);
   background: var(--ob-bg-hover);
 }
 .ProseMirror .md-hit { background: light-dark(#ffec9d, #67521e); border-radius: 2px; }
 .ProseMirror .md-hit-current { background: light-dark(#ffbc61, #a24f17); }
-.ProseMirror .md-source-hidden { display: none !important; }
-.ProseMirror .md-source-heading:not(:first-child) {
-  margin-top: 1em;
-  border-top: 1px solid var(--ob-border);
-  padding-top: .65em;
-}
-.ProseMirror :is(.md-source-heading > :is(h2,p), h2.md-source-heading, p.md-source-heading) {
-  font-size: 1em;
-  line-height: 1.6;
-  font-weight: 550;
-  padding-block: .25em;
-}
-.ProseMirror .md-source-heading[data-preview]:not([data-visible=false])::after {
-  content: attr(data-preview);
-  display: block;
-  margin-inline-start: 26px;
-  font-size: .9em;
-  font-weight: normal;
-  color: var(--ob-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: none;
-  -webkit-user-select: none;
-}
+/* Keep the zero-height wrapper in flow for the virtual viewport's position lookup. */
+.ProseMirror .onebox-block.md-heading-hidden { height: 0 !important; overflow: clip; visibility: hidden; }
+.ProseMirror .viewport-group > .md-heading-hidden { display: none !important; }
 .md-fold { vertical-align: middle; margin-inline-end: 2px; }
 .md-fold::before {
   content: '';
@@ -3905,4 +3883,3 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   transform: rotate(-45deg);
 }
 .md-fold[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); }
-.md-fold-all { width: auto; margin-inline-start: 8px; padding-inline: 6px; font-size: 12px; vertical-align: middle; }

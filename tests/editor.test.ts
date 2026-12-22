@@ -9,6 +9,8 @@ import { blockEditCommands, chartCommands, insertCommands, slashTrigger } from '
 import { captureAiReference } from '../src/core/aiDocument'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
+import { insertSourceClip } from '../src/core/sourceClips'
+import { sourceBlocks } from '../src/core/sourceNotes'
 import { findInDocument, findResults } from '../src/core/documentFind'
 import { visibilityKey } from '../src/core/viewport/visibility'
 import EditorShell from '../src/ui/EditorShell'
@@ -51,28 +53,92 @@ it('finds literal text across marks, wraps between matches and leaves the docume
   expect(onUpdate).not.toHaveBeenCalled()
 })
 
-it('folds old and new clips, reveals a matching passage and preserves media and surrounding notes', () => {
+it('folds heading hierarchies, keeps inner folds and reveals search matches without editing Markdown', () => {
   const { handle, element, onUpdate } = mount()
-  handle.loadMarkdown('## 来源：[@u](https://x.com/u/status/5)\n\n第一篇\n\n![图片](assets/demo.jpg)\n\nSource · [Title](https://example.org)\n\n第二篇\n\n# Notes\n\n我的笔记')
+  handle.loadMarkdown('# Topic\n\n## 来源：[@u](https://x.com/u/status/5)\n\n第一篇\n\n### Details\n\n![图片](assets/demo.jpg)\n\n第二段\n\n## Next\n\n下一篇\n\n# Notes\n\n我的笔记')
   const original = handle.toMarkdown()
   const { view } = handle.editor
-  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([0]) }))
-  const toggle = (selector: string) => element.querySelector<HTMLButtonElement>(selector)!.click()
-  toggle('.md-fold')
-  expect(element.querySelectorAll('.md-source-hidden').length).toBe(2)
-  expect(element.querySelector('.md-source-heading')?.getAttribute('data-preview')).toBe('第一篇')
-  toggle('.md-fold-all')
-  expect(element.querySelectorAll('.md-source-hidden').length).toBe(3)
-  findInDocument(view, '第二篇')
-  expect(element.querySelectorAll('.md-source-hidden').length).toBe(2)
-  expect(element.querySelector('.md-hit-current')?.textContent).toBe('第二篇')
-  findInDocument(view, '第一篇')
-  expect(element.querySelectorAll('.md-source-hidden').length).toBe(0)
-  toggle('.md-fold-all')
-  toggle('.md-fold-all')
-  expect(element.querySelectorAll('.md-source-hidden').length).toBe(0)
+  const visible = new Set<number>()
+  view.state.doc.forEach((_, pos) => visible.add(pos))
+  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible }))
+  const toggle = (selector: string) => element.querySelector<HTMLButtonElement>(selector + ' .md-fold')!.click()
+  const hidden = () => element.querySelectorAll('.md-heading-hidden').length
+  expect(element.querySelector('.md-fold-all')).toBeNull()
+  toggle('h3')
+  expect(hidden()).toBe(2)
+  toggle('h2')
+  expect(hidden()).toBe(4)
+  toggle('h1')
+  expect(hidden()).toBe(7)
+  toggle('h1')
+  expect(hidden()).toBe(4)
+  toggle('h2')
+  expect(hidden()).toBe(2)
+  toggle('h1')
+  findInDocument(view, '第二段')
+  expect(hidden()).toBe(0)
+  expect(element.querySelector('.md-hit-current')?.textContent).toBe('第二段')
   expect(handle.toMarkdown()).toBe(original)
   expect(onUpdate).not.toHaveBeenCalled()
+})
+
+it('folds across virtual groups without hiding a peer heading and reveals a deeply nested match', () => {
+  const { handle, element } = mount()
+  const heading = { type: 'heading', attrs: { level: 6 }, content: [{ type: 'text', text: '子标题' }] }
+  const paragraphs = Array.from({ length: 145 }, (_, i) => ({ type: 'paragraph', content: [{ type: 'text', text: '正文-' + i }] }))
+  handle.loadBlocks([heading, ...paragraphs, heading, paragraphs[0]], true)
+  const { view } = handle.editor
+  const visible = new Set<number>()
+  view.state.doc.forEach((_, pos) => visible.add(pos))
+  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible }))
+  element.querySelector<HTMLButtonElement>('h6 .md-fold')!.click()
+  expect(element.querySelectorAll('.onebox-block.md-heading-hidden').length).toBe(1)
+  expect(element.querySelectorAll('h6:not(.md-heading-hidden)').length).toBe(2)
+  findInDocument(view, '正文-112')
+  expect(element.querySelector('.md-heading-hidden')).toBeNull()
+  expect(element.querySelector('.md-hit-current')?.textContent).toBe('正文-112')
+})
+
+it('merges partial clips by permalink in source order across notes, overlaps and reopens', () => {
+  const { handle } = mount()
+  handle.loadMarkdown('')
+  const text = '第一段\n\n第二段中间文字\n\n第三段'
+  const clip = (excerpt: string, href = 'https://x.com/user/status/555') => {
+    const item = { site: 'x' as const, href, keyword: 'test', title: 'Demo', excerpt, passage: { text, from: text.indexOf(excerpt) } }
+    insertSourceClip(handle.editor, item, sourceBlocks([item]))
+  }
+  clip('第三段')
+  clip('第一段', 'https://x.com/user/status/666')
+  handle.loadMarkdown(handle.toMarkdown())
+  clip('中间文字', 'https://twitter.com/user/status/555?s=20')
+  clip('第一段')
+  clip('第二段中间')
+  const merged = handle.toMarkdown()
+  expect(merged.match(/^## /gm)).toHaveLength(2)
+  expect(merged).toContain('第一段\n\n第二段中间文字\n\n第三段\n\n## ')
+  clip('中间')
+  expect(handle.toMarkdown()).toBe(merged)
+  clip(text)
+  expect(handle.toMarkdown()).toBe(merged)
+})
+
+it('keeps gaps between separate snippets and preserves manual edits, media and other answers', () => {
+  const { handle } = mount()
+  const href = 'https://www.zhihu.com/question/12/answer/34'
+  handle.loadMarkdown('## 来源：[问题](' + href + ')\n\nlast\n\n**批注**\n\n![图](assets/img.jpg)\n\n## 来源：[问题](https://www.zhihu.com/question/12/answer/56)\n\n另一回答')
+  const text = 'first middle last'
+  const item = { site: 'zhihu' as const, href, keyword: '问题', title: '问题', excerpt: 'first', passage: { text, from: 0 } }
+  insertSourceClip(handle.editor, item, sourceBlocks([item]))
+  expect(handle.toMarkdown()).toContain('first\n\nlast\n\n**批注**\n\n![图](assets/img.jpg)')
+  const before = handle.toMarkdown()
+  const full = { ...item, excerpt: text, passage: undefined }
+  insertSourceClip(handle.editor, full, sourceBlocks([full]))
+  const merged = handle.toMarkdown()
+  expect(merged).toContain('first middle last\n\n**批注**\n\n![图](assets/img.jpg)')
+  expect(merged).toContain('另一回答')
+  expect(merged.match(/^## /gm)).toHaveLength(2)
+  expect(handle.editor.commands.undo()).toBe(true)
+  expect(handle.toMarkdown()).toBe(before)
 })
 
 function clickEditorGutter(clientX: number, clientY: number) {

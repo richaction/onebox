@@ -15,7 +15,7 @@ import DocumentFind from './ui/DocumentFind'
 import SourceSearch from './ui/SourceSearch'
 import { createDailyNews } from './io/dailyNews'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
-import type { SearchItem } from './io/siteSearch'
+import { insertSourceClip, type SourceClip } from './core/sourceClips'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
 import { browserSource, linkRangeAt, revealBrowserSource, setBrowserSource } from './core/browserSource'
 import type { LinkOpening } from './core/footnoteNavigation'
@@ -880,7 +880,7 @@ export default function App() {
     const folders = [current.root, ...(current.folders ?? [])]
     return folders.find(folder => nameOf(folder).toLowerCase() === 'inbox') ?? current.root
   }
-  const insertClip = async (items: SearchItem[], job?: SourceDownload) => {
+  const insertClip = async (items: SourceClip[], job?: SourceDownload) => {
     const item = items[0]
     if (items.length !== 1 || (!item.excerpt.trim() && !item.media?.length) || pendingOpen() || loading() || titleWrite || titleDue) return false
     const root = noteRoot()
@@ -910,14 +910,10 @@ export default function App() {
         const blocks = job ? await downloadSourceBlocks([item], target, { ...job, attached }, documentImageReferences(doc))
           : sourceBlocks([item])
         if (job?.signal.aborted || disposed || editor.isDestroyed || pendingOpen() || path() !== target || readonly()) return false
-        const end = editor.isEmpty ? 0 : editor.state.doc.content.size
-        if (!editor.commands.insertContentAt(end, blocks)) return false
+        insertSourceClip(editor, item, blocks)
         if (job) current.refreshImages()
         refreshWorkspace()
         setWorkspaceReveal(target)
-        requestAnimationFrame(() => {
-          if (path() === target && !editor.isDestroyed) editor.view.dom.lastElementChild?.scrollIntoView?.({ block: 'nearest' })
-        })
         return flush()
       } catch (error) {
         if (job?.signal.aborted) return false
