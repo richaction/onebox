@@ -7,6 +7,7 @@ import { parseAccounts, createDailyNews, newsFeed, type DailyNews } from '../src
 import SourceSearch from '../src/ui/SourceSearch'
 import { siteSearch } from '../src/io/siteSearch'
 import { sourceStore } from '../src/io/sourceStore'
+import { t } from '../src/i18n'
 import { afterUiEvent } from './uiEvents'
 
 const at = (h: number, m = 0, d = 2) => new Date(2026, 11, d, h, m).getTime()
@@ -147,7 +148,13 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     click('.daily-filters [data-feed=zhihu]')
     expect(host.querySelectorAll('.daily-story')).toHaveLength(1)
     load.mockClear()
-    click('.daily-accounts')
+    expect(host.querySelector('.daily-news header')?.textContent).not.toContain('X 账号')
+    expect(host.querySelector('.daily-menu')).toBeNull()
+    click('.daily-more')
+    expect(host.querySelector('.daily-menu')?.textContent).toContain(t('Refresh trends'))
+    expect(host.querySelector('.daily-menu button')?.textContent).toBe(t('Manage tracked X accounts'))
+    click('.daily-menu button')
+    expect(host.querySelector('.daily-menu')).toBeNull()
     const accounts = host.querySelector<HTMLTextAreaElement>('.daily-settings textarea')!
     accounts.value = '@alice'
     afterUiEvent(() => accounts.dispatchEvent(new Event('input', { bubbles: true })))

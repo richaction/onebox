@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from 'soli
 import { allStories, boardOrder, feeds, hours, quoteSite, topicSummary, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { defaultAccounts, parseAccounts, type DailyNews } from '../io/dailyNews'
+import ContextMenu, { type ContextAction } from './ContextMenu'
 import { createSiteLogin } from './SiteLogin'
 import './dailyNews.css'
 
@@ -30,6 +31,7 @@ export default function DailyNewsPanel(props: {
   const news = untrack(() => props.news)
   const { connect, Login } = createSiteLogin()
   let resume = untrack(() => props.resume)
+  const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal('')
   const [saveFailed, setSaveFailed] = createSignal(false)
@@ -54,6 +56,19 @@ export default function DailyNewsPanel(props: {
     return feed ? rows.sort((a, b) => boardOrder(a.row, b.row)) : rows
   })
   let scroller!: HTMLDivElement
+  function actions() {
+    const items: ContextAction[] = [{ label: t('Manage tracked X accounts'), run: () => {
+      if (!editing()) {
+        setDraft(news.accounts().map(name => '@' + name).join(' '))
+        setSaveFailed(false)
+        setEditing(true)
+      }
+      scroller.scrollTop = 0
+    } }]
+    if (!news.busy()) items.push({ label: t('Refresh trends'), run: news.refresh })
+    if (news.digest.status() === 'failed') items.push({ label: t('Generate missing summaries'), run: news.digest.retry })
+    return items
+  }
   const slot = createMemo(() => current()?.slot)
   createEffect(() => [slot(), filter()] as const, ([slot]) => {
     if (slot) {
@@ -77,19 +92,25 @@ export default function DailyNewsPanel(props: {
         <button class="source-updates" onClick={() => setChosen(news.editions()[0].slot)}>{t('Latest brief')} ↑</button>
       </Show>
       <Show when={current() === news.editions()[0]}>
-        <button class="daily-accounts" aria-expanded={editing() ? 'true' : 'false'} onClick={() => {
-          setDraft(news.accounts().map(name => '@' + name).join(' '))
-          setSaveFailed(false)
-          setEditing(!editing())
-        }}>{t('X accounts')}</button>
-        <button class="daily-refresh" aria-label={t('Refresh trends')} title={t('Refresh trends')}
-          disabled={news.busy()} onClick={news.refresh}>
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path d="M14 3v4h-4M13.6 6a5.8 5.8 0 1 0 -.5 5" stroke-linecap="round" stroke-linejoin="round" />
+        <button class="daily-more" type="button" aria-label={t('More actions')} title={t('More actions')}
+          aria-haspopup="menu" aria-expanded={menu() ? 'true' : 'false'} onClick={event => {
+            const toggle = event.currentTarget
+            const { right, bottom } = toggle.getBoundingClientRect()
+            setMenu(menu() ? undefined : { x: right - 186, y: bottom + 4, toggle })
+          }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" />
           </svg>
         </button>
       </Show>
     </header>
+    <Show when={menu()} keyed>{at =>
+      <ContextMenu at={at} class="daily-menu" label={t('More actions')} actions={actions()}
+        close={restore => {
+          setMenu(undefined)
+          if (restore) at.toggle.focus({ preventScroll: true })
+        }} />
+    }</Show>
     <div class="daily-scroll" ref={scroller}>
       <div class="daily-body">
         <Show when={editing()}>
@@ -143,16 +164,13 @@ export default function DailyNewsPanel(props: {
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
-        <Show when={current() && current() === news.editions()[0] && news.digest.status() !== 'idle'}>
+        <Show when={current() && current() === news.editions()[0] &&
+          (news.digest.status() === 'signedOut' || news.digest.status() === 'signingIn')}>
           <div class="daily-info daily-gpt" role="status">
-            <Show when={news.digest.status() === 'working'}>{t('GPT is preparing summaries…')}</Show>
             <Show when={news.digest.status() === 'signedOut'}>
               <button type="button" onClick={news.digest.signIn}>{t('Sign in to ChatGPT for summaries')}</button>
             </Show>
             <Show when={news.digest.status() === 'signingIn'}>{t('Waiting for ChatGPT sign-in…')}</Show>
-            <Show when={news.digest.status() === 'failed'}>
-              {t('Some GPT summaries are unavailable.')} <button type="button" onClick={news.digest.retry}>{t('Retry')}</button>
-            </Show>
           </div>
         </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>

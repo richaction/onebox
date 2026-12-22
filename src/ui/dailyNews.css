@@ -16,9 +16,8 @@
 .daily-settings button:first-of-type { margin-inline-end: auto; }
 .daily-settings button[type=submit] { background: var(--ob-text); color: var(--ob-bg); }
 .daily-settings button:disabled { opacity: .5; }
-.sources-heading .daily-accounts { margin-inline-start: auto; font-size: 13px; }
-.sources-heading .daily-refresh { color: var(--ob-text-secondary); }
-.sources-heading .daily-refresh:disabled svg { animation: research-spin 1s linear infinite; }
+.sources-heading .daily-more { margin-inline-start: auto; color: var(--ob-text-secondary); }
+.sources-heading .daily-more[aria-expanded=true] { background: var(--ob-bg-hover); color: var(--ob-text); }
 .daily-info, .daily-filters .source-reading { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
 .daily-filters { display: flex; align-items: center; gap: 2px; margin: 14px 0 3px; border-bottom: 1px solid var(--ob-border); flex-wrap: wrap; }
 .daily-filters button { color: var(--ob-text-secondary); padding: 10px; position: relative; font-size: 14px; }
@@ -51,7 +50,4 @@
   .daily-body article { gap: 6px; }
   .daily-rank { min-width: 23px; }
   .daily-body h3 { font-size: 16px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sources-heading .daily-refresh:disabled svg { animation: none; }
 }
