@@ -40,8 +40,14 @@ export type Story = {
   listings: Headline[]; heat: 1 | 2 | 3; update: boolean; quote?: Quote
   // null records that GPT found no verifiable context. Missing means not processed.
   digest?: Digest | null
+  // Chinese text of a foreign post. Empty when there is nothing to translate, such as a name.
+  translation?: string
 }
 export type Edition = {
+  // Headlines that GPT recognized as one event despite different words or languages.
+  links?: string[][]
+  // The fetch these links were last checked for.
+  matched?: number
   slot: number; fetched: number; stories: Story[]; missing: Feed[]
   extra?: Story[]
   candidates?: Partial<Record<Feed, number>>
@@ -60,9 +66,10 @@ export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; 
 // second source. Keep different figures and qualifications intact.
 export function topicSummary(story: Story, row: Headline) {
   if (story.digest) return story.digest.summary
-  const sources = [row, ...story.listings.filter(item => item.url !== row.url)]
+  const sources = [row, ...story.listings.filter(item => item.url !== row.url)].map(item =>
+    !foreign(item) ? item : { ...item, summary: story.translation || (item.url === row.url ? item.summary : '') })
   const parts = sources.map(item => item.summary.split(/(?<=[。！？!?])|(?<=\.)\s+/u))
-  const seen = new Set([normalized(row.title)])
+  const seen = new Set([normalized(row.title), normalized(storyTitle(story, row))])
   const sentences: string[] = []
   for (let i = 0; i < Math.max(...parts.map(p => p.length)); i++) {
     for (const source of parts) {
@@ -76,6 +83,23 @@ export function topicSummary(story: Story, row: Headline) {
     if (sentences.join(' ').length >= 220) break
   }
   return sentences.length ? excerpt(sentences.join(' '), 220) : story.quote?.text
+}
+
+// Posts on X are the only source in other languages.
+export function foreign(row: Headline) {
+  if (row.feed !== 'x') return false
+  const text = row.title + row.summary
+  const letters = text.match(/\p{L}/gu)?.length ?? 0
+  return letters > 0 && (/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)
+    || (text.match(/\p{Script=Han}/gu)?.length ?? 0) / letters < 0.2)
+}
+
+export const needsTranslation = (story: Story) => !story.digest && story.translation === undefined && story.listings.some(foreign)
+
+export function storyTitle(story: Story, row: Headline) {
+  if (story.digest) return story.digest.title
+  if (!story.translation || !foreign(row)) return row.title
+  return excerpt(story.translation.split(/(?<=[。！？])|(?<=[.!?])\s|\n/)[0].trim(), 72)
 }
 
 export function quoteSite(url: string) {
@@ -233,17 +257,23 @@ const tech = /科技|芯片|半导体|光刻机|机器人|自动驾驶|新能源
 
 function preference(listings: Headline[]) {
   const text = listings.map(row => row.title + ' ' + row.summary).join(' ')
-  return ai.test(text) ? 1.8 : tech.test(text) ? 1.4 : 1
+  return ai.test(text) ? 1.3 : tech.test(text) ? 1.15 : 1
 }
 
 // Two boards on Zhihu signal interest, but count as a single independent platform.
 const platforms: Record<Feed, string> = { x: 'x', zhihu: 'zhihu', zhihu_search: 'zhihu' }
 const platformCount = (rows: Headline[]) => new Set(rows.map(row => platforms[row.feed])).size
 
+// A small account can beat its own median with a handful of likes. The rank of
+// a post only counts in full once it reaches a wide audience.
+const engagement = (row: Headline) => (row.likes ?? 0) + 2 * (row.reposts ?? 0)
+const reach = (row: Headline) => row.feed !== 'x' ? 1 : Math.min(1, Math.max(0.35, Math.log10(1 + engagement(row)) / 4))
+const widelySeen = (row: Headline) => row.feed !== 'x' || engagement(row) >= 1000
+
 export function rankStories(stories: Story[]) {
   return stories.map(story => {
     const active = story.listings.filter(row => !row.earlier)
-    const base = active.length ? 100 / (active[0].rank + 3) + (platformCount(active) - 1) * 12 : 0
+    const base = active.length ? Math.max(...active.map(row => 100 / (row.rank + 3) * reach(row))) + (platformCount(active) - 1) * 12 : 0
     // Trending searches show what people look up now. Campaigns are promoted, not searched for.
     const trending = active.some(row => row.feed === 'zhihu_search' && row.tag !== 'activity') ? 1.6 : 1
     const context = active.some(row => row.summary) ? 1.12 : 1
@@ -263,6 +293,20 @@ function boardRanks(listings: Headline[]) {
   for (const row of listings) if (!row.earlier && !row.hourly) ranks[row.feed] = row.rank
   return ranks
 }
+
+// Links can overlap between briefs. Give every headline of one event the same root.
+function linkRoots(history: Edition[]) {
+  const roots = new Map<string, string>()
+  for (const keys of history.flatMap(edition => edition.links ?? [])) {
+    const root = roots.get(keys[0]) ?? keys[0]
+    const joined = new Set(keys.map(key => roots.get(key)).filter(old => old !== undefined))
+    for (const [key, old] of roots) if (joined.has(old)) roots.set(key, root)
+    for (const key of keys) roots.set(key, root)
+  }
+  return roots
+}
+
+const rowKey = (row: Headline) => JSON.stringify([row.url, row.title, row.summary])
 
 type Covered = { slot: number; story: Story }
 
@@ -288,10 +332,18 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
   // Once a week holds thousands of headlines, compare only possible matches.
   // Full titles and URLs catch short tags, adjacent pairs catch rewordings.
   type Prior = Covered & { key: Fingerprint }
+  const roots = linkRoots(history)
+  const linked = (a: Fingerprint, b: Fingerprint) => {
+    const root = roots.get(headlineKey(a.item))
+    return root !== undefined && root === roots.get(headlineKey(b.item))
+  }
+  const same = (a: Fingerprint, b: Fingerprint) => linked(a, b) || sameEvent(a, b)
   const prior = new Map<string, Prior[]>()
   function keysFor(key: Fingerprint) {
     const ids = ['id:' + headlineKey(key.item), 'title:' + key.title]
     if (key.pairs.size >= 6 || key.item.feed === 'zhihu_search') ids.push(...key.pairs)
+    const root = roots.get(headlineKey(key.item))
+    if (root !== undefined) ids.push('link:' + root)
     return ids
   }
   const covered = history.filter(edition => edition.slot < slot && edition.slot > now - 7 * 86400000)
@@ -306,14 +358,21 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
       }
     }
   }
-  const groups: { keys: Fingerprint[]; last?: Covered; update: boolean }[] = []
+  const groups: { keys: Fingerprint[]; last?: Covered; update: boolean; linked: boolean }[] = []
   const quotes = new Map<string, Quote>()
   const digests = new Map<string, Digest | null>()
+  const rowDigests = new Map<string, Digest | null>()
+  const translations = new Map<string, string>()
   for (const edition of history) for (const story of allStories(edition)) {
     if (story.quote) for (const row of story.listings) if (!quotes.has(row.url)) quotes.set(row.url, story.quote)
     if (story.digest !== undefined) {
       const key = digestKey(story)
       if (!digests.has(key)) digests.set(key, story.digest)
+    }
+    for (const row of story.listings) {
+      const key = rowKey(row)
+      if (story.digest !== undefined && !rowDigests.get(key)) rowDigests.set(key, story.digest)
+      if (story.translation !== undefined && foreign(row) && !translations.has(key)) translations.set(key, story.translation)
     }
   }
   for (const row of [...rows].sort(boardOrder)) {
@@ -324,16 +383,17 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
       if (age >= 24 * hour || fresh >= (age > 6 * hour ? minimumStories : targetStories)) break
     }
     const key = fingerprint(row)
-    const group = groups.find(matches => matches.keys.some(other => sameEvent(other, key)))
+    const group = groups.find(matches => matches.keys.some(other => same(other, key)))
     if (group?.keys.some(other => other.item.feed === row.feed)) continue
     const possible = new Set<Prior>()
     for (const id of keysFor(key)) for (const other of prior.get(id) ?? []) possible.add(other)
-    const matches = [...possible].filter(other => sameEvent(key, other.key))
+    const matches = [...possible].filter(other => same(key, other.key))
     const last = matches.reduce<Prior | undefined>((a, b) => a && a.slot >= b.slot ? a : b, undefined)
     const update = !!last && changed(row, matches.flatMap(other => other.story.listings))
     if (row.earlier && last && !update) continue
-    if (!group) groups.push({ keys: [key], last, update })
+    if (!group) groups.push({ keys: [key], last, update, linked: false })
     else {
+      group.linked ||= !group.keys.some(other => sameEvent(other, key))
       group.keys.push(key)
       group.update ||= update
       if (last && (!group.last || last.slot > group.last.slot)) group.last = last
@@ -343,16 +403,23 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
   const ongoing: Story[] = []
   // Platforms use incompatible metrics. Compare ranks and independent
   // appearances, and show each raw metric only alongside its own platform.
-  for (const { keys, last, update } of groups) {
+  for (const { keys, last, update, linked } of groups) {
     const listings = keys.map(key => key.item)
     const trend = last && follow(last, listings, slot, newest, update)
     if (last && !trend) continue
-    const best = listings[0].rank
+    const best = Math.min(...listings.map(row => widelySeen(row) ? row.rank : Math.max(row.rank, 4)))
     const active = platformCount(listings.filter(row => !row.earlier))
-    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 || listings.some(row => row.boost) ? 3 : best <= 10 ? 2 : 1
+    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 || listings.some(row => row.boost && widelySeen(row)) ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
     const story: Story = { listings, heat, update, quote }
     if (digests.size) story.digest = digests.get(digestKey(story))
+    // Joining two summarized stories does not call for a third summary.
+    if (linked) {
+      const known = listings.map(row => rowDigests.get(rowKey(row)))
+      story.digest ??= known.find(Boolean) ?? (known.includes(undefined) ? undefined : null)
+    }
+    const translation = listings.map(row => translations.get(rowKey(row))).find(text => text !== undefined)
+    if (translation !== undefined) story.translation = translation
     if (trend) story.trend = trend
     if (trend?.state !== 'hot') stories.push(story)
     else {
@@ -364,6 +431,15 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
   return { stories: rankStories(stories), ongoing: rankStories(ongoing).slice(0, maximumOngoing) }
 }
 
+// Rebuild a saved brief once GPT has found headlines about the same event.
+export function regroup(edition: Edition, history: Edition[], links: string[][]): Edition {
+  const next = { ...edition, links: [...edition.links ?? [], ...links] }
+  const past = [next, ...history.filter(old => old.slot !== edition.slot)]
+  const rows = allStories(edition).flatMap(story => story.listings)
+  const { stories, ongoing } = compose(rows, past, edition.fetched)
+  return { ...next, stories, extra: [...ongoing, ...boardExtras(rows, [...stories, ...ongoing], past)] }
+}
+
 export const brief = (rows: Headline[], history: Edition[], now: number) => compose(rows, history, now).stories
 
 // A platform tab is a snapshot, not a filter over the top 100 new stories.
@@ -372,7 +448,7 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
   const included = new Set(combined.flatMap(s => s.listings.map(headlineKey)))
   const cache = new Map<string, Story>()
   for (const edition of history) for (const story of allStories(edition)) {
-    if (story.listings.length === 1 && (story.digest !== undefined || story.quote)) {
+    if (story.listings.length === 1 && (story.digest !== undefined || story.quote || story.translation !== undefined)) {
       const key = digestKey(story)
       if (!cache.has(key)) cache.set(key, story)
     }
@@ -383,7 +459,7 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
     included.add(headlineKey(row))
     const story: Story = { listings: [row], heat: row.rank <= 3 || row.boost ? 3 : row.rank <= 10 ? 2 : 1, update: false }
     const cached = cache.get(digestKey(story))
-    extra.push({ ...story, digest: cached?.digest, quote: cached?.quote })
+    extra.push({ ...story, digest: cached?.digest, quote: cached?.quote, translation: cached?.translation })
   }
   return extra
 }

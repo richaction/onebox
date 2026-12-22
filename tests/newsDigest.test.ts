@@ -30,7 +30,19 @@ function fixture() {
   vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
   vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
   const login = vi.spyOn(ai, 'login').mockResolvedValue('gpt')
-  const start = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+  const start = vi.fn<typeof ai.start>().mockResolvedValue('turn')
+  const match = vi.fn((_input: string): { ids: number[] }[] => [])
+  vi.spyOn(ai, 'start').mockImplementation(async (...args) => {
+    if (args[4]?.purpose !== 'match') return start(...args)
+    const threadId = args[0]
+    const groups = match(args[1])
+    queueMicrotask(() => {
+      emit({ method: 'item/completed', params: { threadId, turnId: 'turn',
+        item: { id: 'msg', type: 'agentMessage', text: JSON.stringify({ groups }) } } })
+      emit({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', status: 'completed' } } })
+    })
+    return 'turn'
+  })
   const finish = (stories: unknown[]) => {
     const threadId = 'brief-' + id
     emit({ method: 'item/completed', params: { threadId, turnId: 'turn',
@@ -45,7 +57,7 @@ function fixture() {
     }, host)
     return host
   }
-  return { mount, start, finish, account, emit, login }
+  return { mount, start, match, finish, account, emit, login }
 }
 
 afterEach(() => {
@@ -67,16 +79,17 @@ it('uses the selected GPT model and caches attributed summaries, preserving the 
   const id = batch.findIndex((row: { listings: {feed: string}[] }) => row.listings[0].feed === 'x')
   finish([{ id, ...generated }, { id: 1 - id, ...generated, title: '新实验取得进展', source: '' }])
   await vi.waitFor(() => expect(news.digest.status()).toBe('idle'))
-  const story = news.editions()[0].stories[id]
+  const post = () => news.editions()[0].stories.find(s => s.listings[0].feed === 'x')!
+  const story = post()
   expect(story.listings[0].title).toBe('芯片测试')
   expect(topicSummary(story, story.listings[0])).toBe(generated.summary)
-  expect(host.querySelector('.daily-story h3')?.textContent).toContain(generated.title)
+  expect(host.querySelector('article[data-story^="x:"] h3')?.textContent).toContain(generated.title)
   expect(host.querySelector('a[href="' + href + '"]')).toBeTruthy()
   dispose()
   mount()
   await news.digest.start()
   expect(start).toHaveBeenCalledTimes(1)
-  expect(news.editions()[0].stories[id].digest).toEqual(generated)
+  expect(post().digest).toEqual(generated)
 })
 
 it('does not block the feed while signed out and retries only unsupported outputs', async () => {
@@ -92,7 +105,7 @@ it('does not block the feed while signed out and retries only unsupported output
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
   finish([{ id: 0, title: '', summary: '', source: '' }, { id: 1, ...generated, source: 'https://x.com.evil.org/user/status/34' }])
   await vi.waitFor(() => expect(news.digest.status()).toBe('failed'))
-  expect(news.editions()[0].stories[0].digest).toBeNull()
+  expect(news.editions()[0].stories.find(s => s.listings[0].feed === 'x')!.digest).toBeNull()
   expect(host.textContent).not.toContain(generated.title)
   expect(host.querySelector('.daily-gpt')).toBeNull()
   afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-more')!.click())
@@ -170,4 +183,33 @@ it('continues after a broken batch and can fill only the missing summaries from 
   expect(JSON.parse(start.mock.calls[2][1]).stories).toHaveLength(12)
   finish(data.slice(0, 12).map((_, id) => ({ id, ...generated })))
   await vi.waitFor(() => expect(news.digest.status()).toBe('idle'))
+})
+
+it('translates posts without enough context, then joins the same event across languages once', async () => {
+  const { mount, start, match, finish } = fixture()
+  const english = 'AI agents were supposed to be working on computer chips'
+  const query = '内部AI给自己办婚礼'
+  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'x' ? makeHot(english)
+    : feed === 'zhihu' ? question : JSON.stringify({ data: [{ title: query, link: 'https://www.zhihu.com/search?type=content&q=' + encodeURIComponent(query), rank: 1 }] }))
+  match.mockImplementation(input => {
+    const { stories } = JSON.parse(input) as { stories: { id: number; titles: string[] }[] }
+    const find = (text: string) => stories.find(story => story.titles.some(title => title.includes(text)))!.id
+    return [{ ids: [find('本应研发芯片'), find(query)] }, { ids: [99, 0] }]
+  })
+  const host = mount()
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+  const batch: { id: number; listings: { feed: string }[] }[] = JSON.parse(start.mock.calls[0][1]).stories
+  finish(batch.map(({ id, listings }) => listings[0].feed === 'zhihu' ? { id, ...generated, source: '', translation: '' }
+    : { id, title: '', summary: '', source: '', translation: listings[0].feed === 'x' ? '智能体本应研发芯片' : '' }))
+  await vi.waitFor(() => expect(news.digest.status()).toBe('idle'))
+  expect(match).toHaveBeenCalledTimes(1)
+  expect(news.editions()[0].stories).toHaveLength(2)
+  const joined = news.editions()[0].stories.find(story => story.listings.length === 2)!
+  expect(joined.translation).toBe('智能体本应研发芯片')
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-filters [data-feed=x]')!.click())
+  expect(host.querySelector('.daily-story h3')?.textContent).toContain('智能体本应研发芯片')
+  expect(host.querySelector('.daily-story h3 a')?.getAttribute('title')).toBe(english)
+  await news.digest.start()
+  expect(start).toHaveBeenCalledTimes(1)
+  expect(match).toHaveBeenCalledTimes(1)
 })

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { siteName } from '../io/researchSites'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
-import { allStories, headlineKey, topicQuote, topicSummary, type Topic } from '../core/dailyNews'
+import { allStories, headlineKey, storyTitle, topicQuote, topicSummary, type Topic } from '../core/dailyNews'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
 import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
@@ -356,7 +356,7 @@ export default function SourceSearch(props: {
   createEffect(() => props.fromNews, context => {
     if (!context) return
     setTopic(context)
-    setQuery(context.row.feed === 'x' ? context.story.digest?.title ?? context.row.title : context.row.title)
+    setQuery(context.row.feed === 'x' ? storyTitle(context.story, context.row) : context.row.title)
     setTopicDraft(true)
     if (!sites().length) choose([...SITES])
     queueMicrotask(() => { if (!disposed) { input.focus(); input.select() } })
@@ -720,7 +720,7 @@ export default function SourceSearch(props: {
         <button type="button" title={t('Back to this topic')} onClick={() => {
           setOriginal(undefined)
           props.returnToNews?.(context())
-        }}>‹ {t('Daily news')} · {currentStory(context()).digest?.title ?? context().row.title}</button>
+        }}>‹ {t('Daily news')} · {storyTitle(currentStory(context()), context().row)}</button>
         <Show when={topicSummary(currentStory(context()), context().row)}>{summary =>
           <p>
             <Show when={currentStory(context()).quote}>{quote =>

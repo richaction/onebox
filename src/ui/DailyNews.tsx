@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { allStories, boardOrder, feeds, headlineKey, hours, ongoingStories, quoteSite, topicSummary, type Feed, type Headline, type Story, type Topic, type Trend } from '../core/dailyNews'
+import { allStories, boardOrder, feeds, foreign, headlineKey, hours, ongoingStories, quoteSite, storyTitle, topicSummary, type Feed, type Headline, type Story, type Topic, type Trend } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import { defaultAccounts, parseAccounts, type DailyNews } from '../io/dailyNews'
@@ -37,8 +37,7 @@ function rankPath(trend: Trend, slot: number) {
 }
 
 // Search terms are written as short headlines, questions are not.
-const shortTitle = (story: Story) => story.digest?.title
-  ?? (story.listings.find(row => row.feed === 'zhihu_search') ?? story.listings[0]).title
+const shortTitle = (story: Story) => storyTitle(story, story.listings.find(row => row.feed === 'zhihu_search') ?? story.listings[0])
 
 const metric: Record<Feed, (row: Headline) => string> = {
   zhihu_search: row => row.heatLabel ? t('Heat {0}', row.heatLabel) : '',
@@ -119,7 +118,7 @@ export default function DailyNewsPanel(props: {
   }
   function matches(story: Topic['story']) {
     const needle = keyword().toLowerCase()
-    return !needle || [story.digest?.title, story.digest?.summary, story.quote?.text,
+    return !needle || [story.digest?.title, story.digest?.summary, story.translation, story.quote?.text,
       ...story.listings.flatMap(item => [item.title, item.summary])].some(value => value?.toLowerCase().includes(needle))
   }
   const displayed = createMemo(() => allStories(current()).filter(matches))
@@ -344,8 +343,8 @@ export default function DailyNewsPanel(props: {
             <span class="daily-rank" data-level={story.heat}>{filter() && row.earlier ? '—' : String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
               <h3>
-                <a href={row.url} title={story.digest ? row.title : undefined} onClick={event => { event.preventDefault(); props.open(row.url) }}>
-                  {story.update && t('Update · ')}{story.digest?.title ?? row.title}
+                <a href={row.url} title={storyTitle(story, row) !== row.title ? row.title : undefined} onClick={event => { event.preventDefault(); props.open(row.url) }}>
+                  {story.update && t('Update · ')}{storyTitle(story, row)}
                   <Show when={!summary && !story.quote}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
@@ -372,6 +371,7 @@ export default function DailyNewsPanel(props: {
                     }</Show>
                   </span>
                 }</Show>
+                <Show when={!story.digest && story.translation && foreign(row)}><span>{t('Translated by GPT')}</span></Show>
                 <button type="button" class="daily-explore" onClick={e => {
                   const card = e.currentTarget.closest('article')!
                   props.explore({ slot: current()!.slot, row, story, filter: filter(), scroll: scroller.scrollTop,

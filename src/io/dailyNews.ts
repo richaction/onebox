@@ -51,7 +51,7 @@ export function createDailyNews() {
     setRead(fetched)
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
-  const digest = createNewsDigest(() => archive.recent()[0], archive.annotate)
+  const digest = createNewsDigest(() => archive.recent()[0], archive.annotate, archive.save, archive.recent)
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
     const story = allStories(edition).find(s => s.listings.some(row => headlineKey(row) === headlineKey(topic.row)))
@@ -131,7 +131,8 @@ export function createDailyNews() {
       const extra = [...ongoing, ...boardExtras(pool, [...stories, ...ongoing], latest)]
       const added = !current || stories.some(story => !current.stories.some(old =>
         old.listings.some(row => headlineKey(row) === headlineKey(story.listings[0]))))
-      const edition = { slot, fetched: now, stories, extra, missing, candidates }
+      const links = latest.find(entry => entry.slot === slot)?.links
+      const edition = { slot, fetched: now, stories, extra, missing, candidates, ...(links && { links }) }
       if (!added && current.fetched <= read()) markRead(now)
       archive.save(edition)
     } finally {

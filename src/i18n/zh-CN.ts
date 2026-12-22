@@ -647,6 +647,7 @@ export const zhCN = {
   'Waiting for ChatGPT sign-in…': '等待登录 ChatGPT…',
   'Generate missing summaries': '补全缺失摘要',
   'GPT summary': 'GPT 摘要',
+  'Translated by GPT': 'GPT 译文',
   'View supporting source': '查看依据',
   'Search related': '搜相关',
   '{0} candidates': '候选 {0} 条',

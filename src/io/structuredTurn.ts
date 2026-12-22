@@ -48,7 +48,7 @@ export async function structuredTurn<T>(purpose: Exclude<Purpose, 'layout'>, tex
       }
     })
     signal.throwIfAborted()
-    const effort = purpose === 'translation' || purpose === 'queries' || purpose === 'briefing'
+    const effort = purpose === 'translation' || purpose === 'queries' || purpose === 'briefing' || purpose === 'match'
       ? ['none', 'minimal', 'low'].find(level => model.supportedReasoningEfforts?.some(option => option.reasoningEffort === level))
       : undefined
     turn = await ai.start(thread, text, model.model, effort ?? model.defaultReasoningEffort, { purpose })

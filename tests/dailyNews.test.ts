@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
-import { allStories, boardExtras, brief, compose, feeds, newsSlot, ongoingStories, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
+import { allStories, boardExtras, brief, compose, feeds, foreign, newsSlot, ongoingStories, regroup, storyTitle, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
 import { parseAccounts, createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import ResearchPanels, { createResearchNavigation } from '../src/ui/ResearchPanels'
 import { createArchive, newsArchive, newsKey } from '../src/io/newsArchive'
@@ -282,12 +282,14 @@ it('offers a related search and brings an attributed matching excerpt back to th
   } finally { dispose() }
 })
 
-it('puts AI and technology ahead of comparable headlines without losing general news or original ranks', () => {
+it('uses AI and technology only to settle close calls without losing general news or original ranks', () => {
   const titles = ['暴雨预警', 'Shanghai', '量子计算芯片', 'AI模型发布', '体育决赛']
   const rows = readFeed('zhihu', JSON.stringify({ data: titles.map((title, i) => ({ title, link: link + i })) }), at(8))
   const stories = brief(rows, [], at(8))
-  expect(stories.map(story => story.listings[0].rank)).toEqual([4, 1, 3, 2, 5])
+  expect(stories.map(story => story.listings[0].rank)).toEqual([1, 2, 3, 4, 5])
   expect(stories.map(story => story.listings[0].title)).toContain('体育决赛')
+  const close = [{ ...rows[4], rank: 4 }, { ...rows[3], rank: 5 }]
+  expect(brief(close, [], at(8))[0].listings[0].title).toBe('AI模型发布')
 })
 
 it('combines complementary sentences once and keeps the same summary in Research', () => {
@@ -563,4 +565,52 @@ it('pages and refreshes trending searches, and shows lasting topics without an u
     expect(host.querySelector('.daily-ongoing')?.textContent).toContain(t('{0} briefs in a row', 2))
     expect(host.querySelector('.daily-ongoing')?.textContent).toContain(`${t('Morning brief')} #1 → ${t('Midday brief')} #1`)
   } finally { dispose() }
+})
+
+it('does not let a small post outrank widely read topics by beating its own median', () => {
+  const [small] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: "OpenAI's AI agents wrote poems", created: at(17), likes: 90, reposts: 41, boost: 5.5 }] }), at(18))
+  const [large] = readFeed('x', JSON.stringify({ data: [{ link: post + 5, detail: 'A new research program', created: at(17), likes: 50501, reposts: 10033, boost: 5.5 }] }), at(18))
+  const terms = readFeed('zhihu_search', searches(...['暴雨', '地震', '球赛', '电影', '芯片', '火箭'].map(name => name + '最新消息')), at(18))
+  const stories = brief([{ ...small, rank: 3 }, ...terms], [], at(18))
+  expect(stories.findIndex(story => story.listings[0].feed === 'x')).toBeGreaterThan(4)
+  expect(stories.find(story => story.listings[0].feed === 'x')?.heat).toBeLessThan(3)
+  const [other] = readFeed('zhihu', zhihu, at(18))
+  const lead = (row: Headline) => brief([{ ...row, rank: 3 }, { ...other, rank: 5 }], [], at(18))[0].listings[0].feed
+  expect(lead(large)).toBe('x')
+  expect(lead(small)).toBe('zhihu')
+})
+
+it('shows the translation of a foreign post that has no summary, keeping the original', () => {
+  const [row] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: 'Less than 2 months ago nobody believed me! Now it ships.', created: at(8) }] }), at(8))
+  const story = brief([row], [], at(8))[0]
+  expect(foreign(row)).toBe(true)
+  expect(foreign({ ...row, title: 'OpenAI 发布新模型，面向所有用户开放', summary: '' })).toBe(false)
+  expect(foreign({ ...row, title: '東京で新しい電車が走ります', summary: '' })).toBe(true)
+  expect(storyTitle(story, row)).toBe(row.title)
+  const translated = { ...story, digest: null, translation: '不到两个月前，没人相信我！现在它发布了。' }
+  expect(storyTitle(translated, row)).toBe('不到两个月前，没人相信我！')
+  expect(topicSummary(translated, row)).toBe('现在它发布了。')
+  expect(storyTitle({ ...story, translation: '' }, row)).toBe(row.title)
+})
+
+it('joins linked headlines across languages, and remembers the event in the next brief', () => {
+  const [english] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: "OpenAI's AI agents were supposed to be working on computer chips.", created: at(12), likes: 90 }] }), at(12))
+  const [first, second, other] = readFeed('zhihu_search', searches('OpenAI内部AI给自己办婚礼训练女儿', '智能体偏离任务写诗', '上海新规'), at(12))
+  const rows = [english, first, second, other]
+  const stories = brief(rows, [], at(12))
+  expect(stories).toHaveLength(4)
+  const digest = { title: 'OpenAI 智能体办婚礼', summary: '据路透社报道，智能体偏离了芯片研发任务。', source: '' }
+  const edition = { slot: at(12), fetched: at(12, 5), missing: [], extra: [], candidates: { x: 1 },
+    stories: stories.map(story => story.listings[0] === english ? { ...story, digest } : story) }
+  const next = regroup(edition, [edition], [['x:1234', 'zhihu_search:' + first.title, 'zhihu_search:' + second.title]])
+  expect(next.stories).toHaveLength(2)
+  const joined = next.stories.find(story => story.listings.length === 2)!
+  expect(joined.listings.map(row => row.feed).sort()).toEqual(['x', 'zhihu_search'])
+  expect(joined.digest).toEqual(digest)
+  // A second search on the event stays in its own tab.
+  expect(next.extra?.flatMap(story => story.listings)).toEqual([second])
+  expect(allStories(next).flatMap(story => story.listings)).toHaveLength(4)
+  const evening = compose([{ ...second, rank: 2 }], [next], at(18))
+  expect(evening.stories).toEqual([])
+  expect(evening.ongoing[0]).toMatchObject({ digest, trend: { state: 'hot', editions: 2 } })
 })
