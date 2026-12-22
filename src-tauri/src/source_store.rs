@@ -104,11 +104,17 @@ pub enum Reply {
 
 fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA foreign_keys = ON;")?;
-    let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+    let version = |db: &Connection| db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
+    if version(db)? >= 6 {
+        return Ok(());
+    }
+    // Another connection may upgrade the database while this one waits for the lock,
+    // so read the version again and apply every step in the same transaction.
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    let version = version(&tx)?;
     if version == 0 {
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-             CREATE TABLE IF NOT EXISTS posts (
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS posts (
                 id INTEGER PRIMARY KEY, permalink TEXT NOT NULL UNIQUE, site TEXT NOT NULL,
                 title TEXT NOT NULL, href TEXT NOT NULL, excerpt TEXT NOT NULL,
                 truncated INTEGER NOT NULL, translation TEXT, media TEXT,
@@ -137,53 +143,39 @@ fn initialize(db: &Connection) -> Result<()> {
                 INSERT INTO posts_fts(rowid,title,excerpt,translation)
                 VALUES(new.id,new.title,new.excerpt,new.translation);
              END;
-             PRAGMA user_version = 2;
-             COMMIT;"
+             PRAGMA user_version = 2;"
         )?;
     } else if version == 1 {
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-             ALTER TABLE posts ADD COLUMN published_at TEXT;
-             PRAGMA user_version = 2;
-             COMMIT;",
+        tx.execute_batch(
+            "ALTER TABLE posts ADD COLUMN published_at TEXT;
+             PRAGMA user_version = 2;",
         )?;
     }
     if version < 3 {
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-             ALTER TABLE posts ADD COLUMN translation_engine TEXT;
-             PRAGMA user_version = 3;
-             COMMIT;",
+        tx.execute_batch(
+            "ALTER TABLE posts ADD COLUMN translation_engine TEXT;
+             PRAGMA user_version = 3;",
         )?;
     }
     if version < 4 {
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-             CREATE TABLE IF NOT EXISTS dismissed (
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS dismissed (
                 term TEXT NOT NULL, permalink TEXT NOT NULL, site TEXT NOT NULL,
                 PRIMARY KEY(term, permalink)
              ) WITHOUT ROWID;
-             PRAGMA user_version = 4;
-             COMMIT;",
+             PRAGMA user_version = 4;",
         )?;
     }
     if version < 5 {
-        db.execute_batch(
-            "BEGIN IMMEDIATE;
-             ALTER TABLE searches ADD COLUMN matched_query TEXT;
-             PRAGMA user_version = 5;
-             COMMIT;",
+        tx.execute_batch(
+            "ALTER TABLE searches ADD COLUMN matched_query TEXT;
+             PRAGMA user_version = 5;",
         )?;
     }
     if version < 6 {
-        // A concurrent search may have upgraded the database while we waited.
-        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
-        if tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 6 {
-            tx.execute_batch("ALTER TABLE posts ADD COLUMN metrics TEXT; PRAGMA user_version = 6;")?;
-        }
-        tx.commit()?;
+        tx.execute_batch("ALTER TABLE posts ADD COLUMN metrics TEXT; PRAGMA user_version = 6;")?;
     }
-    Ok(())
+    tx.commit()
 }
 
 fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
@@ -709,6 +701,28 @@ mod tests {
             load(&db, query("article"), 0, 10).unwrap()[0].published_at,
             date
         );
+    }
+
+    #[test]
+    fn initializes_a_new_cache_from_concurrent_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let path = dir.path().join(format!("{round}.sqlite3"));
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        let db = Connection::open(&path).unwrap();
+                        start.wait();
+                        initialize(&db).unwrap();
+                    });
+                }
+            });
+            let db = Connection::open(&path).unwrap();
+            initialize(&db).unwrap();
+            let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+            assert_eq!(version, 6);
+        }
     }
 
     #[test]
