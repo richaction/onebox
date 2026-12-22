@@ -29,7 +29,14 @@ fn normalize(text: &str) -> Cow<'_, str> {
 
 impl Topic {
     pub(crate) fn new(keyword: &str) -> Option<Self> {
-        let mut query = normalize(keyword).into_owned();
+        // Older history can contain the original request instead of the search terms.
+        let mut subject = keyword.trim_start();
+        for prefix in ["请帮我", "帮我", "请你", "分析一下", "分析", "研究一下", "查一下", "搜索一下"] {
+            if let Some(rest) = subject.strip_prefix(prefix) {
+                subject = rest.trim_start();
+            }
+        }
+        let mut query = normalize(subject).into_owned();
         for phrase in ["如何看待", "怎么看", "为什么", "是什么", "怎么样", "有哪些"]
         {
             query = query.replace(phrase, " ");
@@ -158,6 +165,14 @@ impl Topic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_request_words_when_reopening_question_history() {
+        assert!(Topic::new("请帮我分析 Rattle").is_none());
+        let topic = Topic::new("请帮我分析上海清退网约车").unwrap();
+        assert!(topic.matches("x", "", "上海网约车整治", "", false));
+        assert!(!topic.matches("x", "", "武汉网约车清退", "", false));
+    }
 
     #[test]
     fn rejects_unrelated_cards_before_they_consume_the_site_quota() {

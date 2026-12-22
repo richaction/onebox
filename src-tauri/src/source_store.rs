@@ -23,6 +23,8 @@ enum Media {
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 pub struct Item {
+    #[serde(rename = "matchedQuery", skip_serializing)]
+    matched_query: Option<String>,
     site: String,
     title: String,
     href: String,
@@ -162,12 +164,21 @@ fn initialize(db: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 5 {
+        db.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE searches ADD COLUMN matched_query TEXT;
+             PRAGMA user_version = 5;
+             COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
 fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
     let media: Option<String> = row.get("media")?;
     Ok(Item {
+        matched_query: None,
         site: row.get("site")?,
         title: row.get("title")?,
         href: row.get("href")?,
@@ -209,6 +220,8 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
         item: mut incoming,
     } in rows
     {
+        // A platform phrase belongs to a (question, post) pair, not the shared post.
+        let matched_query = incoming.matched_query.take();
         let old = tx
             .prepare_cached("SELECT * FROM posts WHERE permalink=?")?
             .query_row([&id], |row| Ok((row.get::<_, i64>("id")?, item(row)?)))
@@ -254,8 +267,11 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
             }
         };
         for term in searches {
-            tx.prepare_cached("INSERT OR IGNORE INTO searches(term,post) VALUES(?,?)")?
-                .execute(params![term, pk])?;
+            tx.prepare_cached(
+                "INSERT INTO searches(term,post,matched_query) VALUES(?,?,?)
+                 ON CONFLICT(term,post) DO UPDATE SET matched_query=excluded.matched_query
+                 WHERE excluded.matched_query IS NOT NULL AND searches.matched_query IS NULL",
+            )?.execute(params![term, pk, matched_query])?;
         }
     }
     tx.commit()
@@ -293,7 +309,8 @@ fn load(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Vec<
              SELECT id, max(remembered) AS previous, min(score) AS relevance
              FROM matches GROUP BY id
          )
-         SELECT posts.* FROM ranked JOIN posts USING(id)
+         SELECT posts.*, s.matched_query FROM ranked JOIN posts USING(id)
+         LEFT JOIN searches s ON s.term=?1 AND s.post=posts.id
          WHERE site IN (SELECT value FROM json_each(?2))
          ORDER BY previous DESC,relevance,created DESC,id DESC LIMIT ?5 OFFSET ?7"
     );
@@ -308,7 +325,11 @@ fn load(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Vec<
             search.link,
             offset
         ],
-        item,
+        |row| {
+            let mut post = item(row)?;
+            post.matched_query = row.get("matched_query")?;
+            Ok(post)
+        },
     )?;
     rows.collect()
 }
@@ -331,19 +352,23 @@ fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Bat
     } else {
         (vec![], 0)
     };
-    let topic = if search.link.is_none() {
-        crate::source_relevance::Topic::new(&search.query)
-    } else {
-        None
-    };
+    let filter = search.link.is_none();
+    let original = search.query.clone();
     let limit = limit.clamp(1, 100);
     let mut items = load(db, search, offset, limit + 1)?;
     let more = items.len() > limit as usize;
     items.truncate(limit as usize);
     // Advance by the raw page size, even when every old card was unrelated.
     let scanned = items.len();
-    if let Some(topic) = topic {
+    if filter {
+        // Apply the same filter as the live card, even for a translated query.
+        let mut topics = std::collections::HashMap::new();
         items.retain(|row| {
+            let term = row.matched_query.as_ref().unwrap_or(&original);
+            if !topics.contains_key(term) {
+                topics.insert(term.clone(), crate::source_relevance::Topic::new(term));
+            }
+            let Some(topic) = &topics[term] else { return true };
             topic.matches(
                 &row.site, &row.title, &row.excerpt,
                 row.translation.as_deref().unwrap_or_default(), row.truncated,
@@ -467,6 +492,7 @@ mod tests {
             searches: vec![term.into()],
             created: id.into(),
             item: Item {
+                matched_query: None,
                 site: "x".into(),
                 href,
                 title: "Sample @Author".into(),
@@ -491,6 +517,20 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn restores_the_platform_phrase_for_each_question_after_detail_updates() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let term = "请帮我分析自动驾驶的未来";
+        let mut hit = row(1, term, "Robotaxi");
+        hit.item.matched_query = Some("Robotaxi".into());
+        save(&mut db, vec![hit]).unwrap();
+        save(&mut db, vec![row(1, term, "Robotaxi news"), row(1, "上海网约车", "Robotaxi news")]).unwrap();
+        let restored = batch(&db, query(term), 0, 10).unwrap();
+        assert_eq!(restored.items[0].excerpt, "Robotaxi news");
+        assert!(batch(&db, query("上海网约车"), 0, 10).unwrap().items.is_empty());
     }
 
     #[test]
@@ -601,7 +641,7 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
         save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
-        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; PRAGMA user_version = 1;")
+        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; ALTER TABLE searches DROP COLUMN matched_query; PRAGMA user_version = 1;")
             .unwrap();
         initialize(&db).unwrap();
         let existing = load(&db, query("article"), 0, 10).unwrap();

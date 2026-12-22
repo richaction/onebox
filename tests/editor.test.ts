@@ -9,6 +9,7 @@ import { blockEditCommands, chartCommands, insertCommands, slashTrigger } from '
 import { captureAiReference } from '../src/core/aiDocument'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
+import { findInDocument, findResults } from '../src/core/documentFind'
 import { visibilityKey } from '../src/core/viewport/visibility'
 import EditorShell from '../src/ui/EditorShell'
 import InlineAiEditor from '../src/ui/InlineAiEditor'
@@ -26,6 +27,53 @@ function mount(onUpdate = vi.fn(), openResource?: (href: string) => void) {
   handle = createEditor({ element, scrollRoot, markdown: SAMPLE, onUpdate, openResource })
   return { handle, element, onUpdate }
 }
+
+it('finds literal text across marks, wraps between matches and leaves the document unchanged', () => {
+  const { handle, element, onUpdate } = mount()
+  handle.loadMarkdown('**Ab**c.+ 中文\n\nAbcxyz\n\nABC.+')
+  const { view } = handle.editor
+  const original = handle.toMarkdown()
+  findInDocument(view, 'abc.+')
+  expect(findResults(view).hits.length).toBe(2)
+  expect(element.querySelector('.md-hit-current')).toBeTruthy()
+  findInDocument(view, 'abc.+', -1)
+  expect(findResults(view).index).toBe(1)
+  expect(element.querySelector('.md-hit-current')?.textContent).toBe('ABC.+')
+  findInDocument(view, 'abc.+', 1)
+  expect(findResults(view).index).toBe(0)
+  findInDocument(view, '中文')
+  expect(findResults(view).hits.length).toBe(1)
+  findInDocument(view, 'never')
+  expect(findResults(view).hits.length).toBe(0)
+  findInDocument(view, '')
+  expect(element.querySelector('.md-hit')).toBeNull()
+  expect(handle.toMarkdown()).toBe(original)
+  expect(onUpdate).not.toHaveBeenCalled()
+})
+
+it('folds old and new clips, reveals a matching passage and preserves media and surrounding notes', () => {
+  const { handle, element, onUpdate } = mount()
+  handle.loadMarkdown('## 来源：[@u](https://x.com/u/status/5)\n\n第一篇\n\n![图片](assets/demo.jpg)\n\nSource · [Title](https://example.org)\n\n第二篇\n\n# Notes\n\n我的笔记')
+  const original = handle.toMarkdown()
+  const { view } = handle.editor
+  view.dispatch(view.state.tr.setMeta(visibilityKey, { visible: new Set([0]) }))
+  const toggle = (selector: string) => element.querySelector<HTMLButtonElement>(selector)!.click()
+  toggle('.md-fold')
+  expect(element.querySelectorAll('.md-source-hidden').length).toBe(2)
+  expect(element.querySelector('.md-source-heading')?.getAttribute('data-preview')).toBe('第一篇')
+  toggle('.md-fold-all')
+  expect(element.querySelectorAll('.md-source-hidden').length).toBe(3)
+  findInDocument(view, '第二篇')
+  expect(element.querySelectorAll('.md-source-hidden').length).toBe(2)
+  expect(element.querySelector('.md-hit-current')?.textContent).toBe('第二篇')
+  findInDocument(view, '第一篇')
+  expect(element.querySelectorAll('.md-source-hidden').length).toBe(0)
+  toggle('.md-fold-all')
+  toggle('.md-fold-all')
+  expect(element.querySelectorAll('.md-source-hidden').length).toBe(0)
+  expect(handle.toMarkdown()).toBe(original)
+  expect(onUpdate).not.toHaveBeenCalled()
+})
 
 function clickEditorGutter(clientX: number, clientY: number) {
   for (const type of ['mousedown', 'mouseup']) {

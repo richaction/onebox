@@ -50,6 +50,7 @@ function fixture() {
   const start = vi.spyOn(ai, 'start').mockImplementation(async (threadId, text, _model, _effort, config) => {
     const payload = JSON.parse(text)
     const data = {
+      queries: { xQueries: ['上海 网约车 清退', '上海 网约车 清退', 'https://example.org'], zhihuQueries: ['上海 网约车 司机收入'] },
       discover: { xQueries: ['build cache'], zhihuQueries: ['构建缓存'], urls: state.empty ? [] : payload.phase === 'website'
         ? [page.url, page.url + '?utm_source=test', 'file:///tmp/no']
         : [thread.url, 'https://example.org/copy', 'https://example.org/missing'] },
@@ -696,6 +697,64 @@ it('renders proportional bars with clickable evidence and handles a saved timeli
   dispose = show()
   expect(host.querySelector('[data-kind="timeline"]')?.textContent).toContain('Follow-up')
   expect(host.querySelector('.research-track')).toBeNull()
+})
+
+it('plans once before searching both platforms and saves rows under the original question', async () => {
+  const { start } = fixture()
+  const { researchResults } = await import('../src/io/researchResults')
+  const question = '请帮我分析上海清退网约车对司机收入的影响'
+  const save = vi.fn()
+  vi.mocked(siteSearch.poll).mockImplementation(async (site, query) => !query ? '{"status":"connected"}'
+    : site === 'x' ? JSON.stringify({ status: 'ready', items: [
+      { href: 'https://x.com/demo/status/111', title: 'Demo', excerpt: '上海网约车' },
+    ] }) : '{"status":"empty"}')
+  let latest!: import('../src/io/sourceSession').SearchSnapshot
+  const session = researchResults(question, ['x', 'zhihu'], state => { latest = state }, [], save)
+  session.start()
+  try {
+    expect(latest.plan).toBe('pending')
+    await vi.waitFor(() => expect(latest.busy).toBe(false))
+    expect(start).toHaveBeenCalledOnce()
+    expect(start.mock.calls[0][4]?.purpose).toBe('queries')
+    expect(JSON.parse(start.mock.calls[0][1])).toEqual({ question })
+    expect(siteSearch.start).toHaveBeenCalledTimes(2)
+    expect(siteSearch.start).toHaveBeenCalledWith('x', '上海 网约车 清退', undefined)
+    expect(siteSearch.start).toHaveBeenCalledWith('zhihu', '上海 网约车 司机收入', undefined)
+    expect(save).toHaveBeenCalledWith([expect.objectContaining({ keyword: question, matchedQuery: '上海 网约车 清退' })])
+  } finally { await session.close() }
+})
+
+it('bounds planning time and never starts a late search after cancellation', async () => {
+  fixture()
+  const { researchResults } = await import('../src/io/researchResults')
+  vi.mocked(ai.account).mockImplementation(() => new Promise(() => {}))
+  vi.useFakeTimers()
+  const session = () => researchResults('请帮我分析 Rattle', ['zhihu'], () => {}, [], vi.fn())
+  const stopped = session()
+  const active = session()
+  try {
+    stopped.start()
+    await stopped.close()
+    active.start()
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(siteSearch.start).toHaveBeenCalledOnce()
+    expect(siteSearch.start).toHaveBeenCalledWith('zhihu', 'Rattle', undefined)
+  } finally {
+    await active.close()
+    vi.useRealTimers()
+  }
+})
+
+it('falls back to the subject without the prompt when signed out', async () => {
+  const { state, start } = fixture()
+  state.loggedIn = false
+  const { researchResults } = await import('../src/io/researchResults')
+  const session = researchResults('请帮我分析一下 Rattle？', ['x'], () => {}, [], vi.fn())
+  session.start()
+  try {
+    await vi.waitFor(() => expect(siteSearch.start).toHaveBeenCalledWith('x', 'Rattle', undefined))
+    expect(start).not.toHaveBeenCalled()
+  } finally { await session.close() }
 })
 
 it('streams original X and Zhihu hits without starting official discovery or summaries', async () => {

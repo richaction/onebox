@@ -6,6 +6,7 @@ export type Issue = 'timeout' | 'error' | 'login' | 'account'
 export type SearchSnapshot = {
   rows: SearchItem[]
   busy: boolean
+  plan?: 'pending' | import('./searchQueries').SearchPlan
   more: boolean
   moreCached?: boolean
   issues: { site: SearchItem['site']; kind: Issue }[]

@@ -13,7 +13,7 @@ export function sourceBlocks(items: SearchItem[]): JSONContent[] {
   return items.flatMap(item => {
     const { name, date } = sourceByline(item)
     return [
-      { type: 'paragraph', content: [
+      { type: 'heading', attrs: { level: 2 }, content: [
         { type: 'text', text: t('Source · ') },
         { type: 'text', text: name, marks: [{ type: 'link', attrs: { href: item.href } }] },
         ...(date ? [{ type: 'text', text: ' · ' + date }] : []),

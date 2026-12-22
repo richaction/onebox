@@ -11,6 +11,7 @@ import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
+import DocumentFind from './ui/DocumentFind'
 import SourceSearch from './ui/SourceSearch'
 import { createDailyNews } from './io/dailyNews'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
@@ -1804,8 +1805,25 @@ export default function App() {
     }
   }
 
+  const [finding, setFinding] = createSignal(false)
+  const canFind = () => !preview() && !loading() && !openingEntry() && !selectionPreview() &&
+    !emptyAfterDeletion() && !gallery()?.layout() && (!searching() || splitSearch())
+  createEffect(() => canFind() ? path() : undefined, () => { setFinding(false) })
+  const openFind = () => {
+    if (!handle || handle.editor.isDestroyed || !canFind()) return
+    setFinding(true)
+    const input = notePane.querySelector<HTMLInputElement>('.md-find input')
+    input?.focus()
+    input?.select()
+  }
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.isComposing &&
+        event.key.toLowerCase() === 'f' && canFind() && !document.querySelector('dialog[open]')) {
+      event.preventDefault()
+      openFind()
+      return
+    }
     if (searching() && (!splitSearch() || event.key === 'Escape' || !(event.target instanceof Element && event.target.closest('.editor-current-content')))) {
       if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) setSearching(false)
       return
@@ -2201,6 +2219,12 @@ export default function App() {
                       <div class="file-preview-actions document-actions">
                       <div class="document-gallery-tools" ref={setGalleryTools} />
                       <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
+                        <button type="button" class="md-find-toggle" title={t('Find in document')}
+                          aria-label={t('Find in document')} aria-expanded={finding() ? 'true' : 'false'} disabled={!canFind()} onClick={openFind}>
+                          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                            <circle cx="6.7" cy="6.7" r="4.6" /><path d="M10.2 10.2 14 14" stroke-linecap="round" />
+                          </svg>
+                        </button>
                         <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
                           onWechat={openWechat}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
@@ -2220,6 +2244,9 @@ export default function App() {
                     </div>
                   </div>
                 )}</Show>
+                <Show when={finding() && canFind() && handle?.editor}>
+                  {editor => <DocumentFind editor={editor()} close={() => setFinding(false)} />}
+                </Show>
                 <EditorShell
                   markdown=""
                   onReady={onReady}

@@ -732,6 +732,17 @@ export default function SourceSearch(props: {
           <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
         </Show>
       </div>
+      <Show when={result().plan}>{value => {
+        const description = () => {
+          const plan = value()
+          if (plan === 'pending') return t('AI is extracting search terms…')
+          const terms = submittedSites.map(site => label(site) + ' · ' + plan[site].join(' / ')).join('　')
+          if (plan.mode === 'ai') return t('AI search terms') + '　' + terms
+          return (plan.mode === 'signedOut' ? t('Sign in to ChatGPT for AI search terms') : t('AI unavailable')) +
+            ' · ' + t('Keyword search') + '　' + plan.x[0]
+        }
+        return <small class="source-plan" role="status" title={description()}>{description()}</small>
+      }}</Show>
       <Show when={storageError()}><small role="alert">{storageError()}</small></Show>
       <Show when={result() === blank && recent().length}>
         <section class="source-recent" aria-label={t('Recent searches')}>

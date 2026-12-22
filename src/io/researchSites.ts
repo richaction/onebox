@@ -59,7 +59,7 @@ export async function needsSignIn(site: Site, signal: AbortSignal) {
 // A question is a route to answers, not a sample. Keep result and question
 // pages in one per-site ledger so that overlapping feeds cannot inflate counts.
 export async function collectSite(site: Site, queries: string[], excluded: Set<string>, connect: Connect,
-  signal: AbortSignal, status: (message: string) => void, publish?: (items: Source[]) => void) {
+  signal: AbortSignal, status: (message: string) => void, publish?: (items: Source[], query: string) => void) {
   const rows = new Map<string, Source>()
   const bodies = new Set<string>()
   const topics = new Set<string>()
@@ -70,7 +70,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
   const duplicateKeys = new Set<string>()
   const full = () => rows.size >= SITE_LIMIT
   const progress = () => status(t('Searching {0} · {1} results', siteName(site), rows.size))
-  const collect = (items: Source[], question?: string) => {
+  const collect = (items: Source[], query: string, question?: string) => {
     const changes: Source[] = []
     for (const item of sources(site, items)) {
       const key = itemKey(item.href)
@@ -104,7 +104,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
       rows.set(key, item)
       changes.push(item)
     }
-    if (changes.length) publish?.(changes)
+    if (changes.length) publish?.(changes, query)
     progress()
   }
   const scan = async (query: string, question?: string) => {
@@ -138,7 +138,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
       if (result?.status === 'error') { coverage.issue = 'error'; return }
       if (result?.status === 'ready') {
         const before = rows.size + topics.size
-        collect(result.items, question)
+        collect(result.items, query, question)
         if (full() || !result.paged) return
         // A moving scroll bar alone is not progress.
         if (rows.size + topics.size > before) {

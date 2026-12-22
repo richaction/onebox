@@ -108,6 +108,15 @@
   font-size: 11px;
 }
 .source-mark svg { width: 11px; height: 11px; }
+.source-plan {
+  display: block;
+  margin-top: 6px;
+  color: var(--ob-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .source-cached { margin-inline-start: auto; }
 .source-tools { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--ob-border); font-size: 12px; justify-content: flex-end; }
 .source-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }

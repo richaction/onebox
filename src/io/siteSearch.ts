@@ -5,7 +5,7 @@ export const SITES = ['x', 'zhihu'] as const
 export type Site = typeof SITES[number]
 export type SourceMedia = { title?: string; animated?: boolean } & ({ kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string; page?: string })
 export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
-export type SearchItem = Source & { site: Site | 'official'; keyword: string }
+export type SearchItem = Source & { site: Site | 'official'; keyword: string; matchedQuery?: string }
 
 export function sourceByline(item: SearchItem) {
   const account = item.site === 'x' ? /^https:\/\/x\.com\/(\w+)\/status\//.exec(item.href)?.[1] : undefined

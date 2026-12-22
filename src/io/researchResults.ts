@@ -1,4 +1,5 @@
 import { t } from '../i18n'
+import { needsSearchPlan, planSearch } from './searchQueries'
 import { searchOfficial } from './research'
 import { collectSite, itemKey, needsSignIn } from './researchSites'
 import { postLink, sourceKey, siteSearch, type Site, type SearchItem } from './siteSearch'
@@ -20,10 +21,12 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   const pending = new Set<Platform>()
   const issues = new Map<Platform, SearchSnapshot['issues'][number]['kind']>()
   let loading = false
+  let plan: SearchSnapshot['plan']
+  let planning: Promise<void> | undefined
   const update = () => {
     if (signal.aborted) return
     const history = [...cached.values()].filter(item => !fresh.has(sourceKey(item)))
-    publish({ rows: [...fresh.values(), ...history],
+    publish({ plan, rows: [...fresh.values(), ...history],
       issues: [...issues].map(([site, kind]) => ({ site, kind })), busy: pending.size > 0 || loading,
       more: !!loadMore, moreCached: !!loadMore })
   }
@@ -68,11 +71,17 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
           clearTimeout(timeout)
           signal.removeEventListener('abort', abort)
         }
-      } else if (check && await needsSignIn(site, signal)) {
-        issues.set(site, 'login')
       } else {
-        const { coverage } = await collectSite(site, [keyword], excluded, async () => false, signal, () => {},
-          rows => add(rows.map(row => ({ ...row, site, keyword }))))
+        // Share one interpretation and check both site sessions while it runs.
+        const [login] = await Promise.all([check && needsSignIn(site, signal), planning])
+        signal.throwIfAborted()
+        if (login) {
+          issues.set(site, 'login')
+          return
+        }
+        const queries = plan && plan !== 'pending' ? plan[site] : [keyword]
+        const { coverage } = await collectSite(site, queries, excluded, async () => false, signal, () => {},
+          (rows, query) => add(rows.map(row => ({ ...row, site, keyword, ...(query !== keyword && { matchedQuery: query }) }))))
         if (coverage.issue && coverage.issue !== 'unsupported') issues.set(site, coverage.issue)
       }
     } catch (error) {
@@ -86,6 +95,10 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   return {
     start() {
       if (!sites.length) void run('official', false)
+      else if (!planning && needsSearchPlan(keyword)) {
+        plan = 'pending'
+        planning = planSearch(keyword, signal).then(result => { plan = result; update() })
+      }
       for (const site of sites) void run(site, true)
     },
     next() {

@@ -12,6 +12,8 @@ import { imageRangeSelectionPlugin, isBlockSelection } from './blockSelection'
 import { HeadingShortcuts, MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
 import { followFootnote, footnoteMarker, linkNavigationPlugin, linkPosition, type LinkPreviewOptions } from './footnoteNavigation'
+import { documentFindPlugin } from './documentFind'
+import { sourceSectionsPlugin } from './sourceSections'
 import { browserSourcePlugin } from './browserSource'
 import { editorImage, type ImageDimensions } from './editorImage'
 import { ImageAssetCache, type ImageReader, type ImageVersion, type WatchImage } from './imageAssetCache'
@@ -179,6 +181,8 @@ export function createEditor(opts: {
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
         browserSourcePlugin(),
+        documentFindPlugin(),
+        sourceSectionsPlugin(),
         listSelectionPlugin(opts.scrollRoot),
         imageRangeSelectionPlugin(),
         new Plugin({

@@ -1028,6 +1028,19 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     expect(images).toHaveBeenCalledTimes(3)
     expect(write.mock.calls.every(call => call[0] === note)).toBe(true)
     expect(element.querySelector('.source-prose p')).toBeTruthy()
+    expect(disk.text).toContain('## ')
+    afterUiEvent(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, cancelable: true })))
+    const find = pane.querySelector<HTMLInputElement>('.md-find input')!
+    expect(find).toBeTruthy()
+    find.value = 'passage'
+    afterUiEvent(() => find.dispatchEvent(new InputEvent('input', { bubbles: true })))
+    expect(pane.querySelector('.md-find span')?.textContent).toBe('1 / 2')
+    afterUiEvent(() => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(pane.querySelector('.md-find span')?.textContent).toBe('2 / 2')
+    afterUiEvent(() => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(pane.querySelector('.md-find')).toBeNull()
+    expect(pane.querySelector('.md-hit')).toBeNull()
+    expect(element.querySelector('.editor-search-split')).toBeTruthy()
   } finally {
     localStorage.removeItem('onebox.sourceSearch.recent')
     localStorage.removeItem('onebox:research-note-share')
