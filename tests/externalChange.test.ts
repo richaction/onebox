@@ -400,6 +400,15 @@ it('adds an external folder, edits its original document and removes only the re
   expect(element.querySelector('.editor-empty')?.textContent).toBe('没有打开的文件')
   expect(element.querySelector('.ProseMirror')?.textContent).toBe('')
   expect(row(doc.path)).toBeTruthy()
+  const research = element.querySelector<HTMLButtonElement>('.window-bar .source-search-toggle')!
+  expect(research).toBeTruthy()
+  click(research)
+  expect(research.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(element.querySelector('.source-field input'))
+  click(research)
+  expect(research.getAttribute('aria-expanded')).toBe('false')
+  expect(element.querySelector('.editor-current-content-covered')).toBeNull()
+  expect(element.querySelector('.editor-empty')?.textContent).toBe('没有打开的文件')
 })
 
 it.each([true, false])('updates an image preview according to its root membership on removal (%s)', async removeImageRoot => {

@@ -2162,7 +2162,7 @@ export default function App() {
             title={`${sidebarLabel()}（${mac ? '⌘' : 'Ctrl+'}\\）`} onClick={toggleSidebar}>
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
-          <Show when={!!researchActivity() || searching() || (!preview() && !selectionPreview() && !openingEntry() && !emptyAfterDeletion())}>
+          <Show when={!!researchActivity() || searching() || (!preview() && !selectionPreview() && !openingEntry())}>
             <button type="button" class="source-search-toggle" data-activate-on-release
               aria-expanded={searching() ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
               onClick={toggleSearch}>
