@@ -1,4 +1,3 @@
-.source-research:has(> .daily-news) > :not(.daily-news) { visibility: hidden; }
 .daily-draft > :is(.source-results, .source-issues, .source-notice, .source-save-status) { visibility: hidden; }
 .daily-context { margin-bottom: 10px; overflow-wrap: anywhere; }
 .source-panel .daily-context button { font-size: 14px; font-weight: 600; padding: 3px 0; text-align: start; }
@@ -51,3 +50,6 @@
   .daily-rank { min-width: 23px; }
   .daily-body h3 { font-size: 16px; }
 }
+.daily-history { display: flex; align-items: center; gap: 6px; padding-bottom: 12px; }
+.daily-history input { min-width: 0; flex: 1; padding: 7px 10px; background: var(--ob-bg); color: var(--ob-text); border: 1px solid var(--ob-border); border-radius: 8px; font: inherit; }
+.daily-body article.daily-returned { background: var(--ob-bg-hover); border-radius: 6px; }

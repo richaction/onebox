@@ -26,6 +26,9 @@ pub struct Item {
     #[serde(rename = "matchedQuery", skip_serializing)]
     matched_query: Option<String>,
     site: String,
+    // Only public numeric counters from the provider adapter, never raw result payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metrics: Option<std::collections::BTreeMap<String, serde_json::Number>>,
     title: String,
     href: String,
     excerpt: String,
@@ -39,7 +42,7 @@ pub struct Item {
     media: Option<Vec<Media>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub struct Record {
     id: String,
     created: i64,
@@ -172,6 +175,14 @@ fn initialize(db: &Connection) -> Result<()> {
              COMMIT;",
         )?;
     }
+    if version < 6 {
+        // A concurrent search may have upgraded the database while we waited.
+        let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+        if tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? < 6 {
+            tx.execute_batch("ALTER TABLE posts ADD COLUMN metrics TEXT; PRAGMA user_version = 6;")?;
+        }
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -180,6 +191,9 @@ fn item(row: &rusqlite::Row<'_>) -> Result<Item> {
     Ok(Item {
         matched_query: None,
         site: row.get("site")?,
+        metrics: row.get::<_, Option<String>>("metrics")?
+            .map(|text| serde_json::from_str(&text)).transpose()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
         title: row.get("title")?,
         href: row.get("href")?,
         excerpt: row.get("excerpt")?,
@@ -243,6 +257,12 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
             if incoming.published_at.is_none() {
                 incoming.published_at.clone_from(&previous.published_at);
             }
+            if let Some(mut counters) = previous.metrics.clone() {
+                if let Some(changes) = incoming.metrics.take() {
+                    counters.extend(changes);
+                }
+                incoming.metrics = Some(counters);
+            }
             if incoming.media.is_none() {
                 incoming.media.clone_from(&previous.media);
             }
@@ -253,17 +273,18 @@ fn save(db: &mut Connection, rows: Vec<Record>) -> Result<()> {
         let pk = match post {
             Some(pk) => pk,
             None => {
+                let metrics = incoming.metrics.map(|m| serde_json::to_string(&m).expect("numeric counters"));
                 let media = incoming
                     .media
                     .map(|list| serde_json::to_string(&list).expect("serializable media"));
                 tx.prepare_cached(
-                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at,translation_engine)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11)
+                    "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at,translation_engine,metrics)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9,?10,?11,?12)
                      ON CONFLICT(permalink) DO UPDATE SET title=excluded.title,href=excluded.href,
                      excerpt=excluded.excerpt,truncated=excluded.truncated,translation=excluded.translation,translation_engine=excluded.translation_engine,
-                     media=excluded.media,updated=excluded.updated,published_at=excluded.published_at RETURNING id"
+                     media=excluded.media,metrics=excluded.metrics,updated=excluded.updated,published_at=excluded.published_at RETURNING id"
                 )?.query_row(params![id, incoming.site, incoming.title, incoming.href, incoming.excerpt,
-                                    incoming.truncated, incoming.translation, media, created, incoming.published_at, incoming.translation_engine], |r| r.get(0))?
+                                    incoming.truncated, incoming.translation, media, created, incoming.published_at, incoming.translation_engine, metrics], |r| r.get(0))?
             }
         };
         for term in searches {
@@ -494,6 +515,7 @@ mod tests {
             item: Item {
                 matched_query: None,
                 site: "x".into(),
+                metrics: None,
                 href,
                 title: "Sample @Author".into(),
                 excerpt: text.into(),
@@ -517,6 +539,36 @@ mod tests {
             sites: vec!["x".into()],
             link: None,
         }
+    }
+
+    #[test]
+    fn provider_permalinks_scope_opaque_ids_and_dismissals() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let term = "camera";
+        let mut search = query(term);
+        search.sites = vec!["forum".into(), "photos".into()];
+        for site in &search.sites {
+            let mut hit = row(1, term, "camera");
+            hit.item.site = site.clone();
+            hit.id = format!("https://{site}.example/posts/Ab_c90");
+            hit.item.href = hit.id.clone();
+            hit.item.metrics = Some([("score".into(), 51.into()), ("replies".into(), 9.into())].into());
+            save(&mut db, vec![hit.clone()]).unwrap();
+            hit.item.metrics = Some([("score".into(), 62.into())].into());
+            save(&mut db, vec![hit]).unwrap();
+        }
+        dismiss(&db, term, "https://forum.example/posts/Ab_c90", "forum", true).unwrap();
+        let restored = batch(&db, search, 0, 10).unwrap();
+        // As for existing sources, page offsets include dismissed hits.
+        assert_eq!(restored.items.len(), 2);
+        let visible: Vec<_> = restored.items.iter().filter(|hit| !restored.dismissed.contains(&hit.href)).collect();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].site, "photos");
+        let counters = visible[0].metrics.as_ref().unwrap();
+        assert_eq!(counters["score"].as_i64(), Some(62));
+        assert_eq!(counters["replies"].as_i64(), Some(9));
+        assert_eq!(restored.dismissed, ["https://forum.example/posts/Ab_c90"]);
     }
 
     #[test]
@@ -641,7 +693,7 @@ mod tests {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
         save(&mut db, vec![row(1, "key", "Saved article")]).unwrap();
-        db.execute_batch("ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; ALTER TABLE searches DROP COLUMN matched_query; PRAGMA user_version = 1;")
+        db.execute_batch("ALTER TABLE posts DROP COLUMN metrics; ALTER TABLE posts DROP COLUMN published_at; ALTER TABLE posts DROP COLUMN translation_engine; ALTER TABLE searches DROP COLUMN matched_query; PRAGMA user_version = 1;")
             .unwrap();
         initialize(&db).unwrap();
         let existing = load(&db, query("article"), 0, 10).unwrap();

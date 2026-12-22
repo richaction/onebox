@@ -837,6 +837,17 @@ it('enables Research after Chinese input and searches only the selected platform
 it('keeps research alive while editing, announces completion and opens the exact result', async () => {
   const { ai } = await import('../src/io/ai')
   const engine = await import('../src/io/research')
+  const { newsArchive, newsKey } = await import('../src/io/newsArchive')
+  const { newsSlot } = await import('../src/core/dailyNews')
+  const fetched = Date.now()
+  const slot = newsSlot(fetched)
+  localStorage.removeItem(newsKey + '.read')
+  vi.spyOn(newsArchive, 'open').mockResolvedValue({ slots: [slot], recent: [{
+    slot, fetched, missing: [], candidates: { x: 1 }, stories: [{
+      heat: 3, update: false, digest: null,
+      listings: [{ feed: 'x', title: 'Daily topic', summary: 'Brief', rank: 1, url: 'https://x.com/alice/status/456' }],
+    }],
+  }] })
   const account = 'background@test'
   vi.spyOn(ai, 'account').mockResolvedValue({ email: account, plan: 'test' })
   vi.spyOn(ai, 'events').mockResolvedValue(() => {})
@@ -854,7 +865,10 @@ it('keeps research alive while editing, announces completion and opens the exact
   const editor = await openDocument(element)
   const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLButtonElement>(selector)!.click())
   try {
+    await vi.waitFor(() => expect(element.querySelector('.window-bar .daily-news-toggle .news-unread')).toBeTruthy())
     click('.source-search-toggle')
+    expect(element.querySelector('.daily-news-toggle .news-unread')).toBeTruthy()
+    expect(element.querySelector('.source-search-toggle .news-unread')).toBeNull()
     const input = element.querySelector<HTMLInputElement>('.source-field input')!
     input.value = 'Rattle'
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
@@ -883,6 +897,11 @@ it('keeps research alive while editing, announces completion and opens the exact
     expect(editor.getText()).toContain('后台编辑')
     expect(element.querySelector('.source-search-toggle .research-dot')?.getAttribute('data-state')).toBe('ready')
     expect(element.querySelector('.source-search-toggle .research-dot svg path')).not.toBeNull()
+    click('.daily-news-toggle')
+    expect(element.querySelector('.daily-news-toggle .news-unread')).toBeNull()
+    expect(element.querySelector('.daily-news .daily-story')?.textContent).toContain('Daily topic')
+    expect(element.querySelector('.source-search-toggle .research-dot')?.getAttribute('data-state')).toBe('ready')
+    click('.daily-news-toggle')
     click('.research-notice button')
     expect(element.querySelector('.source-prose')?.textContent).toContain('Original result')
     expect(analyze).not.toHaveBeenCalled()
@@ -902,6 +921,7 @@ it('keeps research alive while editing, announces completion and opens the exact
     expect(element.querySelector('.source-prose')).toBe(prose)
   } finally {
     localStorage.removeItem('onebox.sourceSearch.recent')
+    localStorage.removeItem(newsKey + '.read')
   }
 })
 

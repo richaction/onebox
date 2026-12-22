@@ -1,8 +1,8 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { siteName } from '../io/researchSites'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
-import { allStories, topicQuote, topicSummary, type Topic } from '../core/dailyNews'
-import DailyNewsPanel from './DailyNews'
+import { allStories, headlineKey, topicQuote, topicSummary, type Topic } from '../core/dailyNews'
 import type { ResearchActivity } from './Research'
 import { t } from '../i18n'
 import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, recentSearches, rememberSites, saveSearches, siteSearch, sourceMedia, sourceKey, SITES, type RecentSearch, type SearchItem, type Site } from '../io/siteSearch'
@@ -16,7 +16,7 @@ import ContextMenu from './ContextMenu'
 import { createSiteLogin } from './SiteLogin'
 import './sourceSearch.css'
 
-const label = (site: SearchItem['site']) => site === 'official' ? t('Official channels') : site === 'x' ? 'X' : t('Zhihu')
+const label = (site: SearchItem['site']) => site === 'official' ? t('Official channels') : siteName(site)
 const blank: SearchSnapshot = { rows: [], issues: [], busy: false, more: false }
 
 function mediaLabel(item: SearchItem) {
@@ -44,6 +44,8 @@ export default function SourceSearch(props: {
   visible?: boolean
   siteSearch?: boolean
   news?: DailyNews
+  fromNews?: Topic
+  returnToNews?: (topic: Topic) => void
   onActivity?: (activity?: ResearchActivity, quiet?: boolean) => void
   onInsert: (items: SourceClip[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
@@ -78,12 +80,10 @@ export default function SourceSearch(props: {
   const [saving, setSaving] = createSignal(false)
   const { connect, Login } = createSiteLogin()
   const [original, setOriginal] = createSignal<string>()
-  const [showNews, setShowNews] = createSignal(false)
   const [topicDraft, setTopicDraft] = createSignal(false)
   const [topic, setTopic] = createSignal<Topic>()
-  const [returnTo, setReturnTo] = createSignal<Topic>()
   const currentStory = (context: Topic) => allStories(props.news?.editions().find(e => e.slot === context.slot))
-    .find(s => s.listings.some(row => row.url === context.row.url)) ?? context.story
+    .find(s => s.listings.some(row => headlineKey(row) === headlineKey(context.row))) ?? context.story
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
@@ -115,11 +115,10 @@ export default function SourceSearch(props: {
   createEffect(() => props.visible !== false, visible => {
     if (visible) {
       input.focus()
-      if (resume && !generation) queueMicrotask(() => {
+      if (resume && !generation && !props.fromNews && !topicDraft()) queueMicrotask(() => {
         if (!disposed && !generation) void run(sites(), resume.query, 'restore')
       })
     } else {
-      setShowNews(false)
       closeRowMenu()
       closeClipMenu()
       setOriginal(undefined)
@@ -354,14 +353,14 @@ export default function SourceSearch(props: {
     setSites(values)
     if (!research) rememberSites(values)
   }
-  const exploreTopic = (context: Topic) => {
+  createEffect(() => props.fromNews, context => {
+    if (!context) return
     setTopic(context)
     setQuery(context.row.feed === 'x' ? context.story.digest?.title ?? context.row.title : context.row.title)
     setTopicDraft(true)
     if (!sites().length) choose([...SITES])
-    setShowNews(false)
     queueMicrotask(() => { if (!disposed) { input.focus(); input.select() } })
-  }
+  })
   const newSearch = () => {
     void reset()
     setQuery('')
@@ -707,12 +706,6 @@ export default function SourceSearch(props: {
       <Show when={updates() > 0}>
         <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
       </Show>
-      <Show when={props.news}>{news =>
-        <button type="button" class="source-news" onClick={() => { setReturnTo(undefined); setOriginal(undefined); setShowNews(true) }}>
-          {t('Daily news')}
-          <Show when={news().unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
-        </button>
-      }</Show>
       <Show when={research && result() !== blank}>
         <button type="button" class="source-new" onClick={newSearch}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -725,9 +718,8 @@ export default function SourceSearch(props: {
     <div class="source-controls">
       <Show when={topic()}>{context => <div class="daily-context">
         <button type="button" title={t('Back to this topic')} onClick={() => {
-          setReturnTo(context())
           setOriginal(undefined)
-          setShowNews(true)
+          props.returnToNews?.(context())
         }}>‹ {t('Daily news')} · {currentStory(context()).digest?.title ?? context().row.title}</button>
         <Show when={topicSummary(currentStory(context()), context().row)}>{summary =>
           <p>
@@ -986,9 +978,5 @@ export default function SourceSearch(props: {
       </div>
     </Show>
     <Login />
-    <Show when={showNews() && props.news}>{news =>
-      <DailyNewsPanel news={news()} visible={props.visible !== false} back={() => setShowNews(false)}
-        resume={returnTo()} open={url => props.onExternal?.(url)} explore={exploreTopic} />
-    }</Show>
   </section>
 }

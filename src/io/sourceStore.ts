@@ -13,6 +13,7 @@ export function mergeSource(previous: SearchItem | undefined, incoming: SearchIt
   const excerpt = keepFull ? previous.excerpt : incoming.excerpt
   return {
     ...incoming, excerpt, truncated: keepFull ? false : incoming.truncated,
+    ...(previous.metrics && { metrics: { ...previous.metrics, ...incoming.metrics } }),
     publishedAt: incoming.publishedAt ?? previous.publishedAt,
     media: incoming.media?.map((media, index) => {
       const old = previous.media?.[index]

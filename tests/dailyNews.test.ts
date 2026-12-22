@@ -4,7 +4,8 @@ import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { allStories, boardExtras, brief, feeds, newsSlot, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
 import { parseAccounts, createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
-import SourceSearch from '../src/ui/SourceSearch'
+import ResearchPanels, { createResearchNavigation } from '../src/ui/ResearchPanels'
+import { createArchive, newsArchive, newsKey } from '../src/io/newsArchive'
 import { siteSearch } from '../src/io/siteSearch'
 import { sourceStore } from '../src/io/sourceStore'
 import { t } from '../src/i18n'
@@ -89,7 +90,7 @@ it('combines cross-platform headlines, grades heat, and only repeats a revised f
 
 it('keeps distinct short tags and does not compare platform counts directly', () => {
   const [first] = readFeed('x', worldwide(at(8)), at(8))
-  const next = { ...first, title: '#HelloX', url: first.url + 'X', rank: 7, posts: 9999999 }
+  const next = { ...first, title: '#HelloX', url: first.url + '5', externalId: '12345', rank: 7, posts: 9999999 }
   const items = brief([next, first], [], at(8))
   expect(items.map(item => item.listings[0].title)).toEqual(['#Hello', '#HelloX'])
 })
@@ -100,11 +101,13 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     return feed === 'x' ? worldwide(Date.now()) : zhihu
   })
   const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
   let news!: DailyNews
   const open = vi.fn()
   const mount = () => render(() => {
     news = createDailyNews()
-    return createComponent(SourceSearch, { news, siteSearch: true, onInsert: () => false, onClose() {}, onExternal: open })
+    navigation.search()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false, onExternal: open })
   }, host)
   let dispose = mount()
   try {
@@ -114,7 +117,7 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     search.value = '上海'
     afterUiEvent(() => search.dispatchEvent(new Event('input', { bubbles: true })))
     const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
-    click('.source-news')
+    afterUiEvent(() => navigation.news())
     expect(host.querySelector('.daily-news')?.textContent).toContain('一段新闻摘要')
     expect(news.unread()).toBe(false)
     expect(host.querySelectorAll('.daily-story')).toHaveLength(2)
@@ -125,7 +128,7 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     expect(open).toHaveBeenCalledWith('https://x.com/alice/status/1234')
     click('.daily-news header button')
     expect(search.value).toBe('上海')
-    click('.source-news')
+    afterUiEvent(() => navigation.news())
     click('.daily-filters [data-feed=zhihu]')
     click('.daily-explore')
     expect(search.value).toBe('世界新闻有哪些最新进展？')
@@ -144,7 +147,7 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     await vi.waitFor(() => expect(news.editions()).toHaveLength(2))
     expect(load).toHaveBeenCalledTimes(2 * feeds.length)
     expect(news.editions()[0].stories).toEqual([])
-    click('.source-news')
+    afterUiEvent(() => navigation.news())
     click('.daily-filters [data-feed=zhihu]')
     expect(host.querySelectorAll('.daily-story')).toHaveLength(1)
     load.mockClear()
@@ -238,10 +241,12 @@ it('offers a related search and brings an attributed matching excerpt back to th
   vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
   vi.spyOn(siteSearch, 'poll').mockResolvedValue('{"status":"empty"}')
   const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
   let news!: DailyNews
   const dispose = render(() => {
     news = createDailyNews()
-    return createComponent(SourceSearch, { news, siteSearch: true, onInsert: () => false, onClose() {} })
+    navigation.search()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
   }, host)
   try {
     await vi.waitFor(() => expect(news.editions()[0]?.stories).toHaveLength(2))
@@ -250,7 +255,7 @@ it('offers a related search and brings an attributed matching excerpt back to th
     expect(topicQuote(story, 'https://x.com.evil.org/alice/status/123', excerpt)).toBeUndefined()
     expect(topicQuote(story, href, '完全无关的内容，无论字数多长都不应该选为该条热点的摘要。')).toBeUndefined()
     const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
-    click('.source-news')
+    afterUiEvent(() => navigation.news())
     expect(host.querySelector('.daily-filters .daily-info')!.textContent).toContain('2')
     click('.daily-filters [data-feed=zhihu]')
     click('.daily-explore')
@@ -338,14 +343,16 @@ it('offers X sign-in only after a failed session, leaving Zhihu readable and ret
     return zhihu
   })
   const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
   let news!: DailyNews
   const dispose = render(() => {
     news = createDailyNews()
-    return createComponent(SourceSearch, { news, siteSearch: true, onInsert: () => false, onClose() {} })
+    navigation.search()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
   }, host)
   try {
     await vi.waitFor(() => expect(news.editions()[0]?.missing).toEqual(['x']))
-    afterUiEvent(() => host.querySelector<HTMLElement>('.source-news')!.click())
+    afterUiEvent(() => navigation.news())
     expect(news.needsXLogin()).toBe(true)
     expect(host.querySelector('.daily-story')?.textContent).toContain('一段新闻摘要')
     expect(host.querySelector('dialog')).toBeNull()
@@ -354,5 +361,90 @@ it('offers X sign-in only after a failed session, leaving Zhihu readable and ret
     await vi.waitFor(() => expect(news.editions()[0].missing).toEqual([]))
     expect(load.mock.calls.map(call => call[0])).toEqual(['x'])
     expect(news.needsXLogin()).toBe(false)
+  } finally { dispose() }
+})
+
+it('migrates only after commit, searches old issues locally and restores the exact topic on Back', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(at(12))
+  vi.spyOn(newsArchive, 'enabled').mockReturnValue(true)
+  const issue = (slot: number) => ({
+    slot, fetched: slot, missing: [], candidates: { x: 2 },
+    stories: [1, 2].map(rank => ({
+      heat: 2 as const, update: false, digest: null,
+      listings: [{ feed: 'x' as const, rank, title: '芯片 ' + rank, summary: '历史正文', url: post + rank }],
+    })),
+  })
+  const newest = issue(at(12))
+  const older = issue(at(18, 0, -10))
+  const legacy = JSON.stringify([newest])
+  localStorage.setItem(newsKey, legacy)
+  const open = vi.spyOn(newsArchive, 'open').mockRejectedValueOnce(new Error('busy'))
+    .mockResolvedValue({ slots: [newest.slot, older.slot], recent: [newest] })
+  const search = vi.spyOn(newsArchive, 'search').mockResolvedValue([older.slot])
+  const load = vi.spyOn(newsArchive, 'load').mockResolvedValue(older)
+  const network = vi.spyOn(newsFeed, 'load').mockRejectedValue('unexpected network')
+  const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
+  const dispose = render(() => {
+    const news = createDailyNews()
+    navigation.news()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
+  }, host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  try {
+    await vi.waitFor(() => expect(host.querySelector('.daily-news [role=alert]')).toBeTruthy())
+    expect(localStorage.getItem(newsKey)).toBe(legacy)
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(host.querySelectorAll('.daily-news option')).toHaveLength(2))
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(newsKey)).toBeNull()
+    click('.daily-more')
+    const history = Array.from(host.querySelectorAll<HTMLButtonElement>('.daily-menu button'))
+      .find(b => b.textContent === t('Search news history'))!
+    afterUiEvent(() => history.click())
+    host.querySelector<HTMLInputElement>('.daily-history input')!.value = '历史正文'
+    click('.daily-history [type=submit]')
+    await vi.waitFor(() => expect(host.querySelectorAll('.daily-news option')).toHaveLength(1))
+    expect(search).toHaveBeenCalledWith('历史正文')
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith(older.slot))
+    await vi.waitFor(() => expect(host.querySelector('.daily-filters')?.getAttribute('aria-busy')).toBe('false'))
+    click('.daily-filters [data-feed=x]')
+    click('article[data-story="x:12342"] .daily-explore')
+    expect(navigation.request()?.slot).toBe(older.slot)
+    expect(host.querySelector<HTMLInputElement>('.source-field input')!.value).toBe('芯片 2')
+    click('.source-research .sources-heading button')
+    expect(host.querySelector('.daily-returned')?.getAttribute('data-story')).toBe('x:12342')
+    expect(host.querySelector('.daily-filters [aria-pressed=true]')?.getAttribute('data-feed')).toBe('x')
+    expect(host.querySelector<HTMLInputElement>('.daily-history input')!.value).toBe('历史正文')
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(network).not.toHaveBeenCalled()
+  } finally { dispose() }
+})
+
+it('retries a failed snapshot before writing only the changed story metadata', async () => {
+  vi.spyOn(newsArchive, 'enabled').mockReturnValue(true)
+  vi.spyOn(newsArchive, 'open').mockResolvedValue({ slots: [], recent: [] })
+  const write = vi.spyOn(newsArchive, 'write').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
+  const host = document.body.appendChild(document.createElement('div'))
+  let archive!: ReturnType<typeof createArchive>
+  const dispose = render(() => { archive = createArchive(); return null }, host)
+  try {
+    await archive.open()
+    const slot = at(12)
+    const rows = [...readFeed('x', worldwide(slot), slot), ...readFeed('zhihu', zhihu, slot)]
+    const edition = { slot, fetched: slot, missing: [], stories: brief(rows, [], slot) }
+    afterUiEvent(() => archive.save(edition))
+    await vi.waitFor(() => expect(archive.storageError()).toBe(true))
+    const digest = { title: '新标题', summary: '这是一段完整的摘要内容。', source: '' }
+    afterUiEvent(() => archive.annotate({ ...edition, stories: [edition.stories[0], { ...edition.stories[1], digest }] }))
+    await archive.flush()
+    await vi.waitFor(() => expect(archive.storageError()).toBe(false))
+    expect(write.mock.calls.map(([request]) => request.action)).toEqual(['save', 'save', 'annotate'])
+    expect(write.mock.calls[1][0]).toEqual(write.mock.calls[0][0])
+    const change = write.mock.calls[2][0]
+    if (change.action !== 'annotate') throw Error('Expected a metadata patch')
+    expect(change.changes).toHaveLength(1)
+    expect(change.changes[0]).toMatchObject({ position: 1, metadata: { digest } })
+    expect(change.changes[0].metadata).not.toHaveProperty('listings')
   } finally { dispose() }
 })

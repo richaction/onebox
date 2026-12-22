@@ -1,11 +1,10 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
-import { allStories, allowedStory, boardExtras, brief, feeds, minimumStories, newsSlot, quoteSite, rankStories, readFeed, validDigest, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
+import { allStories, boardExtras, brief, feeds, headlineKey, minimumStories, newsSlot, quoteSite, readFeed, type Feed, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { createNewsDigest } from './newsDigest'
+import { createArchive, newsKey as key } from './newsArchive'
 
-const key = 'onebox.daily-news.v3'
 const readKey = key + '.read'
-const week = 7 * 86400000
 const retryDelay = 15 * 60000
 
 export const defaultAccounts = 'OpenAI AnthropicAI GoogleDeepMind xai karpathy sama simonw GitHub huggingface vercel levelsio swyx Reuters AP BBCWorld TechCrunch Tanghulu188 elonmusk'
@@ -26,22 +25,6 @@ function savedAccounts() {
   catch { return defaultAccounts.split(' ') }
 }
 
-function restore(): Edition[] {
-  try {
-    const data: Edition[] = JSON.parse(localStorage.getItem(key) ?? '[]')
-    return data.filter(e => e.slot > Date.now() - week && e.slot <= Date.now() && Array.isArray(e.missing)
-      && e.missing.every(feed => feeds.includes(feed))
-      && allStories(e).every(story => (!story.quote || (quoteSite(story.quote.url) && typeof story.quote.text === 'string'))
-        && story.listings.length && story.listings.every(row =>
-        feeds.includes(row.feed) && allowedStory(row.feed, row.url) && Number.isInteger(row.rank)
-        && typeof row.title === 'string' && typeof row.summary === 'string'))).slice(0, 21)
-      .map(e => {
-        for (const story of allStories(e)) if (story.digest && !validDigest(story.digest, story)) delete story.digest
-        return { ...e, stories: rankStories(e.stories) }
-      })
-  } catch { return [] }
-}
-
 export const newsFeed = { load: (feed: Feed, accounts?: string[]) => invoke<string>('daily_news_feed', { feed, accounts }) }
 export type DailyNews = ReturnType<typeof createDailyNews>
 
@@ -49,7 +32,8 @@ export type DailyNews = ReturnType<typeof createDailyNews>
 // Keep only the displayed summaries. No feed payloads enter the search index.
 export function createDailyNews() {
   const [accounts, setAccounts] = createSignal(savedAccounts())
-  const [editions, setEditions] = createSignal(restore())
+  const archive = createArchive()
+  const { editions, slots, storageError, select, search } = archive
   const [busy, setBusy] = createSignal(false)
   const [needsXLogin, setNeedsXLogin] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
@@ -67,33 +51,20 @@ export function createDailyNews() {
     setRead(fetched)
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
-  function persist(updated: Edition[]) {
-    setEditions(updated)
-    // Prefer recent snapshots if the browser's storage quota is nearly full.
-    for (let n = updated.length; n; n = Math.floor(n / 2)) {
-      try { localStorage.setItem(key, JSON.stringify(updated.slice(0, n))); break }
-      catch { /* Keep all editions in memory. */ }
-    }
-  }
-  const digest = createNewsDigest(() => editions()[0], edition => {
-    persist([edition, ...editions().slice(1)])
-  })
+  const digest = createNewsDigest(() => archive.recent()[0], archive.annotate)
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
-    const story = allStories(edition).find(s => s.listings.some(row => row.url === topic.row.url))
+    const story = allStories(edition).find(s => s.listings.some(row => headlineKey(row) === headlineKey(topic.row)))
     if (!edition || !story || story.quote || story.listings.some(row => row.summary) || !quoteSite(quote.url)) return
     const replace = (s: typeof story) => s === story ? { ...s, quote } : s
-    persist(editions().map(e => e === edition ? { ...e, stories: e.stories.map(replace), extra: e.extra?.map(replace) } : e))
+    archive.annotate({ ...edition, stories: edition.stories.map(replace), extra: edition.extra?.map(replace) })
   }
   function removeQuote(url: string) {
-    const link = url.split(/[?#]/)[0]
-    if (!editions().some(e => allStories(e).some(s => s.quote?.url === link))) return
-    persist(editions().map(e => ({
-      ...e, extra: e.extra?.map(s => s.quote?.url === link ? { ...s, quote: undefined } : s),
-      stories: e.stories.map(s => s.quote?.url === link ? { ...s, quote: undefined } : s),
-    })))
+    archive.removeQuote(url.split(/[?#]/)[0])
   }
   async function check(force = false, refresh = false, changeAccounts?: string[]) {
+    if (!await archive.open()) return
+    void archive.flush()
     const now = Date.now()
     const slot = newsSlot(now)
     if (disposed || running) return
@@ -102,7 +73,7 @@ export function createDailyNews() {
       attempts = 0
       retryAt = 0
     }
-    const history = editions()
+    const history = archive.recent()
     const current = history.find(entry => entry.slot === slot)
     const topUp = !changeAccounts && current && current.stories.length < minimumStories && !current.missing.length
       && now - current.fetched >= retryDelay
@@ -139,13 +110,13 @@ export function createDailyNews() {
         if (changeAccounts || batches[i].length) candidates[feed] = batches[i].length
         else candidates[feed] ??= retained.filter(row => row.feed === feed).length
       })
-      const latest = editions()
+      const latest = archive.recent()
       // A thin edition can grow on a later poll. Keep topics that just
       // dropped out of the rankings, and mark their original snapshot time.
       if (topUp) {
-        const incoming = new Set(rows.map(row => row.url))
+        const incoming = new Set(rows.map(headlineKey))
         for (const row of current.stories.flatMap(story => story.listings)) {
-          if (!incoming.has(row.url) && !missing.includes(row.feed)) {
+          if (!incoming.has(headlineKey(row)) && !missing.includes(row.feed)) {
             retained.push({ ...row, earlier: row.earlier ?? current.fetched })
             candidates[row.feed] = (candidates[row.feed] ?? 0) + 1
           }
@@ -155,10 +126,10 @@ export function createDailyNews() {
       const stories = brief(pool, latest, now)
       const extra = boardExtras(pool, stories, latest)
       const added = !current || stories.some(story => !current.stories.some(old =>
-        old.listings.some(row => row.url === story.listings[0].url)))
+        old.listings.some(row => headlineKey(row) === headlineKey(story.listings[0]))))
       const edition = { slot, fetched: now, stories, extra, missing, candidates }
       if (!added && current.fetched <= read()) markRead(now)
-      persist([edition, ...latest.filter(e => e.slot !== slot && e.slot > now - week)].slice(0, 21))
+      archive.save(edition)
     } finally {
       retryAt = Date.now() + retryDelay
       running = false
@@ -188,6 +159,6 @@ export function createDailyNews() {
     void check(true, true, names).then(() => digest.start())
     return true
   }
-  return { accounts, saveAccounts, editions, unread, markRead, busy, failed, needsXLogin, addQuote, removeQuote, digest,
+  return { accounts, saveAccounts, editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, needsXLogin, addQuote, removeQuote, digest,
     retry: () => update(failed()), refresh: () => update(true) }
 }

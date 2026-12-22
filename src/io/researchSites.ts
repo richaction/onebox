@@ -22,8 +22,12 @@ async function waitForSite<T>(request: Promise<T>, signal: AbortSignal, until: n
 }
 
 export type Connect = (site: Site, query: string, signal: AbortSignal) => Promise<boolean>
-export const siteName = (site: Site) => site === 'x' ? 'X' : t('Zhihu')
-export const itemKey = (href: string) => postLink(href) ?? href.match(/\/answer\/(\d+)$/)?.[0] ?? href
+const labels: Record<Site, string> = { x: 'X', zhihu: t('Zhihu') }
+export const siteName = (site: Site) => labels[site]
+export function itemKey(href: string) {
+  const answer = /^https:\/\/www\.zhihu\.com\/question\/\d+\/answer\/(\d+)$/.exec(href)
+  return answer ? 'zhihu:answer:' + answer[1] : postLink(href) ?? href
+}
 
 export function postMedia(site: Site, row: Source, href = row.href) {
   const media: ResearchMedia[] = []

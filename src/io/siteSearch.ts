@@ -1,10 +1,10 @@
 import { invoke } from './invoke'
 import type { BrowserBounds } from './browser'
+import { postLink, searchProviders, SITES, type Site } from '../core/providers'
 
-export const SITES = ['x', 'zhihu'] as const
-export type Site = typeof SITES[number]
+export { postLink, SITES, type Site }
 export type SourceMedia = { title?: string; animated?: boolean } & ({ kind: 'image'; url: string } | { kind: 'video'; index: number; poster?: string; stream?: string; page?: string })
-export type Source = { title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
+export type Source = { metrics?: Record<string, number>; title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
 export type SearchItem = Source & { site: Site | 'official'; keyword: string; matchedQuery?: string }
 
 export function sourceByline(item: SearchItem) {
@@ -14,14 +14,6 @@ export function sourceByline(item: SearchItem) {
   const local = timestamp && new Date(timestamp)
   const date = local && [local.getFullYear(), local.getMonth() + 1, local.getDate()].map(n => String(n).padStart(2, '0')).join('-')
   return { name, timestamp, date }
-}
-
-export function postLink(text: string) {
-  if (!URL.canParse(text)) return
-  const url = new URL(text)
-  if (!/^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/.test(url.origin) || url.username || url.password) return
-  const match = /^\/(?:\w+|i\/web)\/status\/(\d{1,20})(?:\/(?:photo|video)\/\d+)?\/?$/.exec(url.pathname)
-  if (match) return 'https://x.com/i/status/' + match[1]
 }
 
 // X post IDs encode publication time, including older cached rows with no <time>.
@@ -101,17 +93,17 @@ export const siteSearch = {
   },
 }
 
-export const sourceKey = (item: Source) => postLink(item.href) ?? item.href
+export function sourceKey(item: Source & { site?: SearchItem['site'] }) {
+  const provider = item.site && item.site !== 'official' ? searchProviders[item.site] : undefined
+  return (provider ? provider.canonical(item.href) : postLink(item.href)) ?? item.href
+}
 
 // Never load arbitrary URLs, cookies embedded in URLs, or page-local blob URLs.
 export function mediaUrl(site: Site, value: unknown, video = false) {
   if (typeof value !== 'string' || value.length > 4096 || !URL.canParse(value)) return
   const url = new URL(value)
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return
-  if (site === 'x') {
-    if (url.hostname !== (video ? 'video.twimg.com' : 'pbs.twimg.com')) return
-    if (!video && !/^\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\//.test(url.pathname)) return
-  } else if (!url.hostname.endsWith('.zhimg.com') && !(video && url.hostname.endsWith('.zhihu.com'))) return
+  if (!searchProviders[site]?.media(url, video)) return
   return url.href
 }
 
@@ -194,11 +186,7 @@ export function sources(site: Site, items: Source[]) {
   for (const item of items.slice(0, 120)) {
     if (typeof item?.href !== 'string' || !URL.canParse(item.href)) continue
     const url = new URL(item.href)
-    const valid = site === 'x'
-      ? url.origin === 'https://x.com' && /^\/\w+\/status\/\d+$/.test(url.pathname)
-      : (url.origin === 'https://www.zhihu.com' && /^\/(?:question\/\d+(?:\/answer\/\d+)?|zvideo\/\d+)$/.test(url.pathname))
-        || (url.origin === 'https://zhuanlan.zhihu.com' && /^\/p\/\d+$/.test(url.pathname))
-    if (!valid) continue
+    if (url.username || url.password || !searchProviders[site]?.result(url)) continue
     const href = url.origin + url.pathname
     const clean = (value: string) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
     const raw = typeof item.excerpt === 'string' ? item.excerpt.replace(/\r\n?/g, '\n').trim() : ''
@@ -208,7 +196,10 @@ export function sources(site: Site, items: Source[]) {
     const title = clean(item.title).slice(0, 250)
     const media = sourceMedia(site, item.media)
     const missing = site === 'x' && !media.length && (item.missingMedia === true || (Array.isArray(item.media) && item.media.length))
+    const metrics = Object.entries(item.metrics ?? {}).filter(([key, value]) =>
+      /^[a-zA-Z][\w-]{0,47}$/.test(key) && Number.isFinite(value)).slice(0, 32)
     if (title || excerpt || media.length) unique.set(href, {
+      ...(metrics.length && { metrics: Object.fromEntries(metrics) }),
       ...(publishedAt ? { publishedAt } : {}),
       ...(missing ? { missingMedia: true } : {}),
       href, title: title || url.hostname, excerpt, ...(truncated ? { truncated: true } : {}), ...(media.length ? { media } : {}),

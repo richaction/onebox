@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
+import { searchProviders } from '../core/providers'
 import { t } from '../i18n'
 import { siteSearch, type Site } from '../io/siteSearch'
 
@@ -74,7 +75,7 @@ function SiteLogin(props: Attempt & { cancelLabel?: string }) {
   return <dialog class={['source-login', { 'zhihu-login': zhihu, 'zhihu-full': full() }]} ref={dialog} onCancel={event => { event.preventDefault(); props.finish(false) }}>
     <div class="source-actions">
       <button onClick={() => props.finish(false)}>{props.cancelLabel ?? t('Cancel')}</button>
-      <strong>{zhihu ? 'www.zhihu.com' : 'x.com'}</strong>
+      <strong>{searchProviders[props.site].loginHost}</strong>
       <button onClick={() => props.finish(true)}>{t('Done')}</button>
     </div>
     <Show when={props.site === 'x'}>

@@ -12,7 +12,7 @@ import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/we
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
-import SourceSearch from './ui/SourceSearch'
+import ResearchPanels, { createResearchNavigation } from './ui/ResearchPanels'
 import { createDailyNews } from './io/dailyNews'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import { insertSourceClip, type SourceClip } from './core/sourceClips'
@@ -153,10 +153,11 @@ export default function App() {
   const [sidebarVisible, setSidebarVisible] = createSignal(restored?.sidebarVisible ?? true)
   const [titleBarButtonCenter, setTitleBarButtonCenter] = createSignal<string>()
   const [wechat, setWechat] = createSignal<{ path: string; doc: Node }>()
-  const [searching, setSearching] = createSignal(false)
+  const navigation = createResearchNavigation()
+  const panelOpen = () => navigation.view() !== undefined
   const [researchOpened, setResearchOpened] = createSignal(false)
   const [sourceNote, setSourceNote] = createSignal<string>()
-  const splitSearch = () => searching() && !!sourceNote() && sourceNote() === path() && !preview()
+  const splitSearch = () => navigation.view() === 'search' && !!sourceNote() && sourceNote() === path() && !preview()
   const shareKey = 'onebox:research-note-share'
   let notePane!: HTMLDivElement
   let startWidth = 0
@@ -209,7 +210,7 @@ export default function App() {
   // The side browser: a page opened from a document link, with the link's text while it still exists.
   const [browser, setBrowser] = createSignal<{ request: BrowserRequest; source?: string }>()
   createEffect(() => [path(), loading(), preview(), sourceNote()] as const, ([current, opening, entry, note]) => {
-    if (!insertingClip && (note !== current || entry || opening)) setSearching(false)
+    if (!insertingClip && (note !== current || entry || opening)) navigation.close()
   })
   createEffect(() => [path(), loading(), preview()] as const, () => {
     setWechat(undefined)
@@ -373,7 +374,7 @@ export default function App() {
     })
   }
   const sideBrowserAvailable = mac
-  createEffect(searching, open => {
+  createEffect(panelOpen, open => {
     if (!open) {
       setSourceNote(undefined)
     }
@@ -382,7 +383,14 @@ export default function App() {
     if (browser()) closeBrowser()
     setResearchOpened(true)
     if (!researchBusy()) setResearchActivity(undefined)
-    setSearching(open => !open)
+    if (navigation.view() === 'search') navigation.close()
+    else navigation.search()
+  }
+  const toggleNews = () => {
+    if (browser()) closeBrowser()
+    setResearchOpened(true)
+    if (navigation.view() === 'news') navigation.close()
+    else navigation.news(navigation.request())
   }
   let browserRequests = 0
   /** Opens a web page in the side browser; `from` is the document link it came from, if any. */
@@ -890,7 +898,7 @@ export default function App() {
       try {
         if (!await flush()) return false
         target = await prepareSourceNote(item.keyword, root)
-        if (!target || disposed || !searching() || noteRoot() !== root || pendingOpen()) return false
+        if (!target || disposed || navigation.view() !== 'search' || noteRoot() !== root || pendingOpen()) return false
         if (path() !== target && !await readDocument(current, target)) return false
         if (readonly() || disposed || path() !== target || pendingOpen() || gallery()?.layout()) return false
         setPreview(undefined)
@@ -1157,7 +1165,7 @@ export default function App() {
   }
 
   const openWorkspaceEntry = (entry: WorkspaceEntry) => {
-    setSearching(false)
+    navigation.close()
     const current = workspace()
     if (!current) return
     if (entry.path !== activeFile()) setLinkHistory([])
@@ -1803,7 +1811,7 @@ export default function App() {
 
   const [finding, setFinding] = createSignal(false)
   const canFind = () => !preview() && !loading() && !openingEntry() && !selectionPreview() &&
-    !emptyAfterDeletion() && !gallery()?.layout() && (!searching() || splitSearch())
+    !emptyAfterDeletion() && !gallery()?.layout() && (!panelOpen() || splitSearch())
   createEffect(() => canFind() ? path() : undefined, () => { setFinding(false) })
   const openFind = () => {
     if (!handle || handle.editor.isDestroyed || !canFind()) return
@@ -1820,8 +1828,8 @@ export default function App() {
       openFind()
       return
     }
-    if (searching() && (!splitSearch() || event.key === 'Escape' || !(event.target instanceof Element && event.target.closest('.editor-current-content')))) {
-      if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open]')) setSearching(false)
+    if (panelOpen() && (!splitSearch() || event.key === 'Escape' || !(event.target instanceof Element && event.target.closest('.editor-current-content')))) {
+      if (event.key === 'Escape' && !event.isComposing && !document.querySelector('dialog[open], .onebox-context-menu')) navigation.back()
       return
     }
     if (event.key === 'Escape' && loading()) {
@@ -2162,16 +2170,24 @@ export default function App() {
             title={`${sidebarLabel()}（${mac ? '⌘' : 'Ctrl+'}\\）`} onClick={toggleSidebar}>
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
-          <Show when={!!researchActivity() || searching() || (!preview() && !selectionPreview() && !openingEntry())}>
+          <Show when={!!researchActivity() || panelOpen() || (!preview() && !selectionPreview() && !openingEntry())}>
+            <button type="button" class="daily-news-toggle" data-activate-on-release
+              aria-expanded={navigation.view() === 'news' ? 'true' : 'false'} onClick={toggleNews}
+              aria-label={news?.unread() ? t('New daily brief') : t('Daily news')}>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
+                <rect x="2" y="2.5" width="12" height="11" rx="1.6" /><path d="M4.5 5.5h7M4.5 8h7m-7 2.5H9" />
+              </svg>
+              {t('Daily news')}
+              <Show when={news?.unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
+            </button>
             <button type="button" class="source-search-toggle" data-activate-on-release
-              aria-expanded={searching() ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
+              aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
               onClick={toggleSearch}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
               </svg>
               Research
               <Show when={researchActivity()}><ResearchMark /></Show>
-              <Show when={news?.unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
             </button>
           </Show>
         </header>
@@ -2189,7 +2205,7 @@ export default function App() {
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
-            <SourceSearch visible={searching()} siteSearch={mac} news={news} onClose={toggleSearch}
+            <ResearchPanels navigation={navigation} siteSearch={mac} news={news}
               onActivity={searchActivity} onInsert={insertClip}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
           </Show>
@@ -2202,8 +2218,8 @@ export default function App() {
             </div>
           </Show>
           <div ref={notePane} id="research-note" style={{ '--note-share': `${noteShare() * 100}%` }}
-            inert={(searching() && !splitSearch()) || !!selectionPreview()}
-            class={['editor-current-content', { 'editor-current-content-covered': (searching() && !splitSearch()) || !!selectionPreview() }]}>
+            inert={(panelOpen() && !splitSearch()) || !!selectionPreview()}
+            class={['editor-current-content', { 'editor-current-content-covered': (panelOpen() && !splitSearch()) || !!selectionPreview() }]}>
             <div class="editor-document" inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
               <div class="editor-document-main">
@@ -2319,7 +2335,7 @@ export default function App() {
           )}</Show>
         </div>
       </div>
-      <Show when={noticeVisible() && !searching() && !selectionPreview() && !!researchActivity()}>
+      <Show when={noticeVisible() && !panelOpen() && !selectionPreview() && !!researchActivity()}>
         <div class="research-notice" role="status">
           <button type="button" onClick={toggleSearch}>
             <ResearchMark />
@@ -2332,7 +2348,7 @@ export default function App() {
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? t('Loading') : saving() ? t('Saving') : workspaceMoving() ? t('Moving') : workspaceImporting() ? t('Importing') : activeFile() && (preview() || readonly()) ? t('Read-only') : ''}</span>
         <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
-        <Show when={!searching() && (!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
+        <Show when={!panelOpen() && (!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
           <span class="document-word-count" title={t('Counts individual Chinese characters and English words')}>{wordCount().read().toLocaleString(locale)} {t('words')}</span>
         </Show>
         <Show when={desktop}>

@@ -10,6 +10,7 @@ mod fs;
 mod export;
 mod markdown;
 mod md_images;
+mod news_store;
 mod pdf;
 mod research;
 mod source_relevance;
@@ -157,6 +158,7 @@ pub fn run() {
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,
+            news_store::news_store,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,

@@ -1,11 +1,12 @@
-export const feeds = ['x', 'zhihu'] as const
-export type Feed = typeof feeds[number]
+import { feeds, newsProviders, searchProviders, SITES, type Feed } from './providers'
+export { feeds, type Feed }
 export const hours = [8, 12, 18] as const
 export const minimumStories = 50
 const targetStories = 100
 const hour = 3600000
 export type Headline = {
   feed: Feed
+  externalId?: string
   url: string
   title: string
   summary: string
@@ -36,7 +37,7 @@ export function allStories(edition?: Edition) {
   return edition ? edition.stories.concat(edition.extra ?? []) : []
 }
 
-export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number }
+export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number; offset?: number; keyword?: string; matchingSlots?: number[] }
 
 // Interleave original sentences so one long introduction cannot bury the
 // second source. Keep different figures and qualifications intact.
@@ -61,8 +62,7 @@ export function topicSummary(story: Story, row: Headline) {
 }
 
 export function quoteSite(url: string) {
-  if (/^https:\/\/x\.com\/(?:\w+|i\/web)\/status\/\d+\/?$/.test(url)) return 'x'
-  if (/^https:\/\/(?:www\.zhihu\.com\/question\/\d+\/answer|zhuanlan\.zhihu\.com\/p)\/\d+\/?$/.test(url)) return 'zhihu'
+  return SITES.find(site => searchProviders[site].quote.test(url))
 }
 
 const normalized = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
@@ -106,12 +106,10 @@ export function newsSlot(now: number) {
 }
 
 export function allowedStory(feed: Feed, link: string) {
-  if (!URL.canParse(link)) return false
-  const url = new URL(link)
-  if (url.protocol !== 'https:' || url.username || url.password || url.port) return false
-  if (feed === 'zhihu') return url.hostname === 'www.zhihu.com' && /^\/question\/\d+\/?$/.test(url.pathname)
-  return feed === 'x' && quoteSite(link) === 'x'
+  return feeds.includes(feed) && !!newsProviders[feed](link)
 }
+
+export const headlineKey = (row: Headline) => row.feed + ':' + (row.externalId ?? newsProviders[row.feed](row.url) ?? row.url)
 
 const plain = (value: unknown) => typeof value === 'string' ? value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : ''
 function excerpt(text: string, limit = 160) {
@@ -125,6 +123,23 @@ function count(value: unknown) {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined
 }
 
+type FeedItem = Record<string, unknown>
+type ParseHeadline = (item: FeedItem, detail: string, now: number) => Omit<Headline, 'feed' | 'url' | 'rank'> | undefined
+
+const parsers: Record<Feed, ParseHeadline> = {
+  x(item, detail, now) {
+    const published = count(item.created)
+    if (!published || published > now + 300000 || now - published > 48 * hour) return
+    const title = excerpt(detail.split(/(?<=[。！？])|(?<=[.!?])\s/)[0], 72)
+    const boost = typeof item.boost === 'number' && Number.isFinite(item.boost) && item.boost >= 2 ? item.boost : undefined
+    return { title, summary: excerpt(detail, 1000), published, likes: count(item.likes), reposts: count(item.reposts), boost }
+  },
+  zhihu(item, detail) {
+    return { title: plain(item.title), summary: excerpt(detail, 200), answers: count(item.answer_cnt),
+      heatLabel: plain(item.hot_value_desc).slice(0, 24), hourly: item.hourly === true, newViews: count(item.newViews) }
+  },
+}
+
 // The aggregators supply topic metadata, never executable markup or arbitrary destinations.
 export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
   const data = JSON.parse(raw)
@@ -133,27 +148,14 @@ export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
   const seen = new Set<string>()
   for (const item of data.data.slice(0, 150)) {
     const url = typeof item?.link === 'string' ? item.link.split(/[?#]/)[0] : ''
-    if (!allowedStory(feed, url) || seen.has(url)) continue
+    const externalId = newsProviders[feed](url)
+    if (!externalId || seen.has(externalId)) continue
     const detail = plain(item.detail).replace(/https?:\/\/t\.co\/\w+/gi, '').trim()
-    const title = feed === 'x' ? excerpt(detail.split(/(?<=[。！？])|(?<=[.!?])\s/)[0], 72) : plain(item.title)
-    if (!title || title.length > 300) continue
-    const summary = normalized(detail) === normalized(title) ? '' : excerpt(detail, feed === 'x' ? 1000 : 200)
-    const row: Headline = { feed, url, title, summary, rank: rows.length + 1 }
-    if (feed === 'x') {
-      const published = count(item.created)
-      if (!published || published > now + 300000 || now - published > 48 * hour) continue
-      row.published = published
-      row.likes = count(item.likes)
-      row.reposts = count(item.reposts)
-      if (Number.isFinite(item.boost) && item.boost >= 2) row.boost = item.boost
-    } else {
-      row.answers = count(item.answer_cnt)
-      row.heatLabel = plain(item.hot_value_desc).slice(0, 24)
-      row.hourly = item.hourly === true
-      row.newViews = count(item.newViews)
-    }
-    seen.add(url)
-    rows.push(row)
+    const result = parsers[feed](item, detail, now)
+    if (!result?.title || result.title.length > 300) continue
+    if (normalized(detail) === normalized(result.title)) result.summary = ''
+    seen.add(externalId)
+    rows.push({ feed, externalId, url, ...result, rank: rows.length + 1 })
   }
   return rows
 }
@@ -166,7 +168,7 @@ function fingerprint(item: Headline) {
 }
 type Fingerprint = ReturnType<typeof fingerprint>
 function sameEvent(a: Fingerprint, b: Fingerprint) {
-  if (a.item.url === b.item.url || (a.title && a.title === b.title)) return true
+  if (headlineKey(a.item) === headlineKey(b.item) || (a.title && a.title === b.title)) return true
   if (a.pairs.size > b.pairs.size) return sameEvent(b, a)
   // Short tags and names are only merged on an exact match.
   if (a.pairs.size < 6 || (a.item.title.startsWith('#') && b.item.title.startsWith('#'))) return false
@@ -213,7 +215,7 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
   // Full titles and URLs catch short tags, adjacent pairs catch rewordings.
   const prior = new Map<string, Fingerprint[]>()
   function keysFor(key: Fingerprint) {
-    const ids = ['url:' + key.item.url, 'title:' + key.title]
+    const ids = ['id:' + headlineKey(key.item), 'title:' + key.title]
     if (key.pairs.size >= 6) ids.push(...key.pairs)
     return ids
   }
@@ -261,7 +263,7 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
       group.update ||= update
     } else groups.push({ keys: [key], update })
   }
-  // The two platforms use incompatible metrics. Compare ranks and independent
+  // Platforms use incompatible metrics. Compare ranks and independent
   // appearances, and show each raw metric only alongside its own platform.
   return rankStories(groups.map(({ keys, update }) => {
     const listings = keys.map(key => key.item)
@@ -278,7 +280,7 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
 // A platform tab is a snapshot, not a filter over the top 100 new stories.
 // Keep items excluded by the weekly repeat check or the combined cutoff here.
 export function boardExtras(rows: Headline[], combined: Story[], history: Edition[]) {
-  const included = new Set(combined.flatMap(s => s.listings.map(row => row.url)))
+  const included = new Set(combined.flatMap(s => s.listings.map(headlineKey)))
   const cache = new Map<string, Story>()
   for (const edition of history) for (const story of allStories(edition)) {
     if (story.listings.length === 1 && (story.digest !== undefined || story.quote)) {
@@ -288,8 +290,8 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
   }
   const extra: Story[] = []
   for (const row of rows) {
-    if (included.has(row.url) || row.earlier) continue
-    included.add(row.url)
+    if (included.has(headlineKey(row)) || row.earlier) continue
+    included.add(headlineKey(row))
     const story: Story = { listings: [row], heat: row.rank <= 3 || row.boost ? 3 : row.rank <= 10 ? 2 : 1, update: false }
     const cached = cache.get(digestKey(story))
     extra.push({ ...story, digest: cached?.digest, quote: cached?.quote })

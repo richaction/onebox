@@ -1,6 +1,6 @@
 import { ai } from './ai'
 import { preferredModel, structuredTurn } from './structuredTurn'
-import type { Site } from './siteSearch'
+import { SITES, type Site } from '../core/providers'
 
 export type SearchPlan = Record<Site, string[]> & { mode: 'ai' | 'offline' | 'signedOut' }
 
@@ -24,7 +24,9 @@ function terms(values: unknown) {
 export async function planSearch(question: string, signal: AbortSignal): Promise<SearchPlan> {
   const plain = question.replace(/^(?:请你?|帮我|给我|麻烦|分析(?!师)|一下|研究(?!生)|搜索|调查|了解|查一查|查下|[:：，,\s])+/u, '')
     .replace(/^(?:(?:please|help me|analy[sz]e|research|explain)\s+)+/i, '').replace(/[?？。]+$/, '').trim() || question
-  const fallback = (mode: 'offline' | 'signedOut'): SearchPlan => ({ mode, x: [plain], zhihu: [plain] })
+  // Providers without a dedicated planner can already use the cleaned keyword.
+  const generic = Object.fromEntries(SITES.map(site => [site, [plain]])) as Record<Site, string[]>
+  const fallback = (mode: 'offline' | 'signedOut'): SearchPlan => ({ mode, ...generic })
   const task = new AbortController()
   const abort = () => task.abort()
   const deadline = Promise.withResolvers<never>()
@@ -42,7 +44,7 @@ export async function planSearch(question: string, signal: AbortSignal): Promise
     ])
     const x = terms(response.xQueries)
     const zhihu = terms(response.zhihuQueries)
-    if (x.length && zhihu.length) return { mode: 'ai', x, zhihu }
+    if (x.length && zhihu.length) return { mode: 'ai', ...generic, x, zhihu }
     return fallback('offline')
   } catch {
     signal.throwIfAborted()
