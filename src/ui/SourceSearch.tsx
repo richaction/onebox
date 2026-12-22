@@ -728,7 +728,7 @@ export default function SourceSearch(props: {
           setReturnTo(context())
           setOriginal(undefined)
           setShowNews(true)
-        }}>‹ {t('Daily news')} · {context().row.title}</button>
+        }}>‹ {t('Daily news')} · {currentStory(context()).digest?.title ?? context().row.title}</button>
         <Show when={topicSummary(currentStory(context()), context().row)}>{summary =>
           <p>
             <Show when={currentStory(context()).quote}>{quote =>

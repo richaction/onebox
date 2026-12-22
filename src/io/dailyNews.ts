@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
-import { allowedStory, brief, feeds, minimumStories, newsSlot, quoteSite, rankStories, readFeed, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
+import { allowedStory, brief, feeds, minimumStories, newsSlot, quoteSite, rankStories, readFeed, validDigest, type Edition, type Feed, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
+import { createNewsDigest } from './newsDigest'
 
 const key = 'onebox.daily-news.v2'
 const readKey = key + '.read'
@@ -16,7 +17,8 @@ function restore(): Edition[] {
         && story.listings.length && story.listings.every(row =>
         feeds.includes(row.feed) && allowedStory(row.feed, row.url) && Number.isInteger(row.rank)
         && typeof row.title === 'string' && typeof row.summary === 'string'))).slice(0, 21)
-      .map(e => ({ ...e, stories: rankStories(e.stories) }))
+      .map(e => ({ ...e, stories: rankStories(e.stories.map(story =>
+        story.digest && !validDigest(story.digest, story) ? { ...story, digest: undefined } : story)) }))
   } catch { return [] }
 }
 
@@ -47,6 +49,9 @@ export function createDailyNews() {
     setEditions(updated)
     try { localStorage.setItem(key, JSON.stringify(updated)) } catch { /* Keep the edition in memory. */ }
   }
+  const digest = createNewsDigest(() => editions()[0], edition => {
+    persist([edition, ...editions().slice(1)])
+  })
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
     const story = edition?.stories.find(s => s.listings.some(row => row.url === topic.row.url))
@@ -126,7 +131,7 @@ export function createDailyNews() {
     }
   }
   onSettled(() => {
-    const tick = () => void check()
+    const tick = () => void check().then(() => { if (!running) void digest.start() })
     queueMicrotask(tick)
     const timer = setInterval(tick, 60000)
     window.addEventListener('focus', tick)
@@ -139,5 +144,7 @@ export function createDailyNews() {
     }
   })
   onCleanup(() => { disposed = true })
-  return { editions, unread, markRead, busy, failed, addQuote, removeQuote, retry: () => void check(true, failed()), refresh: () => void check(true, true) }
+  const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
+  return { editions, unread, markRead, busy, failed, addQuote, removeQuote, digest,
+    retry: () => update(failed()), refresh: () => update(true) }
 }

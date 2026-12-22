@@ -114,14 +114,26 @@ export default function DailyNewsPanel(props: {
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
+        <Show when={current() && current() === news.editions()[0] && news.digest.status() !== 'idle'}>
+          <div class="daily-info daily-gpt" role="status">
+            <Show when={news.digest.status() === 'working'}>{t('GPT is preparing summaries…')}</Show>
+            <Show when={news.digest.status() === 'signedOut'}>
+              <button type="button" onClick={news.digest.signIn}>{t('Sign in to ChatGPT for summaries')}</button>
+            </Show>
+            <Show when={news.digest.status() === 'signingIn'}>{t('Waiting for ChatGPT sign-in…')}</Show>
+            <Show when={news.digest.status() === 'failed'}>
+              {t('Some GPT summaries are unavailable.')} <button type="button" onClick={news.digest.retry}>{t('Retry')}</button>
+            </Show>
+          </div>
+        </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
         <For each={stories()}>{({ row, story, summary }, i) =>
           <article>
             <span class="daily-rank" data-level={story.heat}>{filter() && row.earlier ? '—' : String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
               <h3>
-                <a href={row.url} onClick={event => { event.preventDefault(); props.open(row.url) }}>
-                  {story.update && t('Update · ')}{row.title}
+                <a href={row.url} title={story.digest ? row.title : undefined} onClick={event => { event.preventDefault(); props.open(row.url) }}>
+                  {story.update && t('Update · ')}{story.digest?.title ?? row.title}
                   <Show when={!summary && !story.quote}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
@@ -143,6 +155,13 @@ export default function DailyNewsPanel(props: {
                     <Show when={metric(listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
                 }</For>
+                <Show when={story.digest}>{digest =>
+                  <span>{t('GPT summary')}
+                    <Show when={digest().source}>{source =>
+                      <> · <a href={source()} onClick={event => { event.preventDefault(); props.open(source()) }}>{t('View supporting source')} ↗</a></>
+                    }</Show>
+                  </span>
+                }</Show>
                 <button type="button" class="daily-explore" onClick={() => props.explore({ slot: current().slot, row, story, filter: filter(), scroll: scroller.scrollTop })}>
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                     <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />

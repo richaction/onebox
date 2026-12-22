@@ -19,7 +19,12 @@ export type Headline = {
   earlier?: number
 }
 export type Quote = { text: string; url: string }
-export type Story = { listings: Headline[]; heat: 1 | 2 | 3; update: boolean; quote?: Quote }
+export type Digest = { title: string; summary: string; source: string }
+export type Story = {
+  listings: Headline[]; heat: 1 | 2 | 3; update: boolean; quote?: Quote
+  // null records that GPT found no verifiable context. Missing means not processed.
+  digest?: Digest | null
+}
 export type Edition = {
   slot: number; fetched: number; stories: Story[]; missing: Feed[]
   candidates?: Partial<Record<Feed, number>>
@@ -29,6 +34,7 @@ export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; 
 // Interleave original sentences so one long introduction cannot bury the
 // second source. Keep different figures and qualifications intact.
 export function topicSummary(story: Story, row: Headline) {
+  if (story.digest) return story.digest.summary
   const sources = [row, ...story.listings.filter(item => item.url !== row.url)]
   const parts = sources.map(item => item.summary.split(/(?<=[。！？!?])|(?<=\.)\s+/u))
   const seen = new Set([normalized(row.title)])
@@ -69,6 +75,20 @@ export function topicQuote(story: Story, url: string, text: string): Quote | und
     if (/^[a-z0-9]+$/.test(term) && !snippet.toLowerCase().split(/[^a-z0-9]+/).includes(term) && !/\s/.test(row.title)) continue
     return { text: snippet, url: link }
   }
+}
+
+// Rank, post counts and listing order can change without changing the news.
+export function digestKey(story: Story) {
+  return JSON.stringify(story.listings.map(row => [row.url, row.title, row.summary]).sort((a, b) => a[0].localeCompare(b[0])))
+}
+
+export function validDigest(value: Digest, story: Story) {
+  if (typeof value?.title !== 'string' || typeof value.summary !== 'string' || typeof value.source !== 'string') return false
+  if (!value.title.trim() || value.title.length > 100 || value.summary.trim().length < 10 || value.summary.length > 320
+    || /[<>\r\n]|https?:\/\//i.test(value.title + value.summary) || normalized(value.title) === normalized(value.summary)) return false
+  if (!value.source) return story.listings.some(row => row.summary.length >= 10)
+  if (value.source.length > 512 || /\s/.test(value.source)) return false
+  return !!quoteSite(value.source) || /^https:\/\/(?:www\.zhihu\.com\/question\/\d+|(?:www\.)?weibo\.com\/\d+\/[A-Za-z0-9]+|m\.weibo\.cn\/(?:detail|status)\/\d+)\/?$/.test(value.source)
 }
 
 export function newsSlot(now: number) {
@@ -211,8 +231,10 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
   }
   const groups: { keys: Fingerprint[]; update: boolean }[] = []
   const quotes = new Map<string, Quote>()
+  const digests = new Map<string, Digest | null>()
   for (const story of history.find(e => e.slot === slot)?.stories ?? []) {
     if (story.quote) for (const row of story.listings) quotes.set(row.url, story.quote)
+    if (story.digest !== undefined) digests.set(digestKey(story), story.digest)
   }
   for (const row of [...rows].sort(boardOrder)) {
     // Take the full current boards. Only backfill from earlier X snapshots as needed.
@@ -245,6 +267,8 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
     const active = listings.filter(row => !row.earlier).length
     const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
-    return { listings, heat, update, quote }
+    const story: Story = { listings, heat, update, quote }
+    if (digests.size) story.digest = digests.get(digestKey(story))
+    return story
   }))
 }
