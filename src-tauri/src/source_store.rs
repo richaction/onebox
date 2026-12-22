@@ -596,7 +596,7 @@ mod tests {
         assert!(!next.more);
         assert_eq!(missing(&db, query(term)).unwrap().len(), 2);
         dismiss(&db, term, &hidden, "x", true).unwrap();
-        assert_eq!(missing(&db, query(term)).unwrap(), [key.clone()]);
+        assert_eq!(missing(&db, query(term)).unwrap(), [key.as_str()]);
         published(&db, &key, "2026-12-20T00:00:00.000Z").unwrap();
         published(&db, &key, "2026-12-21T00:00:00.000Z").unwrap();
         assert!(missing(&db, query(term)).unwrap().is_empty());

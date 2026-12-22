@@ -186,7 +186,7 @@ describe('phase two Markdown', () => {
   it('keeps delimiters and marks across large serialization buffers', () => {
     const paragraph = '中文 content **strong** and [relative](assets/file.pdf).'
     const input = Array.from({ length: 320 }, (_, i) => `${i} ${paragraph}`)
-      .concat(['> quote\n> next', '\`\`\`\ncode\n\`\`\`', 'Tail.']).join('\n\n')
+      .concat(['> quote\n> next', '```\ncode\n```', 'Tail.']).join('\n\n')
     expect(assertRoundTrip(input).output).toBe(input)
   })
 })

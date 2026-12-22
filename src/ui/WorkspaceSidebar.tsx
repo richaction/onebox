@@ -1111,7 +1111,7 @@ export default function WorkspaceSidebar(props: {
         <div class="workspace-create-row" aria-busy={pending() ? 'true' : undefined}>
           <WorkspaceEntryIcon name={t('File name.md')} directory={draft.directory} />
           <input ref={field} aria-label={label} placeholder={draft.directory ? label : t('File name.md')}
-            aria-invalid={!!issue() ? 'true' : 'false'} readonly={pending()} onInput={() => setIssue(undefined)}
+            aria-invalid={issue() ? 'true' : 'false'} readonly={pending()} onInput={() => setIssue(undefined)}
             onContextMenu={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return

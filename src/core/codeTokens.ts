@@ -35,7 +35,7 @@ async function register(language: CodeLanguage) {
 }
 
 function detect(text: string) {
-  if (/^\s*[\[{]/u.test(text)) {
+  if (/^\s*[[{]/u.test(text)) {
     try {
       JSON.parse(text)
       return 'json'

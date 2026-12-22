@@ -2,3 +2,8 @@
 root = "./tests"
 environment = "happy-dom"
 preload = ["./tests/setup.mjs"]
+
+# Solid assigns `let` variables through ref={...}, which this rule does not recognize.
+[[lint.overrides]]
+files = ["**/*.tsx"]
+rules = { "no-unassigned-vars" = "off" }

@@ -23,7 +23,7 @@ function createTokenizer(html: boolean) {
   // Keep a reference editable across saves while its definition is still unwritten.
   md.inline.ruler.after('footnote_ref', 'onebox_pending_footnote', (state, silent) => {
     if (!state.src.startsWith('[^', state.pos)) return false
-    const match = /^\[\^([^\s\[\]\\]+)\]/u.exec(state.src.slice(state.pos, state.posMax))
+    const match = /^\[\^([^\s[\]\\]+)\]/u.exec(state.src.slice(state.pos, state.posMax))
     if (!match) return false
     if (!silent) state.push('footnote_ref', '', 0).meta = { label: match[1] }
     state.pos += match[0].length
@@ -36,7 +36,7 @@ const tokenizer = createTokenizer(false)
 const detector = createTokenizer(true)
 
 const singleLineComment = /^<!--(?:(?!-->)[^\r\n])*-->$/
-const footnoteLabel = /^[^\s\[\]\\]+$/u
+const footnoteLabel = /^[^\s[\]\\]+$/u
 type Token = ReturnType<typeof tokenizer.parse>[number]
 const inlineFormatNames: Readonly<Record<string, string>> = { '<u>': 'underline', '<mark>': 'highlight' }
 const inlineFormatTag = /^<(\/?)(u|mark)>/u

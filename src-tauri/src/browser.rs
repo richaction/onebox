@@ -667,7 +667,7 @@ pub async fn site_results(app: AppHandle, site: String, advance: Option<bool>, k
     {
         let result = platform::results(&app, &site, advance.unwrap_or(false)).await?;
         let Some(topic) = keyword.as_deref().and_then(crate::source_relevance::Topic::new) else { return Ok(result) };
-        return result.map(|raw| topic.filter_cards(&site, raw)).transpose();
+        result.map(|raw| topic.filter_cards(&site, raw)).transpose()
     }
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, site, advance, keyword); Ok(None) }

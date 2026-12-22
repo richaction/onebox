@@ -5,7 +5,7 @@ pub(crate) mod hymt;
 pub(crate) mod whisper;
 
 enum Package {
-    Qwen(release::Release),
+    Qwen(Box<release::Release>),
     Whisper,
     Hymt,
 }
@@ -311,7 +311,7 @@ fn manage(
     };
     // Never accept a package or an unconfirmed newer release from the webview.
     let candidate = match engine {
-        Engine::Qwen => Package::Qwen(release::latest(root)),
+        Engine::Qwen => Package::Qwen(Box::new(release::latest(root))),
         Engine::Whisper => Package::Whisper,
         Engine::Hymt => Package::Hymt,
     };

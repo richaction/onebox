@@ -135,7 +135,7 @@ export const FootnoteReference = Node.create({
   },
   addInputRules() {
     return [new InputRule({
-      find: /(?<!\\)\[\^([^\s\[\]\\]+)\]$/u,
+      find: /(?<!\\)\[\^([^\s[\]\\]+)\]$/u,
       handler: ({ state, range, match }) => {
         if (state.storedMarks?.some(mark => mark.type.spec.code)) return null
         state.tr.replaceWith(range.from, range.to, this.type.create({ label: match[1] }))
