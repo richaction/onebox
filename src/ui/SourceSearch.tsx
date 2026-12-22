@@ -78,6 +78,7 @@ export default function SourceSearch(props: {
   const { connect, Login } = createSiteLogin()
   const [original, setOriginal] = createSignal<string>()
   const [showNews, setShowNews] = createSignal(false)
+  const [topicDraft, setTopicDraft] = createSignal(false)
   const [detail, setDetail] = createSignal<SearchItem>()
   const [reading, setReading] = createSignal(false)
   const expanded = new Map<string, Promise<SearchItem> | SearchItem>()
@@ -301,6 +302,7 @@ export default function SourceSearch(props: {
   }
   const reset = (starting = false) => {
     generation++
+    setTopicDraft(false)
     expanded.clear()
     backfill.clear()
     attempted.clear()
@@ -332,6 +334,13 @@ export default function SourceSearch(props: {
     setSites(values)
     if (!research) rememberSites(values)
   }
+  const exploreTopic = (title: string) => {
+    setQuery(title)
+    setTopicDraft(true)
+    if (!sites().length) choose([...SITES])
+    setShowNews(false)
+    queueMicrotask(() => { if (!disposed) { input.focus(); input.select() } })
+  }
   const newSearch = () => {
     void reset()
     setQuery('')
@@ -352,6 +361,7 @@ export default function SourceSearch(props: {
     const term = (link || keyword).toLowerCase()
     const same = research && submitted.toLowerCase() === term && submittedSites.join() === targets.join()
     if (same && (result().busy || searchActive())) return
+    setTopicDraft(false)
     const save = (rows: SearchItem[]) => {
       if (tracking) for (const row of rows) unseen.add(sourceKey(row))
       void store(submitted, rows, true)
@@ -706,7 +716,7 @@ export default function SourceSearch(props: {
         </button>
       </form>
       <div class="source-filters">
-        <Show when={props.siteSearch !== false && (!research || !result().rows.length)}><div class="source-tabs">
+        <Show when={props.siteSearch !== false && (!research || !result().rows.length || topicDraft())}><div class="source-tabs">
           <For each={SITES}>{site =>
             <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
               disabled={!research && sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
@@ -721,7 +731,7 @@ export default function SourceSearch(props: {
           }} />
           {t('Search locally only')}
         </label></Show>
-        <Show when={research && result().rows.length}>
+        <Show when={research && result().rows.length && !topicDraft()}>
           <div class="source-tabs">
             <For each={[undefined, ...SITES] as const}>{site => {
               const count = () => site ? result().rows.filter(row => row.site === site).length : result().rows.length
@@ -736,7 +746,7 @@ export default function SourceSearch(props: {
           <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
         </Show>
       </div>
-      <Show when={result().plan}>{value => {
+      <Show when={!topicDraft() && result().plan}>{value => {
         const description = () => {
           const plan = value()
           if (plan === 'pending') return t('AI is extracting search terms…')
@@ -934,7 +944,7 @@ export default function SourceSearch(props: {
     <Login />
     <Show when={showNews() && props.news}>{news =>
       <DailyNewsPanel news={news()} visible={props.visible !== false} back={() => setShowNews(false)}
-        open={url => props.onExternal?.(url)} />
+        open={url => props.onExternal?.(url)} explore={exploreTopic} />
     }</Show>
   </section>
 }

@@ -2,7 +2,7 @@ import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import { allowedStory, brief, feeds, newsSlot, readFeed, type Edition, type Feed } from '../core/dailyNews'
 import { invoke } from './invoke'
 
-const key = 'onebox.daily-news.v1'
+const key = 'onebox.daily-news.v2'
 const readKey = key + '.read'
 const week = 7 * 86400000
 const retryDelay = 15 * 60000
@@ -11,8 +11,10 @@ function restore(): Edition[] {
   try {
     const data: Edition[] = JSON.parse(localStorage.getItem(key) ?? '[]')
     return data.filter(e => e.slot > Date.now() - week && e.slot <= Date.now() && Array.isArray(e.missing)
-      && e.stories.every(row => feeds.includes(row.feed) && allowedStory(row.feed, row.url)
-        && typeof row.title === 'string' && typeof row.summary === 'string')).slice(0, 21)
+      && e.missing.every(feed => feeds.includes(feed))
+      && e.stories.every(story => story.listings.length && story.listings.every(row =>
+        feeds.includes(row.feed) && allowedStory(row.feed, row.url) && Number.isInteger(row.rank)
+        && typeof row.title === 'string' && typeof row.summary === 'string'))).slice(0, 21)
   } catch { return [] }
 }
 
@@ -39,7 +41,7 @@ export function createDailyNews() {
     setRead(fetched)
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
-  async function check(force = false) {
+  async function check(force = false, refresh = false) {
     const now = Date.now()
     const slot = newsSlot(now)
     if (disposed || running) return
@@ -50,7 +52,7 @@ export function createDailyNews() {
     }
     const history = editions()
     const current = history.find(entry => entry.slot === slot)
-    const sources = current?.missing ?? feeds
+    const sources = refresh ? feeds : current?.missing ?? feeds
     if (!sources.length || (!force && (attempts >= 3 || now < retryAt))) return
     running = true
     attempts++
@@ -65,12 +67,14 @@ export function createDailyNews() {
       const missing = sources.filter((_, index) => !batches[index].length)
       const rows = batches.flat()
       if (!rows.length) {
-        setFailed(!current)
+        setFailed(!current || refresh)
         return
       }
-      const additions = brief(rows, history, now)
-      const stories = [...(current?.stories ?? []), ...additions]
-      const edition = { slot, fetched: additions.length ? now : current?.fetched ?? now, stories, missing }
+      // Retain the other platforms on partial retries, regrouping shared topics.
+      const retained = current?.stories.flatMap(s => s.listings).filter(row =>
+        !sources.includes(row.feed) || missing.includes(row.feed)) ?? []
+      const stories = brief([...retained, ...rows], history, now)
+      const edition = { slot, fetched: now, stories, missing }
       const updated = [edition, ...history.filter(e => e.slot !== slot && e.slot > now - week)].slice(0, 21)
       setEditions(updated)
       try { localStorage.setItem(key, JSON.stringify(updated)) } catch { /* Keep the edition in memory. */ }
@@ -94,5 +98,5 @@ export function createDailyNews() {
     }
   })
   onCleanup(() => { disposed = true })
-  return { editions, unread, markRead, busy, failed, retry: () => void check(true) }
+  return { editions, unread, markRead, busy, failed, retry: () => void check(true, failed()), refresh: () => void check(true, true) }
 }

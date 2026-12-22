@@ -1,27 +1,43 @@
-import { createEffect, createSignal, For, Show, untrack } from 'solid-js'
-import { domestic, hours, type Feed } from '../core/dailyNews'
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { feeds, hours, type Feed, type Headline } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
 import './dailyNews.css'
 
 const label = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
-const publisher: Record<Feed, string> = {
-  baidu: t('Baidu Hot'), china: t('China News Service'), world: t('China News Service'), rfi: 'RFI', bbc: 'BBC',
-}
+const publisher = { weibo: t('Weibo Hot'), x: t('X worldwide'), zhihu: t('Zhihu Hot') }
 const date = (slot: number) => new Date(slot).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 const clock = (timestamp: number) => new Date(timestamp).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false })
+
+function metric(row: Headline) {
+  if (row.feed === 'weibo') return row.heatLabel && t('Heat {0}', row.heatLabel)
+  if (row.feed === 'zhihu') return [row.heatLabel, row.answers && t('{0} answers', row.answers.toLocaleString(locale))].filter(Boolean).join(' · ')
+  const change = row.previous && row.previous - row.rank
+  return [row.posts && t('{0} posts', row.posts.toLocaleString(locale)),
+    change && (change > 0 ? '↑ ' : '↓ ') + Math.abs(change)].filter(Boolean).join(' · ')
+}
 
 export default function DailyNewsPanel(props: {
   news: DailyNews
   visible: boolean
   back: () => void
   open: (url: string) => void
+  explore: (title: string) => void
 }) {
   const news = untrack(() => props.news)
   const [chosen, setChosen] = createSignal<number>()
+  const [filter, setFilter] = createSignal<Feed>()
   const current = () => news.editions().find(e => e.slot === chosen()) ?? news.editions()[0]
   const days = () => [...new Set(news.editions().map(e => date(e.slot)))]
   const day = () => current() ? date(current().slot) : ''
+  const stories = createMemo(() => {
+    const feed = filter()
+    const rows = (current()?.stories ?? []).flatMap(story => {
+      const row = feed ? story.listings.find(item => item.feed === feed) : story.listings[0]
+      return row ? [{ story, row, summary: row.summary ? row : story.listings.find(item => item.summary) }] : []
+    })
+    return feed ? rows.sort((a, b) => a.row.rank - b.row.rank) : rows
+  })
   let scroller!: HTMLDivElement
   createEffect(() => current()?.slot, slot => {
     if (slot) {
@@ -43,6 +59,14 @@ export default function DailyNewsPanel(props: {
       <Show when={news.unread() && current() !== news.editions()[0]}>
         <button class="source-updates" onClick={() => setChosen(news.editions()[0].slot)}>{t('Latest brief')} ↑</button>
       </Show>
+      <Show when={current() === news.editions()[0]}>
+        <button class="daily-refresh" aria-label={t('Refresh trends')} title={t('Refresh trends')}
+          disabled={news.busy()} onClick={news.refresh}>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M14 3v4h-4M13.6 6a5.8 5.8 0 1 0 -.5 5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </Show>
     </header>
     <div class="daily-scroll" ref={scroller}>
       <div class="daily-body">
@@ -58,37 +82,54 @@ export default function DailyNewsPanel(props: {
             </select>
           </Show>
         </nav>
-        <Show when={news.busy()}><div class="source-reading" role="status">{t('Fetching news…')}</div></Show>
+        <div class="daily-filters">
+          <For each={[undefined, ...feeds]}>{feed =>
+            <button type="button" data-feed={feed} aria-pressed={filter() === feed ? 'true' : 'false'}
+              onClick={() => setFilter(feed)}>{feed ? publisher[feed] : t('Top trends')}</button>
+          }</For>
+          <Show when={current() && !news.busy()}>
+            <span class="daily-info">{t('Fetched at {0}', clock(current().fetched))}</span>
+          </Show>
+          <Show when={news.busy()}><span class="source-reading" role="status">{t('Fetching news…')}</span></Show>
+        </div>
         <Show when={!news.busy() && (news.failed() || (current() === news.editions()[0] && current()?.missing.length))}>
           <div class="daily-info" role="status">
-            {news.failed() ? t('Latest brief unavailable.') : t('Some feeds are unavailable.')}
+            {news.failed() ? t('Latest brief unavailable.') : t('Unavailable now · {0}', current().missing.map(f => publisher[f]).join(' / '))}
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
-        <Show when={current()}>{edition => <>
-          <div class="daily-info">{t('Fetched at {0}', date(edition().fetched) + ' ' + clock(edition().fetched))} · {t('Heat reflects source rank, coverage and recency.')}</div>
-          <Show when={!edition().stories.length}><p>{t('No new stories this time.')}</p></Show>
-          <For each={[true, false]}>{local => {
-            const stories = () => edition().stories.filter(row => domestic(row.feed) === local)
-            return <Show when={stories().length}>
-              <h2>{local ? t('Domestic feeds') : t('International feeds')}</h2>
-              <For each={stories()}>{row => <article>
-                <h3>
-                  <span class="daily-heat" data-level={row.heat}>{row.heat === 3 ? t('Top story') : row.heat === 2 ? t('Trending') : t('On the radar')}</span>
-                  <a href={row.url} onClick={event => { event.preventDefault(); props.open(row.url) }}>
-                    {row.update && t('Update · ')}{row.title}
+        <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
+        <For each={stories()}>{({ row, story, summary }, i) =>
+          <article>
+            <span class="daily-rank" data-level={story.heat}>{String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
+            <div class="daily-story">
+              <h3>
+                <a href={row.url} onClick={event => { event.preventDefault(); props.open(row.url) }}>
+                  {story.update && t('Update · ')}{row.title}
+                  <Show when={!summary}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
+                </a>
+              </h3>
+              <Show when={summary}>{source => <p>
+                {source().feed !== row.feed && publisher[source().feed] + ' · '}{source().summary}
+              </p>}</Show>
+              <div class="daily-meta">
+                <For each={story.listings}>{listing =>
+                  <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
+                    {publisher[listing.feed]} #{listing.rank}
+                    <Show when={metric(listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
-                </h3>
-                <p>{row.summary}</p>
-                <div class="daily-info">{publisher[row.feed]}
-                  {row.published && ' · ' + date(row.published) + ' ' + clock(row.published)}
-                  {row.index && ' · ' + t('Search index {0}', row.index.toLocaleString(locale))}
-                  {row.coverage > 1 && ' · ' + t('{0} sources', row.coverage)}
-                </div>
-              </article>}</For>
-            </Show>
-          }}</For>
-        </>}</Show>
+                }</For>
+                <button type="button" class="daily-explore" onClick={() => props.explore(row.title)}>
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+                  </svg>
+                  {t('Search related')}
+                </button>
+              </div>
+            </div>
+          </article>
+        }</For>
+        <Show when={stories().length}><footer class="daily-info">{t('Ranked by platform position and cross-platform coverage.')} · 60s / Trends24</footer></Show>
       </div>
     </div>
   </section>
