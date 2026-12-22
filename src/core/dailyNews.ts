@@ -1,5 +1,5 @@
-import { feeds, newsProviders, searchProviders, SITES, type Feed } from './providers'
-export { feeds, type Feed }
+import { feeds, isBoard, knownFeed, newsProviders, searchProviders, SITES, type Board, type Feed } from './providers'
+export { feeds, isBoard, type Board, type Feed }
 export const hours = [8, 12, 18] as const
 export const minimumStories = 50
 const targetStories = 100
@@ -85,7 +85,7 @@ export function topicSummary(story: Story, row: Headline) {
   return sentences.length ? excerpt(sentences.join(' '), 220) : story.quote?.text
 }
 
-// Posts on X are the only source in other languages.
+// Saved posts from X are the only headlines in other languages.
 export function foreign(row: Headline) {
   if (row.feed !== 'x') return false
   const text = row.title + row.summary
@@ -147,7 +147,7 @@ export function newsSlot(now: number) {
 }
 
 export function allowedStory(feed: Feed, link: string) {
-  return feeds.includes(feed) && !!newsProviders[feed](link)
+  return knownFeed(feed) && !!newsProviders[feed](link)
 }
 
 export const headlineKey = (row: Headline) => row.feed + ':' + (row.externalId ?? newsProviders[row.feed](row.url) ?? row.url)
@@ -165,16 +165,9 @@ function count(value: unknown) {
 }
 
 type FeedItem = Record<string, unknown>
-type ParseHeadline = (item: FeedItem, detail: string, now: number) => Omit<Headline, 'feed' | 'url' | 'rank'> | undefined
+type ParseHeadline = (item: FeedItem, detail: string) => Omit<Headline, 'feed' | 'url' | 'rank'> | undefined
 
-const parsers: Record<Feed, ParseHeadline> = {
-  x(item, detail, now) {
-    const published = count(item.created)
-    if (!published || published > now + 300000 || now - published > 48 * hour) return
-    const title = excerpt(detail.split(/(?<=[。！？])|(?<=[.!?])\s/)[0], 72)
-    const boost = typeof item.boost === 'number' && Number.isFinite(item.boost) && item.boost >= 2 ? item.boost : undefined
-    return { title, summary: excerpt(detail, 1000), published, likes: count(item.likes), reposts: count(item.reposts), boost }
-  },
+const parsers: Record<Board, ParseHeadline> = {
   zhihu_search(item) {
     const tag = item.tag
     return { title: plain(item.title), summary: '', searchHeat: count(item.hot),
@@ -187,7 +180,7 @@ const parsers: Record<Feed, ParseHeadline> = {
 }
 
 // The aggregators supply topic metadata, never executable markup or arbitrary destinations.
-export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
+export function readFeed(feed: Board, raw: string): Headline[] {
   const data = JSON.parse(raw)
   if (!Array.isArray(data?.data)) return []
   const rows: Headline[] = []
@@ -197,8 +190,8 @@ export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
     const url = feed === 'zhihu_search' ? item.link : item.link.split(/[?#]/)[0]
     const externalId = newsProviders[feed](url)
     if (!externalId || seen.has(externalId)) continue
-    const detail = plain(item.detail).replace(/https?:\/\/t\.co\/\w+/gi, '').trim()
-    const result = parsers[feed](item, detail, now)
+    const detail = plain(item.detail)
+    const result = parsers[feed](item, detail)
     if (!result?.title || result.title.length > 300) continue
     if (normalized(detail) === normalized(result.title)) result.summary = ''
     seen.add(externalId)
@@ -245,9 +238,10 @@ function changed(row: Headline, previous: Headline[]) {
   return (row.title.match(milestone) ?? []).some(word => !known.includes(word))
 }
 
+const feedOrder: Feed[] = ['x', ...feeds]
 export function boardOrder(a: Headline, b: Headline) {
   return (b.earlier ?? Number.MAX_SAFE_INTEGER) - (a.earlier ?? Number.MAX_SAFE_INTEGER)
-    || a.rank - b.rank || feeds.indexOf(a.feed) - feeds.indexOf(b.feed)
+    || a.rank - b.rank || feedOrder.indexOf(a.feed) - feedOrder.indexOf(b.feed)
 }
 
 // Use a bounded preference in the combined feed only. ASCII word boundaries
@@ -264,16 +258,10 @@ function preference(listings: Headline[]) {
 const platforms: Record<Feed, string> = { x: 'x', zhihu: 'zhihu', zhihu_search: 'zhihu' }
 const platformCount = (rows: Headline[]) => new Set(rows.map(row => platforms[row.feed])).size
 
-// A small account can beat its own median with a handful of likes. The rank of
-// a post only counts in full once it reaches a wide audience.
-const engagement = (row: Headline) => (row.likes ?? 0) + 2 * (row.reposts ?? 0)
-const reach = (row: Headline) => row.feed !== 'x' ? 1 : Math.min(1, Math.max(0.35, Math.log10(1 + engagement(row)) / 4))
-const widelySeen = (row: Headline) => row.feed !== 'x' || engagement(row) >= 1000
-
 export function rankStories(stories: Story[]) {
   return stories.map(story => {
     const active = story.listings.filter(row => !row.earlier)
-    const base = active.length ? Math.max(...active.map(row => 100 / (row.rank + 3) * reach(row))) + (platformCount(active) - 1) * 12 : 0
+    const base = active.length ? Math.max(...active.map(row => 100 / (row.rank + 3))) + (platformCount(active) - 1) * 12 : 0
     // Trending searches show what people look up now. Campaigns are promoted, not searched for.
     const trending = active.some(row => row.feed === 'zhihu_search' && row.tag !== 'activity') ? 1.6 : 1
     const context = active.some(row => row.summary) ? 1.12 : 1
@@ -285,7 +273,6 @@ const maximumOngoing = 5
 const hotRank = 10
 const risingRanks = 10
 const quietEditions = 3
-const boards = ['zhihu_search', 'zhihu'] as const
 
 // Hourly questions follow the hot list in one feed, so their position is not a hot rank.
 function boardRanks(listings: Headline[]) {
@@ -321,9 +308,9 @@ function follow({ slot: last, story }: Covered, listings: Headline[], slot: numb
   if (returned) trend.returned = true
   if (update) return trend
   // Only a public board can show lasting interest. The same X post ranking twice does not.
-  const best = Math.min(...boards.map(feed => ranks[feed] ?? Infinity))
+  const best = Math.min(...feeds.map(feed => ranks[feed] ?? Infinity))
   const before = path[path.length - 1].ranks
-  const rising = boards.some(feed => (before[feed] ?? 0) - (ranks[feed] ?? Infinity) >= risingRanks)
+  const rising = feeds.some(feed => (before[feed] ?? 0) - (ranks[feed] ?? Infinity) >= risingRanks)
   if (quiet >= quietEditions ? best <= 3 : best <= hotRank || rising) return trend
 }
 
@@ -407,9 +394,9 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
     const listings = keys.map(key => key.item)
     const trend = last && follow(last, listings, slot, newest, update)
     if (last && !trend) continue
-    const best = Math.min(...listings.map(row => widelySeen(row) ? row.rank : Math.max(row.rank, 4)))
+    const best = Math.min(...listings.map(row => row.rank))
     const active = platformCount(listings.filter(row => !row.earlier))
-    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 || listings.some(row => row.boost && widelySeen(row)) ? 3 : best <= 10 ? 2 : 1
+    const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
     const story: Story = { listings, heat, update, quote }
     if (digests.size) story.digest = digests.get(digestKey(story))
@@ -457,7 +444,7 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
   for (const row of rows) {
     if (included.has(headlineKey(row)) || row.earlier) continue
     included.add(headlineKey(row))
-    const story: Story = { listings: [row], heat: row.rank <= 3 || row.boost ? 3 : row.rank <= 10 ? 2 : 1, update: false }
+    const story: Story = { listings: [row], heat: row.rank <= 3 ? 3 : row.rank <= 10 ? 2 : 1, update: false }
     const cached = cache.get(digestKey(story))
     extra.push({ ...story, digest: cached?.digest, quote: cached?.quote, translation: cached?.translation })
   }

@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { allStories, boardExtras, brief, compose, feeds, foreign, newsSlot, ongoingStories, regroup, storyTitle, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
-import { parseAccounts, createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
+import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import ResearchPanels, { createResearchNavigation } from '../src/ui/ResearchPanels'
 import { createArchive, newsArchive, newsKey } from '../src/io/newsArchive'
 import { siteSearch } from '../src/io/siteSearch'
@@ -18,17 +17,16 @@ const zhihu = JSON.stringify({ data: [{ title: '世界新闻有哪些最新进�
 const searchLink = (query: string) => 'https://www.zhihu.com/search?type=content&q=' + encodeURIComponent(query)
 const searches = (...titles: string[]) => JSON.stringify({ data: titles.map((title, i) =>
   ({ title, link: searchLink(title), rank: i + 1, hot: 4678843 - i, heat: '467 万', tag: 'hot' })) })
-// The same event as the question above, so it joins that story.
-const trends = searches('世界新闻有哪些最新进展？')
+const trends = searches('体育赛事直播')
+const boards = async (feed: string) => feed === 'zhihu' ? zhihu : trends
 const post = 'https://x.com/alice/status/1234'
-const worldwide = (now: number) => JSON.stringify({ data: [
-  { link: post, detail: '#Hello', created: now, likes: 93877, reposts: 415, boost: 3.1 },
-] })
+// X was a source until it became search-only. Saved briefs still hold its posts.
+const saved = (change: Partial<Headline> = {}): Headline => ({ feed: 'x', url: post, externalId: '1234', title: '#Hello',
+  summary: '', rank: 1, likes: 93877, reposts: 415, ...change })
 
 afterEach(() => {
   vi.restoreAllMocks()
   localStorage.removeItem('onebox.sourceSearch.recent')
-  localStorage.removeItem('onebox.daily-news.v3.accounts')
   localStorage.removeItem('onebox.daily-news.v3')
   localStorage.removeItem('onebox.daily-news.v3.read')
   document.body.replaceChildren()
@@ -44,40 +42,10 @@ it('uses local scheduled editions across midnight and wakes into the latest slot
 })
 
 it('keeps real board metrics and summaries, rejecting stale snapshots and untrusted links', () => {
-  expect(feeds).toEqual(['x', 'zhihu', 'zhihu_search'])
-  expect(readFeed('zhihu', zhihu, at(12))[0]).toMatchObject({ summary: '一段新闻摘要', url: link, answers: 29, heatLabel: '750 万热度' })
-  expect(readFeed('zhihu', zhihu.replace(link, 'https://www.zhihu.com.evil.org/question/123'), at(12))).toEqual([])
-  expect(readFeed('zhihu', zhihu.replace(link, 'javascript:alert(1)'), at(12))).toEqual([])
-  expect(readFeed('x', worldwide(at(8)), at(8))[0]).toMatchObject({
-    url: post, rank: 1, likes: 93877, reposts: 415, boost: 3.1,
-  })
-  expect(readFeed('x', worldwide(at(8)), at(9, 0, 4))).toEqual([])
-  expect(readFeed('x', worldwide(at(8)).replace(post, 'https://x.com/search?q=test'), at(8))).toEqual([])
-  expect(readFeed('x', worldwide(at(8)).replace(post, 'https://x.com.evil.org/a/status/3'), at(8))).toEqual([])
-})
-
-it('reads only public X originals with permalinks and engagement from the search view', () => {
-  const script = readFileSync(new URL('../src-tauri/src/news-posts.js', import.meta.url), 'utf8')
-  const read = new Function('document', 'location', 'return ' + script.slice(script.indexOf('(() =>')))
-  const page = document.implementation.createHTMLDocument('')
-  const tweet = (other: string) => `<article data-testid="tweet">
-    <a href="${post}"><time></time></a><div data-testid="tweetText">A new release</div>
-    <button data-testid="like" aria-label="2,310 Likes"></button>
-    <button data-testid="retweet" aria-label="1.2万 转发"></button>${other}</article>`
-  const lean = tweet('').replace(' data-testid="tweet"', '').replace('data-testid="tweetText"', 'lang="en" dir="auto"').replace('data-testid="like"', '')
-  page.body.innerHTML = lean + tweet('<span data-testid="icon-lock"></span>') + tweet('<span data-testid="placementTracking"></span>')
-  expect(read(page, new URL('https://x.com/home'))).toBeNull()
-  expect(read(page, new URL('https://evil.test/search'))).toBeNull()
-  const result = JSON.parse(read(page, new URL('https://x.com/search?q=from:alice')))
-  expect(result.posts).toHaveLength(1)
-  expect(result.posts[0]).toMatchObject({ id_str: '1234', favorite_count: 2310, retweet_count: 12000, full_text: 'A new release' })
-})
-
-it('normalizes account handles without accepting operators or extra requests', () => {
-  expect(parseAccounts(' @alice,BOB  @Alice ')).toEqual(['Alice', 'BOB'])
-  expect(parseAccounts('alice from:bob')).toBeUndefined()
-  expect(parseAccounts('')).toBeUndefined()
-  expect(parseAccounts(Array.from({ length: 25 }, (_, i) => 'a' + i).join(' '))).toBeUndefined()
+  expect(feeds).toEqual(['zhihu', 'zhihu_search'])
+  expect(readFeed('zhihu', zhihu)[0]).toMatchObject({ summary: '一段新闻摘要', url: link, answers: 29, heatLabel: '750 万热度' })
+  expect(readFeed('zhihu', zhihu.replace(link, 'https://www.zhihu.com.evil.org/question/123'))).toEqual([])
+  expect(readFeed('zhihu', zhihu.replace(link, 'javascript:alert(1)'))).toEqual([])
 })
 
 it('combines cross-platform headlines, grades heat, and only repeats a revised figure', () => {
@@ -94,17 +62,15 @@ it('combines cross-platform headlines, grades heat, and only repeats a revised f
 })
 
 it('keeps distinct short tags and does not compare platform counts directly', () => {
-  const [first] = readFeed('x', worldwide(at(8)), at(8))
-  const next = { ...first, title: '#HelloX', url: first.url + '5', externalId: '12345', rank: 7, posts: 9999999 }
+  const first = saved()
+  const next = { ...first, title: '#HelloX', url: first.url + '5', externalId: '12345', rank: 7, likes: 9999999 }
   const items = brief([next, first], [], at(8))
   expect(items.map(item => item.listings[0].title)).toEqual(['#Hello', '#HelloX'])
 })
 
 it('fetches before opening Research, preserves the draft and reuses the edition on restart', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
-  const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed => {
-    return feed === 'x' ? worldwide(Date.now()) : feed === 'zhihu' ? zhihu : trends
-  })
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()
   let news!: DailyNews
@@ -126,11 +92,11 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     expect(host.querySelector('.daily-news')?.textContent).toContain('一段新闻摘要')
     expect(news.unread()).toBe(false)
     expect(host.querySelectorAll('.daily-story')).toHaveLength(2)
-    click('.daily-filters [data-feed=x]')
+    click('.daily-filters [data-feed=zhihu_search]')
     expect(host.querySelectorAll('.daily-story')).toHaveLength(1)
-    expect(host.querySelector('.daily-story')?.textContent).toContain('93,877')
+    expect(host.querySelector('.daily-story')?.textContent).toContain('467 万')
     click('.daily-body h3 a')
-    expect(open).toHaveBeenCalledWith('https://x.com/alice/status/1234')
+    expect(open).toHaveBeenCalledWith(searchLink('体育赛事直播'))
     click('.daily-news header button')
     expect(search.value).toBe('上海')
     afterUiEvent(() => navigation.news())
@@ -156,40 +122,29 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     click('.daily-filters [data-feed=zhihu]')
     expect(host.querySelectorAll('.daily-story')).toHaveLength(1)
     load.mockClear()
-    expect(host.querySelector('.daily-news header')?.textContent).not.toContain('X 账号')
     expect(host.querySelector('.daily-menu')).toBeNull()
     click('.daily-more')
     expect(host.querySelector('.daily-menu')?.textContent).toContain(t('Refresh trends'))
-    expect(host.querySelector('.daily-menu button')?.textContent).toBe(t('Manage tracked X accounts'))
-    click('.daily-menu button')
-    expect(host.querySelector('.daily-menu')).toBeNull()
-    const accounts = host.querySelector<HTMLTextAreaElement>('.daily-settings textarea')!
-    accounts.value = '@alice'
-    afterUiEvent(() => accounts.dispatchEvent(new Event('input', { bubbles: true })))
-    click('.daily-settings button[type=submit]')
-    await vi.waitFor(() => expect(load.mock.calls).toEqual([['x', ['alice']]]))
-    expect(allStories(news.editions()[0])).toHaveLength(2)
   } finally { dispose() }
 })
 
 it('retries only unavailable feeds, preserving published stories even when a retry fails', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(at(12))
   const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed => {
-    if (feed === 'x') return worldwide(Date.now())
-    if (feed === 'zhihu_search') return searches('另一个热搜')
+    if (feed === 'zhihu_search') return trends
     throw new Error('offline')
   })
   const host = document.body.appendChild(document.createElement('div'))
   let news!: DailyNews
   const dispose = render(() => { news = createDailyNews(); return null }, host)
   try {
-    await vi.waitFor(() => expect(news.editions()[0]?.stories.length).toBe(2))
+    await vi.waitFor(() => expect(news.editions()[0]?.stories.length).toBe(1))
     load.mockClear()
     window.dispatchEvent(new Event('focus'))
     expect(load).not.toHaveBeenCalled()
     load.mockImplementation(async feed => feed === 'zhihu' ? zhihu : '')
     window.dispatchEvent(new Event('online'))
-    await vi.waitFor(() => expect(news.editions()[0].stories.length).toBe(3))
+    await vi.waitFor(() => expect(news.editions()[0].stories.length).toBe(2))
     expect(load.mock.calls.map(c => c[0])).toEqual(['zhihu'])
     expect(news.editions()).toHaveLength(1)
   } finally { dispose() }
@@ -197,8 +152,7 @@ it('retries only unavailable feeds, preserving published stories even when a ret
 
 it('keeps cached rankings through a failed refresh and retries both boards', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(at(12))
-  const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed =>
-    feed === 'x' ? worldwide(Date.now()) : feed === 'zhihu' ? zhihu : trends)
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
   const host = document.body.appendChild(document.createElement('div'))
   let news!: DailyNews
   const dispose = render(() => { news = createDailyNews(); return null }, host)
@@ -209,18 +163,18 @@ it('keeps cached rankings through a failed refresh and retries both boards', asy
     news.refresh()
     await vi.waitFor(() => expect(news.failed()).toBe(true))
     expect(news.editions()[0]).toBe(cached)
-    load.mockClear().mockImplementation(async feed => feed === 'x' ? worldwide(Date.now()).replace('93877', '67890') : feed === 'zhihu_search' ? trends : '')
+    load.mockClear().mockImplementation(async feed => feed === 'zhihu_search' ? trends.replace('467 万', '521 万') : '')
     news.retry()
     await vi.waitFor(() => expect(news.editions()[0].missing).toEqual(['zhihu']))
     expect(load.mock.calls.map(call => call[0])).toEqual(feeds)
     expect(news.editions()[0].stories).toHaveLength(2)
-    expect(news.editions()[0].stories.flatMap(s => s.listings).find(row => row.feed === 'x')?.likes).toBe(67890)
+    expect(news.editions()[0].stories.flatMap(s => s.listings).find(row => row.feed === 'zhihu_search')?.heatLabel).toBe('521 万')
   } finally { dispose() }
 })
 
 it('keeps every question in its own tab even when the combined brief fills up or repeats', () => {
   const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 118 }, (_, i) =>
-    ({ link: link + i, title: '话题' + i, hourly: i >= 30, newViews: 500 })) }), at(8))
+    ({ link: link + i, title: '话题' + i, hourly: i >= 30, newViews: 500 })) }))
   const stories = brief(rows, [], at(8))
   expect(stories).toHaveLength(100)
   const morning = { slot: at(8), fetched: at(8), stories, missing: [], extra: boardExtras(rows, stories, []) }
@@ -236,7 +190,7 @@ it('keeps every question in its own tab even when the combined brief fills up or
 
 it('offers a related search and brings an attributed matching excerpt back to the same board', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(at(12))
-  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'x' ? worldwide(at(12)) : JSON.stringify({ data: [{ title: '热门事件', link }] }))
+  vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'zhihu_search' ? trends : JSON.stringify({ data: [{ title: '热门事件', link }] }))
   const href = 'https://x.com/alice/status/123'
   const excerpt = '关于热门事件的具体情况，记者在现场采访了三位当事人。'
   const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ more: false, items: [
@@ -284,7 +238,7 @@ it('offers a related search and brings an attributed matching excerpt back to th
 
 it('uses AI and technology only to settle close calls without losing general news or original ranks', () => {
   const titles = ['暴雨预警', 'Shanghai', '量子计算芯片', 'AI模型发布', '体育决赛']
-  const rows = readFeed('zhihu', JSON.stringify({ data: titles.map((title, i) => ({ title, link: link + i })) }), at(8))
+  const rows = readFeed('zhihu', JSON.stringify({ data: titles.map((title, i) => ({ title, link: link + i })) }))
   const stories = brief(rows, [], at(8))
   expect(stories.map(story => story.listings[0].rank)).toEqual([1, 2, 3, 4, 5])
   expect(stories.map(story => story.listings[0].title)).toContain('体育决赛')
@@ -320,8 +274,7 @@ it('uses the 24h reserve only below 50 and never repeats stories to fill the nex
 
 it('rechecks a short edition after 15 minutes and keeps earlier results without duplicate unread alerts', async () => {
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
-  const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed =>
-    feed === 'x' ? worldwide(Date.now()) : feed === 'zhihu' ? zhihu : trends)
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
   const host = document.body.appendChild(document.createElement('div'))
   let news!: DailyNews
   const dispose = render(() => { news = createDailyNews(); return null }, host)
@@ -335,40 +288,12 @@ it('rechecks a short edition after 15 minutes and keeps earlier results without 
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(news.editions()[0].fetched).toBe(at(8, 15)))
     expect(news.unread()).toBe(false)
-    load.mockImplementation(async feed => feed === 'x' ? worldwide(Date.now()).replace('Hello', 'Next').replace('1234', '1235') : feed === 'zhihu' ? zhihu : trends)
+    load.mockImplementation(async feed => feed === 'zhihu' ? zhihu : searches('新出现的话题'))
     now.mockReturnValue(at(8, 30))
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(news.editions()[0].stories).toHaveLength(3))
     expect(news.unread()).toBe(true)
     expect(news.editions()[0].stories.at(-1)?.listings[0].earlier).toBe(at(8, 15))
-  } finally { dispose() }
-})
-
-it('offers X sign-in only after a failed session, leaving Zhihu readable and retrying X alone', async () => {
-  vi.spyOn(Date, 'now').mockReturnValue(at(12))
-  const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed => {
-    if (feed === 'x') throw 'site-login'
-    return feed === 'zhihu' ? zhihu : trends
-  })
-  const host = document.body.appendChild(document.createElement('div'))
-  const navigation = createResearchNavigation()
-  let news!: DailyNews
-  const dispose = render(() => {
-    news = createDailyNews()
-    navigation.search()
-    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
-  }, host)
-  try {
-    await vi.waitFor(() => expect(news.editions()[0]?.missing).toEqual(['x']))
-    afterUiEvent(() => navigation.news())
-    expect(news.needsXLogin()).toBe(true)
-    expect(host.querySelector('.daily-story')?.textContent).toContain('一段新闻摘要')
-    expect(host.querySelector('dialog')).toBeNull()
-    load.mockClear().mockResolvedValue(worldwide(at(12)))
-    news.retry()
-    await vi.waitFor(() => expect(news.editions()[0].missing).toEqual([]))
-    expect(load.mock.calls.map(call => call[0])).toEqual(['x'])
-    expect(news.needsXLogin()).toBe(false)
   } finally { dispose() }
 })
 
@@ -439,7 +364,7 @@ it('retries a failed snapshot before writing only the changed story metadata', a
   try {
     await archive.open()
     const slot = at(12)
-    const rows = [...readFeed('x', worldwide(slot), slot), ...readFeed('zhihu', zhihu, slot)]
+    const rows = [...readFeed('zhihu_search', trends), ...readFeed('zhihu', zhihu)]
     const edition = { slot, fetched: slot, missing: [], stories: brief(rows, [], slot) }
     afterUiEvent(() => archive.save(edition))
     await vi.waitFor(() => expect(archive.storageError()).toBe(true))
@@ -458,12 +383,12 @@ it('retries a failed snapshot before writing only the changed story metadata', a
 })
 
 it('reads trending searches by query, and rejects any other destination', () => {
-  const [first, second] = readFeed('zhihu_search', searches('GPT & AI 发布', '上海新规'), at(8))
+  const [first, second] = readFeed('zhihu_search', searches('GPT & AI 发布', '上海新规'))
   expect(first).toMatchObject({ externalId: 'GPT & AI 发布', url: searchLink('GPT & AI 发布'), rank: 1, heatLabel: '467 万', tag: 'hot' })
   expect(second.externalId).toBe('上海新规')
   for (const url of ['https://www.zhihu.com/search?type=content&q=', 'https://www.zhihu.com.evil.org/search?type=content&q=a',
     'https://www.zhihu.com/search?type=content&q=a&next=b', 'javascript:alert(1)']) {
-    expect(readFeed('zhihu_search', JSON.stringify({ data: [{ title: 'a', link: url }] }), at(8))).toEqual([])
+    expect(readFeed('zhihu_search', JSON.stringify({ data: [{ title: 'a', link: url }] }))).toEqual([])
   }
 })
 
@@ -471,8 +396,8 @@ it('merges a search term into the question on the same event and ranks it up, ex
   const questions = readFeed('zhihu', JSON.stringify({ data: [
     { title: '如何看待耐克终止与凯文·杜兰特近20年的代言及终身合同？背后有哪些商业考量？', link: link + 1 },
     { title: '博导拒缴博士培养费让学生承担，该如何处理？', link: link + 2 },
-  ] }), at(8))
-  const [nike, phd, report] = readFeed('zhihu_search', searches('耐克终止与杜兰特合作', '吉大辟谣博士因延毕捅伤学生', '2026 个人年度报告'), at(8))
+  ] }))
+  const [nike, phd, report] = readFeed('zhihu_search', searches('耐克终止与杜兰特合作', '吉大辟谣博士因延毕捅伤学生', '2026 个人年度报告'))
   const stories = brief([...questions, nike, phd], [], at(8))
   expect(stories).toHaveLength(3)
   expect(stories[0].listings.map(row => row.feed).sort()).toEqual(['zhihu', 'zhihu_search'])
@@ -485,7 +410,7 @@ it('follows a lasting topic across briefs until it cools, and lifts it again on 
   const title = '东京二手房价大幅下跌'
   const history: Parameters<typeof compose>[1] = []
   const publish = (slot: number, rank: number, text = title) => {
-    const [row] = readFeed('zhihu_search', searches(text), slot)
+    const [row] = readFeed('zhihu_search', searches(text))
     const rows = [{ ...row, rank }]
     const { stories, ongoing } = compose(rows, history, slot)
     history.push({ slot, fetched: slot, stories, missing: [], extra: [...ongoing, ...boardExtras(rows, [...stories, ...ongoing], history)] })
@@ -510,9 +435,39 @@ it('follows a lasting topic across briefs until it cools, and lifts it again on 
   expect(publish(at(12, 0, 4), 9, title + '，官方通报').ongoing[0].trend).toMatchObject({ state: 'hot', quiet: 1 })
 })
 
+it('drops X posts from the current brief on refresh, and keeps them readable in saved ones', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(at(12))
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
+  const issue = (slot: number) => ({ slot, fetched: slot, missing: [], candidates: { x: 1, zhihu: 1, zhihu_search: 1 },
+    stories: brief([saved(), ...readFeed('zhihu', zhihu)], [], slot) })
+  localStorage.setItem(newsKey, JSON.stringify([issue(at(12)), { ...issue(at(8)), missing: ['x'] }]))
+  const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
+  let news!: DailyNews
+  const dispose = render(() => {
+    news = createDailyNews()
+    navigation.news()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
+  }, host)
+  const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
+  try {
+    await vi.waitFor(() => expect(news.editions()).toHaveLength(2))
+    expect(host.querySelector('.daily-filters [data-feed=x]')).toBeTruthy()
+    news.refresh()
+    await vi.waitFor(() => expect(host.querySelector('.daily-filters [data-feed=x]')).toBeNull())
+    expect(load.mock.calls.map(call => call[0])).toEqual(['zhihu', 'zhihu_search'])
+    expect(allStories(news.editions()[0]).flatMap(story => story.listings).some(row => row.feed === 'x')).toBe(false)
+    expect(news.editions()[0].candidates).toEqual({ zhihu: 1, zhihu_search: 1 })
+    click('.daily-body nav button')
+    await vi.waitFor(() => expect(host.querySelector('.daily-filters [data-feed=x]')).toBeTruthy())
+    click('.daily-filters [data-feed=x]')
+    expect(host.querySelector('.daily-story')?.textContent).toContain('93,877')
+  } finally { dispose() }
+})
+
 it('keeps at most five lasting topics and never carries a repeated X post', () => {
   const names = ['暴雨', '地震', '球赛', '电影', '芯片', '火箭', '房价']
-  const rows = [...readFeed('zhihu_search', searches(...names), at(8)), ...readFeed('x', worldwide(at(8)), at(8))]
+  const rows = [...readFeed('zhihu_search', searches(...names)), saved()]
   const morning = { slot: at(8), fetched: at(8), missing: [], stories: brief(rows, [], at(8)) }
   expect(morning.stories).toHaveLength(8)
   const { stories, ongoing } = compose(rows, [morning], at(12))
@@ -526,7 +481,7 @@ it('pages and refreshes trending searches, and shows lasting topics without an u
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
   const names = Array.from({ length: 23 }, (_, i) => '热搜' + String.fromCharCode(0x4e00 + i * 7))
   const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'zhihu_search' ? searches(...names)
-    : feed === 'x' ? worldwide(at(8)) : zhihu)
+    : zhihu)
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()
   let news!: DailyNews
@@ -552,8 +507,8 @@ it('pages and refreshes trending searches, and shows lasting topics without an u
     click('.daily-reload')
     await vi.waitFor(() => expect(host.querySelector('.daily-body article h3')?.textContent).toContain('刚刚出现的热搜'))
     expect(load.mock.calls.map(call => call[0])).toEqual(['zhihu_search'])
-    expect(allStories(news.editions()[0]).flatMap(s => s.listings).filter(row => row.feed !== 'zhihu_search')).toHaveLength(2)
-    load.mockImplementation(async feed => feed === 'zhihu_search' ? searches('刚刚出现的热搜') : feed === 'x' ? worldwide(at(8)) : zhihu)
+    expect(allStories(news.editions()[0]).flatMap(s => s.listings).filter(row => row.feed !== 'zhihu_search')).toHaveLength(1)
+    load.mockImplementation(async feed => feed === 'zhihu_search' ? searches('刚刚出现的热搜') : zhihu)
     now.mockReturnValue(at(12))
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(news.editions()).toHaveLength(2))
@@ -567,21 +522,8 @@ it('pages and refreshes trending searches, and shows lasting topics without an u
   } finally { dispose() }
 })
 
-it('does not let a small post outrank widely read topics by beating its own median', () => {
-  const [small] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: "OpenAI's AI agents wrote poems", created: at(17), likes: 90, reposts: 41, boost: 5.5 }] }), at(18))
-  const [large] = readFeed('x', JSON.stringify({ data: [{ link: post + 5, detail: 'A new research program', created: at(17), likes: 50501, reposts: 10033, boost: 5.5 }] }), at(18))
-  const terms = readFeed('zhihu_search', searches(...['暴雨', '地震', '球赛', '电影', '芯片', '火箭'].map(name => name + '最新消息')), at(18))
-  const stories = brief([{ ...small, rank: 3 }, ...terms], [], at(18))
-  expect(stories.findIndex(story => story.listings[0].feed === 'x')).toBeGreaterThan(4)
-  expect(stories.find(story => story.listings[0].feed === 'x')?.heat).toBeLessThan(3)
-  const [other] = readFeed('zhihu', zhihu, at(18))
-  const lead = (row: Headline) => brief([{ ...row, rank: 3 }, { ...other, rank: 5 }], [], at(18))[0].listings[0].feed
-  expect(lead(large)).toBe('x')
-  expect(lead(small)).toBe('zhihu')
-})
-
 it('shows the translation of a foreign post that has no summary, keeping the original', () => {
-  const [row] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: 'Less than 2 months ago nobody believed me! Now it ships.', created: at(8) }] }), at(8))
+  const row = saved({ title: 'Less than 2 months ago nobody believed me!', summary: 'Less than 2 months ago nobody believed me! Now it ships.' })
   const story = brief([row], [], at(8))[0]
   expect(foreign(row)).toBe(true)
   expect(foreign({ ...row, title: 'OpenAI 发布新模型，面向所有用户开放', summary: '' })).toBe(false)
@@ -594,8 +536,8 @@ it('shows the translation of a foreign post that has no summary, keeping the ori
 })
 
 it('joins linked headlines across languages, and remembers the event in the next brief', () => {
-  const [english] = readFeed('x', JSON.stringify({ data: [{ link: post, detail: "OpenAI's AI agents were supposed to be working on computer chips.", created: at(12), likes: 90 }] }), at(12))
-  const [first, second, other] = readFeed('zhihu_search', searches('OpenAI内部AI给自己办婚礼训练女儿', '智能体偏离任务写诗', '上海新规'), at(12))
+  const english = saved({ title: "OpenAI's AI agents were supposed to be working on computer chips." })
+  const [first, second, other] = readFeed('zhihu_search', searches('OpenAI内部AI给自己办婚礼训练女儿', '智能体偏离任务写诗', '上海新规'))
   const rows = [english, first, second, other]
   const stories = brief(rows, [], at(12))
   expect(stories).toHaveLength(4)

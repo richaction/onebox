@@ -233,19 +233,11 @@ mod daily_feeds;
 
 // Scheduled requests are fixed public feeds, independent of the user's queries or documents.
 #[tauri::command]
-pub async fn daily_news_feed(webview: tauri::Webview, app: tauri::AppHandle, feed: String, accounts: Option<Vec<String>>) -> Result<String, String> {
+pub async fn daily_news_feed(webview: tauri::Webview, feed: String) -> Result<String, String> {
     if webview.label() != "main" {
         return Err("Invalid window".into());
     }
-    let accounts = accounts.unwrap_or_default();
-    #[cfg(target_os = "macos")]
-    let posts = if feed == "x" {
-        daily_feeds::validate(&accounts)?;
-        crate::browser::news_posts(&app, &accounts).await
-    } else { Some(vec![]) };
-    #[cfg(not(target_os = "macos"))]
-    let posts = Some(vec![]);
-    tauri::async_runtime::spawn_blocking(move || daily_feeds::fetch(&feed, &accounts, posts))
+    tauri::async_runtime::spawn_blocking(move || daily_feeds::fetch(&feed))
         .await
         .map_err(|e| e.to_string())?
 }

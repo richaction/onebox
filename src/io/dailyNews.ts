@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
-import { allStories, boardExtras, compose, feeds, headlineKey, minimumStories, newsSlot, quoteSite, readFeed, type Feed, type Quote, type Topic } from '../core/dailyNews'
+import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { createNewsDigest } from './newsDigest'
 import { createArchive, newsKey as key } from './newsArchive'
@@ -7,35 +7,15 @@ import { createArchive, newsKey as key } from './newsArchive'
 const readKey = key + '.read'
 const retryDelay = 15 * 60000
 
-export const defaultAccounts = 'OpenAI AnthropicAI GoogleDeepMind xai karpathy sama simonw GitHub huggingface vercel levelsio swyx Reuters AP BBCWorld TechCrunch Tanghulu188 elonmusk'
-const accountsKey = key + '.accounts'
-
-export function parseAccounts(text: string) {
-  const unique = new Map<string, string>()
-  for (const entry of text.trim().split(/[\s,，]+/)) {
-    const name = entry.replace(/^@/, '')
-    if (!/^\w{1,15}$/.test(name)) return
-    unique.set(name.toLowerCase(), name)
-  }
-  if (unique.size <= 24) return [...unique.values()]
-}
-
-function savedAccounts() {
-  try { return parseAccounts(localStorage.getItem(accountsKey) ?? '') ?? defaultAccounts.split(' ') }
-  catch { return defaultAccounts.split(' ') }
-}
-
-export const newsFeed = { load: (feed: Feed, accounts?: string[]) => invoke<string>('daily_news_feed', { feed, accounts }) }
+export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }) }
 export type DailyNews = ReturnType<typeof createDailyNews>
 
 // One scheduler for the desktop window, independent of opening/closing Research.
 // Keep only the displayed summaries. No feed payloads enter the search index.
 export function createDailyNews() {
-  const [accounts, setAccounts] = createSignal(savedAccounts())
   const archive = createArchive()
   const { editions, slots, storageError, select, search } = archive
   const [busy, setBusy] = createSignal(false)
-  const [needsXLogin, setNeedsXLogin] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   let lastRead = 0
   try { lastRead = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
@@ -62,7 +42,7 @@ export function createDailyNews() {
   function removeQuote(url: string) {
     archive.removeQuote(url.split(/[?#]/)[0])
   }
-  async function check(force = false, refresh = false, changeAccounts?: string[], only?: Feed) {
+  async function check(force = false, refresh = false, only?: Board) {
     if (!await archive.open()) return
     void archive.flush()
     const now = Date.now()
@@ -76,10 +56,10 @@ export function createDailyNews() {
     const history = archive.recent()
     const current = history.find(entry => entry.slot === slot)
     if (only && !current) return
-    const topUp = !only && !changeAccounts && current && current.stories.length < minimumStories && !current.missing.length
+    const topUp = !only && current && current.stories.length < minimumStories && !current.missing.length
       && now - current.fetched >= retryDelay
     // Include newly registered boards once for the current edition, without replaying existing searches.
-    const sources: readonly Feed[] = only ? [only] : changeAccounts && current ? ['x']
+    const sources: readonly Board[] = only ? [only]
       : refresh || topUp || !current?.candidates ? feeds
       : feeds.filter(feed => current.missing.includes(feed) || current.candidates?.[feed] === undefined)
     if (!sources.length || (!force && (attempts >= 3 || now < retryAt))) return
@@ -90,28 +70,24 @@ export function createDailyNews() {
     try {
       const batches = await Promise.all(sources.map(async feed => {
         try {
-          const raw = await newsFeed.load(feed, feed === 'x' ? changeAccounts ?? untrack(accounts) : undefined)
-          if (feed === 'x') setNeedsXLogin(false)
-          return readFeed(feed, raw, now)
-        } catch (error) {
-          if (feed === 'x') setNeedsXLogin(error === 'site-login')
-          return []
-        }
+          return readFeed(feed, await newsFeed.load(feed))
+        } catch { return [] }
       }))
       if (disposed || slot !== newsSlot(Date.now())) return
       const missing = feeds.filter(feed => sources.includes(feed)
         ? !batches[sources.indexOf(feed)].length : current?.missing.includes(feed))
       const rows = batches.flat()
-      if (!rows.length && !(changeAccounts && current)) {
+      if (!rows.length) {
         setFailed(!current || refresh || !!only)
         return
       }
       // Retain the other platforms on partial retries, regrouping shared topics.
-      const retained = allStories(current).flatMap(s => s.listings).filter(row =>
-        !sources.includes(row.feed) || (!changeAccounts && missing.includes(row.feed)))
+      const retained = allStories(current).flatMap(s => s.listings).filter(row => isBoard(row.feed) &&
+        (!sources.includes(row.feed) || missing.includes(row.feed)))
       const candidates = { ...current?.candidates }
+      delete candidates.x
       sources.forEach((feed, i) => {
-        if (changeAccounts || batches[i].length) candidates[feed] = batches[i].length
+        if (batches[i].length) candidates[feed] = batches[i].length
         else candidates[feed] ??= retained.filter(row => row.feed === feed).length
       })
       const latest = archive.recent()
@@ -120,7 +96,7 @@ export function createDailyNews() {
       if (topUp) {
         const incoming = new Set(rows.map(headlineKey))
         for (const row of current.stories.flatMap(story => story.listings)) {
-          if (!incoming.has(headlineKey(row)) && !missing.includes(row.feed)) {
+          if (isBoard(row.feed) && !incoming.has(headlineKey(row)) && !missing.includes(row.feed)) {
             retained.push({ ...row, earlier: row.earlier ?? current.fetched })
             candidates[row.feed] = (candidates[row.feed] ?? 0) + 1
           }
@@ -156,15 +132,7 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  function saveAccounts(text: string) {
-    const names = parseAccounts(text)
-    if (!names || running) return false
-    try { localStorage.setItem(accountsKey, names.join(' ')) } catch { return false }
-    setAccounts(names)
-    void check(true, true, names).then(() => digest.start())
-    return true
-  }
-  return { accounts, saveAccounts, editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, needsXLogin, addQuote, removeQuote, digest,
+  return { editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, addQuote, removeQuote, digest,
     retry: () => update(failed()), refresh: () => update(true),
-    refreshFeed: (feed: Feed) => void check(true, false, undefined, feed).then(() => digest.start()) }
+    refreshFeed: (feed: Board) => void check(true, false, feed).then(() => digest.start()) }
 }

@@ -2,9 +2,8 @@ import { createEffect, createMemo, createSignal, For, Show, untrack } from 'soli
 import { allStories, boardOrder, feeds, foreign, headlineKey, hours, ongoingStories, quoteSite, storyTitle, topicSummary, type Feed, type Headline, type Story, type Topic, type Trend } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
-import { defaultAccounts, parseAccounts, type DailyNews } from '../io/dailyNews'
+import type { DailyNews } from '../io/dailyNews'
 import ContextMenu, { type ContextAction } from './ContextMenu'
-import { createSiteLogin } from './SiteLogin'
 import './dailyNews.css'
 
 const label = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
@@ -58,12 +57,8 @@ export default function DailyNewsPanel(props: {
   explore: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
-  const { connect, Login } = createSiteLogin()
   let resume = untrack(() => props.resume)
   const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
-  const [editing, setEditing] = createSignal(false)
-  const [draft, setDraft] = createSignal('')
-  const [saveFailed, setSaveFailed] = createSignal(false)
   const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
   const [filter, setFilter] = createSignal<Feed | undefined>(resume?.filter)
   const [keyword, setKeyword] = createSignal(resume?.keyword ?? '')
@@ -124,10 +119,10 @@ export default function DailyNewsPanel(props: {
   const displayed = createMemo(() => allStories(current()).filter(matches))
   const counts = createMemo(() => {
     const edition = current()
-    const totals = Object.fromEntries(feeds.map(feed => [feed, 0])) as Record<Feed, number>
+    const totals = { x: 0, zhihu: 0, zhihu_search: 0 }
     for (const story of displayed()) for (const row of story.listings) totals[row.feed]++
     return { ...totals, combined: keyword() ? displayed().length : edition?.stories.length ?? 0,
-      candidates: feeds.reduce((sum, feed) => sum + (edition?.candidates?.[feed] ?? 0), 0) }
+      candidates: Object.values(edition?.candidates ?? {}).reduce((sum, count) => sum + count, 0) }
   })
   const stories = createMemo(() => {
     const feed = filter()
@@ -144,14 +139,7 @@ export default function DailyNewsPanel(props: {
   const ongoing = createMemo(() => filter() || keyword() ? [] : ongoingStories(current()))
   let scroller!: HTMLDivElement
   function actions() {
-    const items: ContextAction[] = [{ label: t('Manage tracked X accounts'), run: () => {
-      if (!editing()) {
-        setDraft(news.accounts().map(name => '@' + name).join(' '))
-        setSaveFailed(false)
-        setEditing(true)
-      }
-      scroller.scrollTop = 0
-    } }]
+    const items: ContextAction[] = []
     if (!news.busy() && current() === news.editions()[0]) items.push({ label: t('Refresh trends'), run: news.refresh })
     if (!finding()) items.push({ label: t('Search news history'), run: () => {
       setFinding(true)
@@ -216,6 +204,7 @@ export default function DailyNewsPanel(props: {
       <Show when={news.unread() && current() !== news.editions()[0]}>
         <button class="source-updates" onClick={showLatest}>{t('Latest brief')} ↑</button>
       </Show>
+      <Show when={actions().length}>
       <button class="daily-more" type="button" aria-label={t('More actions')} title={t('More actions')}
           aria-haspopup="menu" aria-expanded={menu() ? 'true' : 'false'} onClick={event => {
             const toggle = event.currentTarget
@@ -226,6 +215,7 @@ export default function DailyNewsPanel(props: {
             <circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" />
           </svg>
         </button>
+      </Show>
     </header>
     <Show when={menu()} keyed>{at =>
       <ContextMenu at={at} class="daily-menu" label={t('More actions')} actions={actions()}
@@ -236,21 +226,6 @@ export default function DailyNewsPanel(props: {
     }</Show>
     <div class="daily-scroll" ref={scroller}>
       <div class="daily-body">
-        <Show when={editing()}>
-          <form class="daily-settings" onSubmit={event => {
-            event.preventDefault()
-            if (news.saveAccounts(draft())) setEditing(false)
-            else setSaveFailed(true)
-          }}>
-            <label>{t('Track up to 24 public X accounts. Separate handles with spaces.')}
-              <textarea rows={3} value={draft()} onInput={e => setDraft(e.currentTarget.value)} spellcheck={false} />
-            </label>
-            <Show when={saveFailed()}><span role="alert">{t('Could not save accounts.')}</span></Show>
-            <button type="button" onClick={() => setDraft(defaultAccounts)}>{t('Use default accounts')}</button>
-            <button type="button" onClick={() => setEditing(false)}>{t('Cancel')}</button>
-            <button type="submit" disabled={news.busy() || !parseAccounts(draft())}>{t('Save')}</button>
-          </form>
-        </Show>
         <Show when={finding()}>
           <form class="daily-history" onSubmit={e => { e.preventDefault(); void find(String(new FormData(e.currentTarget).get('q') ?? '')) }}>
             <input type="search" name="q" value={keyword()} placeholder={t('Search news history')} aria-label={t('Search news history')} />
@@ -280,7 +255,7 @@ export default function DailyNewsPanel(props: {
         </nav>
         <Show when={!loading() && matching()?.length === 0}><p>{t('No matching news.')}</p></Show>
         <div class="daily-filters" aria-busy={loading() ? 'true' : 'false'}>
-          <For each={[undefined, ...feeds]}>{feed =>
+          <For each={[undefined, ...feeds, ...(counts().x || filter() === 'x' ? ['x' as const] : [])]}>{feed =>
             <button type="button" data-feed={feed} aria-pressed={filter() === feed ? 'true' : 'false'}
               onClick={() => { setBatch(0); setFilter(feed) }}>{feed ? publisher[feed] : keyword() ? t('Search results') : t('Top trends')}
               <Show when={current()}> <span>{String(feed ? counts()[feed] : counts().combined)}</span></Show>
@@ -297,9 +272,6 @@ export default function DailyNewsPanel(props: {
         <Show when={!news.busy() && (news.failed() || (current() === news.editions()[0] && current()?.missing.length))}>
           <div class="daily-info" role="status">
             {news.failed() ? t('Latest brief unavailable.') : t('Unavailable now · {0}', current()!.missing.map(f => publisher[f]).join(' / '))}
-            <Show when={news.needsXLogin()}>
-              <button onClick={async () => { if (await connect('x', '')) news.retry() }}>{t('Sign in on {0}', 'X')}</button>
-            </Show>
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
@@ -387,12 +359,11 @@ export default function DailyNewsPanel(props: {
             </div>
           </article>
         }</For>
-        <Show when={stories().length}><footer class="daily-info">{filter() === 'x' ? t('Recent original posts ranked by engagement, relative performance and recency.')
+        <Show when={stories().length}><footer class="daily-info">{filter() === 'x' ? t('Saved posts. X is now used for search only.')
           : filter() === 'zhihu' ? t('Zhihu hot list via 60s, supplemented by Zhihu’s hourly question ranking.')
           : filter() === 'zhihu_search' ? t('What people are searching for on Zhihu. Topics are search terms, not verified events.')
           : t('Top 100 new topics, prioritizing AI and technology. Source tabs also show previously covered items.')}</footer></Show>
       </div>
     </div>
-    <Login />
   </section>
 }

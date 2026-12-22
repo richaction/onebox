@@ -41,6 +41,7 @@ export const SITES = Object.keys(searchProviders) as readonly Site[]
 
 // Extract opaque, platform-scoped IDs from allowlisted permalinks only.
 // Never convert large numeric IDs to JS numbers.
+// X only appears in briefs saved before it became a search-only source.
 export const newsProviders = {
   x: (link: string) => status.exec(link)?.[1],
   zhihu: (link: string) => /^https:\/\/www\.zhihu\.com\/question\/(\d+)\/?(?:[?#].*)?$/.exec(link)?.[1],
@@ -49,4 +50,7 @@ export const newsProviders = {
     ? new URL(link).searchParams.get('q')?.trim() || undefined : undefined,
 }
 export type Feed = keyof typeof newsProviders
-export const feeds = Object.keys(newsProviders) as readonly Feed[]
+export const feeds = ['zhihu', 'zhihu_search'] as const satisfies readonly Feed[]
+export type Board = typeof feeds[number]
+export const isBoard = (feed: Feed): feed is Board => feed !== 'x'
+export const knownFeed = (feed: string): feed is Feed => Object.hasOwn(newsProviders, feed)

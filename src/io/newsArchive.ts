@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, untrack } from 'solid-js'
-import { allStories, allowedStory, feeds, quoteSite, validDigest, type Edition } from '../core/dailyNews'
-import { newsProviders } from '../core/providers'
+import { allStories, allowedStory, quoteSite, validDigest, type Edition } from '../core/dailyNews'
+import { knownFeed, newsProviders } from '../core/providers'
 import { invoke } from './invoke'
 
 export const newsKey = 'onebox.daily-news.v3'
@@ -23,14 +23,14 @@ export const newsArchive = {
 
 function validEdition(e: Edition) {
   if (!Number.isSafeInteger(e?.slot) || !Number.isSafeInteger(e.fetched) || !Array.isArray(e.missing)
-    || !e.missing.every(feed => feeds.includes(feed)) || !Array.isArray(e.stories)
+    || !e.missing.every(knownFeed) || !Array.isArray(e.stories)
     || (e.extra !== undefined && !Array.isArray(e.extra))) return false
   if (e.links && !(Array.isArray(e.links) && e.links.every(keys => Array.isArray(keys) && keys.length > 1
     && keys.every(key => typeof key === 'string')))) delete e.links
   for (const story of allStories(e)) {
     if (story.translation !== undefined && typeof story.translation !== 'string') delete story.translation
     if (!Array.isArray(story?.listings) || !story.listings.length || !story.listings.every(row =>
-      feeds.includes(row?.feed) && typeof row.url === 'string' && allowedStory(row.feed, row.url)
+      knownFeed(row?.feed) && typeof row.url === 'string' && allowedStory(row.feed, row.url)
       && Number.isInteger(row.rank) && typeof row.title === 'string' && typeof row.summary === 'string')) return false
     for (const row of story.listings) row.externalId = newsProviders[row.feed](row.url)
     if (story.trend && !Array.isArray(story.trend.path)) delete story.trend

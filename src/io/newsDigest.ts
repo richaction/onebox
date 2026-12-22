@@ -76,9 +76,8 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
     }
     if (controller || (!retry && status() !== 'idle')) return
     const pending = allStories(edition).filter(s => (s.digest === undefined && !s.quote) || needsTranslation(s))
-    // Keep the first batches of original posts independent of slower question lookups.
-    const hasPost = (story: Story) => story.listings.some(row => row.feed === 'x')
-    pending.sort((a, b) => Number(hasPost(b)) - Number(hasPost(a)))
+    // Translate foreign headlines first, so that they can be compared with Chinese ones.
+    pending.sort((a, b) => Number(needsTranslation(b)) - Number(needsTranslation(a)))
     const unmatched = () => { const now = latest(); return !!now && now.stories.length > 1 && now.matched !== now.fetched }
     if (!pending.length && !unmatched()) return
     const task = new AbortController()
@@ -110,8 +109,7 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
       for (let i = 0; i < pending.length; i += batchSize) {
         if (task.signal.aborted || newsSlot(Date.now()) !== edition.slot) return
         const batch = pending.slice(i, i + batchSize)
-        // Posts now have Chinese titles, and questions already had them.
-        if (!batch.some(hasPost)) await match()
+        if (!batch.some(needsTranslation)) await match()
         if (task.signal.aborted) return
         const signal = AbortSignal.any([task.signal, AbortSignal.timeout(150000)])
         // One bad batch should not prevent later stories from getting summaries.
