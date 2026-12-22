@@ -281,7 +281,6 @@ export const zhCN = {
   'Local transcription · Whisper': '本地识别 · Whisper',
   'Whisper Small · Multilingual · About 198 MB': 'Whisper Small · 多语言 · 约 198 MB',
   'Local transcription · Qwen': '本地识别 · Qwen',
-  'Source · ': '来源：',
   'Original post on X': 'X 原帖',
   'Unsupported image URL': '不支持此图片地址',
   'Could not load remote image': '无法读取远程图片',

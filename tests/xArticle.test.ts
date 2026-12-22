@@ -63,7 +63,7 @@ it('converts every article block into schema-valid content that saves as Markdow
   expect(markdown).toBe([
     '# 专注力指南',
     '',
-    '来源：[@writer](https://x.com/writer/status/42) · 2026-01-18',
+    '[@writer](https://x.com/writer/status/42) · 2026-01-18',
     '',
     '![专注力指南](assets/cover.jpg)',
     '',
@@ -130,7 +130,7 @@ it('inserts the downloaded article at the anchor as one undo step', async () => 
   resolve({ ...sample, skipped: 2 })
   await vi.waitFor(() => expect(serializeMarkdown(editor.state.doc)).toContain('专注力指南'))
   const markdown = serializeMarkdown(editor.state.doc)
-  expect(markdown.startsWith('前文\n\n## 专注力指南\n\n来源：')).toBe(true)
+  expect(markdown.startsWith('前文\n\n## 专注力指南\n\n[@writer]')).toBe(true)
   expect(markdown).toContain('#### 第一节')
   expect(markdown.trimEnd().endsWith('后文！')).toBe(true)
   expect(tray.textContent).toContain('有 2 处内容未能识别')
@@ -164,5 +164,5 @@ it('keeps the source line and paragraphs without adding an empty heading to long
   ] }, schema, true)
   expect(blocks.map(b => b.type)).toEqual(['paragraph', 'paragraph', 'paragraph'])
   expect(serializeMarkdownForFile(schema.nodeFromJSON({ type: 'doc', content: blocks })))
-    .toBe('来源：[@writer](https://x.com/writer/status/42) · 2026-01-18\n\nFirst\n\nSecond')
+    .toBe('[@writer](https://x.com/writer/status/42) · 2026-01-18\n\nFirst\n\nSecond')
 })

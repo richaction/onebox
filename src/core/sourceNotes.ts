@@ -14,7 +14,6 @@ export function sourceBlocks(items: SearchItem[]): JSONContent[] {
     const { name, date } = sourceByline(item)
     return [
       { type: 'heading', attrs: { level: 2 }, content: [
-        { type: 'text', text: t('Source · ') },
         { type: 'text', text: name, marks: [{ type: 'link', attrs: { href: item.href } }] },
         ...(date ? [{ type: 'text', text: ' · ' + date }] : []),
       ] },

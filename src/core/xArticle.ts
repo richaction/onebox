@@ -88,8 +88,9 @@ export function xArticleContent(article: XArticle, schema: Schema, emptyDocument
   const base = emptyDocument ? 1 : 2
   const out: JSONContent[] = []
   if (article.title) out.push({ type: 'heading', attrs: { level: base }, content: text(article.title) })
-  const source: JSONContent[] = [{ type: 'text', text: t('Source · ') }]
-  source.push(...text(article.author ? '@' + article.author : t('Original post on X'), [{ type: 'link', attrs: { href: article.url } }]))
+  const source = text(article.author ? '@' + article.author : t('Original post on X'), [
+    { type: 'link', attrs: { href: article.url } },
+  ])
   if (article.published) source.push({ type: 'text', text: ' · ' + article.published })
   out.push(paragraph(source))
   if (article.cover) out.push(imageParagraph(article.cover, article.title))

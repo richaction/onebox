@@ -843,7 +843,7 @@ export default function SourceSearch(props: {
               <div class="source-page">
                 <div class="source-tools">
                   <div class="source-byline">
-                    <h2>{t('Source · ')}<a class="source-open" href={item.href} title={item.title}
+                    <h2><a class="source-open" href={item.href} title={item.title}
                       onClick={event => { event.preventDefault(); setOriginal(item.href) }}>{byline.name}</a>
                       <Show when={byline.date}>{date => <time datetime={byline.timestamp}> · {date()}</time>}</Show>
                     </h2>
