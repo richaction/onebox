@@ -25,8 +25,9 @@
     const title = text(find('.QuestionHeader-title, h1')) || document.title
     for (const node of document.querySelectorAll('.AnswerItem')) {
       if (node.closest('aside, .Question-sideColumn') || node.parentElement?.closest('.AnswerItem')) continue
-      const permalink = node.querySelector('meta[itemprop="url"]')?.content ||
-        node.querySelector('a.QuestionItem-time, .ContentItem-time a[href*="/answer/"], a[itemprop="url"]')?.href
+      // The author block comes first and has a url of its own.
+      const permalink = node.querySelector('meta[itemprop="url"][content*="/answer/"]')?.content ||
+        node.querySelector('.ContentItem-time a[href*="/answer/"], a.QuestionItem-time[href*="/answer/"], a[itemprop="url"][href*="/answer/"]')?.href
       let id
       if (permalink) {
         let link
@@ -40,9 +41,10 @@
       const media = mediaFor(node, false)
       if (!excerpt && !media.length) continue
       const author = text(node.querySelector('.AuthorInfo-name'))
+      const votes = Number(node.querySelector('meta[itemprop="upvoteCount"]')?.content) || 0
       const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
       const truncated = excerpt.length > 250000 || !!node.querySelector('.RichContent.is-collapsed, .ContentItem-expandButton')
-      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media,
+      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media, ...(votes && { metrics: { votes } }),
         href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
       if (items.length >= 120) break
     }

@@ -33,6 +33,7 @@ function validEdition(e: Edition) {
       knownFeed(row?.feed) && typeof row.url === 'string' && allowedStory(row.feed, row.url)
       && Number.isInteger(row.rank) && typeof row.title === 'string' && typeof row.summary === 'string')) return false
     for (const row of story.listings) row.externalId = newsProviders[row.feed](row.url)
+    if (story.analysis && !(typeof story.analysis.overview === 'string' && Array.isArray(story.analysis.points) && Array.isArray(story.analysis.views))) delete story.analysis
     if (story.trend && !Array.isArray(story.trend.path)) delete story.trend
     if (story.quote && (!quoteSite(story.quote.url) || typeof story.quote.text !== 'string')) delete story.quote
     if (story.digest && !validDigest(story.digest, story)) delete story.digest

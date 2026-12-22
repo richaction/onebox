@@ -223,6 +223,7 @@ pub fn run() {
             source_store::source_store,
             browser::site_results,
             browser::site_detail,
+            browser::zhihu_topic,
             browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,

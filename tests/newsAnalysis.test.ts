@@ -1,0 +1,171 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { createComponent } from 'solid-js'
+import { render } from '@solidjs/web'
+import { brief, newsSlot, readFeed, regroup, storyTitle, topicSummary, type Edition } from '../src/core/dailyNews'
+import { ai, type AiEvent } from '../src/io/ai'
+import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
+import { pace, topicPages } from '../src/io/newsAnalysis'
+import { newsKey } from '../src/io/newsArchive'
+import { t } from '../src/i18n'
+import DailyNewsPanel from '../src/ui/DailyNews'
+import { afterUiEvent } from './uiEvents'
+
+const now = new Date(2026, 11, 22, 18, 30).getTime()
+const question = 'https://www.zhihu.com/question/42'
+const search = (query: string) => 'https://www.zhihu.com/search?type=content&q=' + encodeURIComponent(query)
+const answer = (id: number, excerpt: string, votes = 0) => ({ title: '员工替公司贷款，债务该如何处理？ · 答主' + id, href: `${question}/answer/${id}`, excerpt, metrics: { votes } })
+const answers = [answer(1, '合同是员工自己签的，银行起诉时首先看的就是签字，法院一般会认定贷款有效。', 20),
+  answer(2, '如果公司组织员工骗贷，应当先报案，刑事立案以后民事部分可能中止审理。', 300)]
+const page = (items: unknown[]) => JSON.stringify({ status: 'ready', items })
+const generated = { title: '员工替公司背上贷款', overview: '一家公司的员工以个人名义贷款买车，公司资金链断裂后被银行追债，债务由谁承担成了争论焦点。',
+  points: ['共涉及41名员工'], open: '公司负责人是否涉嫌犯罪尚无结论。', views: [
+    { stance: '合同有效', detail: '**签字的是员工本人**，银行可以直接向员工追偿。', quote: '银行起诉时首先看的就是签字', ids: [2] },
+    { stance: '先报案', detail: '公司可能涉嫌骗贷，立案后民事案件会中止。', quote: '这句话没有人说过', ids: [1] },
+    { stance: '无依据', detail: '没有任何回答支持的观点。', quote: '', ids: [9] }] }
+let dispose = () => {}
+let news: DailyNews
+pace.pause = 0
+
+function fixture(rows = readFeed('zhihu', JSON.stringify({ data: [{ title: '员工替公司贷款，债务该如何处理？', link: question }] }))) {
+  vi.spyOn(Date, 'now').mockReturnValue(now)
+  vi.spyOn(newsFeed, 'load').mockRejectedValue(new Error('offline'))
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: 'user@example.org', plan: 'test' })
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'first', isDefault: true }])
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+  vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
+  const listeners = new Set<(event: AiEvent) => void>()
+  vi.spyOn(ai, 'events').mockImplementation(async fn => { listeners.add(fn); return () => listeners.delete(fn) })
+  let id = 0
+  vi.spyOn(ai, 'newThread').mockImplementation(async () => 'topic-' + ++id)
+  const reply = vi.fn((_input: string): unknown => generated)
+  vi.spyOn(ai, 'start').mockImplementation(async (threadId, input) => {
+    const text = JSON.stringify(reply(input))
+    queueMicrotask(() => listeners.forEach(fn => {
+      fn({ method: 'item/completed', params: { threadId, turnId: 'turn', item: { id: 'msg', type: 'agentMessage', text } } })
+      fn({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', status: 'completed' } } })
+    }))
+    return 'turn'
+  })
+  const stories = brief(rows, [], now).map(story => ({ ...story, digest: null }))
+  const edition: Edition = { slot: newsSlot(now), fetched: now, matched: now, missing: [], stories, candidates: { zhihu: 1, zhihu_search: 1 } }
+  localStorage.setItem(newsKey, JSON.stringify([edition]))
+  const read = vi.spyOn(topicPages, 'read').mockResolvedValue(page(answers))
+  const host = document.body.appendChild(document.createElement('div'))
+  const open = vi.fn()
+  const mount = () => {
+    dispose = render(() => {
+      news = createDailyNews()
+      return createComponent(DailyNewsPanel, { news, visible: true, back() {}, open, explore() {} })
+    }, host)
+  }
+  return { mount, host, read, reply, open }
+}
+
+afterEach(() => {
+  dispose()
+  dispose = () => {}
+  vi.restoreAllMocks()
+  localStorage.removeItem(newsKey)
+  localStorage.removeItem(newsKey + '.read')
+  document.body.replaceChildren()
+})
+
+it('summarizes the discussion in the list with checked quotes and links to the answers', async () => {
+  const { mount, host, read, reply, open } = fixture()
+  mount()
+  await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} viewpoints', 2)))
+  // Only the title and overview are open until the reader asks for more.
+  expect(host.querySelector('.daily-story')!.textContent).toContain(generated.overview)
+  expect(host.querySelector('.daily-discussion, .daily-meta')).toBeNull()
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
+  expect(read.mock.calls).toEqual([[question]])
+  const input = JSON.parse(reply.mock.calls[0][0])
+  expect(input.answers.map((item: { votes: number }) => item.votes)).toEqual([300, 20])
+  expect(reply.mock.calls[0][0]).not.toContain('user@example.org')
+  const story = news.editions()[0].stories[0]
+  expect(storyTitle(story, story.listings[0])).toBe(generated.title)
+  expect(topicSummary(story, story.listings[0])).toBe(generated.overview)
+  expect(story.analysis?.views.map(view => view.quote?.text)).toEqual(['银行起诉时首先看的就是签字', undefined])
+  const text = host.querySelector('.daily-story')!.textContent
+  expect(text).toContain('共涉及41名员工')
+  expect(text).toContain(t('{0} upvotes', '20'))
+  expect(text).not.toContain('**')
+  expect(host.querySelector('.daily-discussion ol strong')?.textContent).toBe('签字的是员工本人')
+  expect(text).not.toContain('这句话没有人说过')
+  expect(text).not.toContain('没有任何回答支持的观点')
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-discussion blockquote a')!.click())
+  expect(open).toHaveBeenCalledWith(question + '/answer/1')
+  // A restart and a regrouped brief keep the finished reading.
+  dispose()
+  mount()
+  await news.analysis.start()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(regroup(news.editions()[0], news.editions(), []).stories[0].analysis).toEqual(story.analysis)
+})
+
+it('finds the question behind a trending search, and leaves an unrelated one alone', async () => {
+  const rows = readFeed('zhihu_search', JSON.stringify({ data: [{ title: '员工替公司贷款', link: search('员工替公司贷款'), rank: 1 }] }))
+  const { mount, read } = fixture(rows)
+  const other = { title: '周末去哪里玩？', href: 'https://www.zhihu.com/question/7/answer/8', excerpt: '推荐大家去郊外的湿地公园散步，人少而且空气很好。' }
+  read.mockImplementation(async url => url === question ? page(answers) : page([other, answers[0]]))
+  mount()
+  await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
+  expect(read.mock.calls.map(call => call[0])).toEqual([rows[0].url, question])
+})
+
+it('asks for a Zhihu sign-in once and continues afterwards', async () => {
+  const { mount, host, read, reply } = fixture()
+  read.mockResolvedValue('{"status":"login"}')
+  mount()
+  await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
+  await vi.waitFor(() => expect(host.querySelector('.daily-reading button')?.textContent).toBe(t('Sign in on {0}', '知乎')))
+  await news.analysis.start()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(reply).not.toHaveBeenCalled()
+  read.mockResolvedValue(page(answers))
+  news.analysis.retry()
+  await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
+  expect(news.analysis.status()).toBe('idle')
+})
+
+it('fills the list with topics people discuss, and stops when pages keep failing or Zhihu asks for a check', async () => {
+  const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) => ({ title: '话题' + String.fromCharCode(0x4e00 + i * 9), link: question + i })) }))
+  const { mount, host, read, reply } = fixture(rows)
+  reply.mockReturnValueOnce({ title: '', overview: '', points: [], views: [], open: '' })
+  mount()
+  await vi.waitFor(() => expect(news.editions()[0].stories.filter(story => story.analysis)).toHaveLength(25))
+  await vi.waitFor(() => expect(news.analysis.status()).toBe('idle'))
+  expect(read).toHaveBeenCalledTimes(26)
+  expect(host.querySelectorAll('article')).toHaveLength(25)
+  const restart = (result: string | null) => {
+    dispose()
+    const saved = JSON.parse(localStorage.getItem(newsKey)!)
+    for (const story of saved[0].stories) delete story.analysis
+    localStorage.setItem(newsKey, JSON.stringify(saved))
+    read.mockClear().mockResolvedValue(result)
+    mount()
+  }
+  restart(null)
+  await vi.waitFor(() => expect(news.analysis.status()).toBe('failed'))
+  expect(read).toHaveBeenCalledTimes(3)
+  restart('{"status":"blocked"}')
+  await vi.waitFor(() => expect(news.analysis.status()).toBe('blocked'))
+  await vi.waitFor(() => expect(host.querySelector('.daily-reading button')?.textContent).toContain(t('Verify on Zhihu')))
+  await news.analysis.start()
+  expect(read).toHaveBeenCalledTimes(1)
+})
+
+it('keeps up to ten views and rewrites a summary from an older format once', async () => {
+  const { mount, host, reply, read } = fixture()
+  reply.mockReturnValue({ ...generated, views: Array.from({ length: 14 }, (_, i) => ({ ...generated.views[0], stance: '观点' + i })) })
+  const saved = JSON.parse(localStorage.getItem(newsKey)!)
+  saved[0].stories[0].analysis = { title: '旧标题', overview: '旧的总结。', points: [], views: [], open: '', answers: 5 }
+  localStorage.setItem(newsKey, JSON.stringify(saved))
+  mount()
+  await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} viewpoints', 10)))
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
+  expect(host.querySelectorAll('.daily-discussion ol > li')).toHaveLength(10)
+  expect(host.textContent).not.toContain('旧标题')
+  await news.analysis.start()
+  expect(read).toHaveBeenCalledTimes(1)
+})

@@ -13,5 +13,11 @@
   if (!pane) return null
   const before = pane.scrollTop
   pane.scrollTop += Math.max(200, pane.clientHeight * 0.85)
-  return JSON.stringify({ moved: pane.scrollTop > before })
+  const moved = pane.scrollTop > before
+  // Zhihu loads more answers when the end comes into view, not while resting there.
+  if (question && !moved) {
+    pane.scrollTop = Math.max(0, before - 600)
+    setTimeout(() => { pane.scrollTop = pane.scrollHeight }, 250)
+  }
+  return JSON.stringify({ moved })
 })()

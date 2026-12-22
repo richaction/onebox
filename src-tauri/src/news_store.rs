@@ -289,6 +289,7 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 WHERE instr(lower(v.title),lower(?1)) OR instr(lower(v.summary),lower(?1))
                   OR instr(lower(json_extract(s.metadata,'$.digest.title')),lower(?1))
                   OR instr(lower(json_extract(s.metadata,'$.digest.summary')),lower(?1))
+                  OR instr(lower(json_extract(s.metadata,'$.analysis')),lower(?1))
                   OR instr(lower(json_extract(s.metadata,'$.translation')),lower(?1))
                   OR instr(lower(json_extract(s.metadata,'$.quote.text')),lower(?1))
                 ORDER BY s.slot DESC",

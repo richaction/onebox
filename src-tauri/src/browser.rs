@@ -90,6 +90,7 @@ mod platform {
         static ZHIHU_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
+        static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     }
@@ -393,6 +394,50 @@ mod platform {
         result
     }
 
+    // Read a question or search page for the daily brief. It has a view of its
+    // own, so a background brief never takes over the user's search.
+    pub async fn topic(app: AppHandle, url: Url) -> Result<Option<String>, String> {
+        static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _lock = READER.lock().await;
+        let question = url.path() != "/search";
+        load_source(app.clone(), url, None, &ZHIHU_TOPIC).await?;
+        let mut best: Option<(usize, String)> = None;
+        let mut idle = 0;
+        let read = tokio::time::timeout(std::time::Duration::from_secs(32), async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                let Some(raw) = evaluate(&app, &ZHIHU_TOPIC, false, None).await? else { continue };
+                let page: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let count = page["items"].as_array().map_or(0, Vec::len);
+                if count == 0 { return Ok::<_, String>(Some(raw)) }
+                if best.as_ref().is_none_or(|(old, _)| count > *old) {
+                    best = Some((count, raw));
+                    idle = 0;
+                } else { idle += 1 }
+                // A question keeps earlier answers mounted while more load below.
+                if !question || count >= 20 || idle >= 7 { return Ok(None) }
+                // Long answers fill several screens. Reach the end, where more are loaded.
+                for _ in 0..4 {
+                    let step = evaluate(&app, &ZHIHU_TOPIC, true, None).await?;
+                    if !step.is_some_and(|raw| raw.contains("true")) { break }
+                }
+            }
+        }).await;
+        let path = on_main(&app, |_| {
+            let path = ZHIHU_TOPIC.with(|slot| slot.borrow().as_ref().and_then(|view| url_of(unsafe { view.web.URL() }))).map(|url| url.path().to_owned());
+            clear_search(&ZHIHU_TOPIC);
+            path
+        }).await?;
+        if best.is_none() && path.is_some_and(|path| path.starts_with("/account/unhuman")) {
+            return Ok(Some(r#"{"status":"blocked"}"#.into()));
+        }
+        match read {
+            Ok(Err(error)) => Err(error),
+            Ok(Ok(Some(state))) if best.is_none() => Ok(Some(state)),
+            _ => Ok(best.map(|(_, raw)| raw)),
+        }
+    }
+
     pub async fn results(app: &AppHandle, site: &str, advance: bool) -> Result<Option<String>, String> {
         evaluate(app, source_slot(site)?, advance, None).await
     }
@@ -624,6 +669,28 @@ pub async fn site_detail(app: AppHandle, href: String) -> Result<Option<String>,
     { let _ = (app, url); Ok(None) }
 }
 
+fn topic_url(href: &str) -> Result<Url, String> {
+    let url = parse(href)?;
+    let query: Vec<_> = url.query_pairs().collect();
+    let valid = url.scheme() == "https" && url.host_str() == Some("www.zhihu.com") && url.port().is_none()
+        && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
+        && match url.path().split('/').skip(1).collect::<Vec<_>>().as_slice() {
+            ["question", id] => query.is_empty() && !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()),
+            ["search"] => query.len() == 2 && query[0] == ("type".into(), "content".into()) && query[1].0 == "q" && !query[1].1.trim().is_empty(),
+            _ => false,
+        };
+    if valid { Ok(url) } else { Err("无效的热点链接".into()) }
+}
+
+#[tauri::command]
+pub async fn zhihu_topic(app: AppHandle, url: String) -> Result<Option<String>, String> {
+    let url = topic_url(&url)?;
+    #[cfg(target_os = "macos")]
+    return platform::topic(app, url).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, url); Ok(None) }
+}
+
 #[tauri::command]
 pub async fn site_results(app: AppHandle, site: String, advance: Option<bool>, keyword: Option<String>) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
@@ -679,5 +746,15 @@ mod tests {
         assert!(parse("file:///etc/passwd").is_err());
         assert!(parse("javascript:alert(1)").is_err());
         assert!(parse("nsh.dev").is_err());
+    }
+
+    #[test]
+    fn reads_topics_only_from_public_zhihu_pages() {
+        assert!(topic_url("https://www.zhihu.com/question/2118660103784158077").is_ok());
+        assert!(topic_url("https://www.zhihu.com/search?type=content&q=%E4%B8%8A%E6%B5%B7").is_ok());
+        for href in ["https://www.zhihu.com/", "https://www.zhihu.com/question/12a", "https://www.zhihu.com/question/12?next=/settings",
+            "https://www.zhihu.com/search?type=people&q=a", "https://www.zhihu.com.evil.org/question/12", "http://www.zhihu.com/question/12"] {
+            assert!(topic_url(href).is_err(), "{href}");
+        }
     }
 }

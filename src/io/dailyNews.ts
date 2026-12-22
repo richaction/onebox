@@ -1,6 +1,7 @@
-import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
+import { createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
+import { createNewsAnalysis } from './newsAnalysis'
 import { createNewsDigest } from './newsDigest'
 import { createArchive, newsKey as key } from './newsArchive'
 
@@ -31,7 +32,12 @@ export function createDailyNews() {
     setRead(fetched)
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
-  const digest = createNewsDigest(() => archive.recent()[0], archive.annotate, archive.save, archive.recent)
+  const latest = () => archive.recent()[0]
+  const analysis = createNewsAnalysis(latest, archive.annotate)
+  const digest = createNewsDigest(latest, archive.annotate, edition => {
+    archive.save(edition)
+    queueMicrotask(() => { flush(); void analysis.start() })
+  }, archive.recent)
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
     const story = allStories(edition).find(s => s.listings.some(row => headlineKey(row) === headlineKey(topic.row)))
@@ -42,7 +48,7 @@ export function createDailyNews() {
   function removeQuote(url: string) {
     archive.removeQuote(url.split(/[?#]/)[0])
   }
-  async function check(force = false, refresh = false, only?: Board) {
+  async function check(force = false, refresh = false) {
     if (!await archive.open()) return
     void archive.flush()
     const now = Date.now()
@@ -55,16 +61,14 @@ export function createDailyNews() {
     }
     const history = archive.recent()
     const current = history.find(entry => entry.slot === slot)
-    if (only && !current) return
-    const topUp = !only && current && current.stories.length < minimumStories && !current.missing.length
+    const topUp = current && current.stories.length < minimumStories && !current.missing.length
       && now - current.fetched >= retryDelay
     // Include newly registered boards once for the current edition, without replaying existing searches.
-    const sources: readonly Board[] = only ? [only]
-      : refresh || topUp || !current?.candidates ? feeds
+    const sources: readonly Board[] = refresh || topUp || !current?.candidates ? feeds
       : feeds.filter(feed => current.missing.includes(feed) || current.candidates?.[feed] === undefined)
     if (!sources.length || (!force && (attempts >= 3 || now < retryAt))) return
     running = true
-    if (!only) attempts++
+    attempts++
     setBusy(true)
     setFailed(false)
     try {
@@ -78,7 +82,7 @@ export function createDailyNews() {
         ? !batches[sources.indexOf(feed)].length : current?.missing.includes(feed))
       const rows = batches.flat()
       if (!rows.length) {
-        setFailed(!current || refresh || !!only)
+        setFailed(!current || refresh)
         return
       }
       // Retain the other platforms on partial retries, regrouping shared topics.
@@ -112,13 +116,13 @@ export function createDailyNews() {
       if (!added && current.fetched <= read()) markRead(now)
       archive.save(edition)
     } finally {
-      if (!only) retryAt = Date.now() + retryDelay
+      retryAt = Date.now() + retryDelay
       running = false
       if (!disposed) setBusy(false)
     }
   }
   onSettled(() => {
-    const tick = () => void check().then(() => { if (!running) void digest.start() })
+    const tick = () => void check().then(() => { if (!running) { void digest.start(); void analysis.start() } })
     queueMicrotask(tick)
     const timer = setInterval(tick, 60000)
     window.addEventListener('focus', tick)
@@ -132,7 +136,6 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, addQuote, removeQuote, digest,
-    retry: () => update(failed()), refresh: () => update(true),
-    refreshFeed: (feed: Board) => void check(true, false, feed).then(() => digest.start()) }
+  return { editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+    retry: () => update(failed()), refresh: () => update(true) }
 }

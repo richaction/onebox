@@ -5,32 +5,26 @@
 .daily-news { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--ob-bg); }
 .daily-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .daily-body { max-width: 760px; padding: 22px clamp(14px, 4cqw, 48px) 64px; margin: auto; }
-.daily-body nav { flex-wrap: wrap; gap: 4px; }
+/* The first label lines up with the text below, its padding hangs outside. */
+.daily-body nav { flex-wrap: wrap; gap: 4px; margin-inline-start: -10px; }
 .daily-body select { margin-inline-start: auto; font: inherit; color: inherit; background: var(--ob-bg); border: 1px solid var(--ob-border); padding: 4px; border-radius: 6px; }
 .daily-body nav button:disabled { color: var(--ob-text-secondary); opacity: .6; }
 .daily-body nav button span { font-size: 12px; font-variant-numeric: tabular-nums; }
 .sources-heading .daily-more { margin-inline-start: auto; color: var(--ob-text-secondary); }
 .sources-heading .daily-more[aria-expanded=true] { background: var(--ob-bg-hover); color: var(--ob-text); }
-.daily-info, .daily-filters .source-reading { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
-.daily-filters { display: flex; align-items: center; gap: 2px; margin: 14px 0 3px; border-bottom: 1px solid var(--ob-border); flex-wrap: wrap; }
-.daily-filters button { color: var(--ob-text-secondary); padding: 10px; position: relative; font-size: 14px; }
-.daily-filters button span { font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
-.daily-filters button[aria-pressed=true] { font-weight: 600; color: var(--ob-text); }
-.daily-filters button[aria-pressed=true]::after { content: ''; position: absolute; height: 2px; inset: auto 10px -1px; background: currentColor; }
-.daily-filters > span { margin-inline-start: auto; }
-.daily-body article { content-visibility: auto; contain-intrinsic-height: auto 105px; display: flex; gap: 12px; padding: 18px 0 14px; border-bottom: 1px solid var(--ob-border); user-select: text; }
-.daily-rank { font: 600 15px/26px ui-monospace, monospace; color: var(--ob-text-secondary); text-align: center; min-width: 30px; }
+.daily-info { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
+.daily-body article { content-visibility: auto; contain-intrinsic-height: auto 210px; display: flex; gap: 14px; padding: 24px 0 14px; border-bottom: 1px solid var(--ob-border); user-select: text; }
+.daily-rank { font: 600 18px/34px ui-monospace, monospace; color: var(--ob-text-secondary); text-align: start; min-width: 30px; }
 .daily-rank[data-level="3"] { color: light-dark(#c24026, #ff9276); }
 .daily-rank[data-level="2"] { color: light-dark(#9e621f, #e8b579); }
 .daily-story { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.daily-body h3 { font-size: 17px; font-weight: 600; line-height: 1.55; margin: 0; }
+.daily-body h3 { font-size: 22px; font-weight: 700; line-height: 1.5; margin: 0; }
 .daily-body h3 small { font-size: 12px; font-weight: 400; color: var(--ob-text-secondary); margin-inline-start: 8px; white-space: nowrap; }
 .daily-body a { color: inherit; text-decoration: none; }
 .daily-body .daily-quote, .daily-context .daily-quote { color: var(--ob-text-secondary); font-size: 13px; margin-inline-end: 3px; }
 .daily-body a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.daily-body p { font-size: 14px; line-height: 1.75; margin: 6px 0; }
-.daily-body .daily-trend { color: var(--ob-text-secondary); }
-.daily-meta { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-top: 5px; color: var(--ob-text-secondary); font-size: 12px; }
+.daily-body p { font-size: 16px; line-height: 1.8; margin: 8px 0; }
+.daily-meta { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-top: 14px; color: var(--ob-text-secondary); font-size: 13px; }
 .daily-meta a { font-weight: 500; }
 .daily-meta a:is([data-feed=zhihu], [data-feed=zhihu_search]) { color: light-dark(#2865ba, #87b9ff); }
 .daily-meta a[data-feed=x] { color: var(--ob-text); }
@@ -38,21 +32,28 @@
 .daily-meta .daily-explore { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; margin-inline-start: auto; color: var(--ob-text); padding: 5px 8px; }
 .daily-tag { display: inline-block; margin-inline-start: 5px; padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; font-size: 11px; font-style: normal; line-height: 15px; color: light-dark(#c24026, #ff9276); }
 .daily-tag:is([data-tag=new], [data-tag=activity]) { color: light-dark(#2865ba, #87b9ff); }
-.daily-batch { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 10px; }
-.daily-batch button { padding: 5px 8px; font-size: 13px; color: var(--ob-text-secondary); }
-.daily-batch button:disabled { opacity: .5; }
-.daily-ongoing { padding: 14px 0; border-bottom: 1px solid var(--ob-border); }
-.daily-body .daily-ongoing h3 { font-size: 13px; color: var(--ob-text-secondary); margin-bottom: 4px; }
-.daily-ongoing > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 4px 0; font-size: 14px; line-height: 1.6; }
-.daily-ongoing a { font-weight: 500; overflow-wrap: anywhere; }
-.daily-ongoing span { margin-inline-start: auto; color: var(--ob-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.daily-meta .daily-analyze { font-size: 13px; padding: 2px 6px; color: var(--ob-text-secondary); }
+.daily-body .daily-toggle { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: -8px; padding: 4px 8px; font-size: 13px; color: var(--ob-text-secondary); }
+.daily-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.daily-discussion { font-size: 16px; line-height: 1.8; }
+.daily-discussion strong { font-weight: 650; }
+.daily-discussion h4 { margin: 18px 0 8px; font-size: 18px; font-weight: 650; line-height: 1.5; }
+.daily-discussion :is(ul, ol) { margin: 8px 0; padding-inline-start: 1.6em; }
+.daily-discussion ul > li { margin: 4px 0; }
+.daily-discussion ol > li { margin: 18px 0; }
+.daily-discussion ol > li::marker { font-weight: 650; font-variant-numeric: tabular-nums; }
+.daily-discussion h5 { margin: 0; font-size: 16px; font-weight: 650; }
+.daily-discussion li p { margin: 4px 0 8px; }
+.daily-discussion blockquote { margin: 0; padding: 2px 0 2px 14px; border-inline-start: 3px solid var(--ob-border); color: var(--ob-text-secondary); font-size: 15px; }
+.daily-body .daily-discussion footer { padding: 2px 0 0; font-size: 13px; }
+.daily-body .daily-source { color: light-dark(#2865ba, #87b9ff); font-size: 13px; white-space: nowrap; }
 .daily-body footer { padding-top: 20px; }
 @container (width < 500px) {
   .daily-body nav button span { display: none; }
-  .daily-filters button { padding-inline: 6px; font-size: 13px; }
   .daily-body article { gap: 6px; }
   .daily-rank { min-width: 23px; }
-  .daily-body h3 { font-size: 16px; }
+  .daily-body h3 { font-size: 19px; }
+  .daily-discussion ol { padding-inline-start: 1.4em; }
 }
 .daily-history { display: flex; align-items: center; gap: 6px; padding-bottom: 12px; }
 .daily-history input { min-width: 0; flex: 1; padding: 7px 10px; background: var(--ob-bg); color: var(--ob-text); border: 1px solid var(--ob-border); border-radius: 8px; font: inherit; }

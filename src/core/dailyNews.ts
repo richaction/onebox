@@ -25,6 +25,17 @@ export type Headline = {
 }
 export type Quote = { text: string; url: string }
 export type Digest = { title: string; summary: string; source: string }
+// What happened and how people argue about it, read from the public answers.
+// Text may mark key phrases as **bold**.
+export type Analysis = {
+  version?: number
+  title: string
+  overview: string
+  points: string[]
+  views: { stance: string; detail: string; sources: string[]; quote?: Quote & { votes?: number } }[]
+  open: string
+  answers: number
+}
 // A topic keeps one place while it lasts. Ranks are board positions, by feed, oldest first.
 export type Trend = {
   state: 'update' | 'hot'
@@ -34,6 +45,8 @@ export type Trend = {
   quiet: number
   path: { slot: number; ranks: Partial<Record<Feed, number>> }[]
   returned?: boolean
+  // The last summary, so that the next one can lead with what changed.
+  before?: string
 }
 export type Story = {
   trend?: Trend
@@ -42,6 +55,8 @@ export type Story = {
   digest?: Digest | null
   // Chinese text of a foreign post. Empty when there is nothing to translate, such as a name.
   translation?: string
+  // null records that there was no discussion to read.
+  analysis?: Analysis | null
 }
 export type Edition = {
   // Headlines that GPT recognized as one event despite different words or languages.
@@ -57,14 +72,21 @@ export function allStories(edition?: Edition) {
 }
 
 // Topics that are still hot without news. Stored beside the board extras, so
-// they stay searchable and never count as new stories.
+// they never count as new stories or raise an unread alert.
 export const ongoingStories = (edition?: Edition) => edition?.extra?.filter(story => story.trend?.state === 'hot') ?? []
 
-export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number; offset?: number; keyword?: string; matchingSlots?: number[] }
+// What a reader sees: new topics and those with news, each once a day. A topic
+// that merely stays hot was already read, and one without any discussion gives
+// way to the next.
+const featuredStories = 25
+export const featured = (edition?: Edition) => edition?.stories.filter(story => story.analysis !== null).slice(0, featuredStories) ?? []
+
+export type Topic = { slot: number; row: Headline; story: Story; scroll: number; offset?: number; keyword?: string; matchingSlots?: number[] }
 
 // Interleave original sentences so one long introduction cannot bury the
 // second source. Keep different figures and qualifications intact.
 export function topicSummary(story: Story, row: Headline) {
+  if (story.analysis) return story.analysis.overview.replaceAll('**', '')
   if (story.digest) return story.digest.summary
   const sources = [row, ...story.listings.filter(item => item.url !== row.url)].map(item =>
     !foreign(item) ? item : { ...item, summary: story.translation || (item.url === row.url ? item.summary : '') })
@@ -97,7 +119,8 @@ export function foreign(row: Headline) {
 export const needsTranslation = (story: Story) => !story.digest && story.translation === undefined && story.listings.some(foreign)
 
 export function storyTitle(story: Story, row: Headline) {
-  if (story.digest) return story.digest.title
+  const title = story.digest?.title ?? story.analysis?.title
+  if (title) return title
   if (!story.translation || !foreign(row)) return row.title
   return excerpt(story.translation.split(/(?<=[。！？])|(?<=[.!?])\s|\n/)[0].trim(), 72)
 }
@@ -266,7 +289,7 @@ export function rankStories(stories: Story[]) {
     const trending = active.some(row => row.feed === 'zhihu_search' && row.tag !== 'activity') ? 1.6 : 1
     const context = active.some(row => row.summary) ? 1.12 : 1
     return { story, score: base * preference(active) * context * trending }
-  }).sort((a, b) => b.score - a.score).slice(0, targetStories).map(row => row.story)
+  }).sort((a, b) => b.score - a.score).map(row => row.story)
 }
 
 const maximumOngoing = 5
@@ -306,11 +329,13 @@ function follow({ slot: last, story }: Covered, listings: Headline[], slot: numb
   const trend: Trend = { state: update ? 'update' : 'hot', since: old?.since ?? last,
     editions: returned ? 1 : (old?.editions ?? 1) + 1, quiet, path: [...path, { slot, ranks }].slice(-4) }
   if (returned) trend.returned = true
+  const before = story.analysis?.overview ?? story.digest?.summary ?? old?.before
+  if (before) trend.before = before
   if (update) return trend
   // Only a public board can show lasting interest. The same X post ranking twice does not.
   const best = Math.min(...feeds.map(feed => ranks[feed] ?? Infinity))
-  const before = path[path.length - 1].ranks
-  const rising = feeds.some(feed => (before[feed] ?? 0) - (ranks[feed] ?? Infinity) >= risingRanks)
+  const ranked = path[path.length - 1].ranks
+  const rising = feeds.some(feed => (ranked[feed] ?? 0) - (ranks[feed] ?? Infinity) >= risingRanks)
   if (quiet >= quietEditions ? best <= 3 : best <= hotRank || rising) return trend
 }
 
@@ -350,6 +375,7 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
   const digests = new Map<string, Digest | null>()
   const rowDigests = new Map<string, Digest | null>()
   const translations = new Map<string, string>()
+  const analyses = new Map<string, Analysis | null>()
   for (const edition of history) for (const story of allStories(edition)) {
     if (story.quote) for (const row of story.listings) if (!quotes.has(row.url)) quotes.set(row.url, story.quote)
     if (story.digest !== undefined) {
@@ -358,6 +384,8 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
     }
     for (const row of story.listings) {
       const key = rowKey(row)
+      // A discussion moves on, so only this brief's own reading is reused as is.
+      if (edition.slot === slot && story.analysis !== undefined && !analyses.get(key)) analyses.set(key, story.analysis)
       if (story.digest !== undefined && !rowDigests.get(key)) rowDigests.set(key, story.digest)
       if (story.translation !== undefined && foreign(row) && !translations.has(key)) translations.set(key, story.translation)
     }
@@ -407,15 +435,18 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
     }
     const translation = listings.map(row => translations.get(rowKey(row))).find(text => text !== undefined)
     if (translation !== undefined) story.translation = translation
+    const read = listings.map(row => analyses.get(rowKey(row))).filter(value => value !== undefined)
+    if (read.length) story.analysis = read.find(Boolean) ?? null
     if (trend) story.trend = trend
     if (trend?.state !== 'hot') stories.push(story)
     else {
       // Nothing new happened, so the last summary still holds.
       story.digest ??= last?.story.digest
+      story.analysis ??= last?.story.analysis ?? undefined
       ongoing.push(story)
     }
   }
-  return { stories: rankStories(stories), ongoing: rankStories(ongoing).slice(0, maximumOngoing) }
+  return { stories: rankStories(stories).slice(0, targetStories), ongoing: rankStories(ongoing).slice(0, maximumOngoing) }
 }
 
 // Rebuild a saved brief once GPT has found headlines about the same event.
@@ -435,7 +466,7 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
   const included = new Set(combined.flatMap(s => s.listings.map(headlineKey)))
   const cache = new Map<string, Story>()
   for (const edition of history) for (const story of allStories(edition)) {
-    if (story.listings.length === 1 && (story.digest !== undefined || story.quote || story.translation !== undefined)) {
+    if (story.listings.length === 1 && (story.digest !== undefined || story.quote || story.translation !== undefined || story.analysis)) {
       const key = digestKey(story)
       if (!cache.has(key)) cache.set(key, story)
     }
@@ -446,7 +477,7 @@ export function boardExtras(rows: Headline[], combined: Story[], history: Editio
     included.add(headlineKey(row))
     const story: Story = { listings: [row], heat: row.rank <= 3 ? 3 : row.rank <= 10 ? 2 : 1, update: false }
     const cached = cache.get(digestKey(story))
-    extra.push({ ...story, digest: cached?.digest, quote: cached?.quote, translation: cached?.translation })
+    extra.push({ ...story, digest: cached?.digest, quote: cached?.quote, translation: cached?.translation, analysis: cached?.analysis })
   }
   return extra
 }
