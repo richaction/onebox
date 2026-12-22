@@ -58,6 +58,8 @@ const SAVE_DEBOUNCE_MS = 800
 const LARGE_DOC_SIZE = 100_000 // ProseMirror content size, available without serializing.
 const LARGE_DOC_SAVE_DELAY_MS = 2_000
 const LARGE_DOC_MAX_WAIT_MS = 15_000
+// Decorations are rebuilt on every edit, and their cost grows quickly with the number of top-level blocks.
+const GROUPED_DOC_BLOCKS = 1_000
 const TITLE_SAVE_DELAY_MS = 700
 const AUTO_SAVE_HINT_MS = 2200
 const MARKDOWN_FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
@@ -577,7 +579,7 @@ export default function App() {
         setEmptyAfterDeletion(false)
       }
       flushSolid()
-      editor.loadBlocks(start.blocks, start.total >= 4_000, { gallery: start.gallery ?? null })
+      editor.loadBlocks(start.blocks, start.total >= GROUPED_DOC_BLOCKS, { gallery: start.gallery ?? null })
       editor.refreshImages()
       let count = start.blocks.length
       let limit = 192
