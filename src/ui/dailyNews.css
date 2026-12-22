@@ -38,10 +38,20 @@
 .daily-body .daily-trend { color: var(--ob-text-secondary); }
 .daily-meta { display: flex; gap: 4px 14px; align-items: center; flex-wrap: wrap; margin-top: 5px; color: var(--ob-text-secondary); font-size: 12px; }
 .daily-meta a { font-weight: 500; }
-.daily-meta a[data-feed=zhihu] { color: light-dark(#2865ba, #87b9ff); }
+.daily-meta a:is([data-feed=zhihu], [data-feed=zhihu_search]) { color: light-dark(#2865ba, #87b9ff); }
 .daily-meta a[data-feed=x] { color: var(--ob-text); }
 .daily-meta span { color: var(--ob-text-secondary); font-weight: 400; }
 .daily-meta .daily-explore { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; margin-inline-start: auto; color: var(--ob-text); padding: 5px 8px; }
+.daily-tag { display: inline-block; margin-inline-start: 5px; padding: 0 3px; border: 1px solid currentColor; border-radius: 3px; font-size: 11px; font-style: normal; line-height: 15px; color: light-dark(#c24026, #ff9276); }
+.daily-tag:is([data-tag=new], [data-tag=activity]) { color: light-dark(#2865ba, #87b9ff); }
+.daily-batch { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 10px; }
+.daily-batch button { padding: 5px 8px; font-size: 13px; color: var(--ob-text-secondary); }
+.daily-batch button:disabled { opacity: .5; }
+.daily-ongoing { padding: 14px 0; border-bottom: 1px solid var(--ob-border); }
+.daily-body .daily-ongoing h3 { font-size: 13px; color: var(--ob-text-secondary); margin-bottom: 4px; }
+.daily-ongoing > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 4px 0; font-size: 14px; line-height: 1.6; }
+.daily-ongoing a { font-weight: 500; overflow-wrap: anywhere; }
+.daily-ongoing span { margin-inline-start: auto; color: var(--ob-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .daily-body footer { padding-top: 20px; }
 @container (width < 500px) {
   .daily-body nav button span { display: none; }

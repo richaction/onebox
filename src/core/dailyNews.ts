@@ -12,6 +12,8 @@ export type Headline = {
   summary: string
   rank: number
   heatLabel?: string
+  searchHeat?: number
+  tag?: 'hot' | 'new' | 'activity'
   likes?: number
   reposts?: number
   boost?: number
@@ -23,7 +25,18 @@ export type Headline = {
 }
 export type Quote = { text: string; url: string }
 export type Digest = { title: string; summary: string; source: string }
+// A topic keeps one place while it lasts. Ranks are board positions, by feed, oldest first.
+export type Trend = {
+  state: 'update' | 'hot'
+  since: number
+  editions: number
+  // Editions since the last new fact.
+  quiet: number
+  path: { slot: number; ranks: Partial<Record<Feed, number>> }[]
+  returned?: boolean
+}
 export type Story = {
+  trend?: Trend
   listings: Headline[]; heat: 1 | 2 | 3; update: boolean; quote?: Quote
   // null records that GPT found no verifiable context. Missing means not processed.
   digest?: Digest | null
@@ -36,6 +49,10 @@ export type Edition = {
 export function allStories(edition?: Edition) {
   return edition ? edition.stories.concat(edition.extra ?? []) : []
 }
+
+// Topics that are still hot without news. Stored beside the board extras, so
+// they stay searchable and never count as new stories.
+export const ongoingStories = (edition?: Edition) => edition?.extra?.filter(story => story.trend?.state === 'hot') ?? []
 
 export type Topic = { slot: number; row: Headline; story: Story; filter?: Feed; scroll: number; offset?: number; keyword?: string; matchingSlots?: number[] }
 
@@ -134,6 +151,11 @@ const parsers: Record<Feed, ParseHeadline> = {
     const boost = typeof item.boost === 'number' && Number.isFinite(item.boost) && item.boost >= 2 ? item.boost : undefined
     return { title, summary: excerpt(detail, 1000), published, likes: count(item.likes), reposts: count(item.reposts), boost }
   },
+  zhihu_search(item) {
+    const tag = item.tag
+    return { title: plain(item.title), summary: '', searchHeat: count(item.hot),
+      heatLabel: plain(item.heat).slice(0, 24), tag: tag === 'hot' || tag === 'new' || tag === 'activity' ? tag : undefined }
+  },
   zhihu(item, detail) {
     return { title: plain(item.title), summary: excerpt(detail, 200), answers: count(item.answer_cnt),
       heatLabel: plain(item.hot_value_desc).slice(0, 24), hourly: item.hourly === true, newViews: count(item.newViews) }
@@ -147,7 +169,8 @@ export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
   const rows: Headline[] = []
   const seen = new Set<string>()
   for (const item of data.data.slice(0, 150)) {
-    const url = typeof item?.link === 'string' ? item.link.split(/[?#]/)[0] : ''
+    if (typeof item?.link !== 'string') continue
+    const url = feed === 'zhihu_search' ? item.link : item.link.split(/[?#]/)[0]
     const externalId = newsProviders[feed](url)
     if (!externalId || seen.has(externalId)) continue
     const detail = plain(item.detail).replace(/https?:\/\/t\.co\/\w+/gi, '').trim()
@@ -155,7 +178,8 @@ export function readFeed(feed: Feed, raw: string, now: number): Headline[] {
     if (!result?.title || result.title.length > 300) continue
     if (normalized(detail) === normalized(result.title)) result.summary = ''
     seen.add(externalId)
-    rows.push({ feed, externalId, url, ...result, rank: rows.length + 1 })
+    const rank = feed === 'zhihu_search' ? count(item.rank) : undefined
+    rows.push({ feed, externalId, url, ...result, rank: rank ?? rows.length + 1 })
   }
   return rows
 }
@@ -169,20 +193,32 @@ function fingerprint(item: Headline) {
 type Fingerprint = ReturnType<typeof fingerprint>
 function sameEvent(a: Fingerprint, b: Fingerprint) {
   if (headlineKey(a.item) === headlineKey(b.item) || (a.title && a.title === b.title)) return true
+  // A short search term can be the subject of a much longer question.
+  if ((a.item.feed === 'zhihu_search' && a.title.length >= 5 && b.title.includes(a.title))
+    || (b.item.feed === 'zhihu_search' && b.title.length >= 5 && a.title.includes(b.title))) return true
   if (a.pairs.size > b.pairs.size) return sameEvent(b, a)
   // Short tags and names are only merged on an exact match.
   if (a.pairs.size < 6 || (a.item.title.startsWith('#') && b.item.title.startsWith('#'))) return false
   let count = 0
   for (const part of a.pairs) if (b.pairs.has(part)) count++
-  return count / a.pairs.size >= 0.72
+  // Search terms drop the connecting words that a question on the same event keeps.
+  const mixed = (a.item.feed === 'zhihu_search') !== (b.item.feed === 'zhihu_search')
+  return count / a.pairs.size >= (mixed && a.item.feed === 'zhihu_search' ? 0.6 : 0.72)
 }
 
-// A jump in popularity is not a news update. Require an explicitly revised figure.
-function changed(row: Headline, old: Headline) {
-  const figure = /(?:升至|增至|降至|减至|达到|上调至|下调至)(\d+(?:\.\d+)?)(万人|人|亿元|元|%|例|架|辆)/
-  const before = old.title.match(figure)
+const figure = /(?:升至|增至|降至|减至|达到|上调至|下调至)(\d+(?:\.\d+)?)(万人|人|亿元|元|%|例|架|辆)/
+const milestone = /官方通报|警方通报|回应|辟谣|否认|立案|刑拘|逮捕|起诉|宣判|判决|获刑|调查结果|调查报告|致歉|道歉|撤回|召回|身亡|遇难/g
+
+// A jump in popularity is not a news update. Require a revised figure or a
+// development that none of the earlier headlines on this event mentioned.
+function changed(row: Headline, previous: Headline[]) {
   const after = row.title.match(figure)
-  return !!before && !!after && before[2] === after[2] && before[1] !== after[1]
+  if (after) {
+    const comparable = previous.map(old => old.title.match(figure)).filter(old => old?.[2] === after[2])
+    if (comparable.length) return comparable.every(old => old![1] !== after[1])
+  }
+  const known = previous.map(old => old.title + old.summary).join(' ')
+  return (row.title.match(milestone) ?? []).some(word => !known.includes(word))
 }
 
 export function boardOrder(a: Headline, b: Headline) {
@@ -200,37 +236,77 @@ function preference(listings: Headline[]) {
   return ai.test(text) ? 1.8 : tech.test(text) ? 1.4 : 1
 }
 
+// Two boards on Zhihu signal interest, but count as a single independent platform.
+const platforms: Record<Feed, string> = { x: 'x', zhihu: 'zhihu', zhihu_search: 'zhihu' }
+const platformCount = (rows: Headline[]) => new Set(rows.map(row => platforms[row.feed])).size
+
 export function rankStories(stories: Story[]) {
   return stories.map(story => {
     const active = story.listings.filter(row => !row.earlier)
-    const base = active.length ? 100 / (active[0].rank + 3) + (active.length - 1) * 12 : 0
+    const base = active.length ? 100 / (active[0].rank + 3) + (platformCount(active) - 1) * 12 : 0
+    // Trending searches show what people look up now. Campaigns are promoted, not searched for.
+    const trending = active.some(row => row.feed === 'zhihu_search' && row.tag !== 'activity') ? 1.6 : 1
     const context = active.some(row => row.summary) ? 1.12 : 1
-    return { story, score: base * preference(active) * context }
+    return { story, score: base * preference(active) * context * trending }
   }).sort((a, b) => b.score - a.score).slice(0, targetStories).map(row => row.story)
 }
 
-export function brief(rows: Headline[], history: Edition[], now: number): Story[] {
+const maximumOngoing = 5
+const hotRank = 10
+const risingRanks = 10
+const quietEditions = 3
+const boards = ['zhihu_search', 'zhihu'] as const
+
+// Hourly questions follow the hot list in one feed, so their position is not a hot rank.
+function boardRanks(listings: Headline[]) {
+  const ranks: Trend['path'][number]['ranks'] = {}
+  for (const row of listings) if (!row.earlier && !row.hourly) ranks[row.feed] = row.rank
+  return ranks
+}
+
+type Covered = { slot: number; story: Story }
+
+function follow({ slot: last, story }: Covered, listings: Headline[], slot: number, newest: number, update: boolean): Trend | undefined {
+  const old = story.trend
+  const ranks = boardRanks(listings)
+  const path = old?.path ?? [{ slot: last, ranks: boardRanks(story.listings) }]
+  const quiet = update ? 0 : (old?.quiet ?? 0) + 1
+  const returned = last !== newest || slot - last > 24 * hour
+  const trend: Trend = { state: update ? 'update' : 'hot', since: old?.since ?? last,
+    editions: returned ? 1 : (old?.editions ?? 1) + 1, quiet, path: [...path, { slot, ranks }].slice(-4) }
+  if (returned) trend.returned = true
+  if (update) return trend
+  // Only a public board can show lasting interest. The same X post ranking twice does not.
+  const best = Math.min(...boards.map(feed => ranks[feed] ?? Infinity))
+  const before = path[path.length - 1].ranks
+  const rising = boards.some(feed => (before[feed] ?? 0) - (ranks[feed] ?? Infinity) >= risingRanks)
+  if (quiet >= quietEditions ? best <= 3 : best <= hotRank || rising) return trend
+}
+
+export function compose(rows: Headline[], history: Edition[], now: number): { stories: Story[]; ongoing: Story[] } {
   const slot = newsSlot(now)
   // Once a week holds thousands of headlines, compare only possible matches.
   // Full titles and URLs catch short tags, adjacent pairs catch rewordings.
-  const prior = new Map<string, Fingerprint[]>()
+  type Prior = Covered & { key: Fingerprint }
+  const prior = new Map<string, Prior[]>()
   function keysFor(key: Fingerprint) {
     const ids = ['id:' + headlineKey(key.item), 'title:' + key.title]
-    if (key.pairs.size >= 6) ids.push(...key.pairs)
+    if (key.pairs.size >= 6 || key.item.feed === 'zhihu_search') ids.push(...key.pairs)
     return ids
   }
-  for (const edition of history) {
-    if (edition.slot >= slot || edition.slot <= now - 7 * 86400000) continue
-    for (const story of edition.stories) for (const item of story.listings) {
-      const key = fingerprint(item)
-      for (const id of keysFor(key)) {
+  const covered = history.filter(edition => edition.slot < slot && edition.slot > now - 7 * 86400000)
+  const newest = Math.max(0, ...covered.map(edition => edition.slot))
+  for (const edition of covered) {
+    for (const story of [...edition.stories, ...ongoingStories(edition)]) for (const item of story.listings) {
+      const entry = { key: fingerprint(item), slot: edition.slot, story }
+      for (const id of keysFor(entry.key)) {
         const bucket = prior.get(id)
-        if (bucket) bucket.push(key)
-        else prior.set(id, [key])
+        if (bucket) bucket.push(entry)
+        else prior.set(id, [entry])
       }
     }
   }
-  const groups: { keys: Fingerprint[]; update: boolean }[] = []
+  const groups: { keys: Fingerprint[]; last?: Covered; update: boolean }[] = []
   const quotes = new Map<string, Quote>()
   const digests = new Map<string, Digest | null>()
   for (const edition of history) for (const story of allStories(edition)) {
@@ -244,38 +320,51 @@ export function brief(rows: Headline[], history: Edition[], now: number): Story[
     // Backfill a thin edition with items from the previous poll of this slot.
     if (row.earlier) {
       const age = now - row.earlier
-      if (age >= 24 * hour || groups.length >= (age > 6 * hour ? minimumStories : targetStories)) break
+      const fresh = groups.filter(group => !group.last || group.update).length
+      if (age >= 24 * hour || fresh >= (age > 6 * hour ? minimumStories : targetStories)) break
     }
     const key = fingerprint(row)
     const group = groups.find(matches => matches.keys.some(other => sameEvent(other, key)))
     if (group?.keys.some(other => other.item.feed === row.feed)) continue
-    let update = false
-    const possible = new Set<Fingerprint>()
+    const possible = new Set<Prior>()
     for (const id of keysFor(key)) for (const other of prior.get(id) ?? []) possible.add(other)
-    const seen = [...possible].some(other => {
-      if (!sameEvent(key, other)) return false
-      update = true
-      return !changed(row, other.item)
-    })
-    if (seen) continue
-    if (group) {
+    const matches = [...possible].filter(other => sameEvent(key, other.key))
+    const last = matches.reduce<Prior | undefined>((a, b) => a && a.slot >= b.slot ? a : b, undefined)
+    const update = !!last && changed(row, matches.flatMap(other => other.story.listings))
+    if (row.earlier && last && !update) continue
+    if (!group) groups.push({ keys: [key], last, update })
+    else {
       group.keys.push(key)
       group.update ||= update
-    } else groups.push({ keys: [key], update })
+      if (last && (!group.last || last.slot > group.last.slot)) group.last = last
+    }
   }
+  const stories: Story[] = []
+  const ongoing: Story[] = []
   // Platforms use incompatible metrics. Compare ranks and independent
   // appearances, and show each raw metric only alongside its own platform.
-  return rankStories(groups.map(({ keys, update }) => {
+  for (const { keys, last, update } of groups) {
     const listings = keys.map(key => key.item)
+    const trend = last && follow(last, listings, slot, newest, update)
+    if (last && !trend) continue
     const best = listings[0].rank
-    const active = listings.filter(row => !row.earlier).length
+    const active = platformCount(listings.filter(row => !row.earlier))
     const heat: Story['heat'] = !active ? 1 : best <= 3 || active > 1 || listings.some(row => row.boost) ? 3 : best <= 10 ? 2 : 1
     const quote = listings.some(row => row.summary) ? undefined : listings.map(row => quotes.get(row.url)).find(Boolean)
     const story: Story = { listings, heat, update, quote }
     if (digests.size) story.digest = digests.get(digestKey(story))
-    return story
-  }))
+    if (trend) story.trend = trend
+    if (trend?.state !== 'hot') stories.push(story)
+    else {
+      // Nothing new happened, so the last summary still holds.
+      story.digest ??= last?.story.digest
+      ongoing.push(story)
+    }
+  }
+  return { stories: rankStories(stories), ongoing: rankStories(ongoing).slice(0, maximumOngoing) }
 }
+
+export const brief = (rows: Headline[], history: Edition[], now: number) => compose(rows, history, now).stories
 
 // A platform tab is a snapshot, not a filter over the top 100 new stories.
 // Keep items excluded by the weekly repeat check or the combined cutoff here.

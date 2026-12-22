@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { allStories, boardOrder, feeds, headlineKey, hours, quoteSite, topicSummary, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { allStories, boardOrder, feeds, headlineKey, hours, ongoingStories, quoteSite, topicSummary, type Feed, type Headline, type Story, type Topic, type Trend } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import { defaultAccounts, parseAccounts, type DailyNews } from '../io/dailyNews'
@@ -8,7 +8,7 @@ import { createSiteLogin } from './SiteLogin'
 import './dailyNews.css'
 
 const label = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
-const publisher: Record<Feed, string> = { x: t('X highlights'), zhihu: t('Zhihu Hot') }
+const publisher: Record<Feed, string> = { x: t('X highlights'), zhihu: t('Zhihu Hot'), zhihu_search: t('Trending searches') }
 const date = (slot: number) => new Date(slot).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
 const calendar = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
 const issueDate = (slot: number) => calendar.format(slot)
@@ -17,9 +17,31 @@ const clock = (timestamp: number) => new Date(timestamp).toLocaleTimeString(loca
 const byline: Record<Feed, (row: Headline) => string> = {
   x: row => 'X · @' + row.url.split('/')[3],
   zhihu: row => row.hourly ? t('Zhihu hourly') : publisher.zhihu,
+  zhihu_search: () => t('Zhihu trending searches'),
 }
 
+const tags = { hot: t('Hot search tag'), new: t('New search tag'), activity: t('Activity tag') }
+const searchBatch = 10
+
+// Ranks on different boards do not compare. Follow the one with the longest record.
+function rankPath(trend: Trend, slot: number) {
+  const today = new Date(slot).setHours(0, 0, 0, 0)
+  const length = (feed: Feed) => trend.path.filter(point => point.ranks[feed]).length
+  const feed = length('zhihu') > length('zhihu_search') ? 'zhihu' : 'zhihu_search'
+  return trend.path.flatMap(point => {
+    const rank = point.ranks[feed]
+    if (!rank) return []
+    const name = label(new Date(point.slot).getHours())
+    return (point.slot < today ? date(point.slot) + ' ' : '') + name + ' #' + rank
+  }).join(' → ')
+}
+
+// Search terms are written as short headlines, questions are not.
+const shortTitle = (story: Story) => story.digest?.title
+  ?? (story.listings.find(row => row.feed === 'zhihu_search') ?? story.listings[0]).title
+
 const metric: Record<Feed, (row: Headline) => string> = {
+  zhihu_search: row => row.heatLabel ? t('Heat {0}', row.heatLabel) : '',
   zhihu: row => [row.heatLabel, row.newViews && t('{0} new views', row.newViews.toLocaleString(locale)),
     row.answers && t('{0} answers', row.answers.toLocaleString(locale))].filter(Boolean).join(' · '),
   x: row => [row.published && date(row.published) + ' ' + clock(row.published),
@@ -46,6 +68,7 @@ export default function DailyNewsPanel(props: {
   const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
   const [filter, setFilter] = createSignal<Feed | undefined>(resume?.filter)
   const [keyword, setKeyword] = createSignal(resume?.keyword ?? '')
+  const [batch, setBatch] = createSignal(resume?.filter === 'zhihu_search' ? Math.floor((resume.row.rank - 1) / searchBatch) : 0)
   const [matching, setMatching] = createSignal<number[] | undefined>(resume?.matchingSlots)
   const [finding, setFinding] = createSignal(!!resume?.keyword)
   const [loadFailed, setLoadFailed] = createSignal(false)
@@ -115,6 +138,11 @@ export default function DailyNewsPanel(props: {
     })
     return feed ? rows.sort((a, b) => boardOrder(a.row, b.row)) : rows
   })
+  const batches = createMemo(() => filter() === 'zhihu_search' && !keyword()
+    ? Math.ceil(Math.max(0, ...stories().map(item => item.row.rank)) / searchBatch) : 0)
+  const shown = createMemo(() => batches() < 2 ? stories()
+    : stories().filter(item => Math.floor((item.row.rank - 1) / searchBatch) === batch() % batches()))
+  const ongoing = createMemo(() => filter() || keyword() ? [] : ongoingStories(current()))
   let scroller!: HTMLDivElement
   function actions() {
     const items: ContextAction[] = [{ label: t('Manage tracked X accounts'), run: () => {
@@ -255,7 +283,7 @@ export default function DailyNewsPanel(props: {
         <div class="daily-filters" aria-busy={loading() ? 'true' : 'false'}>
           <For each={[undefined, ...feeds]}>{feed =>
             <button type="button" data-feed={feed} aria-pressed={filter() === feed ? 'true' : 'false'}
-              onClick={() => setFilter(feed)}>{feed ? publisher[feed] : keyword() ? t('Search results') : t('Top trends')}
+              onClick={() => { setBatch(0); setFilter(feed) }}>{feed ? publisher[feed] : keyword() ? t('Search results') : t('Top trends')}
               <Show when={current()}> <span>{String(feed ? counts()[feed] : counts().combined)}</span></Show>
             </button>
           }</For>
@@ -285,8 +313,33 @@ export default function DailyNewsPanel(props: {
             <Show when={news.digest.status() === 'signingIn'}>{t('Waiting for ChatGPT sign-in…')}</Show>
           </div>
         </Show>
+        <Show when={filter() === 'zhihu_search' && !keyword() && current()}>
+          <div class="daily-batch">
+            <Show when={batches() > 1}>
+              <span class="daily-info">{batch() % batches() + 1} / {batches()}</span>
+              <button type="button" class="daily-next" onClick={() => setBatch((batch() + 1) % batches())}>{t('Next batch')}</button>
+            </Show>
+            <Show when={current() === news.editions()[0]}>
+              <button type="button" class="daily-reload" disabled={news.busy()}
+                onClick={() => { setBatch(0); news.refreshFeed('zhihu_search') }}>{t('Refresh')}</button>
+            </Show>
+          </div>
+        </Show>
+        <Show when={ongoing().length}>
+          <section class="daily-ongoing" aria-label={t('Still trending')}>
+            <h3>{t('Still trending')}</h3>
+            <For each={ongoing()}>{story =>
+              <div>
+                <a href={story.listings[0].url} title={story.digest?.summary}
+                  onClick={event => { event.preventDefault(); props.open(story.listings[0].url) }}>{shortTitle(story)}</a>
+                <span>{story.trend!.returned ? t('Back on the board') : t('{0} briefs in a row', story.trend!.editions)}
+                  {' · '}{rankPath(story.trend!, current()!.slot)}</span>
+              </div>
+            }</For>
+          </section>
+        </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
-        <For each={stories()}>{({ row, story, summary }, i) =>
+        <For each={shown()}>{({ row, story, summary }, i) =>
           <article data-story={headlineKey(row)}>
             <span class="daily-rank" data-level={story.heat}>{filter() && row.earlier ? '—' : String(filter() ? row.rank : i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
@@ -307,7 +360,8 @@ export default function DailyNewsPanel(props: {
                   <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
                     {byline[listing.feed](listing)}
                     <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', (issueDate(time()) === day() ? '' : date(time()) + ' ') + clock(time()))}</Show>
-                    <Show when={listing.feed === 'zhihu' && !listing.hourly}>{' #'}{listing.rank}</Show>
+                    <Show when={listing.feed !== 'x' && !listing.hourly}>{' #'}{listing.rank}</Show>
+                    <Show when={listing.tag}>{tag => <em class="daily-tag" data-tag={tag()}>{tags[tag()]}</em>}</Show>
                     <Show when={metric[listing.feed](listing)}>{value => <span> · {value()}</span>}</Show>
                   </a>
                 }</For>
@@ -335,6 +389,7 @@ export default function DailyNewsPanel(props: {
         }</For>
         <Show when={stories().length}><footer class="daily-info">{filter() === 'x' ? t('Recent original posts ranked by engagement, relative performance and recency.')
           : filter() === 'zhihu' ? t('Zhihu hot list via 60s, supplemented by Zhihu’s hourly question ranking.')
+          : filter() === 'zhihu_search' ? t('What people are searching for on Zhihu. Topics are search terms, not verified events.')
           : t('Top 100 new topics, prioritizing AI and technology. Source tabs also show previously covered items.')}</footer></Show>
       </div>
     </div>

@@ -31,6 +31,38 @@ fn zhihu(hot: &Value, hourly: &Value) -> Vec<Value> {
     rows
 }
 
+// Zhihu's "大家都在搜" is a list of search terms, independent of the question boards.
+// Discard tracking fields and redirects. Build only the public search destination.
+fn zhihu_search(response: &Value) -> Vec<Value> {
+    let mut seen = std::collections::HashSet::new();
+    response["hot_search_queries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(100)
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let query = item["query"].as_str()?.trim();
+            if query.is_empty()
+                || query.chars().count() > 150
+                || query.chars().any(char::is_control)
+                || !seen.insert(query)
+            {
+                return None;
+            }
+            let mut link = tauri::Url::parse("https://www.zhihu.com/search?type=content").ok()?;
+            link.query_pairs_mut().append_pair("q", query);
+            let tag = item["label"]
+                .as_str()
+                .filter(|v| matches!(*v, "hot" | "new" | "activity"));
+            Some(json!({
+                "link": link.as_str(), "title": query, "rank": index + 1,
+                "hot": item["hot"].as_u64(), "heat": item["hot_show"].as_str(), "tag": tag
+            }))
+        })
+        .collect()
+}
+
 const HOUR: u64 = 3600000;
 
 fn timeline(html: &str, account: &str, now: u64) -> Option<Vec<Value>> {
@@ -246,6 +278,11 @@ pub(super) fn fetch(
                 result => result.map(|v| v.to_string()),
             }
         }
+        "zhihu_search" => {
+            let response = get_json("https://www.zhihu.com/api/v4/search/hot_search")
+                .ok_or("Zhihu trending searches unavailable")?;
+            Ok(json!({"data":zhihu_search(&response)}).to_string())
+        }
         "zhihu" => std::thread::scope(|scope| {
             let hot = scope.spawn(|| get_json("https://60s.viki.moe/v2/zhihu"));
             let hourly = get_json("https://www.zhihu.com/api/v4/creators/rank/hot?domain=0&period=hour&limit=100&offset=0");
@@ -297,6 +334,40 @@ mod tests {
         );
         assert!(timeline(html, "Bob", now).unwrap().is_empty());
         assert!(timeline(html, "Alice", now + 49 * HOUR).unwrap().is_empty());
+    }
+
+    #[test]
+    fn trending_queries_keep_heat_and_rank_but_discard_tracking_fields() {
+        let rows = zhihu_search(&json!({"hot_search_queries":[
+            {"query":" GPT & AI? ", "label":"hot", "hot":4678843, "hot_show":"467 万",
+             "redirect_link":"https://example.org", "attached_info":"private"},
+            {"query":"GPT & AI?"}, {"query":""}, {"query":"上海新规","label":"unknown"}
+        ]}));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0]["link"],
+            "https://www.zhihu.com/search?type=content&q=GPT+%26+AI%3F"
+        );
+        assert_eq!(rows[0]["hot"], 4678843);
+        assert_eq!(rows[0]["tag"], "hot");
+        assert!(rows[0].get("attached_info").is_none());
+        assert!(rows[1]["tag"].is_null());
+        assert_eq!(rows[1]["rank"], 4);
+    }
+
+    #[test]
+    #[ignore = "reads the live public search trends"]
+    fn live_zhihu_search() {
+        let raw = fetch("zhihu_search", &[], None).unwrap();
+        let result: Value = serde_json::from_str(&raw).unwrap();
+        let rows = result["data"].as_array().unwrap();
+        assert!(!rows.is_empty());
+        assert!(rows[0]["hot"].is_number());
+        println!(
+            "{} search trends, {} tagged",
+            rows.len(),
+            rows.iter().filter(|row| row["tag"].is_string()).count()
+        );
     }
 
     #[test]

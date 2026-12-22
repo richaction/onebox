@@ -44,6 +44,9 @@ export const SITES = Object.keys(searchProviders) as readonly Site[]
 export const newsProviders = {
   x: (link: string) => status.exec(link)?.[1],
   zhihu: (link: string) => /^https:\/\/www\.zhihu\.com\/question\/(\d+)\/?(?:[?#].*)?$/.exec(link)?.[1],
+  // A trending search has no permalink of its own. Its query is the identity.
+  zhihu_search: (link: string) => /^https:\/\/www\.zhihu\.com\/search\?type=content&q=[^&#]+$/.test(link)
+    ? new URL(link).searchParams.get('q')?.trim() || undefined : undefined,
 }
 export type Feed = keyof typeof newsProviders
 export const feeds = Object.keys(newsProviders) as readonly Feed[]
