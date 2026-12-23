@@ -714,7 +714,6 @@ export const zhCN = {
   'Charts, math and attachments': '图表、公式与附件',
   'Inline formatting': '行内格式',
   'Link': '链接',
-  'View': '视图',
   'Gallery mode': '画廊模式',
   'Insert': '插入',
   'Type to search': '输入以搜索',

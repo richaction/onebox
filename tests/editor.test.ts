@@ -1101,9 +1101,9 @@ it('keeps AI commands out of slash search and sends only the active selection fr
     })))
     rightClick()
     expect(edit()).toBeUndefined()
-    // AI and the gallery view toggle are context-menu only; the slash menu lists the rest.
-    expect(buttons().at(-1)!.textContent).toContain('画廊模式')
-    const entries = buttons().filter(button => button !== quote() && !button.textContent?.includes('画廊模式'))
+    // AI is context-menu only; a text document is not offered the gallery.
+    expect(buttons().some(button => button.textContent?.includes('画廊模式'))).toBe(false)
+    const entries = buttons().filter(button => button !== quote())
       .map(button => button.textContent)
     afterUiEvent(() => quote().click())
     expect(onQuoteSelection).toHaveBeenLastCalledWith(undefined, undefined)
@@ -2942,6 +2942,26 @@ it('keeps a Markdown photo group editable and dissolves it when prose is added',
     view.dispatch(view.state.tr.insertText('说明', 1))
     expect(mount.querySelector('p[data-gallery-tail]')).toBeNull()
   } finally { handle.destroy(); mount.remove() }
+})
+
+it.each(['text', 'image'])('puts gallery mode first in the context menu on %s of a media document', where => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: Array.from({ length: 6 }, (_, i) => '![A](a' + i + '.png)').join('\n\n') + '\n\n说明', onReady: value => { handle = value }, onUpdate() {}, onQuoteSelection: vi.fn(),
+  }), host)
+  try {
+    const { view } = handle.editor
+    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: view.state.doc.content.size - 1, inside: -1, affinity: 0 })
+    vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
+    const target = where === 'image' ? host.querySelector('.editor-image img')! : view.dom.lastElementChild!
+    afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+    const options = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-results [role="option"]')]
+    expect(options.length).toBeGreaterThan(1)
+    expect(options.map(option => option.textContent?.includes('画廊模式'))).toEqual(options.map((_, i) => i === 0))
+    afterUiEvent(() => options[0].click())
+    expect(handle.toMarkdown().startsWith('<!--onebox:gallery rows-->')).toBe(true)
+  } finally { dispose(); host.remove() }
 })
 
 it('groups adjacent selected photos from their context menu and splits them as ordinary Markdown', () => {

@@ -257,8 +257,11 @@ export default function EditorShell(props: {
     const action = galleryAction(current.selection, current.media?.pos)
     if (action) return { gallery: action.kind, label: action.kind === 'group' ? t('Combine into grid') : t('Split into images'), icon: '▦', search: '' }
   }
+  const galleryModeAction: Action = { label: t('Gallery mode'), search: '画廊 gallery 相册', icon: '▦', galleryMode: true }
   const getGroups = (current: Popup | undefined) => {
     if (!current) return []
+    // Leads the context menu, on media too, but only where a gallery makes sense.
+    const offerGallery = !!handle?.editor.isEditable && suggestGallery()
     if (current.media) {
       const labels = { image: t('Image'), video: t('Video'), mermaid: 'Mermaid', echarts: 'ECharts', math: t('Equation') }
       if (current.media.kind === 'video' && current.media.pos !== undefined) {
@@ -268,8 +271,12 @@ export default function EditorShell(props: {
       const actions = mediaActions(current.media)
       const gallery = galleryMenuItem(current)
       if (gallery) actions.unshift(gallery)
-      return [{ label: labels[current.media.kind], layout: undefined,
-        items: actions.map((item, index) => ({ item, index, applied: false, current: false })) }]
+      const entry = (item: Action, index: number) => ({ item, index, applied: false, current: false })
+      return [
+        ...(offerGallery ? [{ label: t('Gallery mode'), layout: 'bare' as const, items: [entry(galleryModeAction, 0)] }] : []),
+        { label: labels[current.media.kind], layout: undefined,
+          items: actions.map((item, index) => entry(item, index + (offerGallery ? 1 : 0))) },
+      ]
     }
     const search = commandQuery(current.trigger)
     const sections: [string, readonly Action[], ('inline' | 'bare')?][] = current.inTable
@@ -297,14 +304,12 @@ export default function EditorShell(props: {
     if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
     // The item labels already say AI, so the group has no heading.
     if (actions.length) sections.unshift(['AI', actions, 'bare'])
-    if (contextMenu && !current.inTable && handle?.editor.isEditable) {
-      sections.push([t('View'), [{ label: t('Gallery mode'), search: '画廊 gallery 相册', icon: '▦', galleryMode: true }]])
-    }
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
       sections.unshift(search ? [t('Insert'), inserts] : [t('Insert'), [{ label: t('Insert'), search: '', icon: '＋', children: inserts }], 'bare'])
     }
+    if (contextMenu && !current.inTable && offerGallery) sections.unshift([t('Gallery mode'), [galleryModeAction], 'bare'])
     let index = 0
     return sections.flatMap(([label, commands, layout]) => {
       const matches = commands.filter((item) => 'children' in item ? matchingChildren(item, search).length > 0 : matchesQuery(item, search))
