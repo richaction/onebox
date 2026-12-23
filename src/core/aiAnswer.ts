@@ -20,12 +20,17 @@ export function decodeAiAnswer(raw: string): { answer: string; revision?: AiRevi
     const data = JSON.parse(raw)
     if (typeof data?.answer !== 'string') return { answer: raw }
     const patch = data.revision
+    const { from, to } = patch?.blocks ?? {}
+    const blocks = Number.isSafeInteger(from) && Number.isSafeInteger(to) ? { from, to } as { from: number; to: number } : undefined
+    // Replacing a passage with nothing deletes it.
+    const deletes = patch?.placement !== 'below' && (!!blocks || Number.isSafeInteger(patch?.reference))
     return {
       answer: data.answer,
-      revision: typeof patch?.markdown === 'string' && patch.markdown.trim() && patch.markdown.length <= 120_000
+      revision: typeof patch?.markdown === 'string' && (patch.markdown.trim() || deletes) && patch.markdown.length <= 120_000
         ? {
           markdown: patch.markdown, reference: Number.isSafeInteger(patch.reference) ? patch.reference : null,
           ...(patch.placement === 'below' && { placement: 'below' as const }),
+          ...(blocks && { blocks }),
         }
         : undefined,
     }

@@ -10,7 +10,7 @@ import { aiAnswerHtml } from './aiAnswer'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 
 type Anchor = { from: number; to: number; original: Slice }
-type AnchorEdit = { add?: [number, Anchor]; clear?: boolean }
+type AnchorEdit = { add?: [number, Anchor][]; remove?: readonly number[]; clear?: boolean }
 type InlineChange = { value: DocumentNode[]; added?: boolean; removed?: boolean }
 type InlineChangeRun = { offset: number; parts: readonly InlineChange[] }
 type BlockAddition = { offset: number; blocks: DocumentNode[] }
@@ -67,7 +67,8 @@ export function aiDocumentPlugin() {
             }
           }
         }
-        if (edit?.add) next.set(...edit.add)
+        for (const [id, anchor] of edit?.add ?? []) next.set(id, anchor)
+        for (const id of edit?.remove ?? []) next.delete(id)
         return next
       },
     },
@@ -243,14 +244,20 @@ export type AiReference = {
 }
 
 /** `placement: 'below'` adds the Markdown after the referenced passage instead of rewriting it. */
-export type AiRevision = { markdown: string; reference: number | null; placement?: 'replace' | 'below' }
+export type AiRevision = { markdown: string; reference: number | null; placement?: 'replace' | 'below'
+  /** The numbered blocks of the document it is about, when no passage was referenced. */
+  blocks?: { from: number; to: number } }
 export type AiRevisionMethod = 'replace' | 'below'
 export type AiUndo = { anchor: number; original: Slice; reference?: number }
 const REFERENCE_LIMIT = 24_000
 const PREVIEW_LIMIT = 120_000
+/** In bytes, below what one message may hold. */
+const DOCUMENT_LIMIT = 90_000
 
 function track(tr: Transaction, from: number, to: number, id = ++nextAnchor) {
-  tr.setMeta(anchors, { add: [id, { from, to, original: tr.doc.slice(from, to) }] } satisfies AnchorEdit)
+  const add = (tr.getMeta(anchors) as AnchorEdit | undefined)?.add ?? []
+  add.push([id, { from, to, original: tr.doc.slice(from, to) }])
+  tr.setMeta(anchors, { add } satisfies AnchorEdit)
   return id
 }
 
@@ -329,6 +336,53 @@ export function captureAiReference(editor: Editor, kind: 'selection' | 'block' |
   }
 }
 
+/** The document as numbered blocks, for a request that refers to no passage in particular. */
+export type AiDocument = { blocks: string[]; anchors: number[]; total: number }
+
+export function captureAiDocument(editor: Editor): AiDocument | undefined {
+  const { doc, schema, tr } = editor.state
+  const found: { node: DocumentNode; from: number }[] = []
+  doc.forEach((node, from) => {
+    if (node.type.name === 'viewportGroup') node.forEach((child, offset) => found.push({ node: child, from: from + 1 + offset }))
+    else found.push({ node, from })
+  })
+  const blocks: string[] = []
+  const tracked: number[] = []
+  const encoder = new TextEncoder()
+  let room = DOCUMENT_LIMIT
+  for (const { node, from } of found) {
+    const text = serializeMarkdown(schema.topNodeType.create(null, node)).trim()
+    room -= encoder.encode(JSON.stringify(text)).length + 30
+    if (room < 0) break
+    blocks.push(text)
+    tracked.push(track(tr, from, from + node.nodeSize))
+  }
+  if (!blocks.some(Boolean)) return
+  editor.view.dispatch(tr.setMeta('addToHistory', false))
+  return { blocks, anchors: tracked, total: found.length }
+}
+
+/** The passage that blocks `from` to `to` make up, as long as nobody edited it in the meantime. */
+export function aiDocumentPassage(editor: Editor, document: AiDocument, from: number, to: number): AiReference | undefined {
+  const ranges = document.anchors.slice(from - 1, to).map(id => resolve(editor, id))
+  if (from < 1 || to < from || ranges.length !== to - from + 1) return
+  const { doc, tr } = editor.state
+  for (const [index, range] of ranges.entries()) {
+    if (!range || (index && ranges[index - 1]!.to !== range.from)) return
+  }
+  const start = ranges[0]!.from
+  const end = ranges.at(-1)!.to
+  if (!doc.resolve(start).sameParent(doc.resolve(end))) return
+  const anchor = track(tr, start, end)
+  editor.view.dispatch(tr.setMeta('addToHistory', false))
+  return { label: t('Current document'), text: document.blocks.slice(from - 1, to).join('\n\n'), anchor }
+}
+
+export function releaseAiDocument(editor: Editor, document: AiDocument) {
+  if (editor.isDestroyed) return
+  editor.view.dispatch(editor.state.tr.setMeta(anchors, { remove: document.anchors } satisfies AnchorEdit).setMeta('addToHistory', false))
+}
+
 function blockDepth(position: ReturnType<DocumentNode['resolve']>) {
   if (!position.depth) return 0
   return Math.min(position.depth, position.node(1).type.name === 'viewportGroup' ? 2 : 1)
@@ -399,7 +453,7 @@ function decision(pos: number, decide: (accepted: boolean) => void) {
     const bar = view.dom.ownerDocument.createElement('div')
     bar.className = 'editor-ai-decision'
     bar.contentEditable = 'false'
-    for (const [accepted, sign, label] of [[false, '✕', t('Discard')], [true, '✓', t('Insert')]] as const) {
+    for (const [accepted, sign, label] of [[false, '✕', t('Discard')], [true, '✓', t('Accept')]] as const) {
       const button = view.dom.ownerDocument.createElement('button')
       button.type = 'button'
       button.textContent = sign
@@ -425,7 +479,7 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
     pos = afterBlock(state, pos)
   }
   if (decide) decorations.push(decision(pos, decide))
-  decorations.push(Decoration.widget(pos, (view) => {
+  if (draft.html.trim()) decorations.push(Decoration.widget(pos, (view) => {
     const doc = view.dom.ownerDocument
     const card = doc.createElement('div')
     card.className = 'editor-ai-block-change ' + (decide ? 'editor-ai-draft' : 'editor-ai-added')
@@ -437,14 +491,29 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
   return DecorationSet.create(state.doc, decorations)
 }
 
+/** Takes a passage out, and the block with it when nothing else is left in there. */
+function removal(state: EditorState, from: number, to: number) {
+  const start = state.doc.resolve(from)
+  const end = state.doc.resolve(to)
+  if (start.sameParent(end) && start.parent.isTextblock && !start.parentOffset && end.parentOffset === start.parent.content.size
+    && start.node(-1).canReplace(start.index(-1), start.indexAfter(-1))) {
+    from = start.before()
+    to = end.after()
+  }
+  const fits = !state.tr.maybeStep(new ReplaceStep(from, to, Slice.empty)).failed
+  // A document always holds a block.
+  return { from, to, slice: fits ? Slice.empty : new Slice(Fragment.from(state.schema.nodes.paragraph.create()), 0, 0) }
+}
+
 function prepareRevision(editor: Editor, revision: AiRevision, method: AiRevisionMethod,
   reference: AiReference | undefined, insertion: number,
 ) {
-  if (!editor.isEditable || editor.view.composing || !revision.markdown.trim() || revision.markdown.length > PREVIEW_LIMIT) return
+  if (!editor.isEditable || editor.view.composing || revision.markdown.length > PREVIEW_LIMIT) return
   const { doc, schema } = editor.state
   const location = revisionLocation(editor.state, method, reference, insertion)
   if (!location) return
   const { from, to, original } = location
+  if (!revision.markdown.trim()) return original ? removal(editor.state, from, to) : undefined
   const parsed = parseMarkdown(revision.markdown, schema)
   if (!original) return { from, to, slice: new Slice(parsed.content, 0, 0) }
 

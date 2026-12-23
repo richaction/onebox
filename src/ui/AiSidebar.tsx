@@ -7,7 +7,8 @@ import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '.
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiRevisionPreview, undoAiRevision,
-  type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
+  aiDocumentPassage, captureAiDocument, releaseAiDocument,
+  type AiDocument, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
 import AiComposerControls from './AiComposerControls'
@@ -17,7 +18,9 @@ import AiConversationMenu from './AiConversationMenu'
 import WorkspaceResizeHandle, { initialSidebarWidth } from './WorkspaceResizeHandle'
 import './aiSidebar.css'
 
-type Request = { text: string; references: readonly AiReference[]; insertion: number }
+type Request = { text: string; references: readonly AiReference[]; insertion: number
+  /** Goes along when nothing in the document is referenced. */
+  document?: AiDocument }
 type Message = {
   role: 'user' | 'assistant'
   text: string
@@ -27,6 +30,8 @@ type Message = {
   started?: number
   ended?: number
   revision?: AiRevision
+  /** The blocks of the document that the revision is about. */
+  target?: AiReference
   undo?: AiUndo
   change?: 'applied' | 'dismissed' | 'undone'
   error?: string
@@ -279,13 +284,18 @@ export default function AiSidebar(props: {
     setStopping(false)
     const raw = current.final ?? current.latest ?? ''
     const output = status === 'done' ? decodeAiAnswer(raw) : { answer: partialAiAnswer(raw) }
+    const editor = props.editor()
+    const source = messages[current.index]?.request.document
+    const blocks = output.revision?.blocks
+    const target = editor && source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
+    if (editor && source) releaseAiDocument(editor, source)
     updateMessage(current.index, {
-      text: output.answer, revision: output.revision, status, ended: Date.now(),
+      text: output.answer, revision: output.revision, target: target && markRaw(target), status, ended: Date.now(),
       error: error ?? (status === 'done' && !output.answer && !output.revision ? t('No response. Try again.') : undefined),
     })
     const message = messages[current.index]
     // Shown in the document as a draft. The reader settles it there with ✕ or ✓.
-    if (output.revision && message) previewRevision(current.index, undefined, { ...message, revision: output.revision })
+    if (output.revision && message) previewRevision(current.index, undefined, { ...message, revision: output.revision, target })
     scrollLatest()
   }
 
@@ -401,6 +411,15 @@ export default function AiSidebar(props: {
     } else setNotice('')
   }
 
+  // The thread remembers the document, so it is sent again only after a change.
+  let known: { thread: string; text: string } | undefined
+  const documentText = (source: AiDocument) => JSON.stringify([props.title, source.blocks])
+  function documentInput(source: AiDocument | undefined, id: string) {
+    if (!source) return
+    if (known?.thread === id && known.text === documentText(source)) return 'unchanged'
+    return { title: props.title, excerpt: source.total > source.blocks.length, blocks: source.blocks.map((markdown, index) => ({ number: index + 1, markdown })) }
+  }
+
   async function generate(request: Request, index: number) {
     const model = selectedModel()
     if (!model) return
@@ -429,8 +448,10 @@ export default function AiSidebar(props: {
         references: request.references.map((item, index) => ({
           number: index + 1, title: item.label, markdown: item.text, excerpt: !!item.shortened,
         })),
+        document: documentInput(request.document, thread),
       })
       const turn = await ai.start(current.thread, input, model.model, effort, { serviceTier: serviceTier(model, fast()) })
+      if (request.document) known = { thread: current.thread, text: documentText(request.document) }
       if (disposed || job !== current) {
         if (disposed) void ai.stop(current.thread, turn).catch(() => {})
         return
@@ -454,7 +475,9 @@ export default function AiSidebar(props: {
       const { selection } = editor.state
       return captureAiReference(editor, selection instanceof NodeSelection ? 'block' : 'selection', props.title, selection) ?? []
     })
-    const request = { text, references: quoted, insertion: captureAiInsertion(editor) }
+    const request: Request = { text, references: quoted, insertion: captureAiInsertion(editor),
+      // What is selected comes first. Without it, the request is about the whole document.
+      document: quoted.some(item => !item.external) ? undefined : captureAiDocument(editor) }
     const index = messages.length
     setMessages((draft) => {
       draft.push({ role: 'user', text, request }, { role: 'assistant', text: '', request, status: 'working', started: Date.now() })
@@ -470,8 +493,10 @@ export default function AiSidebar(props: {
     const message = messages[index]
     if (!message || job || working() || !account() || !selectedModel()) return
     clearRevisionPreview()
-    updateMessage(index, { text: '', status: 'working', steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined })
-    void generate(message.request, index)
+    const editor = props.editor()
+    const request = message.request.document && editor ? { ...message.request, document: captureAiDocument(editor) } : message.request
+    updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined })
+    void generate(request, index)
   }
 
   function disconnectThread() {
@@ -541,6 +566,7 @@ export default function AiSidebar(props: {
   }
 
   function changeReference(message: Message) {
+    if (message.revision?.blocks) return message.target
     const id = message.revision?.reference
     return id == null ? undefined : message.request.references[id - 1]
   }
@@ -553,7 +579,8 @@ export default function AiSidebar(props: {
   }
 
   const usualMethod = (revision: AiRevision, reference?: AiReference): AiRevisionMethod =>
-    reference?.anchor && !reference.shortened && revision.placement !== 'below' ? 'replace' : 'below'
+    // Blocks that changed in the meantime are not replaced, and nothing goes elsewhere instead.
+    revision.placement !== 'below' && (revision.blocks || (reference?.anchor && !reference.shortened)) ? 'replace' : 'below'
 
   function previewRevision(index: number, requestedMethod?: AiRevisionMethod, message = messages[index]) {
     const editor = props.editor()
@@ -910,7 +937,7 @@ export default function AiSidebar(props: {
             }</For>
           </div>
         </Show>
-        <textarea ref={composer} aria-label={t('Ask AI')} placeholder={t('Ask Onebox AI…')} rows={2} maxlength={4000}
+        <textarea ref={composer} aria-label={t('Ask AI')} placeholder={attached().some(item => !item.external) ? t('Ask Onebox AI…') : t('Ask about this document, or have it changed…')} rows={2} maxlength={4000}
           value={draft()} onInput={(event) => {
             setDraft(event.currentTarget.value)
             setConversationUpdatedAt(Date.now())

@@ -1,7 +1,7 @@
 import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterUiEvent } from './uiEvents'
-import { expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureAiReference, keepAiSelection, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
@@ -66,7 +66,7 @@ it.each([
     expect(handle.toMarkdown()).toBe(markdown)
     expect(onUpdate).not.toHaveBeenCalled()
     afterUiEvent(() => action('查看建议')!.click())
-    settle('插入')
+    settle('接受')
     expect(page.querySelector(marker + ', .editor-ai-decision')).toBeNull()
     expect(handle.toMarkdown()).toBe(result)
     expect(onUpdate).toHaveBeenCalledOnce()
@@ -668,4 +668,129 @@ it('keeps the selection visible while the sidebar has the focus', () => {
     keepAiSelection(handle.editor, false)
     expect(marked()).toBeUndefined()
   } finally { handle.destroy(); page.remove() }
+})
+
+describe('without a selection', () => {
+  let receive!: (event: AiEvent) => void
+  let finish = () => {}
+  afterEach(() => { finish(); vi.restoreAllMocks() })
+
+  async function open(markdown: string, grouped = false) {
+    vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} })
+    vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
+    vi.spyOn(ai, 'usage').mockResolvedValue({})
+    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }])
+    vi.spyOn(ai, 'newThread').mockResolvedValue('thread')
+    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+    const start = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+    const host = document.body.appendChild(document.createElement('div'))
+    const page = document.body.appendChild(document.createElement('div'))
+    const handle = createEditor({ element: page, scrollRoot: page, markdown: grouped ? '' : markdown, onUpdate: vi.fn() })
+    if (grouped) handle.loadBlocks(markdown.split('\n\n').map(text => ({ type: 'paragraph', content: [{ type: 'text', text }] })), true)
+    const dispose = render(() => createComponent(AiSidebar, {
+      open: true, loading: false, title: '文.md', history: { active: 0, next: 0, conversations: [] },
+      editor: () => handle.editor, quote: undefined, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
+    }), host)
+    finish = () => { dispose(); handle.destroy(); host.remove(); page.remove(); finish = () => {} }
+    const ask = async (text: string) => {
+      const input = host.querySelector<HTMLTextAreaElement>('.ai-compose textarea')!
+      const before = start.mock.calls.length
+      input.value = text
+      afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+      await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('.ai-send')?.disabled).toBe(false))
+      afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-send')!.click())
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(before + 1))
+      return JSON.parse(start.mock.calls[before][1])
+    }
+    const reply = (answer: string, revision: object | null) => {
+      receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer, revision }) } } })
+      afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    }
+    const settle = (accept: boolean) => afterUiEvent(() => page.querySelector<HTMLButtonElement>(`.editor-ai-decision button:${accept ? 'last' : 'first'}-child`)!.click())
+    return { host, page, handle, start, ask, reply, settle, text: () => handle.toMarkdown().trim() }
+  }
+
+  it('sends the whole document, once until it changes, and answers without touching it', async () => {
+    const { host, page, handle, ask, reply, text } = await open('# 题\n\n第一段\n\n- 甲\n- 乙')
+    const first = await ask('这篇讲了什么？')
+    expect(first.references).toEqual([])
+    expect(first.document).toEqual({ title: '文.md', excerpt: false, blocks: [
+      { number: 1, markdown: '# 题' }, { number: 2, markdown: '第一段' }, { number: 3, markdown: expect.stringMatching(/^[-*] 甲\n+[-*] 乙$/) }] })
+    // Nothing in the sidebar claims that something was quoted.
+    expect(host.querySelector('.ai-reference, .ai-source')).toBeNull()
+    reply('讲了甲和乙。', null)
+    expect(page.querySelector('.editor-ai-decision')).toBeNull()
+    expect((await ask('再短点')).document).toBe('unchanged')
+    reply('甲乙。', null)
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 2))
+    expect((await ask('现在呢')).document.blocks[0].markdown).toBe('# 题新')
+    reply('变了。', null)
+    // A selection comes first.
+    handle.editor.commands.setTextSelection({ from: 6, to: 8 })
+    await vi.waitFor(() => expect(host.querySelector('.ai-reference')).not.toBeNull())
+    const selected = await ask('这是什么')
+    expect(selected.document).toBeUndefined()
+    expect(selected.references).toHaveLength(1)
+    expect(text()).toContain('第一段')
+  })
+
+  it('does not take a document as known when sending it failed', async () => {
+    const { start, ask, host } = await open('正文')
+    start.mockRejectedValueOnce(new Error('offline'))
+    await ask('一')
+    await vi.waitFor(() => expect(host.textContent).toContain('offline'))
+    expect((await ask('二')).document.blocks).toHaveLength(1)
+  })
+
+  it.each([false, true])('changes, adds to and deletes the blocks it names, in place (grouped %s)', async (grouped) => {
+    const { page, handle, ask, reply, settle, text } = await open('第一段\n\n第二段\n\n第三段\n\n第四段', grouped)
+    await ask('把第二段改短')
+    reply('改了', { markdown: '二', reference: null, blocks: { from: 2, to: 2 }, placement: 'replace' })
+    expect(page.querySelector('.editor-ai-removed')).not.toBeNull()
+    expect(text()).toBe('第一段\n\n第二段\n\n第三段\n\n第四段')
+    settle(true)
+    expect(text()).toBe('第一段\n\n二\n\n第三段\n\n第四段')
+    await ask('第三段后面补一句')
+    reply('加了', { markdown: '补充', reference: null, blocks: { from: 3, to: 3 }, placement: 'below' })
+    settle(true)
+    expect(text()).toBe('第一段\n\n二\n\n第三段\n\n补充\n\n第四段')
+    await ask('删掉二和第三段')
+    reply('删了', { markdown: '', reference: null, blocks: { from: 2, to: 3 }, placement: 'replace' })
+    // Only struck through until it is accepted, with nothing empty offered in exchange.
+    expect(page.querySelector('.editor-ai-removed')).not.toBeNull()
+    expect(page.querySelector('.editor-ai-draft')).toBeNull()
+    settle(false)
+    expect(text()).toContain('第三段')
+    await ask('还是删掉')
+    reply('删了', { markdown: '', reference: null, blocks: { from: 2, to: 3 }, placement: 'replace' })
+    settle(true)
+    expect(text()).toBe('第一段\n\n补充\n\n第四段')
+    handle.editor.commands.undo()
+    expect(text()).toBe('第一段\n\n二\n\n第三段\n\n补充\n\n第四段')
+    await ask('全删')
+    reply('删了', { markdown: '', reference: null, blocks: { from: 1, to: 5 }, placement: 'replace' })
+    settle(true)
+    expect(text()).toBe('')
+  })
+
+  it('deletes a selected passage, and leaves blocks alone that were edited meanwhile', async () => {
+    const { page, host, handle, ask, reply, settle, text } = await open('保留这里，删掉这里。\n\n第二段')
+    handle.editor.commands.setTextSelection({ from: 6, to: 11 })
+    await vi.waitFor(() => expect(host.querySelector('.ai-reference span')?.textContent).toBe('删掉这里。'))
+    await ask('删掉')
+    reply('删了', { markdown: '', reference: 1, blocks: null, placement: 'replace' })
+    expect(page.querySelector('.editor-ai-removed')?.textContent).toBe('删掉这里。')
+    settle(true)
+    expect(text()).toBe('保留这里，\n\n第二段')
+
+    handle.editor.commands.setTextSelection(2)
+    await vi.waitFor(() => expect(host.querySelector('.ai-reference')).toBeNull())
+    await ask('改第二段')
+    const end = handle.editor.state.doc.content.size - 1
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('我改过', end))
+    reply('改了', { markdown: '二', reference: null, blocks: { from: 2, to: 2 }, placement: 'replace' })
+    expect(page.querySelector('.editor-ai-decision')).toBeNull()
+    expect(host.querySelector('.ai-notice')).not.toBeNull()
+    expect(text()).toBe('保留这里，\n\n第二段我改过')
+  })
 })

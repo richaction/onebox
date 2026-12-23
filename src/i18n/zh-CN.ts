@@ -428,6 +428,8 @@ export const zhCN = {
   '✓ Confirm': '✓ 确认',
   'Hide changes': '隐藏差异',
   'Put into the document': '写入文档',
+  'Accept': '接受',
+  'Ask about this document, or have it changed…': '问这篇文档，或让 AI 修改…',
   'Show changes': '显示差异',
   'Preview insertion': '预览插入',
   'Preview replacement': '预览替换',
