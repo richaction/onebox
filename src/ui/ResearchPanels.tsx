@@ -2,6 +2,7 @@ import { createSignal, Show, untrack, type ComponentProps } from 'solid-js'
 import type { Topic } from '../core/dailyNews'
 import SourceSearch from './SourceSearch'
 import DailyNewsPanel from './DailyNews'
+import type { XBriefs } from '../io/xBrief'
 
 export function createResearchNavigation() {
   const [view, setView] = createSignal<'search' | 'news'>()
@@ -30,6 +31,7 @@ export function createResearchNavigation() {
 
 type Props = Omit<ComponentProps<typeof SourceSearch>, 'onClose' | 'visible' | 'fromNews' | 'returnToNews'> & {
   navigation: ReturnType<typeof createResearchNavigation>
+  xBriefs?: XBriefs
 }
 
 export default function ResearchPanels(props: Props) {
@@ -39,7 +41,7 @@ export default function ResearchPanels(props: Props) {
       onClose={nav.back} fromNews={nav.request()} returnToNews={nav.news}
       onActivity={props.onActivity} onInsert={props.onInsert} onExternal={props.onExternal} />
     <Show when={nav.view() === 'news' && props.news}>{news =>
-      <DailyNewsPanel news={news()} visible back={nav.close} resume={nav.resume()}
+      <DailyNewsPanel news={news()} x={props.xBriefs} visible back={nav.close} resume={nav.resume()}
         open={url => props.onExternal?.(url)} explore={nav.search} />
     }</Show>
   </>

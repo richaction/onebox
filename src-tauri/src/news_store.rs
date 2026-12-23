@@ -28,6 +28,14 @@ pub enum Request {
     Search {
         query: String,
     },
+    // The daily brief of X posts. It has no shared stories, so each day is one document.
+    XOpen,
+    XLoad {
+        slot: i64,
+    },
+    XSave {
+        brief: Value,
+    },
 }
 
 #[derive(Deserialize)]
@@ -64,7 +72,8 @@ fn initialize(db: &Connection) -> Result<()> {
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS by_version ON appearances(version,slot);
         CREATE INDEX IF NOT EXISTS by_quote ON stories(json_extract(metadata,'$.quote.url'))
-            WHERE json_extract(metadata,'$.quote.url') IS NOT NULL;")
+            WHERE json_extract(metadata,'$.quote.url') IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS x_briefs(slot INTEGER PRIMARY KEY, data TEXT NOT NULL);")
 }
 
 fn invalid() -> rusqlite::Error {
@@ -220,6 +229,12 @@ fn load(db: &Connection, slot: i64) -> Result<Value> {
     Ok(edition)
 }
 
+fn load_x(db: &Connection, slot: i64) -> Result<Value> {
+    decode(db.query_row("SELECT data FROM x_briefs WHERE slot=?", [slot], |r| {
+        r.get(0)
+    })?)
+}
+
 fn execute(db: &mut Connection, request: Request) -> Result<Value> {
     match request {
         Request::Open { legacy, since } => {
@@ -299,6 +314,30 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?;
             return Ok(json!(slots));
         }
+        Request::XOpen => {
+            let slots = db
+                .prepare("SELECT slot FROM x_briefs ORDER BY slot DESC")?
+                .query_map([], |r| r.get::<_, i64>(0))?
+                .collect::<Result<Vec<_>>>()?;
+            // Yesterday's brief tells which posts were already shown.
+            let recent = slots
+                .iter()
+                .take(3)
+                .map(|slot| load_x(db, *slot))
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(json!({"slots":slots,"recent":recent}));
+        }
+        Request::XLoad { slot } => return load_x(db, slot),
+        Request::XSave { brief } => {
+            let slot = brief["slot"].as_i64().ok_or_else(invalid)?;
+            if !brief["items"].is_array() {
+                return Err(invalid());
+            }
+            db.execute(
+                "INSERT OR REPLACE INTO x_briefs VALUES(?,?)",
+                params![slot, brief.to_string()],
+            )?;
+        }
     }
     Ok(Value::Null)
 }
@@ -332,6 +371,23 @@ mod tests {
         ]}],"extra":[{"heat":1,"update":true,"listings":[
             {"feed":"zhihu","externalId":"88","url":"https://www.zhihu.com/question/88","title":"热度","summary":"另一个事件","rank":88}
         ]}]})
+    }
+
+    #[test]
+    fn keeps_one_x_brief_a_day_apart_from_the_boards() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        for (slot, title) in [(1, "a"), (2, "b"), (3, "c"), (4, "d"), (4, "e")] {
+            let brief = json!({"slot":slot,"items":[{"title":title}]});
+            execute(&mut db, Request::XSave { brief }).unwrap();
+        }
+        assert!(execute(&mut db, Request::XSave { brief: json!({"slot":5}) }).is_err());
+        let open = execute(&mut db, Request::XOpen).unwrap();
+        assert_eq!(open["slots"], json!([4, 3, 2, 1]));
+        assert_eq!(open["recent"].as_array().unwrap().len(), 3);
+        assert_eq!(open["recent"][0]["items"][0]["title"], "e");
+        let first = execute(&mut db, Request::XLoad { slot: 1 }).unwrap();
+        assert_eq!(first["items"][0]["title"], "a");
     }
 
     #[test]

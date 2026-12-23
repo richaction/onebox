@@ -158,6 +158,7 @@ pub fn run() {
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,
+            web_page::x_timeline,
             news_store::news_store,
             ai::ai_account,
             ai::ai_usage,

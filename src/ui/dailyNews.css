@@ -12,6 +12,16 @@
 .daily-body nav button span { font-size: 12px; font-variant-numeric: tabular-nums; }
 .sources-heading .daily-more { margin-inline-start: auto; color: var(--ob-text-secondary); }
 .sources-heading .daily-more[aria-expanded=true] { background: var(--ob-bg-hover); color: var(--ob-text); }
+/* The platform is the larger choice; the briefs of the day sit below it. */
+.daily-platforms { display: flex; gap: 20px; margin-bottom: 14px; }
+.daily-body .daily-platforms button { position: relative; padding: 4px 0; border-radius: 0; background: none; font-size: 17px; font-weight: 600; color: var(--ob-text-secondary); }
+.daily-body .daily-platforms button[aria-selected=true] { color: var(--ob-text); box-shadow: 0 2px 0 currentColor; }
+.daily-platforms .news-unread { position: absolute; inset: 4px -9px auto auto; }
+.x-brief-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ob-text-secondary); font-size: 13px; }
+.daily-discussion .x-original { margin: 10px 0; white-space: pre-line; }
+.daily-meta .x-rating { display: inline-flex; gap: 4px; margin-inline-start: auto; }
+.daily-meta .x-rating button { padding: 3px 8px; font-size: 13px; }
+.x-accounts textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: 13px/1.6 ui-monospace, monospace; resize: vertical; }
 .daily-info { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
 .daily-body article { content-visibility: auto; contain-intrinsic-height: auto 210px; display: flex; gap: 14px; padding: 24px 0 14px; border-bottom: 1px solid var(--ob-border); user-select: text; }
 .daily-rank { font: 600 18px/34px ui-monospace, monospace; color: var(--ob-text-secondary); text-align: start; min-width: 30px; }

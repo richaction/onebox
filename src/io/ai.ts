@@ -21,7 +21,7 @@ export type AiEvent =
   | { method: 'item/agentMessage/delta'; params: { threadId: string; turnId: string; itemId: string; delta: string } }
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
 
-export type Purpose = 'layout' | 'subtitles' | 'translation' | 'queries' | 'briefing' | 'match' | 'topic' | 'discover' | 'extract' | 'research' | 'review'
+export type Purpose = 'layout' | 'subtitles' | 'translation' | 'queries' | 'briefing' | 'match' | 'topic' | 'posts' | 'discover' | 'extract' | 'research' | 'review'
 
 export const ai = {
   account: () => invoke<AiAccount | null>('ai_account'),

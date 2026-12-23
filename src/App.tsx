@@ -14,6 +14,7 @@ import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
 import ResearchPanels, { createResearchNavigation } from './ui/ResearchPanels'
 import { createDailyNews } from './io/dailyNews'
+import { createXBriefs } from './io/xBrief'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import { insertSourceClip, type SourceClip } from './core/sourceClips'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
@@ -100,6 +101,8 @@ export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
   const news = desktop ? createDailyNews() : undefined
+  const xBriefs = desktop ? createXBriefs() : undefined
+  const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
   let handle: EditorHandle | undefined
@@ -2175,12 +2178,12 @@ export default function App() {
           <Show when={!!researchActivity() || panelOpen() || (!preview() && !selectionPreview() && !openingEntry())}>
             <button type="button" class="daily-news-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'news' ? 'true' : 'false'} onClick={toggleNews}
-              aria-label={news?.unread() ? t('New daily brief') : t('Daily news')}>
+              aria-label={newsUnread() ? t('New daily brief') : t('Daily news')}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
                 <rect x="2" y="2.5" width="12" height="11" rx="1.6" /><path d="M4.5 5.5h7M4.5 8h7m-7 2.5H9" />
               </svg>
               {t('Daily news')}
-              <Show when={news?.unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
+              <Show when={newsUnread()}><span class="news-unread" title={t('New daily brief')} /></Show>
             </button>
             <button type="button" class="source-search-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
@@ -2207,7 +2210,7 @@ export default function App() {
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
-            <ResearchPanels navigation={navigation} siteSearch={mac} news={news}
+            <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs}
               onActivity={searchActivity} onInsert={insertClip}
               onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
           </Show>

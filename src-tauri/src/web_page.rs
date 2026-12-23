@@ -230,6 +230,7 @@ fn download(href: &str, accept: &str) -> Result<(Url, Vec<u8>), String> {
 }
 
 mod daily_feeds;
+mod x_timeline;
 
 // Scheduled requests are fixed public feeds, independent of the user's queries or documents.
 #[tauri::command]
@@ -238,6 +239,16 @@ pub async fn daily_news_feed(webview: tauri::Webview, feed: String) -> Result<St
         return Err("Invalid window".into());
     }
     tauri::async_runtime::spawn_blocking(move || daily_feeds::fetch(&feed))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn x_timeline(webview: tauri::Webview, handle: String) -> Result<String, String> {
+    if webview.label() != "main" {
+        return Err("Invalid window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || x_timeline::fetch(&handle))
         .await
         .map_err(|e| e.to_string())?
 }

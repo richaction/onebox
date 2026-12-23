@@ -3,10 +3,14 @@ import { allStories, featured, foreign, headlineKey, hours, quoteSite, storyTitl
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
+import type { XBriefs } from '../io/xBrief'
+import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
+import { editXAccounts, XBriefView } from './XBrief'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import './dailyNews.css'
 
+const tabKey = 'onebox.daily-news.tab'
 const label = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
 const publisher: Record<Feed, string> = { x: t('X highlights'), zhihu: t('Zhihu Hot'), zhihu_search: t('Trending searches') }
 const date = (slot: number) => new Date(slot).toLocaleDateString(locale, { month: 'short', day: 'numeric' })
@@ -29,15 +33,6 @@ const metric: Record<Feed, (row: Headline) => string> = {
     row.likes && t('{0} likes', row.likes.toLocaleString(locale)),
     row.reposts && t('{0} reposts', row.reposts.toLocaleString(locale)),
     row.boost && t('{0}× median engagement', row.boost.toFixed(1))].filter(Boolean).join(' · '),
-}
-
-// The only markup in a summary is **bold**. Everything else is shown as text.
-function Rich(props: { text: string }) {
-  const parts = () => {
-    const split = props.text.split('**')
-    return split.length % 2 ? split : [split.join('')]
-  }
-  return <>{parts().map((part, i) => i % 2 ? <strong>{part}</strong> : part)}</>
 }
 
 function Discussion(props: { analysis: Analysis; open: (url: string) => void }) {
@@ -77,6 +72,7 @@ function Discussion(props: { analysis: Analysis; open: (url: string) => void }) 
 
 export default function DailyNewsPanel(props: {
   news: DailyNews
+  x?: XBriefs
   visible: boolean
   back: () => void
   open: (url: string) => void
@@ -84,7 +80,15 @@ export default function DailyNewsPanel(props: {
   explore: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
+  const x = untrack(() => props.x)
   let resume = untrack(() => props.resume)
+  // Coming back from a related search always returns to the topic it started from.
+  const [tab, setTab] = createSignal<'zhihu' | 'x'>(x && !resume && localStorage.getItem(tabKey) === 'x' ? 'x' : 'zhihu')
+  const show = (next: 'zhihu' | 'x') => {
+    setTab(next)
+    try { localStorage.setItem(tabKey, next) } catch { /* Session only. */ }
+    scroller.scrollTop = 0
+  }
   const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
   const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
   const [keyword, setKeyword] = createSignal(resume?.keyword ?? '')
@@ -152,6 +156,11 @@ export default function DailyNewsPanel(props: {
   let scroller!: HTMLDivElement
   function actions() {
     const items: ContextAction[] = []
+    if (x && tab() === 'x') {
+      if (x.status() !== 'working') items.push({ label: t('Refresh X brief'), run: x.refresh })
+      items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
+      return items
+    }
     if (!news.busy() && current() === news.editions()[0]) items.push({ label: t('Refresh trends'), run: news.refresh })
     if (!finding()) items.push({ label: t('Search news history'), run: () => {
       setFinding(true)
@@ -189,7 +198,7 @@ export default function DailyNewsPanel(props: {
     const timer = setTimeout(() => card.classList.remove('daily-returned'), 1800)
     return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
   })
-  createEffect(() => props.visible && !keyword() && current()?.fetched, fetched => {
+  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current()?.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
   const showLatest = () => {
@@ -206,7 +215,7 @@ export default function DailyNewsPanel(props: {
         </svg>
       </button>
       <strong>{t('Daily news')}</strong>
-      <Show when={news.unread() && current() !== news.editions()[0]}>
+      <Show when={tab() === 'zhihu' && news.unread() && current() !== news.editions()[0]}>
         <button class="source-updates" onClick={showLatest}>{t('Latest brief')} ↑</button>
       </Show>
       <Show when={actions().length}>
@@ -231,6 +240,18 @@ export default function DailyNewsPanel(props: {
     }</Show>
     <div class="daily-scroll" ref={scroller}>
       <div class="daily-body">
+        <Show when={x}>{briefs =>
+          <div class="daily-platforms" role="tablist" aria-label={t('Daily news')}>
+            <button type="button" role="tab" aria-selected={tab() === 'zhihu' ? 'true' : 'false'} onClick={() => show('zhihu')}>
+              {t('Zhihu trends')}<Show when={tab() !== 'zhihu' && news.unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
+            </button>
+            <button type="button" role="tab" aria-selected={tab() === 'x' ? 'true' : 'false'} onClick={() => show('x')}>
+              {t('X trends')}<Show when={tab() !== 'x' && briefs().unread()}><span class="news-unread" title={t('New daily brief')} /></Show>
+            </button>
+          </div>
+        }</Show>
+        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} news={news} visible={props.visible} open={props.open} />}</Show>
+        <Show when={tab() === 'zhihu'}>
         <Show when={finding()}>
           <form class="daily-history" onSubmit={e => { e.preventDefault(); void find(String(new FormData(e.currentTarget).get('q') ?? '')) }}>
             <input type="search" name="q" value={keyword()} placeholder={t('Search news history')} aria-label={t('Search news history')} />
@@ -348,6 +369,7 @@ export default function DailyNewsPanel(props: {
             </div>
           </article>
         }</For>
+        </Show>
       </div>
     </div>
   </section>
