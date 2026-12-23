@@ -13,11 +13,11 @@ import WorkspaceResizeHandle, { initialSidebarWidth } from '../src/ui/WorkspaceR
 
 it.each([
   { reference: 1, kind: 'selection', marker: '.editor-ai-added', markdown: 'onebox 文档', proposal: 'Onebox', result: 'Onebox 文档' },
-  { reference: null, kind: 'selection', marker: '.editor-ai-block-change', markdown: 'onebox 文档', proposal: 'Onebox', result: 'onebox 文档\n\nOnebox' },
+  { reference: null, kind: 'selection', marker: '.editor-ai-draft', markdown: 'onebox 文档', proposal: 'Onebox', result: 'onebox 文档\n\nOnebox' },
   { reference: 1, kind: 'page', marker: 'p .editor-ai-added', markdown: '# 标题\n\n第一段旧内容。\n\n第二段旧内容。',
     proposal: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。',
     result: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。' },
-] as const)('writes a finished revision into the document and can take it back ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
+] as const)('shows a finished revision in the document and writes it only when accepted ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
   let receive!: (event: AiEvent) => void
   const mocks = [
     vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} }),
@@ -57,8 +57,17 @@ it.each([
       }) },
     } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-    // Written at once, without a preview to confirm.
-    expect(page.querySelector(marker)).toBeNull()
+    const settle = (label: string) => afterUiEvent(() => page.querySelector<HTMLButtonElement>(`.editor-ai-decision [aria-label="${label}"]`)!.click())
+    expect(page.querySelector(marker)).not.toBeNull()
+    expect(handle.toMarkdown()).toBe(markdown)
+    // ✕ leaves everything as it was, and the suggestion can be looked at again.
+    settle('放弃')
+    expect(page.querySelector(marker + ', .editor-ai-decision')).toBeNull()
+    expect(handle.toMarkdown()).toBe(markdown)
+    expect(onUpdate).not.toHaveBeenCalled()
+    afterUiEvent(() => action('查看建议')!.click())
+    settle('插入')
+    expect(page.querySelector(marker + ', .editor-ai-decision')).toBeNull()
     expect(handle.toMarkdown()).toBe(result)
     expect(onUpdate).toHaveBeenCalledOnce()
     expect(host.querySelector('.ai-change')?.textContent).toContain('已生成建议')
@@ -499,7 +508,7 @@ it('requests the Fast tier only when Fast mode is on and the model has it', asyn
   expect(serviceTier({ model: 'n' }, true)).toBeUndefined()
 })
 
-it('shows the steps while it works, writes into an empty document and folds the steps afterwards', async () => {
+it('shows the steps while it works, drafts into an empty document and folds the steps afterwards', async () => {
   let receive!: (event: AiEvent) => void
   vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} })
   vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
@@ -543,11 +552,28 @@ it('shows the steps while it works, writes into an empty document and folds the 
     receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
       item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '已写入分析。', revision: { reference: null, markdown: '# 分析\n\n正文', placement: 'below' } }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    expect(handle.toMarkdown().trim()).toBe('')
+    expect(page.querySelector('.editor-ai-draft h1')?.textContent).toBe('分析')
+    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:last-child')!.click())
     expect(handle.toMarkdown().trim()).toBe('# 分析\n\n正文')
     expect(text()).toMatch(/^用时 \d+ 秒$/)
     afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-process-heading')!.click())
     expect(host.querySelectorAll('.ai-process li')).toHaveLength(3)
     handle.editor.commands.undo()
+    expect(handle.toMarkdown().trim()).toBe('')
+
+    // A plain answer stays in the sidebar until it is wanted in the document.
+    input.value = '这是什么？'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    afterUiEvent(() => send().click())
+    await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+    receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'b', type: 'agentMessage', text: JSON.stringify({ answer: '一个写作工具。', revision: null }) } } })
+    afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    expect(page.querySelector('.editor-ai-draft')).toBeNull()
+    afterUiEvent(() => [...host.querySelectorAll('button')].find(button => button.textContent === '写入文档')!.click())
+    expect(page.querySelector('.editor-ai-draft')?.textContent?.trim()).toBe('一个写作工具。')
+    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:first-child')!.click())
+    expect(page.querySelector('.editor-ai-draft')).toBeNull()
     expect(handle.toMarkdown().trim()).toBe('')
   } finally {
     dispose()
@@ -617,6 +643,8 @@ it('follows the selection while it is open, and sends what is selected then', as
     receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
       item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '好了', revision: { reference: 1, markdown: '文字', placement: 'replace' } }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    expect(handle.toMarkdown().trim()).toBe('第一段内容\n\n第二段内容')
+    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:last-child')!.click())
     expect(handle.toMarkdown().trim()).toBe('第一段文字\n\n第二段内容')
   } finally {
     dispose()

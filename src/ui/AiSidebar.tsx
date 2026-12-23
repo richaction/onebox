@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
-  aiReferenceRange, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
+  applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiRevisionPreview, undoAiRevision,
   type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
@@ -284,7 +284,8 @@ export default function AiSidebar(props: {
       error: error ?? (status === 'done' && !output.answer && !output.revision ? t('No response. Try again.') : undefined),
     })
     const message = messages[current.index]
-    if (output.revision && message) writeRevision(current.index, { ...message, revision: output.revision })
+    // Shown in the document as a draft. The reader settles it there with ✕ or ✓.
+    if (output.revision && message) previewRevision(current.index, undefined, { ...message, revision: output.revision })
     scrollLatest()
   }
 
@@ -554,26 +555,6 @@ export default function AiSidebar(props: {
   const usualMethod = (revision: AiRevision, reference?: AiReference): AiRevisionMethod =>
     reference?.anchor && !reference.shortened && revision.placement !== 'below' ? 'replace' : 'below'
 
-  /** Puts a finished change into the document. One that no longer fits is offered as a preview instead. */
-  function writeRevision(index: number, message: Message) {
-    const editor = props.editor()
-    const { revision } = message
-    if (!editor || !revision) return
-    const reference = changeReference(message)
-    clearRevisionPreview()
-    let undo: AiUndo | undefined
-    try { undo = applyAiRevision(editor, revision, usualMethod(revision, reference), reference, message.request.insertion) }
-    catch { /* The preview says what is wrong. */ }
-    if (!undo) {
-      if (props.open) previewRevision(index, undefined, message)
-      return
-    }
-    updateMessage(index, { undo: markRaw(undo), change: 'applied' })
-    const range = aiReferenceRange(editor, { anchor: undo.anchor })
-    const changed = range && editor.view.nodeDOM(range.from)
-    if (changed instanceof HTMLElement) changed.scrollIntoView?.({ block: 'nearest' })
-  }
-
   function previewRevision(index: number, requestedMethod?: AiRevisionMethod, message = messages[index]) {
     const editor = props.editor()
     if (!editor || !message?.revision || message.change) return
@@ -581,11 +562,12 @@ export default function AiSidebar(props: {
     const method = requestedMethod ?? usualMethod(message.revision, reference)
     clearRevisionPreview()
     try {
-      if (showAiRevisionPreview(editor, previewOwner, message.revision, method, reference, message.request.insertion)) {
+      if (showAiRevisionPreview(editor, previewOwner, message.revision, method, reference, message.request.insertion,
+        accepted => accepted ? confirmRevision(index) : dismissRevision(index))) {
         setActivePreview({ index, method, editor })
         setNotice('')
         updateMessage(index, { previewHidden: false })
-        const marker = editor.view.dom.querySelector('.editor-ai-removed, .editor-ai-added')
+        const marker = editor.view.dom.querySelector('.editor-ai-removed, .editor-ai-added, .editor-ai-draft')
         marker?.scrollIntoView?.({ block: 'nearest' })
         return
       }
@@ -597,6 +579,22 @@ export default function AiSidebar(props: {
     if (activePreview()?.index !== index) return
     clearRevisionPreview()
     updateMessage(index, { previewHidden: true })
+  }
+
+  function dismissRevision(index: number) {
+    if (activePreview()?.index === index) clearRevisionPreview()
+    updateMessage(index, { change: 'dismissed', reviewing: false })
+  }
+
+  /** Offers a plain answer as a draft for the document, too. */
+  function draftAnswer(index: number) {
+    const message = messages[index]
+    if (!message?.text) return
+    // Reference numbers mean nothing outside this conversation.
+    const markdown = message.request.references.length ? message.text.replace(/\s?\[\d+\](?!\()/gu, '') : message.text
+    const revision: AiRevision = { markdown, reference: null, placement: 'below' }
+    updateMessage(index, { revision, change: undefined })
+    previewRevision(index, 'below', { ...message, revision, change: undefined })
   }
 
   function showLatestRevision() {
@@ -649,7 +647,8 @@ export default function AiSidebar(props: {
   }
 
   createEffect(() => props.open, (open) => {
-    if (!open) { setMenu(undefined); untrack(clearRevisionPreview); return }
+    // A draft stays in the document until it is settled there.
+    if (!open) { setMenu(undefined); return }
     if (!initialized) void untrack(refreshAccount)
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
@@ -861,9 +860,7 @@ export default function AiSidebar(props: {
                           </Show>
                           <button type="button" class="ai-subtle" aria-expanded={message().reviewing ? 'true' : 'false'}
                             onClick={() => updateMessage(index, { reviewing: !message().reviewing })}>{message().reviewing ? t('Collapse editor') : t('Edit suggestion')}</button>
-                          <Show when={activePreview()?.index !== index}>
-                            <button type="button" class="ai-subtle" onClick={() => updateMessage(index, { change: 'dismissed', reviewing: false })}>{t('Discard')}</button>
-                          </Show>
+                          <button type="button" class="ai-subtle" onClick={() => dismissRevision(index)}>{t('Discard')}</button>
                         </div>
                       </Show>
                       <Show when={message().change === 'dismissed' || message().change === 'undone'}>
@@ -875,6 +872,9 @@ export default function AiSidebar(props: {
                 <Show when={message().status !== 'working'}>
                   <div class="ai-row ai-reply-actions">
                     <Show when={message().text}><button type="button" class="ai-subtle" onClick={() => void copy(message().text)}>{t('Copy response')}</button></Show>
+                    <Show when={message().text && !message().revision && message().status === 'done'}>
+                      <button type="button" class="ai-subtle" onClick={() => draftAnswer(index)}>{t('Put into the document')}</button>
+                    </Show>
                     <Show when={message().status === 'failed' || message().status === 'stopped' || message().error}>
                       <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
                     </Show>

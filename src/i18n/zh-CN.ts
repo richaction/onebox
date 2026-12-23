@@ -427,6 +427,7 @@ export const zhCN = {
   'Edit suggested Markdown': '编辑建议的 Markdown',
   '✓ Confirm': '✓ 确认',
   'Hide changes': '隐藏差异',
+  'Put into the document': '写入文档',
   'Show changes': '显示差异',
   'Preview insertion': '预览插入',
   'Preview replacement': '预览替换',
