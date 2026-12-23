@@ -731,7 +731,7 @@ function openRootCheck(element: HTMLElement) {
   afterUiEvent(() => sidebarAction(element, '附件检查…')!.click())
 }
 
-it('checks assets manually after saving and only trashes confirmed unused files', async () => {
+it('checks assets manually after saving and only trashes selected unused files', async () => {
   const { write } = setup('第一版')
   const other = '/notes-extra'
   vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, folders: [other], entries: [doc] })
@@ -754,19 +754,15 @@ it('checks assets manually after saving and only trashes confirmed unused files'
   editor.view.dispatch(editor.state.tr.insertText('新内容', 1))
   expect(scan).not.toHaveBeenCalled()
   openRootCheck(element)
-  await vi.waitFor(() => expect(element.querySelector('.asset-check-row')?.textContent).toContain('free.pdf'))
+  // Broken links come first.
+  await vi.waitFor(() => expect(element.querySelector('.asset-check-row')?.textContent).toContain('gone.pdf'))
   expect(write).toHaveBeenCalledBefore(scan)
   expect(scan).toHaveBeenCalledTimes(1)
   click('.asset-check-filters button:first-child')
   expect(element.querySelectorAll('.asset-check-row')).toHaveLength(3)
   expect(element.querySelectorAll('.asset-check-row input')).toHaveLength(1)
   click('.asset-check footer input')
-  click('.asset-check footer .workspace-trash-confirm')
   expect(trash).not.toHaveBeenCalled()
-  expect(element.querySelectorAll('.asset-check-row')).toHaveLength(1)
-  click('.asset-check footer button:first-of-type')
-  expect(trash).not.toHaveBeenCalled()
-  click('.asset-check footer .workspace-trash-confirm')
   click('.asset-check footer .workspace-trash-confirm')
   await vi.waitFor(() => expect(element.querySelector('.asset-check-notice')?.textContent).toContain('1 个附件'))
   expect(trash).toHaveBeenCalledExactlyOnceWith([root, other], [{ path: unused, version: 'free' }])
@@ -774,7 +770,7 @@ it('checks assets manually after saving and only trashes confirmed unused files'
   expect(element.querySelector('.asset-check-row')).toBeNull()
 })
 
-it('offers checks only on roots and scopes nested assets to the selected linked root', async () => {
+it('offers the check on every folder and scopes nested assets to the selected linked root', async () => {
   setup('第一版')
   const folder = { path: root + '/assets', directory: true, name: 'assets', markdown: false }
   const linked = '/notes-extra'
@@ -794,10 +790,8 @@ it('offers checks only on roots and scopes nested assets to the selected linked 
     .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
   rightClick(folder.path)
   expect(sidebarAction(element, '新建文件…')).toBeTruthy()
-  expect(sidebarAction(element, '清理未引用附件…')).toBeTruthy()
-  expect(sidebarAction(element, '附件检查…')).toBeUndefined()
+  expect(sidebarAction(element, '附件检查…')).toBeTruthy()
   rightClick(linked)
-  expect(sidebarAction(element, '清理未引用附件…')).toBeUndefined()
   afterUiEvent(() => sidebarAction(element, '附件检查…')!.click())
   await vi.waitFor(() => expect(element.querySelectorAll('.asset-check-row')).toHaveLength(2))
   expect(element.querySelector('.asset-check header span')?.textContent).toBe('notes-extra')
@@ -1116,6 +1110,12 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     afterUiEvent(() => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(pane.querySelector('.md-find')).toBeNull()
     expect(pane.querySelector('.md-hit')).toBeNull()
+    expect(element.querySelector('.editor-search-split')).toBeTruthy()
+  } finally {
+    localStorage.removeItem('onebox.sourceSearch.recent')
+    localStorage.removeItem('onebox:research-note-share')
+  }
+})
 
 it('pastes a video with merged captions as a file of its own, keeping its size', async () => {
   setup('第一版')
@@ -1133,10 +1133,4 @@ it('pastes a video with merged captions as a file of its own, keeping its size',
   expect(JSON.stringify(editor.getJSON())).toContain('width=60')
   expect(JSON.stringify(editor.getJSON())).not.toContain('assets/a.mp4')
   rememberMedia()
-})
-    expect(element.querySelector('.editor-search-split')).toBeTruthy()
-  } finally {
-    localStorage.removeItem('onebox.sourceSearch.recent')
-    localStorage.removeItem('onebox:research-note-share')
-  }
 })

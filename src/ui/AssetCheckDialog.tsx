@@ -23,6 +23,7 @@ const bytes = (size: number) => {
 
 export default function AssetCheckDialog(props: {
   actions: AssetCheckActions
+  /** A workspace root or a folder in it, with all its subfolders. The scan always covers the whole workspace. */
   folder: string
   owner: (path: string) => string | undefined
   onOpen: (entry: WorkspaceEntry) => void
@@ -34,24 +35,27 @@ export default function AssetCheckDialog(props: {
   const [report, setReport] = createSignal<AssetReport>()
   const [choice, setFilter] = createSignal<Filter>()
   const [selected, setSelected] = createSignal(new Set<string>())
-  const [confirming, setConfirming] = createSignal(false)
   const [busy, setBusy] = createSignal('')
   const [error, setError] = createSignal('')
   const [notice, setNotice] = createSignal('')
   const [limit, setLimit] = createSignal(80)
+  const inScope = (path: string, sources: AssetSource[]) => {
+    if (props.owner(props.folder) === props.folder) return props.owner(path) === props.folder
+    const within = (file: string) => file.startsWith(props.folder + (props.folder.includes('\\') ? '\\' : '/'))
+    return within(path) || sources.some(source => within(source.document))
+  }
   const rows = createMemo(() => Object.entries(report()?.assets ?? {}).flatMap(([path, asset]) => {
-    // Check references across roots, but list and clean only the selected root's assets.
-    if (props.owner(path) !== props.folder) return []
+    // References count across all roots, but only what belongs to the chosen scope is listed and cleaned.
+    if (!inScope(path, asset.sources)) return []
     const entry = { path, name: nameOf(path), directory: false, markdown: false }
     const kind = !asset.version ? 'missing' : asset.sources.length ? 'used' : 'unused'
     return [{ ...asset, entry, kind }]
   }).sort((a, b) => b.size - a.size))
   const unused = createMemo(() => rows().filter(row => row.kind === 'unused'))
-  const filter = createMemo(() => choice() ?? (unused().length ? 'unused' : rows().some(row => row.kind === 'missing') ? 'missing' : 'all'))
+  const filter = createMemo(() => choice() ?? (rows().some(row => row.kind === 'missing') ? 'missing' : unused().length ? 'unused' : 'all'))
   const chosen = createMemo(() => unused().filter(row => selected().has(row.entry.path)))
   const total = (items: ReturnType<typeof rows>) => bytes(items.reduce((size, row) => size + row.size, 0))
   const visible = createMemo(() => filter() === 'all' ? rows() : rows().filter(row => row.kind === filter()))
-  const displayed = createMemo(() => confirming() ? chosen() : visible())
   const canClean = () => !busy() && report()?.issues.length === 0
   const shortPath = (path: string) => {
     const root = props.owner(path)
@@ -59,7 +63,6 @@ export default function AssetCheckDialog(props: {
   }
   const reset = () => {
     setSelected(new Set<string>())
-    setConfirming(false)
     setLimit(80)
     list.scrollTop = 0
   }
@@ -75,7 +78,6 @@ export default function AssetCheckDialog(props: {
     setNotice('')
     try { await action() }
     catch (e) {
-      setConfirming(false)
       setError(e instanceof Error ? e.message : String(e))
     } finally { setBusy('') }
   }
@@ -85,7 +87,7 @@ export default function AssetCheckDialog(props: {
   })
   const clean = () => run(async () => {
     const current = report()
-    if (!current || !canClean() || !confirming() || !chosen().length) return
+    if (!current || !canClean() || !chosen().length) return
     setBusy(t('Rechecking references and moving to Trash…'))
     const items = chosen().map(row => ({ path: row.entry.path, version: row.version! }))
     reset()
@@ -111,9 +113,7 @@ export default function AssetCheckDialog(props: {
     return next
   })
   const close = () => {
-    if (busy()) return
-    if (confirming()) setConfirming(false)
-    else props.onClose()
+    if (!busy()) props.onClose()
   }
 
   return (
@@ -126,7 +126,7 @@ export default function AssetCheckDialog(props: {
       </header>
       <div class="asset-check-filters" role="group" aria-label={t('Filter assets')}>
         <For each={filters}>{kind => (
-          <button type="button" disabled={!!busy() || confirming()} aria-pressed={filter() === kind ? 'true' : 'false'}
+          <button type="button" disabled={!!busy()} aria-pressed={filter() === kind ? 'true' : 'false'}
             onClick={() => { reset(); setFilter(kind) }}>
             {labels[kind]} <b>{String(kind === 'all' ? rows().length : rows().filter(row => row.kind === kind).length)}</b>
           </button>
@@ -147,14 +147,14 @@ export default function AssetCheckDialog(props: {
       <div class="asset-check-list" ref={list}>
         <Show when={!busy()} fallback={<p role="status">{busy()}</p>}>
           <Show when={report() && !visible().length}><p>{empty[filter()]}</p></Show>
-          <For each={displayed().slice(0, limit())}>{row => (
+          <For each={visible().slice(0, limit())}>{row => (
             <div class="asset-check-row">
-              <Show when={row.kind === 'unused' && !confirming()} fallback={<span />}>
+              <Show when={row.kind === 'unused'} fallback={<span />}>
                 <input type="checkbox" aria-label={t('Select {0}', row.entry.name)} checked={selected().has(row.entry.path)}
                   disabled={!canClean()} onChange={() => toggle(row.entry.path)} />
               </Show>
               <button class="asset-check-file" type="button" title={row.entry.path}
-                disabled={row.kind === 'missing' || confirming()}
+                disabled={row.kind === 'missing'}
                 onClick={() => { props.onClose(); props.onOpen(row.entry) }}>
                 <Show when={row.version} fallback={<span class="selection-preview-thumbnail">?</span>}>
                   <FileThumbnail entry={row.entry} root={props.owner(row.entry.path)} />
@@ -181,30 +181,22 @@ export default function AssetCheckDialog(props: {
               </Show>
             </div>
           )}</For>
-          <Show when={displayed().length > limit()}>
+          <Show when={visible().length > limit()}>
             <button type="button" onClick={() => setLimit(n => n + 80)}>{t('Show more')}</button>
           </Show>
         </Show>
       </div>
       <footer>
-        <Show when={confirming()} fallback={
-          <>
-            <Show when={unused().length && (filter() === 'all' || filter() === 'unused')}>
-              <label><input type="checkbox" aria-label={t('Select all unused assets')} disabled={!canClean()}
-                checked={chosen().length === unused().length}
-                onChange={event => setSelected(new Set(event.currentTarget.checked ? unused().map(row => row.entry.path) : []))} />
-                {t('Select all unused')}</label>
-              <span>{chosen().length ? t('Selected {0} · {1}', chosen().length, total(chosen())) : t('Total {0}', total(unused()))}</span>
-            </Show>
-            <button type="button" disabled={!!busy()} onClick={() => void run(scan)}>{t('Rescan')}</button>
-            <button type="button" class="workspace-confirm workspace-trash-confirm" disabled={!canClean() || !chosen().length}
-              onClick={() => { list.scrollTop = 0; setConfirming(true) }}>{t('Move to Trash…')}</button>
-          </>
-        }>
-          <span>{t('Move {0} items ({1}) to Trash? Check that other apps, HTML, wiki links and documents outside the workspace do not use them.', chosen().length, total(chosen()))}</span>
-          <button type="button" onClick={() => setConfirming(false)}>{t('Cancel')}</button>
-          <button type="button" class="workspace-confirm workspace-trash-confirm" onClick={() => void clean()}>{t('Confirm move to Trash')}</button>
+        <Show when={unused().length && (filter() === 'all' || filter() === 'unused')}>
+          <label><input type="checkbox" aria-label={t('Select all unused assets')} disabled={!canClean()}
+            checked={chosen().length === unused().length}
+            onChange={event => setSelected(new Set(event.currentTarget.checked ? unused().map(row => row.entry.path) : []))} />
+            {t('Select all unused')}</label>
+          <span>{chosen().length ? t('Selected {0} · {1}', chosen().length, total(chosen())) : t('Total {0}', total(unused()))}</span>
         </Show>
+        <button type="button" disabled={!!busy()} onClick={() => void run(scan)}>{t('Rescan')}</button>
+        <button type="button" class="workspace-confirm workspace-trash-confirm" disabled={!canClean() || !chosen().length}
+          onClick={() => void clean()}>{t('Move to Trash')}</button>
       </footer>
     </dialog>
   )

@@ -1,10 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { createComponent } from 'solid-js'
-import { render } from '@solidjs/web'
 import { desktopWorkspace } from '../src/io/tauri'
 import { openAssetCleanup } from '../src/ui/assetCleanup'
-import WorkspaceSidebar from '../src/ui/WorkspaceSidebar'
-import { afterUiEvent } from './uiEvents'
 
 const items = [
   { name: '1234567890ab.mp4', bytes: 21062773, hash: 'one' },
@@ -16,30 +12,6 @@ const boxes = () => [...document.querySelectorAll<HTMLInputElement>('.asset-clea
 afterEach(() => {
   vi.restoreAllMocks()
   document.body.replaceChildren()
-})
-
-it('offers cleanup in the assets folder menu only', () => {
-  const host = document.body.appendChild(document.createElement('div'))
-  const onCleanAssets = vi.fn()
-  const dispose = render(() => createComponent(WorkspaceSidebar, {
-    workspace: { root: '/work', entries: ['docs', 'assets'].map(name => ({
-      name, path: '/work/' + name, directory: true, markdown: false,
-    })) },
-    visible: true, restoring: false, active: null, revision: 0, onCleanAssets,
-    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
-    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
-  }), host)
-  const show = (folder: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(
-    '[data-workspace-entry="/work/' + folder + '"] > .workspace-row-action')!.click())
-  try {
-    show('docs')
-    expect(button('清理未引用附件…')).toBeUndefined()
-    show('assets')
-    afterUiEvent(() => button('清理未引用附件…').click())
-    expect(onCleanAssets).toHaveBeenCalledExactlyOnceWith('/work/assets')
-  } finally {
-    dispose()
-  }
 })
 
 it('moves only explicitly checked attachments after saving, with Windows paths', async () => {

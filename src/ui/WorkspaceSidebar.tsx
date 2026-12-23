@@ -89,7 +89,6 @@ export default function WorkspaceSidebar(props: {
   onOpenWorkspace: () => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
-  onCleanAssets?: (folder: string) => void
   assetCheck?: AssetCheckActions
   onTrash: (entry: WorkspaceEntry) => Promise<void>
   onRename: (entry: WorkspaceEntry, stem: string) => Promise<string>
@@ -719,11 +718,12 @@ export default function WorkspaceSidebar(props: {
         } },
       )
       if (clipboard() || props.onPasteSystem) actions.push({ label: t('Paste'), run: () => void paste(entry.path) })
-      if (props.assetCheck && isRoot(entry.path)) {
+      if (props.assetCheck) {
         actions.push({ label: t('Check assets…'), run: () => setAssetFolder(entry.path) })
-      } else if (props.onCleanAssets && entry.name === 'assets' && !isRoot(entry.path)) {
-        actions.push({ label: t('Clean up unused attachments…'), separator: true, run: () => props.onCleanAssets?.(entry.path) })
       }
+    } else if (available && entry.markdown && items.length === 1 && parent && props.assetCheck) {
+      // The same as on the folder that holds the document.
+      actions.push({ label: t('Check assets…'), run: () => setAssetFolder(parent) })
     }
     if (available && !isRoot(entry.path)) {
       const noun = items.length > 1 ? t('{0} selected files', items.length) : entry.directory ? t('Folder') : t('File')
