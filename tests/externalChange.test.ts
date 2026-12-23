@@ -1162,21 +1162,24 @@ it('opens and closes the AI sidebar of an empty document even if the window neve
   } finally { isFullscreen.mockImplementation(async () => true) }
 })
 
-it('sends the whole document to the AI sidebar when nothing is selected', async () => {
+it('opens the AI sidebar from the menu like its button, and takes only a selection along', async () => {
   setup('第一版')
   const element = mount()
-  await openDocument(element)
+  const editor = await openDocument(element)
   const send = () => {
     afterUiEvent(() => element.querySelector('.ProseMirror p')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
     afterUiEvent(() => [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role=option]')].find(el => el.textContent?.includes('发送到 AI 侧栏'))!.click())
   }
   send()
   await vi.waitFor(() => expect(element.querySelector('#onebox-ai-sidebar')!.hasAttribute('inert')).toBe(false), 2000)
-  await vi.waitFor(() => expect(element.querySelector('.ai-reference strong')?.textContent).toBe('doc.md'))
-  expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一版')
-  // With the sidebar open already, it is quoted just the same.
-  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.ai-reference > .ai-subtle')!.click())
   expect(element.querySelector('.ai-reference')).toBeNull()
+  // With the sidebar open already, a selection is quoted just the same.
+  editor.commands.setTextSelection({ from: 1, to: 3 })
+  vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
   send()
-  await vi.waitFor(() => expect(element.querySelector('.ai-reference strong')?.textContent).toBe('doc.md'))
+  await vi.waitFor(() => expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一'))
+  // Opening it once more without a selection keeps what was quoted.
+  editor.commands.setTextSelection(4)
+  send()
+  expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一')
 })

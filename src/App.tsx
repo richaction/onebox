@@ -438,12 +438,12 @@ export default function App() {
   }
 
   const sendToAiSidebar = (range?: Range, kind: 'selection' | 'block' = 'selection') => {
-    // The same as the AI button, taking along the selection or else the whole document, unless it is empty.
+    // The same as the AI button. Only a selection goes along.
     openAi()
     const document = path()
     const editor = handle?.editor
-    if (!document || !editor || preview() || loading()) return
-    const reference = captureAiReference(editor, range ? kind : 'page', nameOf(document), range)
+    if (!document || !editor || !range || preview() || loading()) return
+    const reference = captureAiReference(editor, kind, nameOf(document), range)
     if (reference) setAiQuote({ path: document, reference })
   }
   const consumeAiQuote = () => {
