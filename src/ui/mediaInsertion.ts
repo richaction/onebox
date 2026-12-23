@@ -31,14 +31,15 @@ function xMotionCandidate(link?: string) {
 const button = (label: string, action: () => void, primary = false) =>
   dialogButton(label, action, primary ? 'primary' : 'secondary')
 
-export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: () => string | null, tray: HTMLElement) {
+export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: () => string | null, tray: HTMLElement,
+  insertFiles?: (files: string[], range: Range | 'end') => void) {
   const key = new PluginKey<Anchor | null>('onebox-' + kind + '-import')
   const isImage = kind === 'image'
   const isArticle = kind === 'article'
   const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; local?: string; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
+  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; local?: string; files?: string[]; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
   let current: ImportJob | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
@@ -328,6 +329,15 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     caption.input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const submit = (value: string) => {
       if (current !== job || input.disabled || confirm.disabled) return
+      if (job.files) {
+        // Several files go in one after another, as if they had been dropped on the document.
+        const files = job.files
+        const tracked = key.getState(editor.state)
+        const range = job.append || !tracked ? 'end' : { from: tracked.from, to: tracked.to }
+        finish()
+        insertFiles?.(files, range)
+        return
+      }
       const link = job.local ? undefined : sharedHttpsLink(value)
       if (!job.local && !link) { setError(t('No HTTPS URL found. Check the link and try again.')); input.focus(); return }
       if (isArticle && !xPostLink(link!)) { setError(t('Paste a post link from x.com or twitter.com')); input.focus(); return }
@@ -482,6 +492,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     }
     input.addEventListener('input', event => {
       job.local = undefined
+      job.files = undefined
       tileTitle.textContent = t('Choose local file')
       confirm.disabled = !input.value.trim()
       // A pasted link is complete. Only typing is worth waiting for.
@@ -505,15 +516,23 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     local.append(icon(isImage ? 'image' : 'film'), tileText, icon('chevron'))
     local.onclick = async () => {
       try {
-        const file = await open({ multiple: false, filters: [{ name: label, extensions: isImage ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS }] })
+        const picked = await open({ multiple: !!insertFiles, filters: [{ name: label, extensions: isImage ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS }] })
         if (current !== job) return
-        if (typeof file !== 'string') return
-        job.local = file
+        const files = Array.isArray(picked) ? picked : picked ? [picked] : []
+        const [file] = files
+        if (!file) return
+        job.files = files.length > 1 ? files : undefined
+        job.local = job.files ? undefined : file
         input.value = ''
         recognize(0)
         setError()
-        if (isImage) preview?.show(desktopAttachments.stagedUrl(file))
-        tileTitle.textContent = file.split(/[/\\]/).at(-1) ?? file
+        if (isImage && !job.files) preview?.show(desktopAttachments.stagedUrl(file))
+        tileTitle.textContent = job.files ? t('{0} files selected', files.length) : file.split(/[/\\]/).at(-1) ?? file
+        if (job.files) {
+          // A caption belongs to one file. Each can get its own afterwards.
+          extra.hidden = true
+          confirm.textContent = t('Insert {0} files', files.length)
+        }
         confirm.disabled = false
         confirm.focus()
       } catch (e) {

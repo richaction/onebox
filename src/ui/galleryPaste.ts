@@ -1,5 +1,7 @@
 import { IMAGE_EXTENSIONS } from '../core/mediaLinks'
 import { clipboardFiles } from '../core/pastedImages'
+import { mayBeCopied } from '../core/mediaClipboard'
+import { isVideoFile } from '../core/video'
 
 /** The gallery can have focus on a tile, its portaled toolbar, or the page itself. */
 export function bindGalleryPaste(grid: HTMLElement, toolbar: () => HTMLElement | undefined,
@@ -43,11 +45,18 @@ export function bindGalleryPaste(grid: HTMLElement, toolbar: () => HTMLElement |
     if (!data || event.defaultPrevented) return
     if (receiver && event.target === receiver) event.preventDefault()
     else if (!accepts(event)) return
-    const images = clipboardFiles(data).filter(file => file.type.startsWith('image/') ||
-      (file.name.includes('.') && IMAGE_EXTENSIONS.includes(file.name.split('.').at(-1)!.toLowerCase())))
-    if (images.length) {
+    const files = clipboardFiles(data)
+    // An image copied or cut here may come without a usable name.
+    if (files.length === 1 && mayBeCopied(files[0])) {
       event.preventDefault()
-      insert(images)
+      insert(files)
+      return
+    }
+    const media = files.filter(file => file.type.startsWith('image/') || isVideoFile(file.name) ||
+      (file.name.includes('.') && IMAGE_EXTENSIONS.includes(file.name.split('.').at(-1)!.toLowerCase())))
+    if (media.length) {
+      event.preventDefault()
+      insert(media)
       return
     }
     const text = data.getData('text/plain')

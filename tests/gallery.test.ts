@@ -97,7 +97,7 @@ it('keeps poster links out of the photo grid and preserves Markdown order and pl
   expect(page.querySelector('a[href="other.mov"]')?.textContent).toBe('Without cover')
 })
 
-it('offers gallery mode from two images, animations or videos, whatever else the document holds', () => {
+it('offers gallery mode from a single image, animation or video, whatever else the document holds', () => {
   const image = '![](a.png)', video = '[![](v.png)](v.mp4 "onebox-video")', loop = '[![](l.jpg)](l.mp4 "onebox-animation")'
   const text = Array.from({ length: 20 }, () => '文字').join('\n\n')
   for (const pair of [[image, image], [image, video], [image, loop], [video, loop]]) {
@@ -105,7 +105,8 @@ it('offers gallery mode from two images, animations or videos, whatever else the
     expect(suggestsGallery(doc(pair.join('\n\n' + text + '\n\n')))).toBe(true)
   }
   expect(suggestsGallery(doc('![](a.png)\n![](b.png)'))).toBe(true)
-  for (const one of [image, video, loop, text, '']) expect(suggestsGallery(doc(one))).toBe(false)
+  for (const one of [image, video, loop]) expect(suggestsGallery(doc(text + '\n\n' + one))).toBe(true)
+  for (const none of [text, '']) expect(suggestsGallery(doc(none))).toBe(false)
 })
 
 it('reorders standalone images', () => {

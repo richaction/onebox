@@ -53,8 +53,8 @@ export function galleryItems(doc: Node): GalleryItem[] {
   return items
 }
 
-/** Whether to offer gallery mode: two or more images, animations or videos. */
-export const suggestsGallery = (doc: Node) => galleryItems(doc).length >= 2
+/** Whether to offer gallery mode: anything it can show. */
+export const suggestsGallery = (doc: Node) => galleryItems(doc).length > 0
 
 export const setGallery = (state: EditorState, layout: GalleryLayout | null): Transaction =>
   state.tr.setDocAttribute('gallery', layout)

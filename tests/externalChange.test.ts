@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { copiedMedia, rememberMedia } from '../src/core/mediaClipboard'
+import { videoParagraph } from '../src/core/video'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { PhysicalPosition } from '@tauri-apps/api/dpi'
@@ -132,6 +134,49 @@ it('delays gallery paste feedback, updates the batch count and clears it on fail
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('pastes copied videos from their original files, skips a broken one and puts a cut video back as it was', async () => {
+  setup('第一版')
+  const element = mount()
+  const editor = await openDocument(element)
+  const paste = (...names: string[]) => {
+    const event = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'clipboardData', { value: { files: names.map(name => new File(['x'], name)), items: [], types: ['Files'], getData: () => '' } })
+    afterUiEvent(() => editor.view.dom.dispatchEvent(event))
+  }
+  const local = vi.spyOn(desktopAttachments, 'localVideo').mockImplementation(async (_document, file) => {
+    if (file.endsWith('bad.mp4')) throw new Error('视频文件不可用')
+    return { href: 'assets/' + file.split('/').at(-1), name: 'clip', poster: null }
+  })
+  const imported = vi.spyOn(desktopAttachments, 'importFile')
+  const paths = vi.spyOn(desktopAttachments, 'clipboardPaths').mockResolvedValue(['/m/a.mp4', '/m/bad.mp4', '/m/b.mov'])
+  paste('a.mp4', 'bad.mp4', 'b.mov')
+  await vi.waitFor(() => expect(element.textContent).toContain('已添加 2 个，失败 1 个：bad.mp4'))
+  expect(local.mock.calls.map(call => call[1])).toEqual(['/m/a.mp4', '/m/bad.mp4', '/m/b.mov'])
+  expect(imported).not.toHaveBeenCalled()
+  const videos = () => { const hrefs: string[] = []; editor.state.doc.descendants(node => { for (const mark of node.marks) if (/^onebox-/.test(mark.attrs.title)) hrefs.push(mark.attrs.href + ' ' + mark.attrs.title) }); return hrefs }
+  await vi.waitFor(() => expect(videos()).toEqual(['assets/a.mp4 onebox-video', 'assets/b.mov onebox-video']))
+
+  // A video cut here returns with its settings, as long as nothing else was copied since.
+  local.mockClear()
+  paths.mockResolvedValue(['/vault/assets/cut.mp4'])
+  const stamp = vi.spyOn(desktopAttachments, 'clipboardStamp').mockResolvedValue(7)
+  rememberMedia({ kind: 'video', document: doc.path, href: 'assets/cut.mp4', stamp: 7,
+    node: videoParagraph({ href: 'assets/cut.mp4', name: '标题', caption: true, animated: true, widthPercent: 60 }) })
+  paste('cut.mp4')
+  await vi.waitFor(() => expect(videos()).toContain('assets/cut.mp4 onebox-animation caption width=60'))
+  expect(local).not.toHaveBeenCalled()
+  // Another folder needs its own copy of the file, with the same settings.
+  rememberMedia({ ...copiedMedia()!, document: '/elsewhere/note.md' })
+  local.mockResolvedValue({ href: 'assets/copy.mp4', name: 'cut', poster: null })
+  paste('cut.mp4')
+  await vi.waitFor(() => expect(videos()).toContain('assets/copy.mp4 onebox-animation caption width=60'))
+  expect(local.mock.calls[0][1]).toBe('/elsewhere/assets/cut.mp4')
+  stamp.mockResolvedValue(8)
+  paste('cut.mp4')
+  await vi.waitFor(() => expect(local).toHaveBeenLastCalledWith(doc.path, '/vault/assets/cut.mp4', expect.anything(), expect.anything()))
+  rememberMedia()
 })
 
 it('reloads the open document when it changes on disk without local edits', async () => {

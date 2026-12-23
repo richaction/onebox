@@ -6,7 +6,7 @@ import { markedVideo, sharedVideoLink, toggleAnimation } from '../core/video'
 import { clipboardFiles, pastedImageSources } from '../core/pastedImages'
 import { pastedArticleLink, pastedImageLink } from '../core/mediaLinks'
 import { mediaInsertion } from './mediaInsertion'
-import type { Range } from '@tiptap/core'
+import type { JSONContent, Range } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node as DocumentNode, Slice } from '@tiptap/pm/model'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
@@ -22,7 +22,7 @@ import { createEditor, type EditorHandle } from '../core/editor'
 import { linkPosition, type LinkPreviewOptions } from '../core/footnoteNavigation'
 import { linkRangeAt, type BrowserSource } from '../core/browserSource'
 import { asWebAddress, bareUrlAt } from '../core/linkText'
-import { caretAtEditorPoint, nearestCaret, removeMediaReference } from '../core/editorCaret'
+import { caretAtEditorPoint, nearestCaret, removeMediaNode, removeMediaReference } from '../core/editorCaret'
 import { listTextSelectionRects } from '../core/listSelection'
 import { trackMenuPress } from '../core/menuPress'
 import { openSourceDialog } from '../core/sourceDialog'
@@ -53,7 +53,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'animation' | 'export' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -69,6 +69,7 @@ const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...oth
 const searchBlocks = [...blockCommands, dividerCommand]
 const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
+const cutMediaAction: Action = { label: t('Cut'), search: '', icon: 'cut', mediaAction: 'cut' }
 const exportVideoAction: Action = { label: t('Export'), search: '', icon: 'export', mediaAction: 'export' }
 const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
@@ -119,7 +120,7 @@ export default function EditorShell(props: {
   onWordCount?: (count: () => number) => void
   onInsertAttachment?: (kind: AttachmentKind, range?: Range) => void
   onPasteImages?: (slice: Slice, sources: Map<string, string>) => void
-  onInsertFiles?: (files: File[], range?: Range | 'end') => void
+  onInsertFiles?: (files: (File | string)[], range?: Range | 'end') => void
   attachmentStatus?: string
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
   inlineAi?: boolean
@@ -134,7 +135,8 @@ export default function EditorShell(props: {
   galleryTools?: () => HTMLElement | undefined
   mountFilePreview?: LinkPreviewOptions['mountFilePreview']
   openResource?: LinkPreviewOptions['openResource']
-  onCopyMedia?: (media: MediaResource) => void
+  /** Copies the file, and with `node` how the document shows it. Resolves to whether it worked. */
+  onCopyMedia?: (media: MediaResource, node?: JSONContent) => Promise<boolean>
   onCopyPreview?: (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
   sideBrowser?: boolean
@@ -239,6 +241,7 @@ export default function EditorShell(props: {
     if (openPreview || (href && props.openResource)) actions.push(openMediaAction)
     if ((href && props.onCopyMedia) || (snapshot && props.onCopyPreview)) {
       actions.push(copyMediaAction)
+      if ((kind === 'image' || kind === 'video') && href && props.onCopyMedia && pos !== undefined && handle?.editor.isEditable) actions.push(cutMediaAction)
     }
     if (kind === 'video' && media.captions) {
       actions.push({ label: t('Captions'), search: '', icon: 'CC', children: [], panel: media.captions })
@@ -509,7 +512,9 @@ export default function EditorShell(props: {
         else if (href) props.openResource?.(href)
       } else if (snapshot) props.onCopyPreview?.(kind, snapshot)
       else if (href && (kind === 'image' || kind === 'video')) {
-        props.onCopyMedia?.({ kind, href })
+        const node = pos === undefined ? undefined : editor.state.doc.nodeAt(pos)
+        const copied = props.onCopyMedia?.({ kind, href }, node?.toJSON())
+        if (item.mediaAction === 'cut' && node) void copied?.then(ok => { if (ok && !editor.isDestroyed) removeMediaNode(editor.view, node) })
       }
       return
     }
@@ -725,8 +730,9 @@ export default function EditorShell(props: {
 
     const { editor } = handle
     if (props.resolveVideo && props.imageContext) {
-      videoImport = mediaInsertion('video', editor, props.imageContext, videoTray)
-      imageImport = mediaInsertion('image', editor, props.imageContext, videoTray)
+      const insertFiles = props.onInsertFiles && ((files: string[], range: Range | 'end') => props.onInsertFiles?.(files, range))
+      videoImport = mediaInsertion('video', editor, props.imageContext, videoTray, insertFiles)
+      imageImport = mediaInsertion('image', editor, props.imageContext, videoTray, insertFiles)
       articleImport = mediaInsertion('article', editor, props.imageContext, videoTray)
     }
     // Block ranges are stored in document order. Keep the actual first click

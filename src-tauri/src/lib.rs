@@ -213,6 +213,10 @@ pub fn run() {
             attachments::read_image,
             attachments::copy_image_to_clipboard,
             attachments::copy_media_to_clipboard,
+            #[cfg(target_os = "macos")]
+            clipboard::clipboard_stamp,
+            #[cfg(target_os = "macos")]
+            clipboard::clipboard_paths,
             attachments::image_version,
             attachments::open_relative_attachment,
             attachments::resolve_relative_preview,

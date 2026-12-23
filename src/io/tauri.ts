@@ -189,7 +189,9 @@ export type StageEvent =
 export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
 export const desktopAttachments = {
   copyMedia: (document: string, { href, kind }: MediaResource) =>
-    invoke<void>('copy_media_to_clipboard', { document, href, kind }),
+    invoke<number>('copy_media_to_clipboard', { document, href, kind }),
+  clipboardStamp: () => invoke<number>('clipboard_stamp'),
+  clipboardPaths: () => invoke<string[]>('clipboard_paths'),
   async copyImage(image: Blob) {
     await invoke<void>('copy_image_to_clipboard', new Uint8Array(await image.arrayBuffer()))
   },

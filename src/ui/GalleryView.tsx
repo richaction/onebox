@@ -11,7 +11,8 @@ import { Portal } from '@solidjs/web'
 import { galleryItems, moveImage, moveVideo, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
 import type { GalleryLayout } from '../core/markdown'
 import type { ImageAsset, WatchImage } from '../core/imageAssetCache'
-import { removeMediaReference } from '../core/editorCaret'
+import type { JSONContent } from '@tiptap/core'
+import { removeMediaNode, removeMediaReference } from '../core/editorCaret'
 import { showExpandedPreview } from '../core/expandedPreview'
 import type { MediaResource } from '../core/attachmentLinks'
 import { animationElement, motionToggle, toggleAnimation, videoParagraph, videoPreview } from '../core/video'
@@ -100,7 +101,7 @@ export default function GalleryView(props: {
   resolveVideo?: (href: string) => Promise<string>
   onPasteFiles?: (files: File[]) => void
   onPasteLink: (url: string) => boolean
-  onCopyMedia?: (media: MediaResource) => void
+  onCopyMedia?: (media: MediaResource, node?: JSONContent) => Promise<boolean>
   /** Leaves gallery mode; with a position, selects that image in the editor. */
   onExit: (pos?: number) => void
   /** A slot in the document title bar for the gallery controls. */
@@ -126,7 +127,15 @@ export default function GalleryView(props: {
   })
   const byKey = (key: string | undefined) => key === undefined ? undefined : images().find(item => item.key === key)
 
-  const copy = (item: ImageItem) => props.onCopyMedia?.({ kind: item.animation ? 'video' : 'image', href: item.src })
+  // The paragraph of a video or animation, or the image itself.
+  const nodeOf = (item: ImageItem | VideoItem) =>
+    props.view.state.doc.nodeAt(item.kind === 'image' && item.animation ? item.pos - 1 : item.pos) ?? undefined
+  const copy = (item: ImageItem | VideoItem) => props.onCopyMedia?.(item.kind === 'video' ? { kind: 'video', href: item.asset.href }
+    : { kind: item.animation ? 'video' : 'image', href: item.src }, nodeOf(item)?.toJSON())
+  const cut = (item: ImageItem | VideoItem) => {
+    const node = nodeOf(item)
+    if (props.editable && node) void copy(item)?.then(ok => { if (ok && props.editable) removeMediaNode(props.view, node) })
+  }
   const chooseSize = (value: Size) => {
     setSize(value)
     try { localStorage.setItem(sizeKey, value) } catch { /* Keep the session size. */ }
@@ -219,6 +228,9 @@ export default function GalleryView(props: {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'c' && props.onCopyMedia) {
       event.preventDefault()
       copy(item)
+    } else if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'x' && props.onCopyMedia && props.editable) {
+      event.preventDefault()
+      cut(item)
     } else if ((event.key === 'Delete' || event.key === 'Backspace') && props.editable) {
       event.preventDefault()
       remove(item)
@@ -491,6 +503,9 @@ export default function GalleryView(props: {
                 <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => openPreview(target.key))}>{t('View item')}</button>
                 <Show when={props.onCopyMedia}>
                   <button type="button" role="menuitem" class="block-menu-item" onClick={act(copy)}>{item()?.animation ? t('Copy') : t('Copy image')}</button>
+                  <Show when={props.editable}>
+                    <button type="button" role="menuitem" class="block-menu-item" onClick={act(cut)}>{t('Cut')}</button>
+                  </Show>
                 </Show>
                 <Show when={props.editable && !item()?.animation}>
                   <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>{t('Edit caption')}</button>
@@ -500,6 +515,16 @@ export default function GalleryView(props: {
                   <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>{t('Delete')}</button>
                 </Show>
               </Show>
+              <Show when={video()}>{target => {
+                const run = (action: (item: VideoItem) => void) => () => { const item = target(); setMenu(undefined); action(item) }
+                return <>
+                  <Show when={props.onCopyMedia}>
+                    <button type="button" role="menuitem" class="block-menu-item" onClick={run(item => void copy(item))}>{t('Copy')}</button>
+                    <button type="button" role="menuitem" class="block-menu-item" onClick={run(cut)}>{t('Cut')}</button>
+                  </Show>
+                  <button type="button" role="menuitem" class="block-menu-item" onClick={run(item => removeMediaReference(props.view, item.pos))}>{t('Delete')}</button>
+                </>
+              }}</Show>
             </div>
           </Portal>
         )

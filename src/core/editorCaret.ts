@@ -122,6 +122,16 @@ function paragraphAfter(after: ResolvedPos, accepts: (node: Node | null) => bool
   }
 }
 
+/** Removes media that may have moved meanwhile, found by the node itself. */
+export function removeMediaNode(view: EditorView, node: Node) {
+  let at: number | undefined
+  view.state.doc.descendants((child, pos) => {
+    if (child === node) at = pos
+    return at === undefined
+  })
+  return at !== undefined && removeMediaReference(view, at)
+}
+
 export function removeMediaReference(view: EditorView, pos: number) {
   if (!view.editable || view.composing) return false
   const { doc } = view.state

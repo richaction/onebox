@@ -1,6 +1,7 @@
 import { locale, t } from './i18n'
 import { IMAGE_EXTENSIONS } from './core/mediaLinks'
-import { isVideoFile, videoParagraph, type VideoAttachment } from './core/video'
+import { isVideoFile, markedVideo, videoParagraph, type VideoAttachment } from './core/video'
+import { copiedMedia, folderOf, mayBeCopied, rememberMedia, type CopiedMedia } from './core/mediaClipboard'
 import { isTauri } from '@tauri-apps/api/core'
 import { invoke } from './io/invoke'
 import { listen } from '@tauri-apps/api/event'
@@ -27,7 +28,7 @@ import type { Node, Slice } from '@tiptap/pm/model'
 import { replacePastedImageSources } from './core/pastedImages'
 import { createEffect, createSignal, flush as flushSolid, lazy, Loading, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
-import { documentImageReferences, relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
+import { documentImageReferences, isRelativeResource, relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
 import { endOfDocument, insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
@@ -736,21 +737,47 @@ export default function App() {
     clearTimeout(mediaCopyTimer)
     setMediaCopyMessage(t('Copying {0}…', label))
     let message: string
+    let copied = true
     try {
       await copy()
       message = t('Copied {0}', label)
     } catch {
+      copied = false
       message = t('Could not copy {0}', label)
     }
-    if (disposed || id !== mediaCopyId) return
+    if (disposed || id !== mediaCopyId) return copied
     setMediaCopyMessage(message)
     mediaCopyTimer = setTimeout(() => setMediaCopyMessage(undefined), 2500)
+    return copied
   }
 
-  const copyMedia = (media: MediaResource) => {
+  const copyMedia = async (media: MediaResource, node?: JSONContent) => {
     const source = path()
-    if (!source || source !== activeFile()) return
-    return reportMediaCopy(media.kind === 'image' ? t('Image') : t('Video file'), () => desktopAttachments.copyMedia(source, media))
+    if (!source || source !== activeFile()) return false
+    return reportMediaCopy(media.kind === 'image' ? t('Image') : t('Video file'), async () => {
+      const stamp = await desktopAttachments.copyMedia(source, media)
+      rememberMedia(node && { ...media, node, document: source, stamp })
+    })
+  }
+
+  /** Puts back media copied or cut here just as it was shown, bringing its file along to another folder. */
+  const pasteCopied = async (editor: EditorHandle, document: string, copied: CopiedMedia, range?: Range | 'end') => {
+    const { schema, doc } = editor.editor.state
+    let node = copied.node
+    if (isRelativeResource(copied.href) && folderOf(copied.document) !== folderOf(document)) {
+      const file = folderOf(copied.document) + '/' + decodeURIComponent(copied.href)
+      if (copied.kind === 'video') {
+        const { href, poster } = await desktopAttachments.localVideo(document, file, crypto.randomUUID())
+        node = videoParagraph({ ...markedVideo(schema.nodeFromJSON(node))!, href, poster })
+      } else {
+        const { href } = await desktopAttachments.import(document, file, documentImageReferences(doc))
+        node = { ...node, attrs: { ...node.attrs, src: href } }
+      }
+    }
+    const target = range === 'end' ? endOfDocument(doc) : range ?? editor.editor.state.selection
+    if (!insertAttachmentBlocks(editor.editor, target, [copied.kind === 'image' ? { type: 'paragraph', content: [node] } : node])) return
+    if (range === 'end') revealEnd(editor, copied.kind === 'image' || !!markedVideo(schema.nodeFromJSON(node))?.animated)
+    else editor.editor.commands.focus(null, { scrollIntoView: false })
   }
 
   const copyPreview = (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) =>
@@ -1541,6 +1568,19 @@ export default function App() {
     return true
   }, 'Could not save')
 
+  /** Shows what was just added to a gallery, whose photos come before its videos. */
+  const revealEnd = (editor: EditorHandle, photos: boolean) => {
+    const surface = editor.editor.view.dom.closest('.editor-scroll')
+    const source = path()
+    requestAnimationFrame(() => {
+      if (surface?.isConnected && source === path() && !editor.editor.isDestroyed && editor.editor.state.doc.attrs.gallery) {
+        const grid = photos && surface.querySelector('.gallery-grid')
+        if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
+        else surface.scrollTop = surface.scrollHeight
+      }
+    })
+  }
+
   const insertAttachments = (editor: EditorHandle, attachments: (Attachment | VideoAttachment)[], range?: Range | 'end') => {
     if (!attachments.length) return
     const hasImages = attachments.some((attachment) => !('image' in attachment) || attachment.image)
@@ -1560,17 +1600,8 @@ export default function App() {
     const target = range === 'end' ? endOfDocument(editor.editor.state.doc) : range ?? editor.editor.state.selection
     if (blocks) {
       if (!insertAttachmentBlocks(editor.editor, target, content)) return
-      if (range === 'end') {
-        const surface = editor.editor.view.dom.closest('.editor-scroll')
-        const source = path()
-        requestAnimationFrame(() => {
-          if (surface?.isConnected && source === path() && !editor.editor.isDestroyed && editor.editor.state.doc.attrs.gallery) {
-            const grid = attachments.every(a => 'image' in a) && surface.querySelector('.gallery-grid')
-            if (grid && surface.querySelector('.gallery-videos')) grid.scrollIntoView({ block: 'end' })
-            else surface.scrollTop = surface.scrollHeight
-          }
-        })
-      } else editor.editor.commands.focus(null, { scrollIntoView: false })
+      if (range === 'end') revealEnd(editor, attachments.every(a => 'image' in a))
+      else editor.editor.commands.focus(null, { scrollIntoView: false })
     } else editor.editor.chain().focus().insertContentAt(target, content).run()
   }
 
@@ -1621,36 +1652,61 @@ export default function App() {
     }, 'Attachment operation failed')
   }
 
-  const insertFiles = (files: (File | string)[], range?: Range | 'end') => {
+  /** Pasted videos are imported from where they are, like dropped ones, not through the web page's copy. */
+  const originals = async (files: (File | string)[]) => {
+    if (!files.some(file => typeof file !== 'string' && isVideoFile(file.name))) return files
+    const paths = await desktopAttachments.clipboardPaths().catch(() => [])
+    const names = (list: string[]) => list.map(name => name.normalize('NFC')).sort().join('\n')
+    return names(paths.map(nameOf)) === names(files.map(file => typeof file === 'string' ? nameOf(file) : file.name)) ? paths : files
+  }
+
+  const insertFiles = (pasted: (File | string)[], range?: Range | 'end') => {
     const document = path()
     if (!document) return
     void runFileAction(async (editor) => {
-      const imported: (Attachment | VideoAttachment)[] = []
-      const references = documentImageReferences(editor.editor.state.doc)
-      try {
-        for (const file of files) {
-          if (typeof file === 'string' && isVideoFile(file)) {
-            setAttachmentMessage(undefined)
-            try {
-              imported.push(await desktopAttachments.localVideo(document, file, crypto.randomUUID(), (fraction) => {
-                setImportMessage(t('Converting {0} to MP4 · {1}%', nameOf(file), Math.floor(fraction * 100)))
-              }))
-            } finally {
-              setImportMessage(undefined)
-            }
-            continue
-          }
-          setAttachmentMessage(attachmentProgress(file, imported.length + 1, files.length))
-          const attachment = await (typeof file === 'string'
-            ? desktopAttachments.import(document, file, references) : desktopAttachments.importFile(document, file, references))
-          imported.push(attachment)
-          if (attachment.image) references.hrefs.push(attachment.href)
-        }
+      const copied = copiedMedia()
+      const [only] = pasted
+      if (copied && pasted.length === 1 && typeof only !== 'string' && mayBeCopied(only)
+        && await desktopAttachments.clipboardStamp().catch(() => undefined) === copied.stamp) {
+        await pasteCopied(editor, document, copied, range)
         setFailure(undefined)
         return true
-      } finally {
-        insertAttachments(editor, imported, range)
       }
+      const files = await originals(pasted)
+      const imported: (Attachment | VideoAttachment)[] = []
+      const failed: { name: string; cause: unknown }[] = []
+      const references = documentImageReferences(editor.editor.state.doc)
+      const add = async (file: File | string) => {
+        if (typeof file === 'string' && isVideoFile(file)) {
+          setAttachmentMessage(undefined)
+          try {
+            imported.push(await desktopAttachments.localVideo(document, file, crypto.randomUUID(), (fraction) => {
+              setImportMessage(t('Converting {0} to MP4 · {1}%', nameOf(file), Math.floor(fraction * 100)))
+            }))
+          } finally {
+            setImportMessage(undefined)
+          }
+          return
+        }
+        setAttachmentMessage(attachmentProgress(file, imported.length + failed.length + 1, files.length))
+        const attachment = await (typeof file === 'string'
+          ? desktopAttachments.import(document, file, references) : desktopAttachments.importFile(document, file, references))
+        imported.push(attachment)
+        if (attachment.image) references.hrefs.push(attachment.href)
+      }
+      // One unreadable file does not keep the others out.
+      for (const file of files) {
+        try { await add(file) } catch (cause) { failed.push({ name: typeof file === 'string' ? nameOf(file) : file.name, cause }) }
+      }
+      insertAttachments(editor, imported, range)
+      if (failed.length) {
+        const reason = failed[0].cause instanceof Error ? failed[0].cause.message : String(failed[0].cause)
+        if (files.length === 1) throw failed[0].cause
+        setFailure(t('Added {0}, failed {1}: {2} · {3}', imported.length, failed.length, failed.map(row => row.name).join(', '), reason))
+        return false
+      }
+      setFailure(undefined)
+      return true
     }, 'Attachment operation failed')
   }
 

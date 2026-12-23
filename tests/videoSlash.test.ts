@@ -10,7 +10,7 @@ import { serializeMarkdown } from '../src/core/markdown'
 import { desktopAttachments } from '../src/io/tauri'
 import { mediaInsertion } from '../src/ui/mediaInsertion'
 
-const pick = vi.hoisted(() => ({ file: '/movies/clip.mkv' as string | null }))
+const pick = vi.hoisted(() => ({ file: '/movies/clip.mkv' as string | string[] | null }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => pick.file, save: async () => null }))
 
 let cleanup: (() => void) | undefined
@@ -226,6 +226,34 @@ it('replaces the slash command with a local video picked from the dialog', async
   editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   expect(editor.state.selection.$from.parent.content.size).toBe(0)
   expect(editor.state.doc.lastChild).toBe(editor.state.selection.$from.parent)
+})
+
+it('hands several picked files over together, at the place where the dialog was opened', async () => {
+  const mount = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: mount, scrollRoot: mount, markdown: '前文\n\n后文', onUpdate() {} })
+  const insertFiles = vi.fn()
+  const controller = mediaInsertion('video', handle.editor, () => '/vault/doc.md', document.createElement('div'), insertFiles)
+  cleanup = () => { controller.destroy(); handle.destroy(); mount.remove(); pick.file = '/movies/clip.mkv' }
+  const choose = async (files: string | string[], label: string) => {
+    pick.file = files
+    const picker = document.querySelector<HTMLDialogElement>('dialog.video-picker[open]')!
+    picker.querySelector<HTMLButtonElement>('button[aria-label="选择本地文件…"]')!.click()
+    await vi.waitFor(() => expect(picker.querySelector('.ob-file-tile strong')?.textContent).toBe(label))
+    return picker
+  }
+  controller.begin({ from: 3, to: 3 })
+  await choose(['/m/a.mp4', '/m/b.mkv', '/m/c.mov'], '已选择 3 个文件')
+  // Picking one afterwards goes back to a single import.
+  await choose('/m/a.mp4', 'a.mp4')
+  const picker = await choose(['/m/a.mp4', '/m/b.mkv'], '已选择 2 个文件')
+  const confirm = picker.querySelector<HTMLButtonElement>('.ob-button-primary')!
+  expect(confirm.textContent).toBe('插入 2 个文件')
+  confirm.click()
+  expect(insertFiles).toHaveBeenCalledExactlyOnceWith(['/m/a.mp4', '/m/b.mkv'], { from: 3, to: 3 })
+  expect(document.querySelector('dialog.video-picker[open]')).toBeNull()
+  controller.begin('end')
+  ;(await choose(['/m/a.mp4', '/m/b.mkv'], '已选择 2 个文件')).querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  expect(insertFiles).toHaveBeenLastCalledWith(['/m/a.mp4', '/m/b.mkv'], 'end')
 })
 
 it('confirms a single-photo X post and keeps the insertion point for another photo', async () => {

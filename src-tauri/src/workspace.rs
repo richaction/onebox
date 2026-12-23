@@ -569,7 +569,7 @@ pub(crate) async fn copy_workspace_file_to_clipboard(
 }
 
 #[cfg(target_os = "macos")]
-fn read_clipboard_paths(
+pub(crate) fn read_clipboard_paths(
     board: &objc2_app_kit::NSPasteboard,
     local_change_count: Option<isize>,
 ) -> Result<Option<Vec<PathBuf>>, String> {

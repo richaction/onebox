@@ -428,7 +428,7 @@ pub(crate) async fn copy_image_to_clipboard(
             let _ = app;
             objc2::rc::autoreleasepool(|_| {
                 let board = objc2_app_kit::NSPasteboard::generalPasteboard();
-                crate::clipboard::write_image_to_pasteboard(&board, &bytes, board.changeCount())
+                crate::clipboard::write_image_to_pasteboard(&board, &bytes, board.changeCount()).map(|_| ())
             })
         }
         #[cfg(any(windows, target_os = "linux"))]
@@ -455,7 +455,7 @@ pub(crate) async fn copy_media_to_clipboard(
     document: String,
     href: String,
     kind: MediaKind,
-) -> Result<(), String> {
+) -> Result<isize, String> {
     #[cfg(target_os = "macos")]
     {
         use crate::clipboard::{write_files_to_pasteboard, write_image_to_pasteboard};
@@ -485,7 +485,7 @@ pub(crate) async fn copy_media_to_clipboard(
                         if !native_video_extension(&extension(&file)) {
                             return Err("视频文件不可用".into());
                         }
-                        write_files_to_pasteboard(&board, &[file]).map(|_| ())
+                        write_files_to_pasteboard(&board, &[file])
                     }
                 }
             })

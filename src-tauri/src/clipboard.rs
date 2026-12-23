@@ -70,11 +70,29 @@ pub(crate) fn write_image_to_pasteboard(
     board: &NSPasteboard,
     bytes: &[u8],
     expected_change_count: isize,
-) -> Result<(), String> {
+) -> Result<isize, String> {
     let item = image_pasteboard_item(bytes)?;
     let items = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
-    write_objects(board, &items, Some(expected_change_count))?;
-    Ok(())
+    write_objects(board, &items, Some(expected_change_count))
+}
+
+/// The files that were copied, in order. A web page receives only their names and contents.
+#[tauri::command]
+pub async fn clipboard_paths() -> Result<Vec<PathBuf>, String> {
+    tokio::task::spawn_blocking(|| {
+        objc2::rc::autoreleasepool(|_| {
+            crate::workspace::read_clipboard_paths(&NSPasteboard::generalPasteboard(), None)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map(Option::unwrap_or_default)
+}
+
+/// Changes whenever anything is copied, in any app.
+#[tauri::command]
+pub fn clipboard_stamp() -> isize {
+    NSPasteboard::generalPasteboard().changeCount()
 }
 
 fn image_pasteboard_item(bytes: &[u8]) -> Result<Retained<NSPasteboardItem>, String> {

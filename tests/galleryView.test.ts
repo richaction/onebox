@@ -418,11 +418,11 @@ function pasteTo(target: EventTarget, files: File[], itemsOnly = false) {
 }
 
 it('pastes image files in order at the end of a grouped gallery as a single undo step', async () => {
-  const insert = vi.fn((files: File[], range: unknown) => {
+  const insert = vi.fn((files: (File | string)[], range: unknown) => {
     expect(range).toBe('end')
     const { editor } = handle
     insertAttachmentBlocks(editor, endOfDocument(editor.state.doc), files.map(file => ({
-      type: 'paragraph', content: [{ type: 'image', attrs: { src: 'assets/' + file.name } }],
+      type: 'paragraph', content: [{ type: 'image', attrs: { src: 'assets/' + (file as File).name } }],
     })))
   })
   const { handle, tiles, order, markdown } = mount(album, undefined, { onInsertFiles: insert })
@@ -470,12 +470,27 @@ it('copies the original gallery image from the menu or the current preview page'
   afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   const button = [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent === '复制图片')
   afterUiEvent(() => button!.click())
-  expect(copy).toHaveBeenCalledWith({ kind: 'image', href: 'a.png' })
+  expect(copy.mock.calls[0][0]).toEqual({ kind: 'image', href: 'a.png' })
   afterUiEvent(() => tiles()[0].click())
   const dialog = document.querySelector('dialog.rich-preview-dialog')!
   dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', metaKey: true, bubbles: true, cancelable: true }))
-  expect(copy).toHaveBeenLastCalledWith({ kind: 'image', href: 'b.png' })
+  expect(copy.mock.lastCall![0]).toEqual({ kind: 'image', href: 'b.png' })
+})
+
+it('cuts images with the keyboard and videos from their menu', async () => {
+  const copy = vi.fn().mockResolvedValue(true)
+  const { host, tiles, markdown } = mount(album + '\n\n[Clip](clip.mp4 "onebox-video")', undefined, { onCopyMedia: copy })
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  afterUiEvent(() => tiles()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'x', metaKey: true, bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(markdown()).not.toContain('b.png'))
+  expect(copy.mock.lastCall![1]).toMatchObject({ type: 'image', attrs: { src: 'b.png' } })
+  afterUiEvent(() => host.querySelector('.gallery-video')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const cut = [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent === '剪切')!
+  afterUiEvent(() => cut.click())
+  await vi.waitFor(() => expect(markdown()).not.toContain('clip.mp4'))
+  expect(copy.mock.lastCall![0]).toEqual({ kind: 'video', href: 'clip.mp4' })
+  expect(markdown()).toContain('a.png')
 })
 
 it('switches a saved video to a silent looping image, and back, without changing its files', async () => {

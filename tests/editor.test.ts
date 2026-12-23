@@ -267,7 +267,7 @@ it.each([
 
     rightClick()
     expect(options().map((button) => button.textContent?.trim())).toEqual([
-      '↗打开', '复制', ...(media.editable ? ['删除'] : []),
+      '↗打开', '复制', ...(media.editable ? ['剪切', '删除'] : []),
     ])
     afterUiEvent(() => options()[0].click())
     expect(openResource).toHaveBeenCalledExactlyOnceWith(media.href)
@@ -279,7 +279,7 @@ it.each([
     })))
     press('ArrowDown')
     press('Enter')
-    expect(onCopyMedia).toHaveBeenCalledExactlyOnceWith({ kind: media.kind, href: media.href })
+    expect(onCopyMedia.mock.calls.map(call => call[0])).toEqual([{ kind: media.kind, href: media.href }])
     expect(options()).toHaveLength(0)
     expect(view.state.selection.eq(selection)).toBe(true)
     expect(onUpdate).not.toHaveBeenCalled()
@@ -300,7 +300,8 @@ it('keeps the image menu command when WebKit retargets a release inside it', () 
   try {
     const image = host.querySelector('.editor-image img')!
     const point = { bubbles: true, cancelable: true, clientX: 40, clientY: 60 }
-    const menu = () => document.querySelector<HTMLButtonElement>('.block-menu-popup [role="option"]')
+    // 「画廊模式」 leads the menu; the image's own commands follow it.
+    const menu = () => document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')[1] ?? null
     const rightClick = () => afterUiEvent(() => image.dispatchEvent(new MouseEvent('contextmenu', { ...point, button: 2 })))
     const tap = (type: string, target: EventTarget) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, {
       ...point, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true,
@@ -492,10 +493,11 @@ it('opens a video menu without moving focus or scrolling to the editor selection
     const end = view.state.doc.content.size - 1
     afterUiEvent(() => view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end))))
     expect(document.querySelector('.block-menu-popup')?.textContent).toContain('复制')
-    afterUiEvent(() => previousFocus.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Enter', bubbles: true, cancelable: true,
-    })))
-    expect(onCopyMedia).toHaveBeenCalledExactlyOnceWith({ kind: 'video', href: 'assets/video.mp4' })
+    // Past 「画廊模式」, which leads the menu.
+    for (const key of ['ArrowDown', 'Enter']) {
+      afterUiEvent(() => previousFocus.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    }
+    expect(onCopyMedia.mock.calls.map(call => call[0])).toEqual([{ kind: 'video', href: 'assets/video.mp4' }])
   } finally {
     dispose()
     host.remove()
@@ -2961,6 +2963,39 @@ it.each(['text', 'image'])('puts gallery mode first in the context menu on %s of
     expect(options.map(option => option.textContent?.includes('画廊模式'))).toEqual(options.map((_, i) => i === 0))
     afterUiEvent(() => options[0].click())
     expect(handle.toMarkdown().startsWith('<!--onebox:gallery rows-->')).toBe(true)
+  } finally { dispose(); host.remove() }
+})
+
+it('cuts a video only once it is on the clipboard, and undoes the cut', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  let handle!: EditorHandle
+  const source = '前文\n\n[![封面](assets/c.png)](assets/v.mp4 "onebox-video caption width=60")\n\n后文'
+  const onCopyMedia = vi.fn<(media: unknown, node?: unknown) => Promise<boolean>>().mockResolvedValueOnce(false)
+  const dispose = render(() => createComponent(EditorShell, {
+    markdown: source, onReady: value => { handle = value }, onUpdate() {}, onCopyMedia, resolveVideo: () => new Promise(() => {}),
+  }), host)
+  try {
+    const cut = async () => {
+      const target = await vi.waitFor(() => { const el = host.querySelector('.video-cover'); expect(el).toBeTruthy(); return el! })
+      afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+      const option = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')].find(node => node.textContent?.includes('剪切'))!
+      afterUiEvent(() => option.click())
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+    await cut()
+    expect(handle.toMarkdown().trim()).toBe(source)
+    let copied!: (ok: boolean) => void
+    onCopyMedia.mockReturnValueOnce(new Promise(resolve => { copied = resolve }))
+    await cut()
+    // Writing continues while the file is being copied; the right video still goes.
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 1))
+    copied(true)
+    await vi.waitFor(() => expect(handle.toMarkdown()).not.toContain('v.mp4'))
+    expect(handle.toMarkdown().replace(/\n+/g, '|').trim()).toContain('新前文')
+    expect(onCopyMedia.mock.calls[1][1]).toMatchObject({ type: 'paragraph' })
+    handle.editor.commands.undo()
+    expect(handle.toMarkdown()).toContain('onebox-video caption width=60')
   } finally { dispose(); host.remove() }
 })
 
