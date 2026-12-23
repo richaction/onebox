@@ -7,7 +7,7 @@ import { invoke } from './io/invoke'
 import { listen } from '@tauri-apps/api/event'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { createWindowGrowth } from './core/windowGrowth'
+import { createWindowGrowth, within } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
 import type { ResearchActivity } from './ui/Research'
@@ -335,7 +335,8 @@ export default function App() {
       saveBrowserWidth(leaving)
     }
     try {
-      const frames = await windowGrowth?.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined)
+      // A window that does not answer must not keep the panels from opening, now or later.
+      const frames = windowGrowth && await within(windowGrowth.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined), 1000)
       if (!frames) {
         // The window keeps its size (full screen, or no room): the panel takes its width from the document once.
         setSidePin(undefined)
@@ -348,7 +349,7 @@ export default function App() {
       setSideInstant(true)
       if (sidePin() === undefined) pinDocument()
       if (next) show()
-      await windowGrowth!.animate(frames.from, frames.to).catch(() => {})
+      await within(windowGrowth!.animate(frames.from, frames.to).catch(() => {}), 1000)
       if (!next) {
         show()
         setSidePin(undefined)

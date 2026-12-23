@@ -11,6 +11,24 @@ export function growSpan(window: Span, area: Span, extra: number): Span {
   return { start, size }
 }
 
+/** Resolves to undefined when the window system does not answer in time. */
+export function within<T>(work: Promise<T>, limit: number): Promise<T | undefined> {
+  const timeout = Promise.withResolvers<undefined>()
+  const timer = setTimeout(() => timeout.resolve(undefined), limit)
+  return Promise.race([work, timeout.promise]).finally(() => clearTimeout(timer))
+}
+
+// A window in the background gets no animation frames.
+const nextFrame = () => new Promise<void>(resolve => {
+  const timer = setTimeout(done, 50)
+  const frame = requestAnimationFrame(done)
+  function done() {
+    clearTimeout(timer)
+    cancelAnimationFrame(frame)
+    resolve()
+  }
+})
+
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
 /**
@@ -76,7 +94,7 @@ export function createWindowGrowth() {
       // Awaiting each resize keeps requests from piling up behind a slow frame.
       await window.setSize(new PhysicalSize(width, to.height))
       if (t === 1) return
-      await new Promise(requestAnimationFrame)
+      await nextFrame()
     }
   }
 

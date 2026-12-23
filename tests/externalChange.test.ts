@@ -19,9 +19,10 @@ vi.mock('@tauri-apps/api/core', async (load) => ({
 }))
 let requestClose: (event: { preventDefault(): void }) => Promise<void>
 const minimize = vi.fn(async () => {})
+const isFullscreen = vi.fn(async () => true)
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
   onCloseRequested: async (handler: typeof requestClose) => { requestClose = handler; return () => {} },
-  minimize,
+  minimize, isFullscreen,
 }) }))
 let dragEvent: ((event: { payload: DragDropEvent }) => void) | undefined
 vi.mock('@tauri-apps/api/webview', async (load) => ({
@@ -1133,4 +1134,29 @@ it('pastes a video with merged captions as a file of its own, keeping its size',
   expect(JSON.stringify(editor.getJSON())).toContain('width=60')
   expect(JSON.stringify(editor.getJSON())).not.toContain('assets/a.mp4')
   rememberMedia()
+})
+
+it('opens and closes the AI sidebar of an empty document even if the window never answers', async () => {
+  setup('')
+  vi.mocked(desktopDocuments.open).mockResolvedValue({ id: 1, total: 1, readonly: false, version: '', blocks: [{ type: 'paragraph' }] })
+  isFullscreen.mockImplementation(() => new Promise(() => {}))
+  try {
+    const element = mount()
+    const row = await vi.waitFor(() => {
+      const found = element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${doc.path}"] .workspace-row-button`)
+      expect(found).toBeTruthy()
+      return found!
+    })
+    afterUiEvent(() => row.click())
+    await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.getAttribute('contenteditable')).toBe('true'))
+    const sidebar = () => element.querySelector('#onebox-ai-sidebar')!
+    expect(sidebar().hasAttribute('inert')).toBe(true)
+    afterUiEvent(() => element.querySelector('.ProseMirror p')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
+    const send = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role=option]')].find(el => el.textContent?.includes('发送到 AI 侧栏'))!
+    afterUiEvent(() => send.click())
+    await vi.waitFor(() => expect(sidebar().hasAttribute('inert')).toBe(false), 2000)
+    const toggle = () => afterUiEvent(() => element.querySelector<HTMLButtonElement>('.ai-toggle')!.click())
+    toggle()
+    await vi.waitFor(() => expect(sidebar().hasAttribute('inert')).toBe(true), 2000)
+  } finally { isFullscreen.mockImplementation(async () => true) }
 })
