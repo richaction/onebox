@@ -3,7 +3,7 @@ import { hours } from '../core/dailyNews'
 import { followed, parseAccounts, defaultAccounts, type Kind, type XItem } from '../core/xBrief'
 import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
-import type { XBriefs } from '../io/xBrief'
+import type { XBriefs, XFound } from '../io/xBrief'
 import { addXAccounts } from './AddXAccounts'
 import { createDialog, dialogButton } from './dialogKit'
 import { Rich } from './RichText'
@@ -101,7 +101,7 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
   </article>
 }
 
-export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolean; open: (url: string) => void }) {
+export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
   const x = untrack(() => props.x)
   const [chosen, setChosen] = createSignal<number>()
   const [loadFailed, setLoadFailed] = createSignal(false)
@@ -116,6 +116,18 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
       setChosen(slot)
     } catch { setLoadFailed(true) }
   }
+  const [found, setFound] = createSignal<XFound[]>()
+  let searches = 0
+  async function find(value: string) {
+    const query = value.trim()
+    const task = ++searches
+    setLoadFailed(false)
+    try {
+      const result = query ? await x.search(query) : undefined
+      if (task === searches) setFound(result)
+    } catch { if (task === searches) setLoadFailed(true) }
+  }
+  const total = () => found()!.reduce((sum, group) => sum + group.items.length, 0)
   const days = createMemo(() => {
     const groups = new Map<string, number[]>()
     for (const slot of x.slots().length ? x.slots() : x.briefs().map(brief => brief.slot)) {
@@ -130,6 +142,22 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
     <Show when={x.storageError() || loadFailed()}>
       <div role="alert" class="daily-info">{t('Could not access the local news archive.')}</div>
     </Show>
+    <Show when={props.finding}>
+      <form class="daily-history" onSubmit={event => { event.preventDefault(); void find(String(new FormData(event.currentTarget).get('q') ?? '')) }}>
+        <input type="search" name="q" placeholder={t('Search X history')} aria-label={t('Search X history')} />
+        <button type="submit">{t('Search')}</button>
+        <button type="button" onClick={() => { void find(''); props.closeFind() }}>{t('Close')}</button>
+      </form>
+    </Show>
+    <Show when={found()} fallback={<Brief />}>{groups => <>
+      <p class="x-brief-heading" role="status">{total() ? t('Found {0} items', total()) : t('No matching news.')}</p>
+      <For each={groups()}>{group => <>
+        <h2 class="x-found-brief">{calendar.format(group.slot)} · {briefLabel(new Date(group.slot).getHours())}</h2>
+        <For each={group.items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>
+      </>}</For>
+    </>}</Show>
+  </>
+  function Brief() { return <>
     <Show when={current()}>{brief => <>
       <nav class="source-tabs">
         <For each={hours}>{hour =>
@@ -165,5 +193,5 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
       <Show when={!brief().items.length}><p>{t('Nothing new worth your time this round.')}</p></Show>
       <For each={brief().items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>
     </>}</Show>
-  </>
+  </> }
 }

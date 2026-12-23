@@ -3,7 +3,7 @@ import { preference, resolveLocale, translator } from '../src/i18n'
 import { reloadForLanguage, takeLanguageSession } from '../src/core/languageReload'
 import { zhCN } from '../src/i18n/zh-CN'
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false,
   Channel: class {},
   invoke: async () => ({ supported: false }),
 }))

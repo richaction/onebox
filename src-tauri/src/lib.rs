@@ -10,6 +10,7 @@ mod fs;
 mod export;
 mod markdown;
 mod md_images;
+mod news_backup;
 mod news_store;
 mod pdf;
 mod research;
@@ -161,6 +162,8 @@ pub fn run() {
             web_page::x_timeline,
             web_page::x_profile,
             news_store::news_store,
+            news_backup::news_backup,
+            news_backup::news_restore,
             ai::ai_account,
             ai::ai_usage,
             ai::ai_models,

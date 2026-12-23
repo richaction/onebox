@@ -87,6 +87,15 @@ export function createArchive() {
     return opening
   }
 
+  /** Reads the database again after a backup was restored into it. */
+  async function reload() {
+    if (!native) return
+    await flush()
+    await opening
+    ready = false
+    await open()
+  }
+
   // Keep writes in order across background GPT batches and manual refreshes.
   function flush(): Promise<void> {
     if (!pending.length) return Promise.resolve()
@@ -176,5 +185,5 @@ export function createArchive() {
     return newsArchive.search(query)
   }
 
-  return { open, save, annotate, removeQuote, recent, editions, slots, select, pin, search, storageError, flush }
+  return { open, reload, save, annotate, removeQuote, recent, editions, slots, select, pin, search, storageError, flush }
 }

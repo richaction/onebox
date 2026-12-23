@@ -24,6 +24,7 @@
 .x-accounts textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: 13px/1.6 ui-monospace, monospace; resize: vertical; }
 .x-brief-heading { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 .x-brief-heading .x-add-button { margin-inline-start: auto; padding: 3px 8px; font-size: 13px; color: var(--ob-text); }
+.x-found-brief { margin: 26px 0 0; font-size: 14px; font-weight: 600; color: var(--ob-text-secondary); }
 .x-found { display: flex; flex-direction: column; max-height: min(320px, 40vh); overflow-y: auto; }
 .x-found:empty { display: none; }
 .x-found label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 2px; font-size: 13px; line-height: 1.5; }

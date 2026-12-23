@@ -4,6 +4,7 @@ import { accountWeights, candidates, editAccounts, fitTexts, followed, mergeAcco
 import { newsSlot } from '../core/dailyNews'
 import { ai } from './ai'
 import { invoke } from './invoke'
+import { onRestore } from './newsBackup'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
 const accountsKey = 'onebox.x-accounts'
@@ -14,6 +15,7 @@ const parallel = 5
 // Two days of briefs, to recognize what was already shown.
 const remembered = 6
 
+export type XFound = { slot: number; items: XItem[] }
 type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[] }
 export type Profile = { handle: string; name?: string; followers?: number; description?: string }
 // Only the public service. A daily routine in the reader's own X session could get the account restricted.
@@ -25,6 +27,7 @@ export const xStore = {
   enabled: isTauri,
   open: () => invoke<Snapshot>('news_store', { request: { action: 'xOpen' } }),
   load: (slot: number) => invoke<XBrief>('news_store', { request: { action: 'xLoad', slot } }),
+  search: (query: string) => invoke<XFound[]>('news_store', { request: { action: 'xSearch', query } }),
   accounts: (accounts: Account[]) => invoke<void>('news_store', { request: { action: 'xAccounts', accounts } }),
   save: (brief: XBrief) => invoke<void>('news_store', { request: { action: 'xSave', brief } }),
 }
@@ -173,7 +176,12 @@ export function createXBriefs() {
     queueMicrotask(tick)
     const timer = setInterval(tick, 60000)
     window.addEventListener('focus', tick)
+    const offRestore = onRestore(() => {
+      ready = !xStore.enabled()
+      void open()
+    })
     return () => {
+      offRestore()
       clearInterval(timer)
       window.removeEventListener('focus', tick)
     }
@@ -190,6 +198,11 @@ export function createXBriefs() {
     async select(slot: number) {
       if (untrack(briefs).some(brief => brief.slot === slot)) return
       setOlder(await xStore.load(slot))
+    },
+    /** Finds the words in every saved brief, newest first. */
+    async search(query: string) {
+      if (!await open()) throw new Error('News archive unavailable')
+      return xStore.search(query)
     },
     follow: (handles: string[]) => change(editAccounts(untrack(accounts), handles, Date.now())),
     /** Follows accounts besides the current ones, and returns how many were new. */

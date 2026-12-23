@@ -39,6 +39,9 @@ pub enum Request {
     XAccounts {
         accounts: Vec<Account>,
     },
+    XSearch {
+        query: String,
+    },
 }
 
 /// An account the reader added, removed or rated. Unset fields are left to the built-in list.
@@ -63,7 +66,7 @@ pub struct Change {
     metadata: Value,
 }
 
-fn initialize(db: &Connection) -> Result<()> {
+pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS editions(
@@ -99,10 +102,10 @@ fn initialize(db: &Connection) -> Result<()> {
         );")
 }
 
-fn invalid() -> rusqlite::Error {
+pub(crate) fn invalid() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
 }
-fn decode(text: String) -> Result<Value> {
+pub(crate) fn decode(text: String) -> Result<Value> {
     serde_json::from_str(&text).map_err(|_| invalid())
 }
 
@@ -154,7 +157,7 @@ fn version(tx: &Transaction, row: &mut Value) -> Result<i64> {
     Ok(tx.last_insert_rowid())
 }
 
-fn store(tx: &Transaction, mut edition: Value, migration: bool) -> Result<()> {
+pub(crate) fn store(tx: &Transaction, mut edition: Value, migration: bool) -> Result<()> {
     let slot = edition["slot"].as_i64().ok_or_else(invalid)?;
     let fetched = edition["fetched"].as_i64().ok_or_else(invalid)?;
     let old: Option<i64> = tx
@@ -207,7 +210,7 @@ fn store(tx: &Transaction, mut edition: Value, migration: bool) -> Result<()> {
     Ok(())
 }
 
-fn load(db: &Connection, slot: i64) -> Result<Value> {
+pub(crate) fn load(db: &Connection, slot: i64) -> Result<Value> {
     let mut edition = decode(db.query_row(
         "SELECT metadata FROM editions WHERE slot=?",
         [slot],
@@ -252,13 +255,57 @@ fn load(db: &Connection, slot: i64) -> Result<Value> {
     Ok(edition)
 }
 
-fn load_x(db: &Connection, slot: i64) -> Result<Value> {
+pub(crate) fn accounts(db: &Connection) -> Result<Vec<Account>> {
+    db.prepare("SELECT handle,following,weight,name,followers,updated FROM x_accounts ORDER BY updated,rowid")?
+        .query_map([], |r| {
+            Ok(Account {
+                handle: r.get(0)?,
+                following: r.get(1)?,
+                weight: r.get(2)?,
+                name: r.get(3)?,
+                followers: r.get(4)?,
+                updated: r.get(5)?,
+            })
+        })?
+        .collect()
+}
+
+pub(crate) fn save_accounts(tx: &Transaction, accounts: Vec<Account>) -> Result<usize> {
+    let mut changed = 0;
+    for row in accounts {
+        if row.handle.is_empty()
+            || row.handle.len() > 15
+            || !row.handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(invalid());
+        }
+        // An older copy never overwrites a newer change.
+        changed += tx
+            .prepare_cached(
+                "INSERT INTO x_accounts VALUES(?,?,?,?,?,?) ON CONFLICT(handle) DO UPDATE SET
+                handle=excluded.handle,following=excluded.following,weight=excluded.weight,
+                name=excluded.name,followers=excluded.followers,updated=excluded.updated
+                WHERE excluded.updated>=x_accounts.updated",
+            )?
+            .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated])?;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn connect(dir: &std::path::Path) -> std::result::Result<Connection, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let db = Connection::open(dir.join("news.sqlite3")).map_err(|e| e.to_string())?;
+    initialize(&db).map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+pub(crate) fn load_x(db: &Connection, slot: i64) -> Result<Value> {
     decode(db.query_row("SELECT data FROM x_briefs WHERE slot=?", [slot], |r| {
         r.get(0)
     })?)
 }
 
-fn execute(db: &mut Connection, request: Request) -> Result<Value> {
+pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
     match request {
         Request::Open { legacy, since } => {
             let tx = db.transaction()?;
@@ -348,40 +395,35 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 .take(6)
                 .map(|slot| load_x(db, *slot))
                 .collect::<Result<Vec<_>>>()?;
-            let accounts = db
-                .prepare("SELECT handle,following,weight,name,followers,updated FROM x_accounts ORDER BY updated,rowid")?
-                .query_map([], |r| {
-                    Ok(Account {
-                        handle: r.get(0)?,
-                        following: r.get(1)?,
-                        weight: r.get(2)?,
-                        name: r.get(3)?,
-                        followers: r.get(4)?,
-                        updated: r.get(5)?,
-                    })
-                })?
-                .collect::<Result<Vec<_>>>()?;
+            let accounts = accounts(db)?;
             return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts}));
         }
         Request::XAccounts { accounts } => {
             let tx = db.transaction()?;
-            for row in accounts {
-                if row.handle.is_empty()
-                    || row.handle.len() > 15
-                    || !row.handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                {
-                    return Err(invalid());
-                }
-                // An older copy never overwrites a newer change.
-                tx.prepare_cached(
-                    "INSERT INTO x_accounts VALUES(?,?,?,?,?,?) ON CONFLICT(handle) DO UPDATE SET
-                    handle=excluded.handle,following=excluded.following,weight=excluded.weight,
-                    name=excluded.name,followers=excluded.followers,updated=excluded.updated
-                    WHERE excluded.updated>=x_accounts.updated",
-                )?
-                .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated])?;
-            }
+            save_accounts(&tx, accounts)?;
             tx.commit()?;
+        }
+        Request::XSearch { query } => {
+            // Search what is shown, not the field names, links and counts around it.
+            let mut statement = db.prepare(
+                "SELECT b.slot, i.value FROM x_briefs b, json_each(b.data,'$.items') i
+                WHERE instr(lower(concat_ws(char(10), i.value->>'title', i.value->>'overview', i.value->>'points',
+                    i.value->>'reason', i.value->>'action')), lower(?1))
+                  OR EXISTS(SELECT 1 FROM json_each(i.value,'$.posts') p WHERE instr(lower(concat_ws(char(10),
+                    p.value->>'name', '@' || (p.value->>'handle'), p.value->>'text')), lower(?1)))
+                ORDER BY b.slot DESC, i.key LIMIT 200",
+            )?;
+            let mut found: Vec<Value> = Vec::new();
+            let mut rows = statement.query([query])?;
+            while let Some(row) = rows.next()? {
+                let slot: i64 = row.get(0)?;
+                if found.last().is_none_or(|group| group["slot"] != slot) {
+                    found.push(json!({"slot":slot,"items":[]}));
+                }
+                let item = decode(row.get(1)?)?;
+                found.last_mut().and_then(|group| group["items"].as_array_mut()).ok_or_else(invalid)?.push(item);
+            }
+            return Ok(json!(found));
         }
         Request::XLoad { slot } => return load_x(db, slot),
         Request::XSave { brief } => {
@@ -405,11 +447,7 @@ pub async fn news_store(webview: Webview, request: Request) -> std::result::Resu
     }
     let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut db = Connection::open(dir.join("news.sqlite3")).map_err(|e| e.to_string())?;
-        initialize(&db)
-            .and_then(|_| execute(&mut db, request))
-            .map_err(|e| e.to_string())
+        execute(&mut connect(&dir)?, request).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -444,6 +482,27 @@ mod tests {
         assert_eq!(open["recent"][0]["items"][0]["title"], "e");
         let first = execute(&mut db, Request::XLoad { slot: 1 }).unwrap();
         assert_eq!(first["items"][0]["title"], "a");
+    }
+
+    #[test]
+    fn searches_the_shown_text_of_x_briefs() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let item = |title: &str, handle: &str| json!({"title":title,"overview":"概述","points":["要点一"],"reason":"","action":"",
+            "posts":[{"name":"某人","handle":handle,"text":"Original TEXT","likes":7,"url":"https://x.com/a/status/9"}]});
+        for (slot, items) in [(1, json!([item("开源编辑器", "dotey"), item("模型发布", "OpenAI")])), (2, json!([item("编辑器更新", "theo")]))] {
+            execute(&mut db, Request::XSave { brief: json!({"slot":slot,"items":items}) }).unwrap();
+        }
+        let mut find = |query: &str| {
+            let found = execute(&mut db, Request::XSearch { query: query.into() }).unwrap();
+            found.as_array().unwrap().iter().map(|group| (group["slot"].as_i64().unwrap(), group["items"].as_array().unwrap().len())).collect::<Vec<_>>()
+        };
+        assert_eq!(find("编辑器"), [(2, 1), (1, 1)]);
+        assert_eq!(find("@openai"), [(1, 1)]);
+        assert_eq!(find("original text"), [(2, 1), (1, 2)]);
+        assert_eq!(find("要点一"), [(2, 1), (1, 2)]);
+        assert_eq!(find("likes"), []);
+        assert_eq!(find("%"), []);
     }
 
     #[test]

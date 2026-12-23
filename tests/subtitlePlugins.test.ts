@@ -4,7 +4,7 @@ import { openSettings } from '../src/ui/settings'
 import { checkPluginsDaily, ensurePlugin } from '../src/ui/subtitlePlugins'
 import { watchSubtitles } from '../src/io/videoSubtitles'
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class {} }))
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: vi.fn(), Channel: class {} }))
 afterEach(() => {
   localStorage.removeItem('onebox.plugins.lastCheckDay')
   vi.resetAllMocks()

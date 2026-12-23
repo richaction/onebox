@@ -1,6 +1,7 @@
 import { createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
+import { onRestore } from './newsBackup'
 import { createNewsAnalysis } from './newsAnalysis'
 import { createNewsDigest } from './newsDigest'
 import { createArchive, newsKey as key } from './newsArchive'
@@ -146,7 +147,9 @@ export function createDailyNews() {
     window.addEventListener('focus', tick)
     const online = () => { retryAt = 0; tick() }
     window.addEventListener('online', online)
+    const offRestore = onRestore(() => void archive.reload())
     return () => {
+      offRestore()
       clearInterval(timer)
       window.removeEventListener('focus', tick)
       window.removeEventListener('online', online)

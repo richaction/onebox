@@ -85,6 +85,7 @@ export default function DailyNewsPanel(props: {
   let resume = untrack(() => props.resume)
   // Coming back from a related search always returns to the topic it started from.
   const [tab, setTab] = createSignal<'zhihu' | 'x'>(x && !resume && localStorage.getItem(tabKey) === 'x' ? 'x' : 'zhihu')
+  const [findingX, setFindingX] = createSignal(false)
   const show = (next: 'zhihu' | 'x') => {
     setTab(next)
     try { localStorage.setItem(tabKey, next) } catch { /* Session only. */ }
@@ -159,6 +160,11 @@ export default function DailyNewsPanel(props: {
     const items: ContextAction[] = []
     if (x && tab() === 'x') {
       if (x.status() !== 'working') items.push({ label: t('Refresh X brief'), run: x.refresh })
+      if (!findingX()) items.push({ label: t('Search X history'), run: () => {
+        setFindingX(true)
+        scroller.scrollTop = 0
+        queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
+      } })
       items.push({ label: t('Add X accounts'), run: () => addXAccounts(x) })
       items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
       return items
@@ -252,7 +258,7 @@ export default function DailyNewsPanel(props: {
             </button>
           </div>
         }</Show>
-        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} news={news} visible={props.visible} open={props.open} />}</Show>
+        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} news={news} visible={props.visible} finding={findingX()} closeFind={() => setFindingX(false)} open={props.open} />}</Show>
         <Show when={tab() === 'zhihu'}>
         <Show when={finding()}>
           <form class="daily-history" onSubmit={e => { e.preventDefault(); void find(String(new FormData(e.currentTarget).get('q') ?? '')) }}>

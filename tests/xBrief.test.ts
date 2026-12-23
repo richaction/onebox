@@ -5,6 +5,7 @@ import { accountWeights, candidates, defaultAccounts, editAccounts, findAccounts
 import { ai, type AiEvent } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
+import { announceRestore } from '../src/io/newsBackup'
 import { addXAccounts } from '../src/ui/AddXAccounts'
 import DailyNewsPanel from '../src/ui/DailyNews'
 import { afterUiEvent } from './uiEvents'
@@ -231,4 +232,39 @@ it('shows who the pasted accounts are, adds the chosen ones and saves them to th
   await vi.waitFor(() => expect(rows()[0]?.textContent).toContain('仍可添加'))
   expect(add.disabled).toBe(false)
   dialog.close()
+})
+
+it('searches saved briefs, groups what it finds, and returns to the open brief', async () => {
+  timelines('alice', 'bob', 'carol')
+  const { host, x } = mount()
+  await vi.waitFor(() => expect(x().latest()).toBeTruthy())
+  const old = { ...x().latest()!.items[0], title: '旧的编辑器新闻' }
+  const search = vi.spyOn(xStore, 'search').mockResolvedValue([{ slot: new Date(2026, 11, 20, 18).getTime(), items: [old] }])
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-more')!.click())
+  const entry = [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent?.includes('搜索 X 历史热点'))!
+  afterUiEvent(() => entry.click())
+  const form = host.querySelector<HTMLFormElement>('.daily-history')!
+  form.querySelector('input')!.value = ' 编辑器 '
+  afterUiEvent(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(host.textContent).toContain('找到 1 条'))
+  expect(search).toHaveBeenCalledWith('编辑器')
+  expect(host.querySelector('.x-found-brief')?.textContent).toContain('晚报')
+  expect(host.querySelector('h3')?.textContent).toBe('旧的编辑器新闻')
+  afterUiEvent(() => form.querySelector<HTMLElement>('button[type=button]')!.click())
+  await vi.waitFor(() => expect(host.querySelector('h3')?.textContent).toBe(item.title))
+  expect(host.querySelector('.daily-history')).toBeNull()
+})
+
+it('reads the database again after a backup is restored', async () => {
+  vi.spyOn(xStore, 'enabled').mockReturnValue(true)
+  vi.spyOn(xStore, 'accounts').mockResolvedValue()
+  vi.spyOn(ai, 'account').mockResolvedValue(null as never)
+  const load = vi.spyOn(xStore, 'open').mockResolvedValue({ slots: [], recent: [], accounts: [] })
+  let x!: XBriefs
+  dispose = render(() => { x = createXBriefs(); return undefined as never }, document.body.appendChild(document.createElement('div')))
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+  load.mockResolvedValue({ slots: [5], recent: [], accounts: [{ handle: 'restored', following: true, updated: 3 }] })
+  announceRestore()
+  await vi.waitFor(() => expect(followed(x.accounts())).toContain('restored'))
+  expect(x.slots()).toEqual([5])
 })

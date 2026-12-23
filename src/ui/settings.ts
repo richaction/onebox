@@ -1,15 +1,21 @@
 import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
 import { searchEngine, translationPreference } from '../io/translation'
+import { isTauri } from '@tauri-apps/api/core'
+import { open, save } from '@tauri-apps/plugin-dialog'
+import { announceRestore, newsBackup, type BackupCount } from '../io/newsBackup'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
 
-const sections = [
+const allSections = [
   { id: 'general', title: t('General'), icon: 'general' },
   { id: 'account', title: t('Account'), icon: 'account' },
+  { id: 'data', title: t('Data'), icon: 'archive' },
   { id: 'plugins', title: t('Plugins'), icon: 'plugins' },
 ] as const
+// Briefs are only stored by the desktop app.
+const sections = allSections.filter(section => section.id !== 'data' || isTauri())
 
 function setting(label: string, description: string) {
   const row = document.createElement('div')
@@ -115,6 +121,41 @@ function account(panel: HTMLElement, openAi?: () => void) {
   }).catch(() => { detail.textContent = t('Cannot load account. Check the AI sidebar connection.') })
 }
 
+const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
+function data(panel: HTMLElement) {
+  const summary = ({ zhihu, x, accounts }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs and {2} account records', zhihu, x, accounts)
+  const add = (label: string, description: string, action: string, run: () => Promise<string | undefined>) => {
+    const { row, detail } = setting(label, description)
+    detail.setAttribute('role', 'status')
+    const button = dialogButton(action, async () => {
+      const dialog = panel.closest('dialog')!
+      button.disabled = true
+      dialog.inert = true
+      try { detail.textContent = await run() ?? description }
+      catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
+      finally {
+        dialog.inert = false
+        button.disabled = false
+      }
+    })
+    row.append(button)
+    panel.append(row)
+  }
+  const now = new Date()
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  add(t('Back up daily news'), t('Saves every Zhihu and X brief, your X accounts and ratings to one file. No sign-in information is included.'), t('Back up…'), async () => {
+    const path = await save({ defaultPath: `Onebox-${day}.onebox-backup`, filters: [backupFilter] })
+    return path ? t('Backed up: {0}.', summary(await newsBackup.save(path))) : undefined
+  })
+  add(t('Restore daily news'), t('Adds what is missing here. Nothing on this computer is deleted.'), t('Restore…'), async () => {
+    const path = await open({ multiple: false, filters: [backupFilter] })
+    if (typeof path !== 'string') return
+    const count = await newsBackup.restore(path)
+    announceRestore()
+    return count.zhihu + count.x + count.accounts ? t('Restored: {0}.', summary(count)) : t('Everything in this backup is already here.')
+  })
+}
+
 export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage) {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
@@ -161,6 +202,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
         switch (key) {
           case 'general': general(panel, applyLanguage); break
           case 'account': account(panel, openAi && (() => { close(); openAi() })); break
+          case 'data': data(panel); break
           case 'plugins': unmount = mountPlugins(panel); break
         }
       })
