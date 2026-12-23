@@ -29,6 +29,9 @@ const nextFrame = () => new Promise<void>(resolve => {
   }
 })
 
+/** The narrowest a side panel gets, as in aiSidebar.css. */
+const narrowestPanel = 260
+
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
 /**
@@ -63,7 +66,9 @@ export function createWindowGrowth() {
       const area = monitor.workArea
       const span = growSpan({ start: position.x, size: outer.width }, { start: area.position.x, size: area.size.width }, change)
       const added = span.size - outer.width
-      deficit += change - added
+      // A window that grew at all leaves the document its width. The panel is then simply narrower,
+      // and only what it needs to reach its minimum comes from the document.
+      deficit += added ? Math.max(0, Math.round((Math.min(to, narrowestPanel) - previous) * factor) - added) : change
       shift += span.start - position.x
       target.x = span.start
       target.width += added
