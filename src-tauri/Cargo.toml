@@ -58,6 +58,12 @@ trash = "5.4"
 tauri-plugin-clipboard-manager = "2"
 tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"] }
 
+# On macOS, debug data keeps the object files of every single build, which grew the
+# target folder to 50 GB. Panics still show file and line. To use a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=true for that build.
+[profile.dev]
+debug = false
+
 # Keep local recognition runtimes external and omit native symbols from shipped binaries.
 [profile.release]
 strip = "symbols"

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pruneBuildCache } from './dev-cache.mjs'
 
 const script = fileURLToPath(import.meta.url)
 const root = resolve(dirname(script), '..')
@@ -147,6 +148,10 @@ async function serve() {
         windows = health.windows
         if (windows === 1 && state === 'starting') {
           console.log('[onebox] One window ready, frontend hot updates enabled')
+          // The build has finished, so nothing in use can look stale.
+          void pruneBuildCache(join(root, 'src-tauri/target')).then(count => {
+            if (count) console.log('[onebox] Removed', count, 'outdated build folders')
+          })
           failure = undefined
           state = 'running'
         }
