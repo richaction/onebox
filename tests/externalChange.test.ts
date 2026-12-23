@@ -1175,7 +1175,7 @@ it('opens the AI sidebar from the menu like its button, and takes only a selecti
   expect(element.querySelector('.ai-reference')).toBeNull()
   // With the sidebar open already, a selection is quoted just the same.
   editor.commands.setTextSelection({ from: 1, to: 3 })
-  vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0 })
+  vi.spyOn(editor.view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
   send()
   await vi.waitFor(() => expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一'))
   // Opening it once more without a selection keeps what was quoted.
