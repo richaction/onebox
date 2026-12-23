@@ -10,14 +10,13 @@ import { aiAnswerHtml } from './aiAnswer'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 
 type Anchor = { from: number; to: number; original: Slice }
-type AnchorEdit = { add?: [number, Anchor]; remove?: number; clear?: boolean }
+type AnchorEdit = { add?: [number, Anchor]; clear?: boolean }
 type InlineChange = { value: DocumentNode[]; added?: boolean; removed?: boolean }
 type InlineChangeRun = { offset: number; parts: readonly InlineChange[] }
 type BlockAddition = { offset: number; blocks: DocumentNode[] }
-type PreviewOwner = number | symbol
-type DraftPreview = { id: number; html: string; method: AiRevisionMethod; reference?: AiReference; insertion: number; inDocument?: true }
+type DraftPreview = { id: number; html: string; method: AiRevisionMethod; reference?: AiReference; insertion: number }
 type InlineSource = {
-  owner: PreviewOwner
+  owner: symbol
   anchor?: number
   changes?: { runs: InlineChangeRun[]; additions?: BlockAddition[] }
   draft?: DraftPreview
@@ -69,7 +68,6 @@ export function aiDocumentPlugin() {
           }
         }
         if (edit?.add) next.set(...edit.add)
-        if (edit?.remove !== undefined) next.delete(edit.remove)
         return next
       },
     },
@@ -91,29 +89,26 @@ export function aiInlineSourcePlugin() {
         const source = this.getState(state)
         if (source?.draft) return draftDecorations(state, source.draft, source.decide)
         const anchor = resolveAnchor(state, source?.anchor)
-        if (!anchor || anchor.from === anchor.to) return DecorationSet.empty
-        if (source?.changes) {
-          const decorations = typeof source.owner === 'number' ? [reviewAnchor(state, anchor.from)] : []
-          for (const { offset, parts } of source.changes.runs) {
-            let position = anchor.from + offset
-            for (const part of parts) {
-              if (!part.value.length) continue
-              if (part.added) {
-                decorations.push(addedContent(position, part.value))
-              } else {
-                const end = position + part.value.reduce((size, node) => size + node.nodeSize, 0)
-                if (part.removed) decorations.push(Decoration.inline(position, end, { class: 'editor-ai-removed' }))
-                position = end
-              }
+        if (!anchor || anchor.from === anchor.to || !source?.changes) return DecorationSet.empty
+        const decorations: Decoration[] = []
+        for (const { offset, parts } of source.changes.runs) {
+          let position = anchor.from + offset
+          for (const part of parts) {
+            if (!part.value.length) continue
+            if (part.added) {
+              decorations.push(addedContent(position, part.value))
+            } else {
+              const end = position + part.value.reduce((size, node) => size + node.nodeSize, 0)
+              if (part.removed) decorations.push(Decoration.inline(position, end, { class: 'editor-ai-removed' }))
+              position = end
             }
           }
-          for (const { offset, blocks } of source.changes.additions ?? []) {
-            decorations.push(addedContent(anchor.from + offset, blocks, true))
-          }
-          if (source.decide) decorations.push(decision(afterBlock(state, anchor.to), source.decide))
-          return DecorationSet.create(state.doc, decorations)
         }
-        return DecorationSet.create(state.doc, [Decoration.inline(anchor.from, anchor.to, { class: 'editor-ai-source' })])
+        for (const { offset, blocks } of source.changes.additions ?? []) {
+          decorations.push(addedContent(anchor.from + offset, blocks, true))
+        }
+        if (source.decide) decorations.push(decision(afterBlock(state, anchor.to), source.decide))
+        return DecorationSet.create(state.doc, decorations)
       },
     },
   })
@@ -139,16 +134,6 @@ function addedContent(position: number, nodes: DocumentNode[], block = false) {
     }
     return inserted
   }, { side: -1, ignoreSelection: true })
-}
-
-export function highlightAiSource(editor: Editor, anchor: number) {
-  const { doc, tr } = editor.state
-  const range = resolve(editor, anchor)
-  if (!range) return
-  const end = doc.resolve(range.to)
-  const cursor = Selection.findFrom(end, -1, true) ?? Selection.findFrom(end, 1, true)
-  if (cursor) tr.setSelection(cursor)
-  editor.view.dispatch(tr.setMeta(inlineSource, { owner: anchor, anchor } satisfies InlineSource).setMeta('addToHistory', false))
 }
 
 function inlineTokens(content: Fragment) {
@@ -215,7 +200,7 @@ function diffTextBlocks(original: Slice, replacement: Slice, baseOffset: number)
   return { runs, additions }
 }
 
-function showInlineChanges(editor: Editor, owner: PreviewOwner, anchor: number, patch: NonNullable<ReturnType<typeof prepareRevision>>,
+function showInlineChanges(editor: Editor, owner: symbol, anchor: number, patch: NonNullable<ReturnType<typeof prepareRevision>>,
   decide?: (accepted: boolean) => void) {
   const { doc, tr, schema } = editor.state
   const range = resolve(editor, anchor)
@@ -248,13 +233,6 @@ function showInlineChanges(editor: Editor, owner: PreviewOwner, anchor: number, 
   return display({ runs: [{ offset: 0, parts: diffInline(before, after) }] })
 }
 
-export function clearAiSource(editor: Editor, anchor: number) {
-  if (editor.isDestroyed) return
-  const tr = editor.state.tr.setMeta(anchors, { remove: anchor } satisfies AnchorEdit).setMeta('addToHistory', false)
-  if (inlineSource.getState(editor.state)?.owner === anchor) tr.setMeta(inlineSource, null)
-  editor.view.dispatch(tr)
-}
-
 export type AiReference = {
   label: string
   text: string
@@ -283,10 +261,6 @@ function resolveAnchor(state: EditorState, id: number | undefined) {
 
 function resolve(editor: Editor, id: number | undefined) {
   return resolveAnchor(editor.state, id)
-}
-
-export function aiReferenceRange(editor: Editor, reference: AiReference) {
-  return resolve(editor, reference.anchor)
 }
 
 function referenceText(doc: DocumentNode, from: number, to: number) {
@@ -413,16 +387,6 @@ function revisionLocation(state: EditorState, method: AiRevisionMethod, referenc
   return { from: pos, to: pos, original: null }
 }
 
-function reviewAnchor(state: EditorState, from: number) {
-  const start = state.doc.resolve(from)
-  return Decoration.widget(start.parent.isTextblock ? start.before() : from, (view) => {
-    const anchor = view.dom.ownerDocument.createElement('div')
-    anchor.className = 'editor-ai-review-anchor'
-    anchor.setAttribute('aria-hidden', 'true')
-    return anchor
-  }, { side: -1, ignoreSelection: true, key: 'ai-review-anchor' })
-}
-
 function afterBlock(state: EditorState, pos: number) {
   const end = state.doc.resolve(pos)
   const depth = blockDepth(end)
@@ -457,7 +421,6 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
   const decorations: Decoration[] = []
   let pos = location.to
   if (draft.method === 'replace') {
-    if (draft.inDocument) decorations.push(reviewAnchor(state, location.from))
     decorations.push(Decoration.inline(location.from, location.to, { class: 'editor-ai-removed' }))
     pos = afterBlock(state, pos)
   }
@@ -503,10 +466,9 @@ function prepareRevision(editor: Editor, revision: AiRevision, method: AiRevisio
 
 let nextDraftPreview = 0
 
-export function showAiRevisionPreview(editor: Editor, owner: PreviewOwner, revision: AiRevision, method: AiRevisionMethod,
+export function showAiRevisionPreview(editor: Editor, owner: symbol, revision: AiRevision, method: AiRevisionMethod,
   reference: AiReference | undefined, insertion: number, decide?: (accepted: boolean) => void,
 ) {
-  if (typeof owner === 'symbol' && typeof inlineSource.getState(editor.state)?.owner === 'number') return false
   const patch = prepareRevision(editor, revision, method, reference, insertion)
   if (!patch) return false
   const tr = editor.state.tr
@@ -517,14 +479,9 @@ export function showAiRevisionPreview(editor: Editor, owner: PreviewOwner, revis
   }
   const draft: DraftPreview = {
     id: ++nextDraftPreview, html: aiAnswerHtml(revision.markdown, 0), method, reference, insertion,
-    inDocument: typeof owner === 'number' ? true : undefined,
   }
   editor.view.dispatch(editor.state.tr.setMeta(inlineSource, { owner, draft, decide } satisfies InlineSource).setMeta('addToHistory', false))
   return true
-}
-
-export function previewInlineAiRevision(editor: Editor, reference: AiReference & { anchor: number }, revision: AiRevision) {
-  return showAiRevisionPreview(editor, reference.anchor, revision, revision.placement ?? 'replace', reference, 0)
 }
 
 export function hasAiRevisionPreview(editor: Editor, owner: symbol) {

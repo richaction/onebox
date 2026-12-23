@@ -6,7 +6,6 @@ import { render } from '@solidjs/web'
 import { afterUiEvent } from './uiEvents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { blockEditCommands, chartCommands, insertCommands, slashTrigger } from '../src/core/blockCommands'
-import { captureAiReference } from '../src/core/aiDocument'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import { insertSourceClip } from '../src/core/sourceClips'
@@ -14,8 +13,6 @@ import { sourceBlocks } from '../src/core/sourceNotes'
 import { findInDocument, findResults } from '../src/core/documentFind'
 import { visibilityKey } from '../src/core/viewport/visibility'
 import EditorShell from '../src/ui/EditorShell'
-import InlineAiEditor from '../src/ui/InlineAiEditor'
-import { ai, type AiEvent } from '../src/io/ai'
 
 const SAMPLE = '# 标题\n\n段落 **粗体**\n\n- 甲\n- 乙\n'
 let scrollRoot: HTMLElement | undefined
@@ -726,23 +723,11 @@ it('follows distinct Command taps on the same image and only opens each release 
   expect(handle.editor.state.selection).not.toBeInstanceOf(NodeSelection)
 })
 
-it('opens the in-document AI editor on first click and applies only after approval', async () => {
-  const host = document.createElement('div')
-  document.body.appendChild(host)
-  const onQuoteSelection = vi.fn()
-  let receive!: (event: AiEvent) => void
-  const mocks = [
-    vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} }),
-    vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' }),
-    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }]),
-    vi.spyOn(ai, 'newThread').mockResolvedValue('thread'),
-    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined),
-  ]
-  const send = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+it('shows the selection toolbar over selected text, but not during a drag', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: 'onebox sample text', onReady: (value) => { mounted = value },
-    onUpdate: vi.fn(), onQuoteSelection, inlineAi: true, showSelectionToolbar: true,
+    markdown: 'onebox sample text', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), showSelectionToolbar: true,
   }), host)
   try {
     const view = mounted.editor.view
@@ -750,29 +735,20 @@ it('opens the in-document AI editor on first click and applies only after approv
     const paragraph = view.dom.querySelector('p')!
     const text = paragraph.firstChild!
     const rects = vi.fn(() => [new DOMRect(20, 60, 60, 20)])
-    const nativeSelection = {
-      anchorNode: text, focusNode: text, rangeCount: 1, isCollapsed: false,
-      getRangeAt: () => ({ getClientRects: rects }),
-    } as unknown as globalThis.Selection
-    const native = vi.spyOn(window, 'getSelection').mockReturnValue(nativeSelection)
+    const native = vi.spyOn(window, 'getSelection').mockReturnValue({
+      anchorNode: text, focusNode: text, rangeCount: 1, isCollapsed: false, getRangeAt: () => ({ getClientRects: rects }),
+    } as unknown as globalThis.Selection)
     const focus = vi.spyOn(view, 'hasFocus').mockReturnValue(true)
     const hover = (x: number, buttons = 0) => afterUiEvent(() => paragraph.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true, pointerType: 'mouse', clientX: x, clientY: 70, buttons,
     })))
     const menu = () => document.querySelector<HTMLElement>('.editor-selection-menu')
-    vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 3, inside: 0, affinity: 0 })
-    const rightClick = () => afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 70,
-    })))
-    const aiButton = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.block-menu-item'))
-      .find(button => button.textContent?.includes('正文编辑'))
     try {
       hover(40, 1)
       hover(100)
       expect(menu()).toBeNull()
       hover(40)
       expect(menu()).not.toBeNull()
-      expect(menu()?.textContent).not.toContain('使用 AI 编辑')
       expect(rects).toHaveBeenCalledOnce()
       const scroll = host.querySelector('.editor-scroll')!
       vi.useFakeTimers()
@@ -780,108 +756,7 @@ it('opens the in-document AI editor on first click and applies only after approv
         afterUiEvent(() => scroll.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' })))
         vi.advanceTimersByTime(400)
         expect(menu()).not.toBeNull()
-      } finally {
-        vi.useRealTimers()
-      }
-      native.mockRestore()
-      const contentBounds = vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(56, 24, 708, 180))
-      const scrollBounds = vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 820, 220))
-      vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 80, top: 60, bottom: 80 })
-      const retryFocus = vi.spyOn(HTMLTextAreaElement.prototype, 'focus').mockImplementationOnce(() => {})
-      try {
-        rightClick()
-        const button = aiButton()!
-        afterUiEvent(() => button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, button: 0 })))
-        afterUiEvent(() => scroll.dispatchEvent(new Event('scroll')))
-        expect(aiButton()).toBe(button)
-        afterUiEvent(() => button.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, button: 0 })))
-        // A layout event and a native caret update can follow pointerup before click.
-        afterUiEvent(() => scroll.dispatchEvent(new Event('scroll')))
-        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 12)))
-        expect(button.isConnected).toBe(true)
-        afterUiEvent(() => button.click())
-        await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('修改要求'))
-        expect(retryFocus.mock.calls.length).toBeGreaterThan(1)
-      } finally { retryFocus.mockRestore() }
-      const input = document.querySelector<HTMLTextAreaElement>('[aria-label="修改要求"]')!
-      const panel = input.closest<HTMLElement>('.editor-inline-ai')!
-      expect(input).not.toBeNull()
-      expect(document.activeElement).toBe(input)
-      expect(view.state.selection.from).toBe(7)
-      input.blur()
-      afterUiEvent(() => panel.querySelector('.editor-inline-ai-spark')!.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, button: 0,
-      })))
-      expect(document.activeElement).toBe(input)
-      const sendButton = panel.querySelector<HTMLButtonElement>('[aria-label="发送修改要求"]')!
-      expect(sendButton.disabled).toBe(true)
-      input.value = '   '
-      afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
-      expect(sendButton.disabled).toBe(true)
-      expect(panel.style.left).toBe('56px')
-      expect(panel.style.width).toBe('708px')
-      expect(panel.style.top).toBe('86px')
-      contentBounds.mockReturnValue(new DOMRect(22, 24, 276, 180))
-      scrollBounds.mockReturnValue(new DOMRect(0, 0, 320, 220))
-      afterUiEvent(() => window.dispatchEvent(new Event('resize')))
-      await vi.waitFor(() => expect(panel.style.width).toBe('276px'))
-      expect(panel.style.left).toBe('22px')
-      expect(document.querySelector('.editor-inline-ai-dismiss')).toBeNull()
-      expect(onQuoteSelection).not.toHaveBeenCalled()
-      expect(menu()).toBeNull()
-      input.value = '改为 Onebox'
-      afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
-      expect(sendButton.disabled).toBe(false)
-      afterUiEvent(() => sendButton.click())
-      expect(document.body.textContent).toContain('正在工作')
-      expect(panel.style.width).toBe('276px')
-      expect(document.querySelector('.editor-inline-ai-loading')).not.toBeNull()
-      expect(document.querySelector('[aria-label="停止生成"]')?.textContent).toBe('')
-      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-      const payload = JSON.parse(send.mock.calls[0][1])
-      expect(payload.references).toEqual([{ number: 1, markdown: 'onebox' }])
-      receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
-        item: { id: 'answer', type: 'agentMessage', text: JSON.stringify({
-          answer: '已调整大小写', revision: { markdown: 'Onebox', reference: 1 },
-        }) } } })
-      afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-      expect(document.querySelector('.editor-inline-ai-loading')).toBeNull()
-      expect(document.querySelector('[aria-label="确认修改"]')).not.toBeNull()
-      expect(panel.querySelector('.editor-inline-ai-summary')?.textContent).toBe('已调整大小写')
-      expect(panel.style.width).toBe('276px')
-      expect(view.dom.querySelector('.editor-ai-added')?.textContent).toBe('O')
-      expect(view.dom.querySelector('.editor-ai-removed')?.textContent).toBe('o')
-      expect(mounted.toMarkdown()).toBe('onebox sample text')
-      afterUiEvent(() => host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })))
-      expect(view.dom.querySelector('.editor-ai-added')?.textContent).toBe('O')
-      afterUiEvent(() => document.querySelector<HTMLButtonElement>('.editor-inline-ai-apply')!.click())
-      expect(mounted.toMarkdown()).toBe('Onebox sample text')
-      expect(document.querySelector('.editor-inline-ai')).toBeNull()
-      expect(mounted.editor.commands.undo()).toBe(true)
-      expect(mounted.toMarkdown()).toBe('onebox sample text')
-
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 7)))
-      const restoredText = view.dom.querySelector('p')!.firstChild!
-      const restoredNative = vi.spyOn(window, 'getSelection').mockReturnValue({
-        ...nativeSelection, anchorNode: restoredText, focusNode: restoredText,
-      })
-      try {
-        afterUiEvent(() => scroll.dispatchEvent(new PointerEvent('pointerup', {
-          bubbles: true, pointerType: 'mouse', clientX: 87, clientY: 75, button: 0,
-        })))
-        await vi.waitFor(() => expect(menu()).not.toBeNull())
-      } finally { restoredNative.mockRestore() }
-      rightClick()
-      afterUiEvent(() => aiButton()!.click())
-      expect(document.querySelector('.editor-inline-ai')).not.toBeNull()
-      const outsideClick = vi.fn()
-      host.addEventListener('click', outsideClick)
-      expect(afterUiEvent(() => host.dispatchEvent(new PointerEvent('pointerdown', {
-        bubbles: true, cancelable: true, button: 0, isPrimary: true,
-      })))).toBe(true)
-      expect(document.querySelector('.editor-inline-ai')).toBeNull()
-      afterUiEvent(() => host.click())
-      expect(outsideClick).toHaveBeenCalledOnce()
+      } finally { vi.useRealTimers() }
     } finally {
       native.mockRestore()
       focus.mockRestore()
@@ -889,57 +764,6 @@ it('opens the in-document AI editor on first click and applies only after approv
   } finally {
     dispose()
     host.remove()
-    for (const mock of [...mocks, send]) mock.mockRestore()
-  }
-})
-
-it('interrupts an inline AI turn once its ID arrives and discards late results', async () => {
-  const { handle } = mount()
-  const editor = handle.editor
-  const range = { from: 2, to: 4 }
-  const citation = captureAiReference(editor, 'selection', 'Draft.md', range)!
-  const original = handle.toMarkdown()
-  const portal = document.body.appendChild(document.createElement('div'))
-  let receive!: (event: AiEvent) => void
-  let resolveStart!: (id: string) => void
-  const mocks = [
-    vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} }),
-    vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' }),
-    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }]),
-    vi.spyOn(ai, 'newThread').mockResolvedValue('inline-stop'),
-    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined),
-  ]
-  const start = vi.spyOn(ai, 'start').mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
-  const stop = vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
-  const dispose = render(() => createComponent(InlineAiEditor, {
-    editor, reference: { ...citation, anchor: citation.anchor! }, scrollRoot: scrollRoot!, close: vi.fn(),
-  }), portal)
-  try {
-    const input = portal.querySelector('textarea')!
-    input.value = '修改选区'
-    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
-    afterUiEvent(() => portal.querySelector<HTMLButtonElement>('[type="submit"]')!.click())
-    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
-    const button = portal.querySelector<HTMLButtonElement>('[aria-label="停止生成"]')!
-    expect(button.disabled).toBe(false)
-    afterUiEvent(() => button.click())
-    expect(portal.textContent).toContain('已停止生成')
-    expect(input.hidden).toBe(false)
-    resolveStart('late-turn')
-    await vi.waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith('inline-stop', 'late-turn'))
-    receive({ method: 'item/completed', params: { threadId: 'inline-stop', turnId: 'late-turn',
-      item: { id: 'answer', type: 'agentMessage', text: JSON.stringify({
-        answer: '已修改', revision: { markdown: 'replace', reference: 1 },
-      }) } } })
-    afterUiEvent(() => receive({ method: 'turn/completed', params: {
-      threadId: 'inline-stop', turn: { id: 'late-turn', status: 'completed' },
-    } }))
-    expect(portal.querySelector('[aria-label="确认修改"]')).toBeNull()
-    expect(handle.toMarkdown()).toBe(original)
-  } finally {
-    dispose()
-    portal.remove()
-    for (const mock of [...mocks, start, stop]) mock.mockRestore()
   }
 })
 
@@ -1003,39 +827,28 @@ it('identifies the current heading independently of right-click menu navigation'
   }
 })
 
-it('opens the existing AI box from the compact context menu using the original selection', async () => {
-  const host = document.createElement('div')
-  document.body.append(host)
-  const events = vi.spyOn(ai, 'events').mockResolvedValue(() => {})
+it('has one AI item in the context menu, which hands over the selection', () => {
+  const host = document.body.appendChild(document.createElement('div'))
   const onQuoteSelection = vi.fn()
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: 'example paragraph', onReady: (value) => { mounted = value },
-    onUpdate: vi.fn(), onQuoteSelection, inlineAi: true,
+    markdown: 'example paragraph', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onQuoteSelection,
   }), host)
   try {
     const { view } = mounted.editor
     vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
-    vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 80, top: 60, bottom: 80 })
-    vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(32, 16, 600, 160))
-    vi.spyOn(host.querySelector('.editor-scroll')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 240))
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 8)))
     afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true })))
     const menu = document.querySelector('.block-menu-compact')!
-    expect(menu.textContent).toContain('发送到 AI 侧栏')
     expect(menu.textContent).not.toMatch(/区块操作|复制区块|删除区块/)
-    const aiIcons = menu.querySelectorAll('[aria-label="AI"] .block-menu-icon svg path')
-    expect(aiIcons).toHaveLength(2)
-    expect(aiIcons[0].getAttribute('d')).not.toBe(aiIcons[1].getAttribute('d'))
-    const edit = Array.from(menu.querySelectorAll('button')).find((button) => button.textContent?.includes('正文编辑'))!
-    afterUiEvent(() => edit.click())
+    const items = menu.querySelectorAll<HTMLButtonElement>('[aria-label="AI"] [role="option"]')
+    expect([...items].map(item => item.textContent)).toEqual(['发送到 AI 侧栏'])
+    afterUiEvent(() => items[0].click())
     expect(document.querySelector('.block-menu-popup')).toBeNull()
-    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('修改要求'))
-    expect(view.dom.querySelector('.editor-ai-source')?.textContent).toBe('example')
+    expect(onQuoteSelection).toHaveBeenCalledExactlyOnceWith({ from: 1, to: 8 }, 'selection')
   } finally {
     dispose()
     host.remove()
-    events.mockRestore()
   }
 })
 
@@ -1088,7 +901,7 @@ it('keeps AI commands out of slash search and sends only the active selection fr
   const onQuoteSelection = vi.fn()
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: '测试内容', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onQuoteSelection, inlineAi: true,
+    markdown: '测试内容', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onQuoteSelection,
   }), host)
   try {
     const { view } = mounted.editor
@@ -1097,12 +910,10 @@ it('keeps AI commands out of slash search and sends only the active selection fr
     vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 20, right: 20, top: 60, bottom: 80 })
     const buttons = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.block-menu-results [role="option"]'))
     const quote = () => buttons().find(button => button.textContent?.includes('发送到 AI 侧栏'))!
-    const edit = () => buttons().find(button => button.textContent?.includes('正文编辑'))
     const rightClick = () => afterUiEvent(() => view.dom.dispatchEvent(new MouseEvent('contextmenu', {
       button: 2, bubbles: true, cancelable: true,
     })))
     rightClick()
-    expect(edit()).toBeUndefined()
     // AI is context-menu only; a text document is not offered the gallery.
     expect(buttons().some(button => button.textContent?.includes('画廊模式'))).toBe(false)
     const entries = buttons().filter(button => button !== quote())
@@ -1124,21 +935,14 @@ it('keeps AI commands out of slash search and sends only the active selection fr
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 3)))
     point.mockReturnValue({ pos: 2, inside: 0, affinity: 0 })
     rightClick()
-    expect(edit()).toBeTruthy()
     afterUiEvent(() => quote().click())
     expect(onQuoteSelection).toHaveBeenLastCalledWith({ from: 1, to: 3 }, 'selection')
 
     view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)))
     rightClick()
-    expect(edit()).toBeTruthy()
     afterUiEvent(() => quote().click())
     expect(onQuoteSelection).toHaveBeenLastCalledWith({ from: 0, to: end + 1 }, 'block')
 
-    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)))
-    rightClick()
-    afterUiEvent(() => edit()!.click())
-    expect(document.querySelector('.editor-inline-ai')).toBeTruthy()
-    expect(view.dom.querySelector('.editor-ai-source')?.textContent).toBe('测试内容')
   } finally {
     dispose()
     host.remove()
@@ -1149,7 +953,7 @@ it('keeps the sidebar action on blank-line right click and leaves the line unsel
   const host = document.body.appendChild(document.createElement('div'))
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: '', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onQuoteSelection: vi.fn(), inlineAi: true,
+    markdown: '', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), onQuoteSelection: vi.fn(),
   }), host)
   try {
     const { view } = mounted.editor
@@ -1163,7 +967,6 @@ it('keeps the sidebar action on blank-line right click and leaves the line unsel
     expect(menu.style.left).toBe('37px')
     expect(view.state.selection.empty).toBe(true)
     expect(menu.textContent).toContain('发送到 AI 侧栏')
-    expect(menu.textContent).not.toContain('正文编辑')
     expect(view.dom.querySelector('[data-slash-hint]')).toBeTruthy()
     const rightClick = new MouseEvent('contextmenu', { clientX: 37, clientY: 99, button: 2, bubbles: true, cancelable: true })
     afterUiEvent(() => blank.dispatchEvent(rightClick))
@@ -1373,7 +1176,7 @@ it.each([
   document.body.appendChild(host)
   let mounted!: EditorHandle
   const dispose = render(() => createComponent(EditorShell, {
-    markdown: 'example', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), inlineAi: true, showSelectionToolbar,
+    markdown: 'example', onReady: (value) => { mounted = value }, onUpdate: vi.fn(), showSelectionToolbar,
   }), host)
   const { view } = mounted.editor
   const stopMouse = enableButtonClickTolerance(document)

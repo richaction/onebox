@@ -2,7 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { afterEach, describe, expect, it } from 'vitest'
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../src/core/aiAnswer'
 import {
-  applyAiRevision, captureAiInsertion, captureAiReference, clearAiSource, jumpToAiReference, previewInlineAiRevision, undoAiRevision,
+  applyAiRevision, captureAiInsertion, captureAiReference, clearAiRevisionPreview, jumpToAiReference, showAiRevisionPreview, undoAiRevision,
 } from '../src/core/aiDocument'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { ListRowsSelection } from '../src/core/listSelection'
@@ -34,6 +34,8 @@ afterEach(() => {
   root?.remove()
   handle = undefined
 })
+
+const owner = Symbol('preview')
 
 describe('AI changes in Markdown', () => {
   it('quotes the range captured when the menu opened after the live selection collapses', () => {
@@ -86,17 +88,16 @@ describe('AI changes in Markdown', () => {
     const original = '**中文**和 `code`，原文。\n\n下段。'
     const editor = mount(original)
     editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 })
-    const captured = captureAiReference(editor, 'selection', 'Draft.md')!
-    const reference = { ...captured, anchor: captured.anchor! }
+    const reference = captureAiReference(editor, 'selection', 'Draft.md')!
     const revision = { markdown: '**中文**和 `code`，新内容。\n\n**补充说明**。', reference: 1 }
 
-    expect(previewInlineAiRevision(editor, reference, revision)).toBe(true)
+    expect(showAiRevisionPreview(editor, owner, revision, 'replace', reference, 0)).toBe(true)
     expect(editor.view.dom.querySelector('strong')?.textContent).toBe('中文')
     expect(editor.view.dom.querySelector('.editor-ai-removed')?.textContent).toBe('原文')
     expect(editor.view.dom.querySelector('.editor-ai-added strong')?.textContent).toBe('补充说明')
     expect(editor.view.dom.querySelectorAll('.editor-ai-added br')).toHaveLength(2)
     expect(handle!.toMarkdown()).toBe(original)
-    clearAiSource(editor, reference.anchor)
+    clearAiRevisionPreview(editor, owner)
     expect(editor.view.dom.querySelector('.editor-ai-added, .editor-ai-removed')).toBeNull()
 
     const nextReference = captureAiReference(editor, 'selection', 'Draft.md')!
@@ -110,13 +111,12 @@ describe('AI changes in Markdown', () => {
     const original = 'https://nsh.dev/\n\n下段。'
     const editor = mount(original)
     editor.commands.setTextSelection({ from: 1, to: editor.state.doc.firstChild!.nodeSize - 1 })
-    const captured = captureAiReference(editor, 'selection', 'Draft.md')!
-    const reference = { ...captured, anchor: captured.anchor! }
+    const reference = captureAiReference(editor, 'selection', 'Draft.md')!
     const revision = { markdown: 'Native Shell 是一个 Rust 跨平台 UI 框架。', reference: 1, placement: 'below' as const }
 
-    expect(previewInlineAiRevision(editor, reference, revision)).toBe(true)
+    expect(showAiRevisionPreview(editor, owner, revision, revision.placement, reference, 0)).toBe(true)
     expect(handle!.toMarkdown()).toBe(original)
-    clearAiSource(editor, reference.anchor)
+    clearAiRevisionPreview(editor, owner)
 
     const nextReference = captureAiReference(editor, 'selection', 'Draft.md')!
     expect(applyAiRevision(editor, revision, revision.placement, nextReference, 0)).toBeDefined()
@@ -166,8 +166,8 @@ describe('AI reply rendering', () => {
     const editor = mount('状态 🟢 完成')
     select(editor, '状态 🟢 完成')
     const captured = captureAiReference(editor, 'selection', 'Draft.md')!
-    expect(previewInlineAiRevision(editor, { ...captured, anchor: captured.anchor! },
-      { markdown: '状态 🔵 完成', reference: 1 })).toBe(true)
+    expect(showAiRevisionPreview(editor, owner,
+      { markdown: '状态 🔵 完成', reference: 1 }, 'replace', captured, 0)).toBe(true)
     expect(editor.view.dom.querySelector('.editor-ai-removed')?.textContent).toBe('🟢')
     expect(editor.view.dom.querySelector('.editor-ai-added')?.textContent).toBe('🔵')
   })
@@ -181,10 +181,4 @@ describe('AI reply rendering', () => {
     expect(html).toContain('<strong>note</strong> [9]')
     expect(html).not.toContain('<img')
   })
-})
-
-it('words the inline summary without the selection\'s reference number', async () => {
-  const { inlineSummary } = await import('../src/ui/InlineAiEditor')
-  expect(inlineSummary('建议在 [1] 的链接下方补充官网概要。')).toBe('建议在选区的链接下方补充官网概要。')
-  expect(inlineSummary('  改写了\n\n措辞。 ')).toBe('改写了 措辞。')
 })

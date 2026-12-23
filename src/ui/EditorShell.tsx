@@ -12,7 +12,6 @@ import type { Node as DocumentNode, Slice } from '@tiptap/pm/model'
 import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSettled, Show } from 'solid-js'
 import { Portal } from '@solidjs/web'
-import { captureAiReference, highlightAiSource, type AiReference } from '../core/aiDocument'
 import { mediaTargetAt, type MenuPanel, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
   blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
@@ -32,7 +31,6 @@ import { setGallery, suggestsGallery } from '../core/galleryModel'
 import type { GalleryLayout } from '../core/markdown'
 import { summarizeDocument } from '../core/documentOutline'
 import BlockMenu from './BlockMenu'
-import InlineAiEditor from './InlineAiEditor'
 import SelectionToolbar, { inlineFormatMarks, selectionToolbarFormat, selectionToolbarHeight, selectionToolbarWidth } from './SelectionToolbar'
 
 export type AttachmentKind = 'image' | 'file'
@@ -52,12 +50,11 @@ interface Popup {
 
 
 type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
-type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
+type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' }) |
   (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'copy-merged' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
-const editAction: Action = { label: t('Edit inline'), search: 'AI 编辑 正文', icon: 'ai-edit', ai: 'edit' }
 const unlinkAction: Action = { label: t('Unlink'), search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
 const linkifyAction: Action = { label: t('Convert to link'), search: '转为链接 网址 link', icon: '↗', linkify: true }
 const addLinkAction: Action = { label: t('Add link…'), search: '添加链接 超链接 link', icon: '↗', addLink: true }
@@ -123,7 +120,6 @@ export default function EditorShell(props: {
   onInsertFiles?: (files: (File | string)[], range?: Range | 'end') => void
   attachmentStatus?: string
   onQuoteSelection?: (range?: Range, kind?: 'selection' | 'block') => void
-  inlineAi?: boolean
   showSelectionToolbar?: boolean
   resolveVideo?: (href: string) => Promise<string>
   readImage?: Parameters<typeof createEditor>[0]['readImage']
@@ -218,7 +214,6 @@ export default function EditorShell(props: {
   const [selectionMenu, setSelectionMenu] = createSignal<{
     x: number; y: number; above: boolean; width: number; maxHeight: number; selection: Selection
   }>()
-  const [inlineEdit, setInlineEdit] = createSignal<AiReference & { anchor: number }>()
   const [highlighted, setHighlighted] = createSignal(0)
   const [submenu, setSubmenu] = createSignal<{ menu: Submenu; active: number }>()
   const [keyboardHighlight, setKeyboardHighlight] = createSignal(true)
@@ -305,11 +300,8 @@ export default function EditorShell(props: {
       const formats = sections.findIndex(([label]) => label === t('Inline formatting'))
       if (linkActions.length) sections.splice(formats + 1, 0, [t('Link'), linkActions])
     }
-    const actions = []
-    if (contextMenu && props.onQuoteSelection) actions.push(quoteAction)
-    if (contextMenu?.range && props.inlineAi && !inlineEdit()) actions.push(editAction)
-    // The item labels already say AI, so the group has no heading.
-    if (actions.length) sections.unshift(['AI', actions, 'bare'])
+    // The item label already says AI, so the group has no heading.
+    if (contextMenu && props.onQuoteSelection) sections.unshift(['AI', [quoteAction], 'bare'])
     // The everyday inserts lead the menu as one 「插入 ›」 entry; a search lists the matches directly.
     if (!current.inTable) {
       const inserts = commonInserts.filter(item => !('attachment' in item) || props.onInsertAttachment)
@@ -355,25 +347,9 @@ export default function EditorShell(props: {
     closeSelectionMenu()
   }
 
-  const closeInlineEdit = (restoreFocus: boolean) => {
-    if (restoreFocus) handle?.editor.view.focus()
-    setInlineEdit(undefined)
-  }
-
-  const startInlineEdit = (range: Range, kind: 'selection' | 'block' = 'selection') => {
-    const editor = handle?.editor
-    if (!props.inlineAi || !editor?.isEditable || inlineEdit()) return false
-    const reference = captureAiReference(editor, kind, '', range)
-    if (!reference || reference.anchor === undefined) return false
-    closeSelectionMenu()
-    highlightAiSource(editor, reference.anchor)
-    setInlineEdit({ ...reference, anchor: reference.anchor })
-    return true
-  }
-
   const showSelectionMenu = (x: number, y: number, afterSelection = false) => {
     const view = handle?.editor.view
-    if (!view?.editable || !view.hasFocus() || view.composing || inlineEdit() || currentPopup) return
+    if (!view?.editable || !view.hasFocus() || view.composing || currentPopup) return
     const { selection } = view.state
     if (!(selection instanceof TextSelection) || selection.empty) return
     if (selectionMenu()?.selection.eq(selection)) return
@@ -463,7 +439,7 @@ export default function EditorShell(props: {
   const runItem = (index: number, child = false) => {
     const current = currentPopup
     const item = child ? children()[index] : items()[index]?.item
-    if (item && 'ai' in item && item.ai === 'quote') {
+    if (item && 'ai' in item) {
       // As good as the AI button: nothing about the document keeps the sidebar from opening.
       const { range, kind } = current?.contextMenu ?? {}
       closeMenu()
@@ -551,11 +527,6 @@ export default function EditorShell(props: {
       return
     }
     closeMenu()
-    if ('ai' in item) {
-      const { range, kind } = current.contextMenu ?? {}
-      if (range) startInlineEdit(range, kind)
-      return
-    }
     if ('attachment' in item) {
       const { from, to } = current.selection
       const range = current.trigger ?? { from, to }
@@ -998,9 +969,8 @@ export default function EditorShell(props: {
     handle?.destroy()
   })
 
-  createEffect(() => [props.imageContext?.(), props.inlineAi] as const, () => {
+  createEffect(() => props.imageContext?.(), () => {
     closeMenu()
-    closeInlineEdit(false)
     resetSelectionMenu()
   }, { defer: true })
 
@@ -1083,10 +1053,6 @@ export default function EditorShell(props: {
             />
           </Portal>
         )}
-      </Show>
-      <Show when={inlineEdit()} keyed>
-        {(edit) => <Portal><InlineAiEditor editor={handle!.editor} reference={edit}
-          scrollRoot={scrollRoot} close={closeInlineEdit} /></Portal>}
       </Show>
       <Show when={popup()?.searchHint}>
         {(point) => <Portal><span class="editor-slash-search-hint" id={`${menuId}-search-hint`}

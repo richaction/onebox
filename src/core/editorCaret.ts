@@ -237,7 +237,8 @@ export function emptyContinuationPlugin() {
           // Let the click reach its target before closing the line changes the layout.
           if (emptyContinuation.getState(view.state) != null) queueMicrotask(() => {
             const focus = view.dom.ownerDocument.activeElement
-            if (!view.isDestroyed && !view.hasFocus() && !view.composing && !focus?.closest('.editor-inline-ai')) {
+            // Asking the AI sidebar for something keeps the line it is meant for.
+            if (!view.isDestroyed && !view.hasFocus() && !view.composing && !focus?.closest('#onebox-ai-sidebar')) {
               closeEmptyContinuation(view)
             }
           })

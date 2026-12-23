@@ -1834,7 +1834,7 @@ export default function App() {
     }
     const { subtitleOperationInProgress } = await import('./io/videoSubtitles')
     if (subtitleOperationInProgress()) throw new Error(t('Wait for the caption task to finish'))
-    if (researchBusy() || document.querySelector('.ai-send-stop, .editor-inline-ai, .video-job[data-state="busy"], .video-caption-edit')) {
+    if (researchBusy() || document.querySelector('.ai-send-stop, .video-job[data-state="busy"], .video-caption-edit')) {
       throw new Error(t('Finish the current AI task, media import or caption edit before reloading.'))
     }
     if (restoringWorkspace() || workspaceImporting() || workspaceMoving() || busy || developmentPreparing || !handle) {
@@ -2313,7 +2313,6 @@ export default function App() {
                   onUpdate={onUpdate}
                   onWordCount={(read) => setWordCount({ read })}
                   onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
-                  inlineAi={!!(desktop && path() && !loading() && !preview() && !openingEntry())}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
                   attachmentStatus={showAttachmentHint() ? attachmentMessage() : undefined}

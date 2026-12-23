@@ -3,7 +3,6 @@ import type { ChartTemplateKey } from '../core/chartTemplates'
 
 const paths = {
   'ai-quote': 'M9 4.5H4a1 1 0 0 0-1 1V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V11 M12 17v-5 M12 3h5v5 M17 3l-7 7',
-  'ai-edit': 'M4 12.5 13.5 3a1.4 1.4 0 0 1 2 0L17 4.5a1.4 1.4 0 0 1 0 2L7.5 16 3 17z M12 4.5l3.5 3.5 M4 12.5L7.5 16',
   export: 'M10 12V2.5 M6.5 6 10 2.5 13.5 6 M4 9v7.5h12V9',
   copy: 'M7 7h9v10H7z M4 13V4h9',
   cut: 'M7.6 12.4 15 3 M12.4 12.4 5 3 M6 12.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z M14 12.2a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6z',
@@ -22,7 +21,7 @@ const paths = {
   gauge: 'M3.5 14a6.5 6.5 0 1 1 13 0 M10 6.5v1.5 M5.2 9l1 1 M14.8 9l-1 1 M10 13.5l3-3.5 M9.5 14.5h1',
   sankey: 'M3 4h2v5H3z M3 12h2v4H3z M15 4h2v4h-2z M15 10h2v6h-2z M5 5h2c4 0 4 1 8 1 M5 8h1c4 0 5 4 9 4 M5 14h3c3 0 4 1 7 1',
   flowchart: 'M2.5 7h5v6h-5z M12.5 3h5v5h-5z M12.5 12h5v5h-5z M7.5 10H10V5.5h2.5 M10 10v4.5h2.5',
-} satisfies Record<ChartTemplateKey | 'ai-quote' | 'ai-edit' | 'copy' | 'cut' | 'export' | 'trash' | 'charts' | 'flowchart', string>
+} satisfies Record<ChartTemplateKey | 'ai-quote' | 'copy' | 'cut' | 'export' | 'trash' | 'charts' | 'flowchart', string>
 
 export default function BlockMenuIcon(props: { name: string }) {
   const path = () => Object.hasOwn(paths, props.name) ? paths[props.name as keyof typeof paths] : undefined
