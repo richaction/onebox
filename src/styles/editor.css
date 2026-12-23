@@ -3476,6 +3476,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   -webkit-user-select: none;
   user-select: none;
 }
+/* A hairline over the picture marks where white footage ends on a white page. */
+.video-frame::after, .gallery-video-cover::after, .gallery-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1px solid light-dark(rgb(0 0 0 / .12), rgb(255 255 255 / .16));
+  border-radius: inherit;
+  pointer-events: none;
+}
+/* Once a picture fills the frame, its dark backing would only show through the rounded corners. */
+.document-video[style*='--video-ratio'] .video-frame, .gallery-video-cover:has(img) { background: transparent; }
 /* Let the modifier gesture cover the player, including its shadow DOM controls. */
 [data-follow-link] .video-card[data-video-href]:hover::after {
   content: '';
