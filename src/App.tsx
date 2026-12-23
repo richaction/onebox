@@ -2233,12 +2233,15 @@ export default function App() {
                       <div class="file-preview-actions document-actions">
                       <div class="document-gallery-tools" ref={setGalleryTools} />
                       <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
-                        <button type="button" class="md-find-toggle" title={t('Find in document')}
-                          aria-label={t('Find in document')} aria-expanded={finding() ? 'true' : 'false'} disabled={!canFind()} onClick={openFind}>
-                          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-                            <circle cx="6.7" cy="6.7" r="4.6" /><path d="M10.2 10.2 14 14" stroke-linecap="round" />
-                          </svg>
-                        </button>
+                        {/* The gallery shows no body text to search. */}
+                        <Show when={!gallery()?.layout()}>
+                          <button type="button" class="md-find-toggle" title={t('Find in document')}
+                            aria-label={t('Find in document')} aria-expanded={finding() ? 'true' : 'false'} disabled={!canFind()} onClick={openFind}>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                              <circle cx="6.7" cy="6.7" r="4.6" /><path d="M10.2 10.2 14 14" stroke-linecap="round" />
+                            </svg>
+                          </button>
+                        </Show>
                         <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
                           onWechat={openWechat}
                           snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
