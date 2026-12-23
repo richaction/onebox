@@ -1,5 +1,5 @@
 import { createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Quote, type Topic } from '../core/dailyNews'
+import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
 import { createNewsAnalysis } from './newsAnalysis'
@@ -8,6 +8,8 @@ import { createArchive, newsKey as key } from './newsArchive'
 
 const readKey = key + '.read'
 const retryDelay = 15 * 60000
+// Announce a brief anyway when its summaries take longer than their retries.
+const longestWait = 45 * 60000
 
 export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }) }
 export type DailyNews = ReturnType<typeof createDailyNews>
@@ -27,7 +29,10 @@ export function createDailyNews() {
   let retryAt = 0
   let lastSlot = 0
   let attempts = 0
-  const unread = () => editions().some(e => e.fetched > read() && e.stories.length)
+  const [clock, setClock] = createSignal(Date.now())
+  // A brief is announced once its summaries are there, so that it can be read in one go.
+  const ready = (e: Edition) => e.slot !== latest()?.slot || clock() - e.fetched >= longestWait || !analysis.pending(e)
+  const unread = () => editions().some(e => e.fetched > read() && e.stories.length && ready(e))
   function markRead(fetched: number) {
     if (fetched <= untrack(read)) return
     setRead(fetched)
@@ -141,7 +146,10 @@ export function createDailyNews() {
     }
   }
   onSettled(() => {
-    const tick = () => void check().then(() => { if (!running) work() })
+    const tick = () => {
+      setClock(Date.now())
+      void check().then(() => { if (!running) work() })
+    }
     queueMicrotask(tick)
     const timer = setInterval(tick, 60000)
     window.addEventListener('focus', tick)
@@ -157,6 +165,6 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { editions, slots, select, pin: archive.pin, search, storageError, unread, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+  return { editions, slots, select, pin: archive.pin, search, storageError, unread, ready, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
     retry: () => update(failed()), refresh: () => update(true) }
 }

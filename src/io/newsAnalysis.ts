@@ -106,6 +106,8 @@ async function analyze(story: Story, answers: Source[], model: AiModel, signal: 
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
   const [status, setStatus] = createSignal<Status>('idle')
+  // Without ChatGPT there will be no summaries to wait for.
+  const [available, setAvailable] = createSignal(true)
   // Topics the reader asked for by hand. Scheduled work stays silent.
   const [asked, setAsked] = createSignal<readonly string[]>([])
   let controller: AbortController | undefined
@@ -114,12 +116,24 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
   const failed = new Set<string>()
   const key = (story: Story) => headlineKey(story.listings[0])
 
+  const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
+  const outdated = ({ analysis }: Story) => analysis === undefined || (analysis !== null && (analysis.version ?? 1) < version)
+
+  /** Whether summaries of the shown topics are still to come without the reader's help. */
+  function pending(edition: Edition) {
+    return available() && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+  }
+
   function queue(edition: Edition) {
-    const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
-    const outdated = ({ analysis }: Story) => analysis === undefined || (analysis !== null && (analysis.version ?? 1) < version)
     const wanted = allStories(edition).filter(story => asked().includes(key(story)) && (!story.analysis || outdated(story)))
     const leading = featured(edition).filter(outdated)
     return [...new Set([...wanted, ...leading])].filter(story => readable(story) && !failed.has(key(story)))
+  }
+
+  async function signedIn() {
+    const account = !!await ai.account()
+    if (!disposed) setAvailable(account)
+    return account
   }
 
   async function start(retry = false) {
@@ -136,7 +150,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     if (controller || (!retry && status() !== 'idle')) return
     if (retry) failed.clear()
     // Merged topics should be read once, not once per headline.
-    if (!asked().length && edition.matched !== edition.fetched) return
+    if (!asked().length && edition.matched !== edition.fetched) return void signedIn().catch(() => {})
     if (!queue(edition).length) {
       if (retry) setStatus('idle')
       return
@@ -149,7 +163,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     const turns = new Set<Promise<void>>()
     const active = new Set<string>()
     try {
-      if (!await ai.account()) return setStatus('idle')
+      if (!await signedIn()) return setStatus('idle')
       const model = await preferredModel()
       while (!stop && !task.signal.aborted) {
         flush()
@@ -209,7 +223,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     disposed = true
     controller?.abort()
   })
-  return { status, start, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
+  return { status, start, pending, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
     request(story: Story) {
       setAsked(ids => [...ids, key(story)])
       flush()

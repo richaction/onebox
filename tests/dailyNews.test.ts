@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { ai } from '../src/io/ai'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { allStories, boardExtras, brief, compose, featured, feeds, foreign, newsSlot, regroup, storyTitle, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
@@ -69,6 +70,7 @@ it('keeps distinct short tags and does not compare platform counts directly', ()
 })
 
 it('fetches before opening Research, preserves the draft and reuses the edition on restart', async () => {
+  vi.spyOn(ai, 'account').mockResolvedValue(null)
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
   const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
   const host = document.body.appendChild(document.createElement('div'))
@@ -275,6 +277,7 @@ it('uses the 24h reserve only below 50 and never repeats stories to fill the nex
 })
 
 it('rechecks a short edition after 15 minutes and keeps earlier results without duplicate unread alerts', async () => {
+  vi.spyOn(ai, 'account').mockResolvedValue(null)
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
   const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
   const host = document.body.appendChild(document.createElement('div'))

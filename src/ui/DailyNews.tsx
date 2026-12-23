@@ -206,7 +206,8 @@ export default function DailyNewsPanel(props: {
     const timer = setTimeout(() => card.classList.remove('daily-returned'), 1800)
     return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
   })
-  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current()?.fetched, fetched => {
+  // Looking at a brief that is still being summarized does not use up its alert.
+  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && news.ready(current()!) && current()!.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
   const showLatest = () => {
