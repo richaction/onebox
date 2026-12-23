@@ -4,8 +4,18 @@ use std::borrow::Cow;
 
 pub(crate) struct Topic {
     pairs: Vec<String>,
+    // For a query without enough Chinese to compare. Zhihu pads such results with unrelated ones.
+    words: Vec<String>,
     ride_hailing: bool,
     location: Option<&'static str>,
+}
+
+const COMMON: [&str; 16] = [
+    "the", "of", "and", "for", "how", "what", "why", "is", "are", "to", "in", "on", "with", "vs", "an", "or",
+];
+
+fn latin_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| word.len() >= 2)
 }
 
 fn normalize(text: &str) -> Cow<'_, str> {
@@ -69,8 +79,17 @@ impl Topic {
         .into_iter()
         .filter(|city| query.contains(city));
         let location = cities.next().filter(|_| cities.next().is_none());
-        (pairs.len() >= 2).then(|| Self {
+        let mut words = Vec::new();
+        if pairs.len() < 2 {
+            for word in latin_words(&query).map(str::to_ascii_lowercase) {
+                if words.len() < 10 && !COMMON.contains(&word.as_str()) && !words.contains(&word) {
+                    words.push(word);
+                }
+            }
+        }
+        (pairs.len() >= 2 || !words.is_empty()).then(|| Self {
             pairs,
+            words,
             ride_hailing: query.contains("网约车"),
             location,
         })
@@ -88,6 +107,17 @@ impl Topic {
         let title = if site == "x" { "" } else { title };
         if site == "official" {
             return true;
+        }
+        if !self.words.is_empty() {
+            // X searches literally. A Zhihu card shows the passage that matched, or nothing yet.
+            if site != "zhihu" || (title.is_empty() && body.is_empty()) {
+                return true;
+            }
+            let shown: std::collections::HashSet<String> = [title, body, translation]
+                .into_iter().flat_map(latin_words).map(str::to_ascii_lowercase).collect();
+            let found = self.words.iter()
+                .filter(|word| shown.contains(*word) || shown.contains(&format!("{word}s"))).count();
+            return found >= self.words.len().div_ceil(2);
         }
         let fields = [normalize(title), normalize(body), normalize(translation)];
         let contains = |term: &str| fields.iter().any(|field| field.contains(term));
@@ -168,7 +198,14 @@ mod tests {
 
     #[test]
     fn ignores_request_words_when_reopening_question_history() {
-        assert!(Topic::new("请帮我分析 Rattle").is_none());
+        let latin = Topic::new("请帮我分析 Rattle").unwrap();
+        assert!(latin.matches("zhihu", "Rattle框架怎么样", "", "", false));
+        assert!(!latin.matches("zhihu", "如何评价新框架", "关于 rattlesnake", "", false));
+        assert!(latin.matches("x", "", "unrelated", "", false));
+        let narrowed = Topic::new("NSH Rust UI 框架").unwrap();
+        assert!(narrowed.matches("zhihu", "NSH 与 Tauri 横评", "Rust 编写", "", true));
+        assert!(!narrowed.matches("zhihu", "如何评价NSH组发布的鹿叉", "同人文很少", "", true));
+        assert!(Topic::new("!").is_none());
         let topic = Topic::new("请帮我分析上海清退网约车").unwrap();
         assert!(topic.matches("x", "", "上海网约车整治", "", false));
         assert!(!topic.matches("x", "", "武汉网约车清退", "", false));

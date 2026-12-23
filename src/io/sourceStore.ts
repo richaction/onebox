@@ -4,7 +4,7 @@ import { isAnimation, postLink, sourceKey, sourceMedia, type RecentSearch, type 
 
 // One record per permalink. A post may be discovered by multiple searches.
 type RecordRow = { id: string; searches: string[]; created: number; item: SearchItem }
-type StoredBatch = { items: SearchItem[]; dismissed?: string[]; remembered?: number; scanned?: number; more: boolean }
+type StoredBatch = { items: SearchItem[]; dismissed?: string[]; senses?: Record<string, string>; remembered?: number; scanned?: number; more: boolean }
 const key = (query: string) => query.trim().toLowerCase()
 
 export function mergeSource(previous: SearchItem | undefined, incoming: SearchItem): SearchItem {
@@ -120,14 +120,14 @@ export const sourceStore = {
     const search = filter(entry)
     const keyword = search.link ? 'X ' + search.link.split('/').pop() : entry.query
     return ordered(async () => {
-      const { items: rows, dismissed, remembered, scanned, more } = await invoke<StoredBatch>('source_store', {
+      const { items: rows, dismissed, senses, remembered, scanned, more } = await invoke<StoredBatch>('source_store', {
         request: { action: 'load', search, offset, limit: batchSize },
       })
       const items = rows.map(row => ({
         ...row, keyword, translation: row.translation ?? undefined,
         media: cachedMedia(row),
       }))
-      return { items, more, dismissed, remembered, scanned }
+      return { items, more, dismissed, senses, remembered, scanned }
     })
   },
   missing(entry: RecentSearch) {
@@ -138,10 +138,18 @@ export const sourceStore = {
       request: { action: 'published', permalink: sourceKey(item), timestamp },
     }))
   },
-  dismiss(query: string, item: SearchItem, hidden: boolean) {
+  dismiss(query: string, items: SearchItem[], hidden: boolean) {
     return ordered(() => invoke<void>('source_store', {
-      request: { action: 'dismiss', term: key(query), permalink: sourceKey(item), site: item.site, hidden },
+      request: { action: 'dismiss', term: key(query), rows: items.map(item => ({ permalink: sourceKey(item), site: item.site })), hidden },
     }))
+  },
+  /** Remembers what each hit is about, so that it is sorted only once. */
+  sort(query: string, items: SearchItem[], senses: ReadonlyMap<string, string>) {
+    const rows = items.flatMap(item => {
+      const label = senses.get(sourceKey(item))
+      return label === undefined ? [] : [{ permalink: sourceKey(item), site: item.site, label }]
+    })
+    return ordered(() => invoke<void>('source_store', { request: { action: 'sort', term: key(query), rows } }))
   },
   save(query: string, items: SearchItem[]) {
     const created = Date.now()

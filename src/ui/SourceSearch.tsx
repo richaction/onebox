@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, flush, For, onCleanup, Show } from 'solid-js'
 import { siteName } from '../io/researchSites'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
@@ -9,6 +9,7 @@ import { isAnimation, postLink, publicationTime, sourceByline, preferredSites, r
 import { PAGE_SIZE, sourceSession, type SearchSnapshot } from '../io/sourceSession'
 import type { SourceClip } from '../core/sourceClips'
 import type { SourceDownload } from '../core/sourceNotes'
+import { IRRELEVANT, keepSense, keptSense, sortSenses } from '../io/sourceSenses'
 import { sourceStore } from '../io/sourceStore'
 import { Highlight, selectedPassage, sourceSnippet, sourceText, SourceBody, SourcePreview, SourceThumbnails, createSourceTranslation } from './SourcePreview'
 import BrowserPanel from './BrowserPanel'
@@ -58,7 +59,29 @@ export default function SourceSearch(props: {
   const [recent, setRecent] = createSignal(history)
   const [result, setResult] = createSignal(blank)
   const [filter, setFilter] = createSignal<SearchItem['site']>()
-  const filtered = (snapshot: SearchSnapshot, site = filter()) => site ? snapshot.rows.filter(row => row.site === site) : snapshot.rows
+  // What each hit is about. Undefined shows every meaning except irrelevant hits.
+  const [senses, setSenses] = createSignal<ReadonlyMap<string, string>>(new Map())
+  const [sense, setSense] = createSignal<string>()
+  const [sorting, setSorting] = createSignal<'idle' | 'working' | 'signedOut' | 'failed'>('idle')
+  const senseQueries = new Map<string, string>()
+  const sorted = new Set<string>()
+  let sorter: AbortController | undefined
+  const about = (row: SearchItem) => senses().get(sourceKey(row))
+  const pickRows = (rows: SearchItem[], site: SearchItem['site'] | undefined, meaning: string | undefined) => rows.filter(row =>
+    (!site || row.site === site) && (meaning === undefined ? about(row) !== IRRELEVANT : about(row) === meaning))
+  const filtered = (snapshot: SearchSnapshot, site = filter()) => pickRows(snapshot.rows, site, sense())
+  const meanings = () => {
+    const counts = new Map<string, number>()
+    for (const row of result().rows) {
+      const label = about(row)
+      if (label !== undefined) counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return [...counts].sort((a, b) => Number(a[0] === IRRELEVANT) - Number(b[0] === IRRELEVANT) || b[1] - a[1])
+  }
+  // Rows marked for deletion, while several are being chosen.
+  const [marked, setMarked] = createSignal<ReadonlySet<string>>()
+  let lastMarked: string | undefined
+  const [undo, setUndo] = createSignal<SearchItem[]>()
   const [items, setItems] = createSignal<SearchItem[]>([])
   const [active, setActive] = createSignal<SearchItem>()
   const [selected, setSelected] = createSignal<SearchItem[]>([])
@@ -107,6 +130,7 @@ export default function SourceSearch(props: {
   onCleanup(() => {
     disposed = true
     download?.abort()
+    sorter?.abort()
     generation++
     void session?.close()
   })
@@ -222,6 +246,7 @@ export default function SourceSearch(props: {
     if (current && snapshot !== result()) limit = Math.max(limit, rows.indexOf(current) + 1)
     setResult(snapshot)
     updateStatus(snapshot)
+    if (!snapshot.busy) queueMicrotask(() => void sortRows())
     const context = topic()
     if (context && !topicDraft() && !snapshot.busy) {
       const story = currentStory(context)
@@ -263,11 +288,12 @@ export default function SourceSearch(props: {
     rows.push(...added)
     const visible = { ...snapshot, rows }
     const matches = filtered(visible)
-    if (filter() && !matches.length) {
+    if ((filter() || sense() !== undefined) && !matches.length) {
       setFilter(undefined)
+      setSense(undefined)
       limit = PAGE_SIZE
-    }
-    display(visible, matches.length ? matches : rows, replacement)
+      display(visible, pickRows(rows, undefined, undefined), replacement)
+    } else display(visible, matches, replacement)
     if (!rows.length && snapshot.moreCached && !snapshot.busy) session?.next(Math.floor(snapshot.rows.length / PAGE_SIZE))
   }
   const revealUpdates = () => {
@@ -277,20 +303,103 @@ export default function SourceSearch(props: {
     limit = PAGE_SIZE
     if (list) list.scrollTop = 0
     const rows = latest.rows.filter(item => !dismissed.has(sourceKey(item)))
-    display({ ...latest, rows }, rows, 0)
+    display({ ...latest, rows }, pickRows(rows, undefined, sense()), 0)
+  }
+  // Every hit contains the keyword. Let GPT tell what each one is about, once per hit.
+  async function sortRows() {
+    const keyword = submitted
+    if (!research || props.siteSearch === false || disposed || sorter || !keyword || postLink(keyword) || result().busy || result().rows.length < 6) return
+    const rows = latest.rows.filter(row => !dismissed.has(sourceKey(row)) && !sorted.has(sourceKey(row)) && about(row) === undefined)
+    if (!rows.length) return
+    const id = generation
+    const task = sorter = new AbortController()
+    for (const row of rows) sorted.add(sourceKey(row))
+    setSorting('working')
+    let state: 'idle' | 'signedOut' | 'failed' = 'idle'
+    try {
+      const known = [...new Set(senses().values())].filter(label => label !== IRRELEVANT)
+      const found = await sortSenses(keyword, rows, known, task.signal)
+      if (disposed || id !== generation) return
+      if (!found) state = 'signedOut'
+      else {
+        for (const [label, query] of found.queries) senseQueries.set(label, query)
+        void sourceStore.sort(keyword, rows, found.labels).catch(() => { /* Sorted again next time. */ })
+        applySenses(new Map([...senses(), ...found.labels]))
+      }
+    } catch { state = 'failed' }
+    finally {
+      if (sorter === task) sorter = undefined
+      if (!disposed && id === generation) setSorting(state)
+    }
+  }
+  const applySenses = (next: ReadonlyMap<string, string>) => {
+    const kept = keptSense(submitted)?.label
+    const choose = sense() === undefined && kept && ![...senses().values()].includes(kept) && [...next.values()].includes(kept)
+    setSenses(next)
+    if (choose) setSense(kept)
+    flush()
+    publish(latest)
+  }
+  const changeSense = (label?: string) => {
+    if (label === sense()) return
+    setSense(label)
+    if (label !== IRRELEVANT) keepSense(submitted, label === undefined ? undefined
+      : { label, query: senseQueries.get(label) ?? keptSense(submitted)?.query ?? submitted + ' ' + label })
+    limit = PAGE_SIZE
+    if (list) list.scrollTop = 0
+    display(result(), pickRows(result().rows, filter(), label))
   }
   const dismiss = (item: SearchItem) => {
     const id = generation
-    void sourceStore.dismiss(submitted, item, true).catch(error => {
+    void sourceStore.dismiss(submitted, [item], true).catch(error => {
       if (id === generation) storageFailed(error)
     })
     const key = sourceKey(item)
     dismissed.add(key)
     props.news?.removeQuote(item.href)
     setNotice('')
+    setUndo(undefined)
     const current = active()
     publish(latest, current && sourceKey(current) === key ? items().indexOf(current) : undefined)
   }
+  const dismissMany = (rows: SearchItem[]) => {
+    if (!rows.length) return
+    const id = generation
+    void sourceStore.dismiss(submitted, rows, true).catch(error => { if (id === generation) storageFailed(error) })
+    for (const row of rows) {
+      dismissed.add(sourceKey(row))
+      props.news?.removeQuote(row.href)
+    }
+    setMarked(undefined)
+    setUndo(rows)
+    setNotice(t('Deleted {0} results.', rows.length))
+    publish(latest)
+  }
+  const restore = () => {
+    const rows = undo() ?? []
+    const id = generation
+    void sourceStore.dismiss(submitted, rows, false).catch(error => { if (id === generation) storageFailed(error) })
+    for (const row of rows) dismissed.delete(sourceKey(row))
+    setUndo(undefined)
+    setNotice('')
+    publish(latest)
+  }
+  const shownRows = () => filtered(result())
+  const mark = (item: SearchItem, range: boolean) => {
+    const rows = shownRows().map(sourceKey)
+    const key = sourceKey(item)
+    const next = new Set(marked())
+    const on = !next.has(key)
+    const from = range && lastMarked ? rows.indexOf(lastMarked) : -1
+    const to = rows.indexOf(key)
+    for (const row of from < 0 ? [key] : rows.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+      if (on) next.add(row)
+      else next.delete(row)
+    }
+    lastMarked = key
+    setMarked(next)
+  }
+  const markedRows = () => shownRows().filter(row => marked()?.has(sourceKey(row)))
   const loadNearEnd = () => {
     if (!list?.clientHeight || list.scrollHeight - list.scrollTop - list.clientHeight > 240) return
     const snapshot = result()
@@ -316,7 +425,7 @@ export default function SourceSearch(props: {
     setFilter(site)
     limit = PAGE_SIZE
     if (list) list.scrollTop = 0
-    display(result(), site ? filtered(result(), site) : result().rows)
+    display(result(), pickRows(result().rows, site, sense()))
   }
   const reset = (starting = false) => {
     generation++
@@ -343,6 +452,15 @@ export default function SourceSearch(props: {
     pendingWrites = 0
     dismissed.clear()
     closeRowMenu()
+    sorter?.abort()
+    sorter = undefined
+    sorted.clear()
+    senseQueries.clear()
+    setSenses(new Map())
+    setSense(undefined)
+    setSorting('idle')
+    setMarked(undefined)
+    setUndo(undefined)
     setFilter(undefined)
     display(blank)
     setNotice('')
@@ -396,7 +514,7 @@ export default function SourceSearch(props: {
       const current = session
       await current?.close()
       if (id !== generation || current !== session || !searchActive()) return
-      session = researchResults(submitted, targets, publish, previous, save, more, dismissed)
+      session = researchResults(submitted, targets, publish, previous, save, more, dismissed, keptSense(submitted)?.query)
       session.start()
       return
     }
@@ -429,7 +547,16 @@ export default function SourceSearch(props: {
     }
     const first = await load()
     if (id !== generation) return
-    if (research) first.dismissed?.forEach(key => dismissed.add(key))
+    if (research) {
+      first.dismissed?.forEach(key => dismissed.add(key))
+      if (first.senses) {
+        const known = new Map(Object.entries(first.senses))
+        const kept = keptSense(submitted)?.label
+        setSenses(known)
+        if (kept && [...known.values()].includes(kept)) setSense(kept)
+        flush()
+      }
+    }
     // Finish reading this keyword's saved hits before new writes can shift
     // offsets. Leave unrelated full-text matches and the legacy search paged.
     const previous = [...first.items]
@@ -443,7 +570,7 @@ export default function SourceSearch(props: {
     loadNext = more ? load : undefined
     const knownLink = research && link && (savedKeys.has(link) || dismissed.has(link))
     session = research && !link && !local
-      ? researchResults(entry.query, targets, publish, previous, save, loadNext, dismissed)
+      ? researchResults(entry.query, targets, publish, previous, save, loadNext, dismissed, keptSense(entry.query)?.query)
       : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadNext)
     if (!local && !knownLink) startSearch()
     session.start()
@@ -645,6 +772,7 @@ export default function SourceSearch(props: {
     setSaving(true)
     setProgress('')
     setNotice('')
+    setUndo(undefined)
     try {
       const full = !research && entries.some(item => item.truncated || item.missingMedia) ? await Promise.all(entries.map(expand)) : entries
       if (disposed || controller.signal.aborted) return
@@ -770,7 +898,7 @@ export default function SourceSearch(props: {
         <Show when={research && result().rows.length && !topicDraft()}>
           <div class="source-tabs">
             <For each={[undefined, ...SITES] as const}>{site => {
-              const count = () => site ? result().rows.filter(row => row.site === site).length : result().rows.length
+              const count = () => pickRows(result().rows, site, sense()).length
               return <Show when={count()}><button aria-pressed={filter() === site ? 'true' : 'false'}
                 onClick={() => changeFilter(site)}>
                 {site ? label(site) : t('All')} {count()}
@@ -780,8 +908,45 @@ export default function SourceSearch(props: {
         </Show>
         <Show when={!topicDraft() && result().rows.length}>
           <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
+          <Show when={research && !marked()}>
+            <button type="button" class="source-mark-many" onClick={() => { lastMarked = undefined; setUndo(undefined); setNotice(''); setMarked(new Set<string>()) }}>{t('Delete several…')}</button>
+          </Show>
         </Show>
       </div>
+      <Show when={research && !topicDraft() && result().rows.length && (meanings().length > 1 || sorting() !== 'idle')}>
+        <div class="source-senses" role="group" aria-label={t('Meaning')}>
+          <Show when={meanings().length > 1}>
+            <button type="button" aria-pressed={sense() === undefined ? 'true' : 'false'} onClick={() => changeSense()}>{t('Every meaning')}</button>
+            <For each={meanings()}>{([label, count]) =>
+              <button type="button" aria-pressed={sense() === label ? 'true' : 'false'} data-irrelevant={label === IRRELEVANT ? '' : undefined}
+                onClick={() => changeSense(label)}>{label || t('Irrelevant')} {count}</button>
+            }</For>
+          </Show>
+          <Show when={sorting() === 'working'}><small role="status">{t('GPT is sorting the results by meaning…')}</small></Show>
+          <Show when={sorting() === 'signedOut'}><small>{t('Sign in to ChatGPT in the AI sidebar to sort results by meaning.')}</small></Show>
+          <Show when={sorting() === 'failed'}><small>{t('Could not sort the results.')} <button type="button" onClick={() => {
+            for (const row of latest.rows) if (about(row) === undefined) sorted.delete(sourceKey(row))
+            void sortRows()
+          }}>{t('Retry')}</button></small></Show>
+        </div>
+        <Show when={sense()}>{label =>
+          <div class="source-sense-actions">
+            <button type="button" disabled={searching() || saving()} onClick={() => { setQuery(submitted); flush(); void run() }}>{t('Search again for “{0}”', label())}</button>
+            <Show when={result().rows.some(row => about(row) !== label())}>
+              <button type="button" onClick={() => dismissMany(result().rows.filter(row => about(row) !== undefined && about(row) !== label()))}>
+                {t('Delete the other {0}', result().rows.filter(row => about(row) !== undefined && about(row) !== label()).length)}</button>
+            </Show>
+          </div>
+        }</Show>
+      </Show>
+      <Show when={marked()}>{chosen =>
+        <div class="source-sense-actions" role="group" aria-label={t('Delete several…')}>
+          <button type="button" onClick={() => setMarked(markedRows().length === shownRows().length ? new Set<string>() : new Set(shownRows().map(sourceKey)))}>
+            {chosen().size && markedRows().length === shownRows().length ? t('Select none') : t('Select all {0}', shownRows().length)}</button>
+          <button type="button" class="source-delete-many" disabled={!markedRows().length} onClick={() => dismissMany(markedRows())}>{t('Delete {0}', markedRows().length)}</button>
+          <button type="button" onClick={() => setMarked(undefined)}>{t('Cancel')}</button>
+        </div>
+      }</Show>
       <Show when={!topicDraft() && result().plan}>{value => {
         const description = () => {
           const plan = value()
@@ -867,7 +1032,13 @@ export default function SourceSearch(props: {
                   setSelected(rows => event.currentTarget.checked
                     ? [...rows, item] : rows.filter(row => sourceKey(row) !== sourceKey(item)))
                 }} /></Show>
-              <button onClick={() => { setOriginal(undefined); setActive(item) }}>
+              <Show when={marked()}>{chosen => <input type="checkbox" tabindex={-1} aria-label={item.title} checked={chosen().has(sourceKey(item))}
+                onClick={event => { event.preventDefault(); mark(item, event.shiftKey) }} />}</Show>
+              <button onClick={event => {
+                if (marked()) return mark(item, event.shiftKey)
+                setOriginal(undefined)
+                setActive(item)
+              }}>
                 <div class="source-meta"><strong>{item.title}</strong><SourceMark site={item.site} /></div>
                 <span><Highlight text={sourceSnippet(item, submitted)} query={submitted} /></span>
                 <Show when={research && props.visible !== false && item.media?.length}><SourceThumbnails item={item} /></Show>
@@ -975,6 +1146,7 @@ export default function SourceSearch(props: {
       <div class="source-save-status" role="status">
         {saving() ? progress() || t('Saving…') : notice()}
         <Show when={saving()}><button onClick={() => download?.abort()}>{t('Cancel')}</button></Show>
+        <Show when={!saving() && undo()}><button onClick={restore}>{t('Undo')}</button></Show>
       </div>
     </Show>
     <Login />

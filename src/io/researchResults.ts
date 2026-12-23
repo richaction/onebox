@@ -12,7 +12,9 @@ type Platform = SearchItem['site']
 // fallback on desktops without native X and Zhihu search.
 export function researchResults(keyword: string, sites: Site[], publish: (state: SearchSnapshot) => void,
   previous: SearchItem[], save: (rows: SearchItem[]) => void,
-  loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>, dismissed: ReadonlySet<string> = new Set()) {
+  loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>, dismissed: ReadonlySet<string> = new Set(),
+  // A phrase for the meaning the reader chose. The bare keyword only fills up what it leaves.
+  focus?: string) {
   const task = new AbortController()
   const { signal } = task
   const cached = new Map(previous.map(item => [sourceKey(item), item]))
@@ -79,7 +81,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
           issues.set(site, 'login')
           return
         }
-        const queries = plan && plan !== 'pending' ? plan[site] : [keyword]
+        const queries = focus ? [focus, keyword] : plan && plan !== 'pending' ? plan[site] : [keyword]
         const { coverage } = await collectSite(site, queries, excluded, async () => false, signal, () => {},
           (rows, query) => add(rows.map(row => ({ ...row, site, keyword, ...(query !== keyword && { matchedQuery: query }) }))))
         if (coverage.issue && coverage.issue !== 'unsupported') issues.set(site, coverage.issue)
@@ -95,7 +97,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   return {
     start() {
       if (!sites.length) void run('official', false)
-      else if (!planning && needsSearchPlan(keyword)) {
+      else if (!planning && !focus && needsSearchPlan(keyword)) {
         plan = 'pending'
         planning = planSearch(keyword, signal).then(result => { plan = result; update() })
       }

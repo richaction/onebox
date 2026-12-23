@@ -82,6 +82,13 @@
 .source-local { cursor: pointer; font-size: 12px; }
 .source-filters { flex-wrap: wrap; margin-top: 9px; color: var(--ob-text-secondary); }
 .source-tabs button[aria-pressed="true"] { background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
+/* What the keyword means in each hit, and what to do with the rest. */
+.source-senses, .source-sense-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 9px; color: var(--ob-text-secondary); }
+.source-senses > button { padding: 3px 10px; border: 1px solid var(--ob-border); border-radius: 999px; font-size: 13px; }
+.source-senses > button[aria-pressed="true"] { border-color: transparent; background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
+.source-senses > button[data-irrelevant] { border-style: dashed; }
+.source-sense-actions button, .source-mark-many { padding: 3px 8px; font-size: 13px; }
+.source-sense-actions .source-delete-many:not(:disabled) { color: light-dark(#c24026, #ff9276); }
 .source-recent { margin-top: 20px; color: var(--ob-text-secondary); }
 .source-recent header, .source-recent-row, .source-repeat { display: flex; align-items: center; }
 .source-recent header { justify-content: space-between; padding-left: 8px; font-size: 12px; }

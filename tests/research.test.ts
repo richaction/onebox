@@ -1270,7 +1270,7 @@ it('silently deletes only the right-clicked result and keeps it hidden on refres
     remove(0)
     await vi.waitFor(() => expect(host.querySelectorAll('.source-row')).toHaveLength(1))
     await vi.waitFor(() => expect(native).toHaveBeenCalledWith('source_store', { request: {
-      action: 'dismiss', term: 'rattle', site: 'official', permalink: page.url, hidden: true,
+      action: 'dismiss', term: 'rattle', rows: [{ site: 'official', permalink: page.url }], hidden: true,
     } }))
     wait.resolve()
     await vi.waitFor(() => expect(host.querySelector('.source-running')).toBeNull())
@@ -1358,4 +1358,74 @@ it('restores photos and posters from saved links without persisting playback URL
   expect(host.querySelector('video')).toBeNull()
   expect(stream).not.toHaveBeenCalled()
   localStorage.removeItem('onebox.sourceSearch.recent')
+})
+
+it('sorts hits by meaning, narrows the search to the chosen one and deletes many at once', async () => {
+  fixture()
+  const { default: SourceSearch } = await import('../src/ui/SourceSearch')
+  const { sourceStore } = await import('../src/io/sourceStore')
+  const senses = await import('../src/io/sourceSenses')
+  const turns = await import('../src/io/structuredTurn')
+  const row = (id: number, title: string) => ({ site: 'zhihu' as const, keyword: 'NSH', title, excerpt: 'NSH ' + title,
+    href: 'https://www.zhihu.com/question/12/answer/' + id })
+  const rows = [row(1, '框架一'), row(2, '框架二'), row(3, '同人文一'), row(4, '同人文二'), row(5, '同人文三'), row(6, '贷款广告'), row(7, '框架三')]
+  vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: rows, more: false, remembered: 7, dismissed: [], senses: { [rows[6].href]: '原生 UI 框架' } })
+  vi.spyOn(sourceStore, 'missing').mockResolvedValue([])
+  vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
+  const dismiss = vi.spyOn(sourceStore, 'dismiss').mockResolvedValue(undefined)
+  const store = vi.spyOn(sourceStore, 'sort').mockResolvedValue(undefined)
+  vi.spyOn(ai, 'account').mockResolvedValue({} as never)
+  vi.spyOn(turns, 'preferredModel').mockResolvedValue({} as never)
+  const turn = vi.spyOn(turns, 'structuredTurn').mockResolvedValue({ groups: [
+    { label: '同人文', query: 'NSH 同人文', ids: [3, 4, 5] }, { label: '原生 UI 框架', query: 'NSH Rust UI', ids: [1, 2, 99] }, { label: '', query: '', ids: [6] }] })
+  const { saveSearches } = await import('../src/io/siteSearch')
+  saveSearches([{ query: 'NSH', sites: ['zhihu'], resume: true }])
+  const host = document.body.appendChild(document.createElement('div'))
+  dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  const titles = () => [...host.querySelectorAll('.source-row strong')].map(node => node.textContent)
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes(text))!
+  const click = (text: string) => afterUiEvent(() => button(text).click())
+  try {
+    await vi.waitFor(() => expect(button('同人文 3')).toBeTruthy())
+    // Known hits are not sent again, and their meanings are offered for reuse.
+    const sent = JSON.parse(turn.mock.calls[0][1])
+    expect(sent.results).toHaveLength(6)
+    expect(sent.meanings).toEqual(['原生 UI 框架'])
+    expect(store).toHaveBeenCalledTimes(1)
+    // Irrelevant hits are out of the way without being deleted.
+    expect(titles()).toEqual(['框架一', '框架二', '同人文一', '同人文二', '同人文三', '框架三'])
+    click('无关 1')
+    expect(titles()).toEqual(['贷款广告'])
+    expect(senses.keptSense('nsh')).toBeUndefined()
+    click('原生 UI 框架 3')
+    expect(titles()).toEqual(['框架一', '框架二', '框架三'])
+    expect(senses.keptSense('nsh')).toEqual({ label: '原生 UI 框架', query: 'NSH Rust UI' })
+
+    click('删除其余 4 条')
+    expect(dismiss.mock.calls[0][1].map(item => item.title)).toEqual(['同人文一', '同人文二', '同人文三', '贷款广告'])
+    expect(host.querySelector('.source-senses')).toBeNull()
+    click('撤销')
+    expect(dismiss).toHaveBeenLastCalledWith('NSH', expect.arrayContaining([rows[2]]), false)
+    expect(button('同人文 3')).toBeTruthy()
+
+    click('全部意思')
+    expect(senses.keptSense('nsh')).toBeUndefined()
+    click('批量删除')
+    const boxes = () => [...host.querySelectorAll<HTMLInputElement>('.source-row input')]
+    afterUiEvent(() => boxes()[0].click())
+    afterUiEvent(() => boxes()[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true })))
+    expect(boxes().map(box => box.checked)).toEqual([true, true, true, false, false, false])
+    click('删除 3 条')
+    expect(titles()).toEqual(['同人文二', '同人文三', '框架三'])
+    expect(boxes()).toHaveLength(0)
+
+    // The chosen meaning, not the bare keyword, is searched for first.
+    click('原生 UI 框架 1')
+    vi.mocked(siteSearch.start).mockClear()
+    click('按「原生 UI 框架」重新搜索')
+    await vi.waitFor(() => expect(vi.mocked(siteSearch.start).mock.calls[0]?.[1]).toBe('NSH Rust UI'))
+  } finally {
+    localStorage.removeItem('onebox.sourceSearch.recent')
+    localStorage.removeItem('onebox.source-senses')
+  }
 })

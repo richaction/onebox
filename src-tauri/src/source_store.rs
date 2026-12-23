@@ -80,16 +80,29 @@ pub enum Request {
     },
     Dismiss {
         term: String,
-        permalink: String,
-        site: String,
+        rows: Vec<Key>,
         hidden: bool,
     },
+    Sort {
+        term: String,
+        rows: Vec<Key>,
+    },
+}
+
+#[derive(Deserialize)]
+pub struct Key {
+    permalink: String,
+    site: String,
+    // What the hit is about, for Sort. Empty means irrelevant to the keyword.
+    #[serde(default)]
+    label: String,
 }
 
 #[derive(Serialize)]
 pub struct Batch {
     items: Vec<Item>,
     dismissed: Vec<String>,
+    senses: std::collections::BTreeMap<String, String>,
     remembered: u32,
     scanned: usize,
     more: bool,
@@ -105,7 +118,7 @@ pub enum Reply {
 fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA foreign_keys = ON;")?;
     let version = |db: &Connection| db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
-    if version(db)? >= 6 {
+    if version(db)? >= 7 {
         return Ok(());
     }
     // Another connection may upgrade the database while this one waits for the lock,
@@ -174,6 +187,15 @@ fn initialize(db: &Connection) -> Result<()> {
     }
     if version < 6 {
         tx.execute_batch("ALTER TABLE posts ADD COLUMN metrics TEXT; PRAGMA user_version = 6;")?;
+    }
+    if version < 7 {
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS senses (
+                term TEXT NOT NULL, permalink TEXT NOT NULL, site TEXT NOT NULL, label TEXT NOT NULL,
+                PRIMARY KEY(term, permalink)
+             ) WITHOUT ROWID;
+             PRAGMA user_version = 7;",
+        )?;
     }
     tx.commit()
 }
@@ -350,7 +372,7 @@ fn load(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Vec<
 // The UI applies these keys to both cached and incoming results. Keep cache offsets
 // stable across deletes and undo, including matches found via the full-text index.
 fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Batch> {
-    let (dismissed, remembered) = if offset == 0 {
+    let (dismissed, senses, remembered) = if offset == 0 {
         // load() returns this keyword's own results before cross-query FTS hits.
         // Restore the former in full without preloading the whole text index.
         let count = db.query_row(
@@ -361,9 +383,11 @@ fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Bat
         )?;
         let mut stmt = db.prepare("SELECT permalink FROM dismissed WHERE term=?")?;
         let keys = stmt.query_map([&search.query], |r| r.get(0))?;
-        (keys.collect::<Result<_>>()?, count)
+        let mut stmt = db.prepare("SELECT permalink,label FROM senses WHERE term=?")?;
+        let senses = stmt.query_map([&search.query], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        (keys.collect::<Result<_>>()?, senses.collect::<Result<_>>()?, count)
     } else {
-        (vec![], 0)
+        (vec![], Default::default(), 0)
     };
     let filter = search.link.is_none();
     let original = search.query.clone();
@@ -391,6 +415,7 @@ fn batch(db: &Connection, search: Search, offset: u32, limit: u32) -> Result<Bat
     Ok(Batch {
         items,
         dismissed,
+        senses,
         remembered,
         scanned,
         more,
@@ -418,20 +443,31 @@ fn published(db: &Connection, permalink: &str, timestamp: &str) -> Result<()> {
     Ok(())
 }
 
-fn dismiss(db: &Connection, term: &str, permalink: &str, site: &str, hidden: bool) -> Result<()> {
+fn dismiss(db: &mut Connection, term: &str, rows: &[Key], hidden: bool) -> Result<()> {
     if hidden {
         limit_cache(db, 256 * 1024 * 1024)?;
-        db.execute(
-            "INSERT OR IGNORE INTO dismissed(term,permalink,site) VALUES(?,?,?)",
-            [term, permalink, site],
-        )?;
-    } else {
-        db.execute(
-            "DELETE FROM dismissed WHERE term=? AND permalink=?",
-            [term, permalink],
-        )?;
     }
-    Ok(())
+    let tx = db.transaction()?;
+    for row in rows {
+        if hidden {
+            tx.prepare_cached("INSERT OR IGNORE INTO dismissed(term,permalink,site) VALUES(?,?,?)")?
+                .execute([term, &row.permalink, &row.site])?;
+        } else {
+            tx.prepare_cached("DELETE FROM dismissed WHERE term=? AND permalink=?")?
+                .execute([term, &row.permalink])?;
+        }
+    }
+    tx.commit()
+}
+
+fn sort(db: &mut Connection, term: &str, rows: &[Key]) -> Result<()> {
+    limit_cache(db, 256 * 1024 * 1024)?;
+    let tx = db.transaction()?;
+    for row in rows {
+        tx.prepare_cached("INSERT OR REPLACE INTO senses(term,permalink,site,label) VALUES(?,?,?,?)")?
+            .execute([term, &row.permalink, &row.site, &row.label])?;
+    }
+    tx.commit()
 }
 
 fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
@@ -442,6 +478,7 @@ fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
                 "DELETE FROM dismissed WHERE term=? AND site=?",
                 params![search.query, site],
             )?;
+            tx.execute("DELETE FROM senses WHERE term=? AND site=?", params![search.query, site])?;
             tx.execute(
                 "DELETE FROM searches WHERE term=? AND post IN (SELECT id FROM posts WHERE site=?)",
                 params![search.query, site],
@@ -453,6 +490,7 @@ fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
         )?;
     } else {
         tx.execute("DELETE FROM dismissed", [])?;
+        tx.execute("DELETE FROM senses", [])?;
         tx.execute("DELETE FROM posts", [])?;
     }
     tx.commit()
@@ -482,8 +520,8 @@ pub async fn source_store(
             Request::Missing { search } => missing(&db, search).map(|keys| Some(Reply::Missing(keys))),
             Request::Published { permalink, timestamp } => published(&db, &permalink, &timestamp).map(|_| None),
             Request::Clear { search } => clear(&mut db, search).map(|_| None),
-            Request::Dismiss { term, permalink, site, hidden } =>
-                dismiss(&db, &term, &permalink, &site, hidden).map(|_| None),
+            Request::Dismiss { term, rows, hidden } => dismiss(&mut db, &term, &rows, hidden).map(|_| None),
+            Request::Sort { term, rows } => sort(&mut db, &term, &rows).map(|_| None),
         }
         .map_err(|e| match e.sqlite_error_code() {
             Some(rusqlite::ErrorCode::DiskFull) => "search cache full".to_string(),
@@ -525,6 +563,28 @@ mod tests {
         }
     }
 
+    fn hit(permalink: &str, site: &str) -> Key {
+        Key { permalink: permalink.into(), site: site.into(), label: String::new() }
+    }
+
+    #[test]
+    fn remembers_what_hits_are_about_and_removes_many_at_once() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        save(&mut db, (1..=3).map(|id| row(id, "nsh", "about nsh")).collect()).unwrap();
+        let key = |id: u32, label: &str| Key { label: label.into(), ..hit(&format!("https://x.com/i/status/{id}"), "x") };
+        sort(&mut db, "nsh", &[key(1, "原生 UI 框架"), key(2, "股票"), key(3, "")]).unwrap();
+        sort(&mut db, "nsh", &[key(2, "美股代码")]).unwrap();
+        let first = batch(&db, query("nsh"), 0, 10).unwrap();
+        assert_eq!(first.senses.values().collect::<Vec<_>>(), ["原生 UI 框架", "美股代码", ""]);
+        dismiss(&mut db, "nsh", &[key(2, ""), key(3, "")], true).unwrap();
+        assert_eq!(batch(&db, query("nsh"), 0, 10).unwrap().dismissed.len(), 2);
+        dismiss(&mut db, "nsh", &[key(2, ""), key(3, "")], false).unwrap();
+        assert!(batch(&db, query("nsh"), 0, 10).unwrap().dismissed.is_empty());
+        clear(&mut db, Some(query("nsh"))).unwrap();
+        assert!(batch(&db, query("nsh"), 0, 10).unwrap().senses.is_empty());
+    }
+
     fn query(text: &str) -> Search {
         Search {
             query: text.to_lowercase(),
@@ -550,7 +610,7 @@ mod tests {
             hit.item.metrics = Some([("score".into(), 62.into())].into());
             save(&mut db, vec![hit]).unwrap();
         }
-        dismiss(&db, term, "https://forum.example/posts/Ab_c90", "forum", true).unwrap();
+        dismiss(&mut db, term, &[hit("https://forum.example/posts/Ab_c90", "forum")], true).unwrap();
         let restored = batch(&db, search, 0, 10).unwrap();
         // As for existing sources, page offsets include dismissed hits.
         assert_eq!(restored.items.len(), 2);
@@ -595,7 +655,7 @@ mod tests {
         assert_eq!(next.items.len(), 2);
         assert!(!next.more);
         assert_eq!(missing(&db, query(term)).unwrap().len(), 2);
-        dismiss(&db, term, &hidden, "x", true).unwrap();
+        dismiss(&mut db, term, &[hit(&hidden, "x")], true).unwrap();
         assert_eq!(missing(&db, query(term)).unwrap(), [key.as_str()]);
         published(&db, &key, "2026-12-20T00:00:00.000Z").unwrap();
         published(&db, &key, "2026-12-21T00:00:00.000Z").unwrap();
@@ -611,7 +671,7 @@ mod tests {
         initialize(&db).unwrap();
         let mut rows: Vec<_> = (1..=88).map(|id| row(id, "topic", "X")).collect();
         for id in 89..=143 {
-            let mut answer = row(id, "topic", "answer");
+            let mut answer = row(id, "topic", "answer on this topic");
             answer.item.site = "zhihu".into();
             rows.push(answer);
         }
@@ -634,15 +694,15 @@ mod tests {
         initialize(&db).unwrap();
         let key = row(1, "rattle", "Rattle example").id;
         let keys = |db: &Connection, term| batch(db, query(term), 0, 40).unwrap().dismissed;
-        dismiss(&db, "rattle", &key, "x", true).unwrap();
+        dismiss(&mut db, "rattle", &[hit(&key, "x")], true).unwrap();
         save(&mut db, vec![row(1, "rattle", "Rattle example")]).unwrap();
         assert_eq!(keys(&db, "rattle"), vec![key.clone()]);
         assert!(keys(&db, "example").is_empty());
         assert_eq!(load(&db, query("example"), 0, 40).unwrap().len(), 1);
-        dismiss(&db, "rattle", &key, "x", false).unwrap();
+        dismiss(&mut db, "rattle", &[hit(&key, "x")], false).unwrap();
         assert!(keys(&db, "rattle").is_empty());
-        dismiss(&db, "rattle", &key, "x", true).unwrap();
-        dismiss(&db, "example", &key, "x", true).unwrap();
+        dismiss(&mut db, "rattle", &[hit(&key, "x")], true).unwrap();
+        dismiss(&mut db, "example", &[hit(&key, "x")], true).unwrap();
         clear(&mut db, Some(query("rattle"))).unwrap();
         assert!(keys(&db, "rattle").is_empty());
         assert_eq!(keys(&db, "example"), vec![key]);
@@ -721,7 +781,7 @@ mod tests {
             let db = Connection::open(&path).unwrap();
             initialize(&db).unwrap();
             let version: i64 = db.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
-            assert_eq!(version, 6);
+            assert_eq!(version, 7);
         }
     }
 
