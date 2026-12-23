@@ -4,6 +4,7 @@ import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBriefs } from '../io/xBrief'
+import { addXAccounts } from './AddXAccounts'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
 import { editXAccounts, XBriefView } from './XBrief'
@@ -158,6 +159,7 @@ export default function DailyNewsPanel(props: {
     const items: ContextAction[] = []
     if (x && tab() === 'x') {
       if (x.status() !== 'working') items.push({ label: t('Refresh X brief'), run: x.refresh })
+      items.push({ label: t('Add X accounts'), run: () => addXAccounts(x) })
       items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
       return items
     }

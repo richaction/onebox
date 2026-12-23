@@ -159,6 +159,7 @@ pub fn run() {
             research::research_page,
             web_page::daily_news_feed,
             web_page::x_timeline,
+            web_page::x_profile,
             news_store::news_store,
             ai::ai_account,
             ai::ai_usage,

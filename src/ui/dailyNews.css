@@ -17,11 +17,22 @@
 .daily-body .daily-platforms button { position: relative; padding: 4px 0; border-radius: 0; background: none; font-size: 17px; font-weight: 600; color: var(--ob-text-secondary); }
 .daily-body .daily-platforms button[aria-selected=true] { color: var(--ob-text); box-shadow: 0 2px 0 currentColor; }
 .daily-platforms .news-unread { position: absolute; inset: 4px -9px auto auto; }
-.x-brief-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--ob-text-secondary); font-size: 13px; }
+.x-brief-heading { margin-top: 10px; color: var(--ob-text-secondary); font-size: 13px; }
 .daily-discussion .x-original { margin: 10px 0; white-space: pre-line; }
 .daily-meta .x-rating { display: inline-flex; gap: 4px; margin-inline-start: auto; }
 .daily-meta .x-rating button { padding: 3px 8px; font-size: 13px; }
 .x-accounts textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: 13px/1.6 ui-monospace, monospace; resize: vertical; }
+.x-brief-heading { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.x-brief-heading .x-add-button { margin-inline-start: auto; padding: 3px 8px; font-size: 13px; color: var(--ob-text); }
+.x-found { display: flex; flex-direction: column; max-height: min(320px, 40vh); overflow-y: auto; }
+.x-found:empty { display: none; }
+.x-found label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 2px; font-size: 13px; line-height: 1.5; }
+.x-found label + label { border-top: 1px solid var(--ob-border); }
+.x-found input { margin: 4px 0 0; flex: none; }
+.x-found div { min-width: 0; }
+.x-found strong { margin-inline-end: 8px; font-size: 14px; }
+.x-found span, .x-found p { color: var(--ob-text-secondary); }
+.x-found p { margin: 2px 0 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .daily-info { color: var(--ob-text-secondary); font-size: 12px; line-height: 1.6; }
 .daily-body article { content-visibility: auto; contain-intrinsic-height: auto 210px; display: flex; gap: 14px; padding: 24px 0 14px; border-bottom: 1px solid var(--ob-border); user-select: text; }
 .daily-rank { font: 600 18px/34px ui-monospace, monospace; color: var(--ob-text-secondary); text-align: start; min-width: 30px; }

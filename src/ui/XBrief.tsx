@@ -1,13 +1,16 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { hours } from '../core/dailyNews'
 import { followed, parseAccounts, defaultAccounts, type Kind, type XItem } from '../core/xBrief'
 import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBriefs } from '../io/xBrief'
+import { addXAccounts } from './AddXAccounts'
 import { createDialog, dialogButton } from './dialogKit'
 import { Rich } from './RichText'
 
 const kindLabels: Record<Kind, string> = { ai: t('AI first-hand'), tool: t('Open source and tools'), money: t('Ways to earn'),
   free: t('Free offers'), insight: t('Methods and opinions'), news: t('Industry news') }
+const briefLabel = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
 const calendar = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -103,26 +106,50 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
   const [chosen, setChosen] = createSignal<number>()
   const [loadFailed, setLoadFailed] = createSignal(false)
   const current = createMemo(() => chosen() ? x.briefs().find(brief => brief.slot === chosen()) : x.latest())
+  // A new brief does not replace the one being read.
+  createEffect(() => current()?.slot, slot => { if (slot) setChosen(slot) })
   createEffect(() => props.visible && current()?.fetched, fetched => { if (fetched) x.markRead(fetched) })
   async function choose(slot: number) {
     setLoadFailed(false)
     try {
       await x.select(slot)
-      setChosen(slot === x.latest()?.slot ? undefined : slot)
+      setChosen(slot)
     } catch { setLoadFailed(true) }
   }
+  const days = createMemo(() => {
+    const groups = new Map<string, number[]>()
+    for (const slot of x.slots().length ? x.slots() : x.briefs().map(brief => brief.slot)) {
+      const day = calendar.format(slot)
+      groups.set(day, [...groups.get(day) ?? [], slot])
+    }
+    return groups
+  })
+  const day = () => current() ? calendar.format(current()!.slot) : ''
+  const at = (hour: number) => days().get(day())?.find(slot => new Date(slot).getHours() === hour)
   return <>
     <Show when={x.storageError() || loadFailed()}>
       <div role="alert" class="daily-info">{t('Could not access the local news archive.')}</div>
     </Show>
-    <Show when={current()}>{brief =>
-      <div class="x-brief-heading">
-        <span>{t('Past 24 hours · read {0} of {1} accounts', brief().read, brief().accounts)}</span>
-        <select aria-label={t('Brief date')} value={String(brief().slot)} onChange={event => void choose(Number(event.currentTarget.value))}>
-          <For each={x.slots().length ? x.slots() : [brief().slot]}>{slot => <option value={String(slot)}>{calendar.format(slot)}</option>}</For>
+    <Show when={current()}>{brief => <>
+      <nav class="source-tabs">
+        <For each={hours}>{hour =>
+          <button disabled={!at(hour)} aria-pressed={at(hour) && brief().slot === at(hour) ? 'true' : 'false'}
+            onClick={() => void choose(at(hour)!)}>{briefLabel(hour)} <span>{String(hour).padStart(2, '0')}:00</span></button>
+        }</For>
+        <select aria-label={t('Brief date')} value={day()} onChange={event => {
+          const slots = days().get(event.currentTarget.value)
+          if (slots) void choose(slots.find(slot => new Date(slot).getHours() === new Date(brief().slot).getHours()) ?? slots[0])
+        }}>
+          <For each={[...days().keys()]}>{value => <option value={value}>{value}</option>}</For>
         </select>
+      </nav>
+      <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}
+        <button type="button" class="x-add-button" onClick={() => addXAccounts(x)}>＋ {t('Add X accounts')}</button>
+        <Show when={x.latest()!.slot > brief().slot && x.unread()}>
+          <button type="button" class="source-updates" onClick={() => void choose(x.latest()!.slot)}>{t('Latest brief')} ↑</button>
+        </Show>
       </div>
-    }</Show>
+    </>}</Show>
     <Show when={x.status() === 'signedOut'}>
       <div class="daily-info daily-gpt" role="status">
         <Show when={props.news.digest.status() !== 'signingIn'} fallback={t('Waiting for ChatGPT sign-in…')}>
@@ -135,7 +162,7 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
     </Show>
     <Show when={!current() && x.status() === 'working'}><p>{t('Preparing the first X brief. This takes a few minutes.')}</p></Show>
     <Show when={current()}>{brief => <>
-      <Show when={!brief().items.length}><p>{t('Nothing worth your time in the past 24 hours.')}</p></Show>
+      <Show when={!brief().items.length}><p>{t('Nothing new worth your time this round.')}</p></Show>
       <For each={brief().items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>
     </>}</Show>
   </>

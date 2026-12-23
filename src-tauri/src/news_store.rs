@@ -28,7 +28,7 @@ pub enum Request {
     Search {
         query: String,
     },
-    // The daily brief of X posts. It has no shared stories, so each day is one document.
+    // The briefs of X posts. They share no stories, so each is one document.
     XOpen,
     XLoad {
         slot: i64,
@@ -36,6 +36,25 @@ pub enum Request {
     XSave {
         brief: Value,
     },
+    XAccounts {
+        accounts: Vec<Account>,
+    },
+}
+
+/// An account the reader added, removed or rated. Unset fields are left to the built-in list.
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    handle: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    following: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    followers: Option<i64>,
+    updated: i64,
 }
 
 #[derive(Deserialize)]
@@ -73,7 +92,11 @@ fn initialize(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS by_version ON appearances(version,slot);
         CREATE INDEX IF NOT EXISTS by_quote ON stories(json_extract(metadata,'$.quote.url'))
             WHERE json_extract(metadata,'$.quote.url') IS NOT NULL;
-        CREATE TABLE IF NOT EXISTS x_briefs(slot INTEGER PRIMARY KEY, data TEXT NOT NULL);")
+        CREATE TABLE IF NOT EXISTS x_briefs(slot INTEGER PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS x_accounts(
+            handle TEXT PRIMARY KEY COLLATE NOCASE, following INTEGER, weight REAL,
+            name TEXT, followers INTEGER, updated INTEGER NOT NULL
+        );")
 }
 
 fn invalid() -> rusqlite::Error {
@@ -319,13 +342,46 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 .prepare("SELECT slot FROM x_briefs ORDER BY slot DESC")?
                 .query_map([], |r| r.get::<_, i64>(0))?
                 .collect::<Result<Vec<_>>>()?;
-            // Yesterday's brief tells which posts were already shown.
+            // Two days of briefs tell which posts and topics were already shown.
             let recent = slots
                 .iter()
-                .take(3)
+                .take(6)
                 .map(|slot| load_x(db, *slot))
                 .collect::<Result<Vec<_>>>()?;
-            return Ok(json!({"slots":slots,"recent":recent}));
+            let accounts = db
+                .prepare("SELECT handle,following,weight,name,followers,updated FROM x_accounts ORDER BY updated,rowid")?
+                .query_map([], |r| {
+                    Ok(Account {
+                        handle: r.get(0)?,
+                        following: r.get(1)?,
+                        weight: r.get(2)?,
+                        name: r.get(3)?,
+                        followers: r.get(4)?,
+                        updated: r.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>>>()?;
+            return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts}));
+        }
+        Request::XAccounts { accounts } => {
+            let tx = db.transaction()?;
+            for row in accounts {
+                if row.handle.is_empty()
+                    || row.handle.len() > 15
+                    || !row.handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    return Err(invalid());
+                }
+                // An older copy never overwrites a newer change.
+                tx.prepare_cached(
+                    "INSERT INTO x_accounts VALUES(?,?,?,?,?,?) ON CONFLICT(handle) DO UPDATE SET
+                    handle=excluded.handle,following=excluded.following,weight=excluded.weight,
+                    name=excluded.name,followers=excluded.followers,updated=excluded.updated
+                    WHERE excluded.updated>=x_accounts.updated",
+                )?
+                .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated])?;
+            }
+            tx.commit()?;
         }
         Request::XLoad { slot } => return load_x(db, slot),
         Request::XSave { brief } => {
@@ -374,20 +430,38 @@ mod tests {
     }
 
     #[test]
-    fn keeps_one_x_brief_a_day_apart_from_the_boards() {
+    fn keeps_x_briefs_apart_from_the_boards() {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
-        for (slot, title) in [(1, "a"), (2, "b"), (3, "c"), (4, "d"), (4, "e")] {
+        for (slot, title) in [(1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "f"), (6, "g"), (7, "d"), (7, "e")] {
             let brief = json!({"slot":slot,"items":[{"title":title}]});
             execute(&mut db, Request::XSave { brief }).unwrap();
         }
-        assert!(execute(&mut db, Request::XSave { brief: json!({"slot":5}) }).is_err());
+        assert!(execute(&mut db, Request::XSave { brief: json!({"slot":8}) }).is_err());
         let open = execute(&mut db, Request::XOpen).unwrap();
-        assert_eq!(open["slots"], json!([4, 3, 2, 1]));
-        assert_eq!(open["recent"].as_array().unwrap().len(), 3);
+        assert_eq!(open["slots"], json!([7, 6, 5, 4, 3, 2, 1]));
+        assert_eq!(open["recent"].as_array().unwrap().len(), 6);
         assert_eq!(open["recent"][0]["items"][0]["title"], "e");
         let first = execute(&mut db, Request::XLoad { slot: 1 }).unwrap();
         assert_eq!(first["items"][0]["title"], "a");
+    }
+
+    #[test]
+    fn keeps_x_accounts_with_removals_and_the_newest_change() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut save = |rows: Value| {
+            let request = json!({"action":"xAccounts","accounts":rows});
+            execute(&mut db, serde_json::from_value(request).unwrap()).map(|_| ())
+        };
+        save(json!([{"handle":"Dotey","following":true,"name":"宝玉","followers":278687,"updated":5},
+            {"handle":"theo","following":false,"updated":6}])).unwrap();
+        save(json!([{"handle":"dotey","following":true,"weight":-1,"name":"宝玉","followers":278687,"updated":9}])).unwrap();
+        save(json!([{"handle":"dotey","following":false,"updated":2}])).unwrap();
+        assert!(save(json!([{"handle":"a/b","updated":9}])).is_err());
+        let open = execute(&mut db, Request::XOpen).unwrap();
+        assert_eq!(open["accounts"], json!([{"handle":"theo","following":false,"updated":6},
+            {"handle":"dotey","following":true,"weight":-1.0,"name":"宝玉","followers":278687,"updated":9}]));
     }
 
     #[test]

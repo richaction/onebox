@@ -1,16 +1,16 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { candidates, defaultAccounts, editAccounts, fitTexts, followed, parseAccounts, readItems, xSlot, type Timeline } from '../src/core/xBrief'
+import { accountWeights, candidates, defaultAccounts, editAccounts, findAccounts, fitTexts, followed, mergeAccounts, parseAccounts, readItems, readSince, type Timeline } from '../src/core/xBrief'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
-import { createXBriefs, xSource, type XBriefs } from '../src/io/xBrief'
+import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
+import { addXAccounts } from '../src/ui/AddXAccounts'
 import DailyNewsPanel from '../src/ui/DailyNews'
 import { afterUiEvent } from './uiEvents'
 
 const now = new Date(2026, 11, 23, 9).getTime()
 const hour = 3600000
-const none = { added: [], removed: [], weights: {} }
 const body = (text: string) => text + ' with enough words to be worth reading'
 const line = (handle: string, posts: Partial<Timeline['posts'][number]>[], followers = 1000): Timeline => ({ handle, name: handle, followers,
   posts: posts.map((post, i) => ({ id: handle.length + '' + i, text: body(handle + ' post ' + i), at: now - hour, likes: 10, ...post })) })
@@ -19,10 +19,13 @@ let dispose: (() => void) | undefined
 beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now) })
 afterEach(() => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); localStorage.clear(); document.body.replaceChildren() })
 
-it('starts a new brief at eight in the morning', () => {
-  const at = (day: number, h: number) => new Date(2026, 11, day, h).getTime()
-  expect(xSlot(at(23, 9))).toBe(at(23, 8))
-  expect(xSlot(at(23, 7))).toBe(at(22, 8))
+it('reads from a little before the previous brief, and at most a day back', () => {
+  const previous = (ago: number) => ({ fetched: now - ago * hour }) as never
+  expect(readSince(now)).toBe(now - 24 * hour)
+  expect(readSince(now, previous(4))).toBe(now - 10 * hour)
+  expect(readSince(now, previous(60))).toBe(now - 24 * hour)
+  const rows = [line('alice', [{ id: '1', at: now - 12 * hour }, { id: '2', at: now - 2 * hour }])]
+  expect(candidates(rows, now, {}, undefined, readSince(now, previous(4))).map(row => row.id)).toEqual(['2'])
 })
 
 it('keeps the day\'s own posts, drops ads, repeats and earlier picks, and joins threads', () => {
@@ -59,9 +62,14 @@ it('stores only changes to the built-in accounts', () => {
   expect(new Set(defaultAccounts.map(name => name.toLowerCase())).size).toBe(100)
   const { handles, invalid } = parseAccounts('@one\nhttps://x.com/two/\nONE, not-a-handle')
   expect([handles, invalid]).toEqual([['one', 'two'], ['not-a-handle']])
-  const edited = editAccounts(none, [...defaultAccounts.slice(1), 'one'])
-  expect(edited).toEqual({ added: ['one'], removed: [defaultAccounts[0]], weights: {} })
+  const edited = editAccounts([], [...defaultAccounts.slice(1), 'one'], 5)
+  expect(edited).toEqual([{ handle: 'one', following: true, updated: 5 }, { handle: defaultAccounts[0], following: false, updated: 5 }])
   expect(followed(edited)).toEqual([...defaultAccounts.slice(1), 'one'])
+  // Another copy of the list: the newer change of each account wins, and keeps what it does not mention.
+  const merged = mergeAccounts([...edited, { handle: 'two', following: true, name: 'Two', updated: 9 }],
+    [{ handle: 'ONE', following: false, updated: 7 }, { handle: 'two', following: false, updated: 8 }, { handle: 'two', weight: 1, updated: 10 }])
+  expect(followed(merged)).toEqual([...defaultAccounts.slice(1), 'two'])
+  expect(merged.find(row => row.handle === 'two')).toEqual({ handle: 'two', following: true, name: 'Two', weight: 1, updated: 10 })
 })
 
 const item = { ids: [1], kind: 'tool', title: '新的开源编辑器', overview: '作者发布了一个用 **Rust** 编写的编辑器。', points: ['支持 Markdown'], reason: '可以直接参考实现。', action: '下载试用。' }
@@ -93,7 +101,7 @@ function mount(signedIn = true) {
   let x!: XBriefs
   let news!: DailyNews
   localStorage.setItem('onebox.daily-news.tab', 'x')
-  localStorage.setItem('onebox.x-accounts', JSON.stringify(editAccounts(none, ['alice', 'bob', 'carol'])))
+  localStorage.setItem('onebox.x-accounts', JSON.stringify(editAccounts([], ['alice', 'bob', 'carol'], 1)))
   dispose = render(() => {
     news = createDailyNews()
     x = createXBriefs()
@@ -121,7 +129,7 @@ it('shows the brief with its originals, and says how many accounts could be read
   afterUiEvent(() => host.querySelector<HTMLElement>('.x-original a')!.click())
   expect(open).toHaveBeenCalledWith(url)
   afterUiEvent(() => host.querySelector<HTMLElement>('.x-rating button')!.click())
-  expect(x().accounts().weights).toEqual({ [handle]: 1 })
+  expect(accountWeights(x().accounts())).toEqual({ [handle]: 1 })
   expect(x().unread()).toBe(false)
   afterUiEvent(() => host.querySelectorAll<HTMLElement>('[role=tab]')[0].click())
   expect(host.querySelector('article[data-x-post]')).toBeNull()
@@ -142,4 +150,85 @@ it('reads nothing while signed out of ChatGPT', async () => {
   await vi.waitFor(() => expect(x().status()).toBe('signedOut'))
   expect(load).not.toHaveBeenCalled()
   expect(host.querySelector('.daily-gpt button')).toBeTruthy()
+})
+
+it('makes three briefs a day without repeating posts, and tells GPT what was covered', async () => {
+  timelines('alice', 'bob', 'carol')
+  const { host, start, x } = mount()
+  await vi.waitFor(() => expect(x().latest()).toBeTruthy())
+  const first = x().latest()!
+  const noon = new Date(2026, 11, 23, 12, 1).getTime()
+  vi.mocked(Date.now).mockReturnValue(noon)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(x().latest()!.slot).toBe(new Date(2026, 11, 23, 12).getTime()))
+  const sent = JSON.parse(start.mock.calls[1][1])
+  expect(sent.covered).toEqual([item.title])
+  expect(sent.posts.map((post: { author: string }) => post.author)).not.toContain('@' + first.items[0].posts[0].handle)
+  // The morning brief stays open until the reader moves on.
+  await vi.waitFor(() => expect(host.querySelector('.source-updates')).toBeTruthy())
+  expect(host.querySelector('nav button')!.getAttribute('aria-pressed')).toBe('true')
+  afterUiEvent(() => host.querySelector<HTMLElement>('.source-updates')!.click())
+  await vi.waitFor(() => expect(host.querySelectorAll('nav button')[1].getAttribute('aria-pressed')).toBe('true'))
+  expect(host.querySelector('.source-updates')).toBeNull()
+  afterUiEvent(() => host.querySelector<HTMLElement>('nav button')!.click())
+  await vi.waitFor(() => expect(host.querySelector('nav button')!.getAttribute('aria-pressed')).toBe('true'))
+  expect(host.querySelector('article')?.getAttribute('data-x-post')).toBe(first.items[0].posts[0].id)
+  expect(host.querySelectorAll<HTMLButtonElement>('nav button')[2].disabled).toBe(true)
+})
+
+it('finds accounts in whatever is pasted, and nothing that only looks like one', () => {
+  const names = (text: string) => findAccounts(text).map(item => item.handle ?? 'post ' + item.post)
+  expect(names('https://x.com/dotey?s=21&t=abc')).toEqual(['dotey'])
+  expect(names('看看这个 x.com/simonw/status/2135105357316071447/photo/1，还有twitter.com/karpathy。')).toEqual(['simonw', 'karpathy'])
+  expect(names('https://x.com/i/status/2135105357316071447')).toEqual(['post 2135105357316071447'])
+  expect(names('https://x.com/intent/follow?screen_name=levelsio')).toEqual(['levelsio'])
+  expect(names('宝玉\n@dotey\nPrompt Engineer, ex-＠Microsoft\n@DOTEY')).toEqual(['dotey', 'Microsoft'])
+  expect(names('me@example.org https://medium.com/@someone netflix.com/title https://x.com/home @user.bsky.social')).toEqual([])
+  expect(names('dotey, op7418\nvista8')).toEqual(['dotey', 'op7418', 'vista8'])
+  expect(names('这是一段没有账号的话 with words')).toEqual([])
+  expect(findAccounts('@dotey https://x.com/dotey')).toEqual([{ handle: 'dotey', sure: true, post: undefined }])
+})
+
+it('shows who the pasted accounts are, adds the chosen ones and saves them to the database', async () => {
+  vi.spyOn(xStore, 'enabled').mockReturnValue(true)
+  localStorage.setItem('onebox.x-accounts', JSON.stringify({ added: ['kept'], removed: [], weights: { theo: -1 } }))
+  const saved = vi.spyOn(xStore, 'accounts').mockResolvedValue()
+  vi.spyOn(xStore, 'open').mockResolvedValue({ slots: [], recent: [], accounts: [] })
+  vi.spyOn(ai, 'account').mockResolvedValue(null as never)
+  const profile = vi.spyOn(xSource, 'profile').mockImplementation(async ({ handle, post }) => {
+    if (handle === 'missing') throw new Error('X account unavailable')
+    return JSON.stringify({ handle: post ? 'author' : handle, name: 'Name of ' + (handle ?? 'author'), followers: 1234, description: 'Bio' })
+  })
+  let x!: XBriefs
+  dispose = render(() => { x = createXBriefs(); return undefined as never }, document.body.appendChild(document.createElement('div')))
+  // Accounts kept by an earlier version move into the database first.
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
+  expect(saved.mock.calls[0][0].map(row => row.handle)).toEqual(['kept', 'theo'])
+  await vi.waitFor(() => expect(localStorage.getItem('onebox.x-accounts')).toBeNull())
+
+  addXAccounts(x)
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.x-add')!
+  const input = dialog.querySelector('textarea')!
+  const rows = () => [...dialog.querySelectorAll<HTMLLabelElement>('.x-found label')]
+  const add = dialog.querySelector<HTMLButtonElement>('.ob-button-primary')!
+  input.value = '@fresh @missing https://x.com/i/status/77 @OpenAI'
+  input.dispatchEvent(new Event('paste'))
+  await vi.waitFor(() => expect(rows()).toHaveLength(4))
+  await vi.waitFor(() => expect(dialog.textContent).not.toContain('正在查询'))
+  expect(rows()[1].textContent).toContain('Name of fresh@fresh · 1,234 粉丝')
+  expect(rows().map(row => { const box = row.querySelector('input')!; return [box.checked, box.disabled] }))
+    .toEqual([[true, false], [true, false], [false, false], [true, true]])
+  expect(add.textContent).toBe('添加 2 个账号')
+  add.click()
+  expect(followed(x.accounts()).slice(-3).sort()).toEqual(['author', 'fresh', 'kept'])
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(2))
+  expect(saved.mock.calls[1][0].find(row => row.handle === 'fresh')).toMatchObject({ following: true, name: 'Name of fresh', followers: 1234 })
+  expect(dialog.textContent).toContain('已添加 2 个账号')
+  expect(profile).toHaveBeenCalledTimes(4)
+
+  input.value = 'https://x.com/missing'
+  input.dispatchEvent(new Event('paste'))
+  await vi.waitFor(() => expect(rows()[0]?.textContent).toContain('仍可添加'))
+  expect(add.disabled).toBe(false)
+  dialog.close()
 })

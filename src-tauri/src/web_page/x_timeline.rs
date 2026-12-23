@@ -45,11 +45,54 @@ fn read(url: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub(super) fn fetch(handle: &str) -> Result<String, String> {
-    if handle.is_empty()
-        || handle.len() > 15
-        || !handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+fn valid(handle: &str) -> bool {
+    !handle.is_empty() && handle.len() <= 15 && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn person(user: &Value) -> Option<String> {
+    let handle = user["screen_name"].as_str().filter(|handle| valid(handle))?;
+    let short = |key: &str, limit| {
+        user[key].as_str().map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(limit).collect::<String>())
+    };
+    Some(json!({ "handle": handle, "name": short("name", 60), "followers": user["followers"].as_i64(),
+        "description": short("description", 200) }).to_string())
+}
+
+/// Who an account is, from its handle or from one of its posts.
+pub(super) fn profile(handle: Option<&str>, post: Option<&str>) -> Result<String, String> {
+    if handle.is_some_and(|handle| !valid(handle))
+        || post.is_some_and(|id| id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()))
+        || handle.or(post).is_none()
     {
+        return Err("Invalid account".into());
+    }
+    let same = |user: &Value| handle.is_none_or(|handle| {
+        user["screen_name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(handle))
+    });
+    // The service at times reports an existing account as missing. Ask again, and by other routes.
+    let mut pages = Vec::new();
+    if let Some(id) = post { pages.push(format!("https://api.fxtwitter.com/2/status/{id}")) }
+    if let Some(handle) = handle {
+        let base = format!("https://api.fxtwitter.com/2/profile/{handle}");
+        pages.extend([base.clone(), format!("{base}/media?count=5"), format!("{base}/statuses?with_replies=1&count=20"), base]);
+    } else {
+        pages.extend(pages.clone());
+    }
+    for (attempt, url) in pages.iter().enumerate() {
+        if attempt > 0 { std::thread::sleep(std::time::Duration::from_millis(900)) }
+        let Some(page) = read(url) else { continue };
+        let authors = page["results"].as_array().into_iter().flatten().map(|post| &post["author"]);
+        let found = [&page["user"], &page["status"]["author"]].into_iter().chain(authors)
+            .filter(|user| same(user)).find_map(person);
+        if let Some(found) = found {
+            return Ok(found);
+        }
+    }
+    Err("X account unavailable".into())
+}
+
+pub(super) fn fetch(handle: &str) -> Result<String, String> {
+    if !valid(handle) {
         return Err("Invalid account".into());
     }
     let base = format!("https://api.fxtwitter.com/2/profile/{handle}");
@@ -108,6 +151,17 @@ mod tests {
     fn only_requests_plain_handles() {
         for handle in ["", "a/b", "a?b", "名字", "sixteen_letters_"] {
             assert_eq!(fetch(handle).unwrap_err(), "Invalid account");
+            assert_eq!(profile(Some(handle), None).unwrap_err(), "Invalid account");
+        }
+        assert_eq!(profile(None, Some("1/2")).unwrap_err(), "Invalid account");
+        assert_eq!(profile(None, None).unwrap_err(), "Invalid account");
+    }
+
+    #[test]
+    #[ignore = "reads live public profiles"]
+    fn live_profiles() {
+        for (handle, post) in [(Some("dotey"), None), (Some("simonw"), None), (None, Some("2135612887557439518")), (Some("zz_no_such_acct1"), None)] {
+            println!("{handle:?} {post:?} -> {:?}", profile(handle, post));
         }
     }
 

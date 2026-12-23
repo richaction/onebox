@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { candidates, editAccounts, fitTexts, followed, readItems, xSlot, type Accounts, type Timeline, type XBrief, type XItem } from '../core/xBrief'
+import { accountWeights, candidates, editAccounts, fitTexts, followed, mergeAccounts, readItems, readSince, type Account, type FoundAccount, type Timeline, type XBrief, type XItem } from '../core/xBrief'
+import { newsSlot } from '../core/dailyNews'
 import { ai } from './ai'
 import { invoke } from './invoke'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -10,39 +11,51 @@ const readKey = 'onebox.x-brief.read'
 const retryDelay = 15 * 60000
 const maximumTries = 3
 const parallel = 5
+// Two days of briefs, to recognize what was already shown.
+const remembered = 6
 
-type Snapshot = { slots: number[]; recent: XBrief[] }
+type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[] }
+export type Profile = { handle: string; name?: string; followers?: number; description?: string }
 // Only the public service. A daily routine in the reader's own X session could get the account restricted.
 export const xSource = {
   timeline: (handle: string) => invoke<string>('x_timeline', { handle }),
+  profile: (account: FoundAccount) => invoke<string>('x_profile', { handle: account.handle, post: account.post }),
 }
 export const xStore = {
   enabled: isTauri,
   open: () => invoke<Snapshot>('news_store', { request: { action: 'xOpen' } }),
   load: (slot: number) => invoke<XBrief>('news_store', { request: { action: 'xLoad', slot } }),
+  accounts: (accounts: Account[]) => invoke<void>('news_store', { request: { action: 'xAccounts', accounts } }),
   save: (brief: XBrief) => invoke<void>('news_store', { request: { action: 'xSave', brief } }),
 }
 
 type Status = 'idle' | 'working' | 'signedOut' | 'failed'
 export type XBriefs = ReturnType<typeof createXBriefs>
 
-function savedAccounts(): Accounts {
+// Accounts of a window without the native database, or saved before they moved into it.
+function localAccounts(): Account[] {
   try {
-    const value = JSON.parse(localStorage.getItem(accountsKey) ?? '{}')
-    const list = (rows: unknown) => Array.isArray(rows) ? rows.filter(row => typeof row === 'string') : []
-    const weights = Object.entries(value?.weights ?? {}).filter((row): row is [string, number] => Number.isFinite(row[1]))
-    return { added: list(value?.added), removed: list(value?.removed), weights: Object.fromEntries(weights) }
-  } catch { return { added: [], removed: [], weights: {} } }
+    const value = JSON.parse(localStorage.getItem(accountsKey) ?? '[]')
+    if (Array.isArray(value)) return value.filter(row => typeof row?.handle === 'string' && Number.isFinite(row.updated))
+    const rows = (list: unknown, following: boolean) => (Array.isArray(list) ? list : []).filter(row => typeof row === 'string')
+      .map(handle => ({ handle, following, updated: 1 }))
+    return mergeAccounts([...rows(value?.added, true), ...rows(value?.removed, false)],
+      Object.entries(value?.weights ?? {}).filter((row): row is [string, number] => Number.isFinite(row[1]))
+        .map(([handle, weight]) => ({ handle, weight, updated: 1 })))
+  } catch { return [] }
 }
 
-// One brief every morning, made in the background whether or not the panel is open.
+/** Who an account is. The public service often misses an account that exists, so failing proves nothing. */
+export const lookUpAccount = async (account: FoundAccount): Promise<Profile> => JSON.parse(await xSource.profile(account))
+
+// Three briefs a day, on the same schedule as the Zhihu trends, made in the background whether or not the panel is open.
 export function createXBriefs() {
   const [recent, setRecent] = createSignal<XBrief[]>([])
   const [older, setOlder] = createSignal<XBrief>()
   const [index, setIndex] = createSignal<number[]>([])
   const [status, setStatus] = createSignal<Status>('idle')
   const [storageError, setStorageError] = createSignal(false)
-  const [accounts, setAccounts] = createSignal(savedAccounts())
+  const [accounts, setAccounts] = createSignal(localAccounts())
   let seen = 0
   try { seen = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
   const [read, setRead] = createSignal(seen)
@@ -52,6 +65,7 @@ export function createXBriefs() {
   let running = false
   let disposed = false
   let tries = { slot: 0, count: 0, at: 0 }
+  const unsaved: Account[] = []
 
   async function open() {
     if (ready) return true
@@ -61,14 +75,38 @@ export function createXBriefs() {
       setRecent(saved.recent)
       setStorageError(false)
       ready = true
+      // Accounts used to live in the web view's storage. Move them over once.
+      const legacy = untrack(accounts).filter(row => !unsaved.includes(row))
+      if (legacy.length) unsaved.unshift(...legacy)
+      setAccounts(rows => mergeAccounts(saved.accounts, rows))
+      await storeAccounts()
     } catch { setStorageError(true) }
     flush()
     return ready
   }
 
-  function keep(accounts: Accounts) {
-    setAccounts(accounts)
-    try { localStorage.setItem(accountsKey, JSON.stringify(accounts)) } catch { /* Session only. */ }
+  async function storeAccounts() {
+    const batch = [...unsaved]
+    try {
+      await xStore.accounts(batch)
+      for (const row of batch) unsaved.splice(unsaved.indexOf(row), 1)
+      if (!unsaved.length) localStorage.removeItem(accountsKey)
+      // Unsaved rows stay queued for the next tick.
+    } catch { setStorageError(true) }
+  }
+
+  function change(rows: Account[]) {
+    if (!rows.length) return
+    const merged = mergeAccounts(untrack(accounts), rows)
+    setAccounts(merged)
+    flush()
+    if (!xStore.enabled()) {
+      try { localStorage.setItem(accountsKey, JSON.stringify(merged)) } catch { /* Session only. */ }
+      return
+    }
+    // Save complete rows, so that a rating never drops a name or the other way round.
+    unsaved.push(...merged.filter(row => rows.some(changed => changed.handle.toLowerCase() === row.handle.toLowerCase())))
+    if (ready) void storeAccounts()
   }
 
   async function collect() {
@@ -89,21 +127,23 @@ export function createXBriefs() {
     const { timelines, ...counts } = await collect()
     // A brief from a handful of accounts would pass for a quiet day.
     if (disposed || counts.read < counts.accounts / 3) return 'failed'
-    const shown = new Set(untrack(recent).filter(brief => brief.slot !== slot).flatMap(brief => brief.items.flatMap(item => item.posts.map(post => post.id))))
-    const posts = candidates(timelines, now, untrack(accounts).weights, shown)
+    const earlier = untrack(recent).filter(brief => brief.slot < slot)
+    const shown = new Set(earlier.flatMap(brief => brief.items.flatMap(item => item.posts.map(post => post.id))))
+    const since = readSince(now, earlier[0])
+    const posts = candidates(timelines, now, accountWeights(untrack(accounts)), shown, since)
     let items: XItem[] | undefined = []
     if (posts.length) {
       // Only public posts are sent, never the account list or what the reader opened.
       const texts = fitTexts(posts)
       const input = posts.map((post, i) => ({ id: i + 1, author: '@' + post.handle, followers: post.followers, likes: post.likes, boost: post.boost,
         text: texts[i], ...(post.quote && { quoted: post.quote.text.slice(0, 160) }) }))
-      const output = await structuredTurn('posts', JSON.stringify({ posts: input }), await preferredModel(), AbortSignal.timeout(240000))
+      const output = await structuredTurn('posts', JSON.stringify({ covered: earlier.flatMap(brief => brief.items.map(item => item.title)), posts: input }), await preferredModel(), AbortSignal.timeout(240000))
       items = readItems(output, posts)
       if (!items) return 'failed'
     }
-    const brief: XBrief = { slot, fetched: now, ...counts, posts: posts.length, items }
+    const brief: XBrief = { slot, fetched: now, hours: Math.round((now - since) / 3600000), ...counts, posts: posts.length, items }
     if (disposed) return 'idle'
-    setRecent(rows => [brief, ...rows.filter(row => row.slot !== slot)].slice(0, 3))
+    setRecent(rows => [brief, ...rows.filter(row => row.slot !== slot)].slice(0, remembered))
     setIndex(slots => slots.includes(slot) ? slots : [slot, ...slots])
     if (xStore.enabled()) await xStore.save(brief).catch(() => { setStorageError(true) })
     return 'idle'
@@ -114,8 +154,9 @@ export function createXBriefs() {
     running = true
     try {
       if (!await open()) return
+      if (unsaved.length) await storeAccounts()
       const now = Date.now()
-      const slot = xSlot(now)
+      const slot = newsSlot(now)
       if (tries.slot !== slot) tries = { slot, count: 0, at: 0 }
       if (!force && (untrack(latest)?.slot === slot || tries.count >= maximumTries || now - tries.at < retryDelay)) return
       setStatus('working')
@@ -150,13 +191,20 @@ export function createXBriefs() {
       if (untrack(briefs).some(brief => brief.slot === slot)) return
       setOlder(await xStore.load(slot))
     },
-    follow: (handles: string[]) => keep(editAccounts(untrack(accounts), handles)),
+    follow: (handles: string[]) => change(editAccounts(untrack(accounts), handles, Date.now())),
+    /** Follows accounts besides the current ones, and returns how many were new. */
+    add(profiles: Profile[]) {
+      const before = followed(untrack(accounts)).map(handle => handle.toLowerCase())
+      const fresh = profiles.filter(({ handle }, i) => !before.includes(handle.toLowerCase())
+        && profiles.findIndex(other => other.handle.toLowerCase() === handle.toLowerCase()) === i)
+      change(fresh.map(({ handle, name, followers }) => ({ handle, following: true, updated: Date.now(), ...(name && { name }), ...(followers && { followers }) })))
+      return fresh.length
+    },
     /** Shifts how often an account's posts are chosen, from the next brief on. */
     rate(item: XItem, step: 1 | -1) {
-      const current = untrack(accounts)
-      const weights = { ...current.weights }
-      for (const handle of new Set(item.posts.map(post => post.handle.toLowerCase()))) weights[handle] = Math.max(-3, Math.min(3, (weights[handle] ?? 0) + step))
-      keep({ ...current, weights })
+      const weights = accountWeights(untrack(accounts))
+      change([...new Set(item.posts.map(post => post.handle.toLowerCase()))].map(handle => ({ handle: item.posts.find(post => post.handle.toLowerCase() === handle)!.handle,
+        weight: Math.max(-3, Math.min(3, (weights[handle] ?? 0) + step)), updated: Date.now() })))
     },
     refresh: () => void check(true) }
 }
