@@ -1,11 +1,12 @@
 import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
+import { NodeSelection, type Transaction } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
   aiReferenceRange, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
-  hasAiRevisionPreview, jumpToAiReference, showAiRevisionPreview, undoAiRevision,
+  hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiRevisionPreview, undoAiRevision,
   type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
@@ -103,6 +104,16 @@ export default function AiSidebar(props: {
   const [signingIn, setSigningIn] = createSignal(false)
   const [draft, setDraft] = createSignal(initial?.draft ?? '')
   const [references, setReferences] = createSignal<AiReference[]>(initial?.references ?? [])
+  // The selection in the document while the sidebar is open. It is attached for as long as it is selected.
+  const [followed, setFollowed] = createSignal<AiReference>()
+  // A selection the reader took off again, by its position.
+  let skipped: string | undefined
+  // Quoted from the menu. The next selection replaces it.
+  let sent: AiReference | undefined
+  const attached = createMemo(() => {
+    const live = followed()
+    return live && !references().some(({ text }) => text === live.text) ? [...references(), live] : references()
+  })
   const [sourcePreview, setSourcePreview] = createSignal<AiReference>()
   const previewOwner = Symbol('sidebar-ai-preview')
   const [activePreview, setActivePreview] = createSignal<{ index: number; method: AiRevisionMethod; editor: Editor }>()
@@ -382,6 +393,7 @@ export default function AiSidebar(props: {
   function jump(reference: AiReference) {
     if (reference.external) { setSourcePreview(reference); return }
     const editor = props.editor()
+    if (editor && reference === followed()) { editor.view.focus(); return }
     if (!editor || !jumpToAiReference(editor, reference)) {
       setSourcePreview(reference)
       setNotice(t('The original has changed. Showing the saved excerpt.'))
@@ -435,7 +447,13 @@ export default function AiSidebar(props: {
     if (!editor || job || !canSend()) return
     clearRevisionPreview()
     const text = draft().trim()
-    const request = { text, references: references(), insertion: captureAiInsertion(editor) }
+    // Only now does the followed selection need its place in the document.
+    const quoted = attached().flatMap(item => {
+      if (item !== followed()) return [item]
+      const { selection } = editor.state
+      return captureAiReference(editor, selection instanceof NodeSelection ? 'block' : 'selection', props.title, selection) ?? []
+    })
+    const request = { text, references: quoted, insertion: captureAiInsertion(editor) }
     const index = messages.length
     setMessages((draft) => {
       draft.push({ role: 'user', text, request }, { role: 'assistant', text: '', request, status: 'working', started: Date.now() })
@@ -654,8 +672,55 @@ export default function AiSidebar(props: {
       if (props.open && !props.loading && !menu()) composer?.focus({ preventScroll: true })
     })
   })
+  const place = (editor: Editor) => editor.state.selection.from + ':' + editor.state.selection.to
+  createEffect(() => props.open && !props.loading && props.editor(), (editor) => {
+    if (!editor) { setFollowed(undefined); return }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const read = () => {
+      if (editor.isDestroyed) return
+      if (skipped !== place(editor)) skipped = undefined
+      const next = skipped ? undefined : selectedAiText(editor)
+      setFollowed((current) => current && next && current.text === next.text && current.label === next.label ? current : next)
+      if (next && sent && sent.text !== next.text) {
+        const old = sent
+        sent = undefined
+        setReferences((items) => items.filter((item) => item !== old))
+      }
+    }
+    const changed = ({ transaction }: { transaction: Transaction }) => {
+      if (!transaction.selectionSet && !transaction.docChanged) return
+      clearTimeout(timer)
+      // Wait for a drag to settle.
+      timer = setTimeout(read, 120)
+    }
+    const blurred = ({ event }: { event: FocusEvent }) => {
+      if (event.relatedTarget instanceof Element && event.relatedTarget.closest('#onebox-ai-sidebar')) keepAiSelection(editor, true)
+    }
+    const focused = () => keepAiSelection(editor, false)
+    read()
+    editor.on('transaction', changed)
+    editor.on('blur', blurred)
+    editor.on('focus', focused)
+    return () => {
+      clearTimeout(timer)
+      editor.off('transaction', changed)
+      editor.off('blur', blurred)
+      editor.off('focus', focused)
+      focused()
+    }
+  })
+  function detach(reference: AiReference) {
+    const editor = props.editor()
+    if (editor && followed()?.text === reference.text) {
+      skipped = place(editor)
+      setFollowed(undefined)
+    }
+    setReferences((items) => items.filter((item) => item !== reference))
+  }
   createEffect(() => props.quote, (reference) => {
     if (reference === undefined) return
+    skipped = undefined
+    sent = reference ?? undefined
     replaceReference(reference)
     setMenu(undefined)
     props.onQuoteConsumed()
@@ -832,15 +897,15 @@ export default function AiSidebar(props: {
 
       <form class="ai-compose" onSubmit={(event) => { event.preventDefault(); send() }}>
         <Show when={notice()}><div class="ai-notice" role="status">{notice()}</div></Show>
-        <Show when={references().length}>
+        <Show when={attached().length}>
           <div class="ai-references">
-            <For each={references()}>{(ref, index) =>
+            <For each={attached()}>{(ref) =>
               <div class="ai-reference">
                 <button type="button" class="ai-reference-link" title={excerpt(ref.text)} onClick={() => jump(ref)}>
                   <strong>{ref.label}{ref.shortened ? t(' (excerpt)') : ''}</strong>
                   <span>{excerpt(ref.text)}</span>
                 </button>
-                <button type="button" class="ai-subtle" aria-label={t('Remove reference {0}', ref.label)} onClick={() => setReferences((items) => items.filter((_, i) => i !== index()))}>×</button>
+                <button type="button" class="ai-subtle" aria-label={t('Remove reference {0}', ref.label)} onClick={() => detach(ref)}>×</button>
               </div>
             }</For>
           </div>

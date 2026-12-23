@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { DOMSerializer, Fragment, Slice, type Node as DocumentNode } from '@tiptap/pm/model'
 import { diffArrays } from 'diff'
-import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { aiAnswerHtml } from './aiAnswer'
@@ -24,7 +24,28 @@ type InlineSource = {
 }
 const anchors = new PluginKey<ReadonlyMap<number, Anchor>>('onebox-ai-anchors')
 const inlineSource = new PluginKey<InlineSource | null>('onebox-ai-inline-source')
+const keptSelection = new PluginKey<boolean>('onebox-ai-selection')
 let nextAnchor = 0
+
+/** Marks the selection while the focus is in the AI sidebar, where the browser stops drawing it. */
+export function aiSelectionPlugin() {
+  return new Plugin<boolean>({
+    key: keptSelection,
+    state: { init: () => false, apply: (tr, previous) => (tr.getMeta(keptSelection) as boolean | undefined) ?? previous },
+    props: {
+      decorations(state) {
+        const { doc, selection } = state
+        if (!this.getState(state) || selection.empty) return null
+        return DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'editor-ai-selection' })])
+      },
+    },
+  })
+}
+
+export function keepAiSelection(editor: Editor, kept: boolean) {
+  if (editor.isDestroyed || keptSelection.getState(editor.state) === kept) return
+  editor.view.dispatch(editor.state.tr.setMeta(keptSelection, kept).setMeta('addToHistory', false))
+}
 
 export function aiDocumentPlugin() {
   return new Plugin({
@@ -284,6 +305,18 @@ function listSliceParent(doc: DocumentNode, from: number, to: number, slice: Sli
   const parent = $from.node($from.sharedDepth(to))
   if ((parent.type.name === 'bulletList' || parent.type.name === 'orderedList') &&
     slice.content.firstChild?.type.name === 'listItem') return parent
+}
+
+/** What is selected now, without marking it in the document. Undefined when that is nothing to read. */
+export function selectedAiText(editor: Editor): AiReference | undefined {
+  const { doc, selection } = editor.state
+  if (selection.empty || doc.attrs.gallery) return
+  const text = referenceText(doc, selection.from, selection.to)
+  if (!text.trim()) return
+  return {
+    label: selection instanceof NodeSelection ? t('Current block') : t('Selected text'), text: text.slice(0, REFERENCE_LIMIT),
+    shortened: selection.to - selection.from > REFERENCE_LIMIT || text.length > REFERENCE_LIMIT ? true : undefined,
+  }
 }
 
 export function captureAiReference(editor: Editor, kind: 'selection' | 'block' | 'page', title: string,

@@ -2,7 +2,7 @@ import { createComponent, createSignal } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterUiEvent } from './uiEvents'
 import { expect, it, vi } from 'vitest'
-import { captureAiReference, type AiReference } from '../src/core/aiDocument'
+import { captureAiReference, keepAiSelection, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -556,4 +556,88 @@ it('shows the steps while it works, writes into an empty document and folds the 
     page.remove()
     vi.restoreAllMocks()
   }
+})
+
+it('follows the selection while it is open, and sends what is selected then', async () => {
+  let receive!: (event: AiEvent) => void
+  vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} })
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
+  vi.spyOn(ai, 'usage').mockResolvedValue({})
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }])
+  vi.spyOn(ai, 'newThread').mockResolvedValue('thread')
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+  const start = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+  const host = document.body.appendChild(document.createElement('div'))
+  const page = document.body.appendChild(document.createElement('div'))
+  const onUpdate = vi.fn()
+  const handle = createEditor({ element: page, scrollRoot: page, markdown: '第一段内容\n\n第二段内容', onUpdate })
+  const [open, setOpen] = createSignal(false)
+  const [quote, setQuote] = createSignal<AiReference | null>()
+  const dispose = render(() => createComponent(AiSidebar, {
+    get open() { return open() }, loading: false, title: '文.md', history: { active: 0, next: 0, conversations: [] },
+    editor: () => handle.editor, get quote() { return quote() }, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
+  }), host)
+  const shown = () => [...host.querySelectorAll('.ai-reference span')].map(el => el.textContent)
+  const select = (from: number, to = from) => handle.editor.commands.setTextSelection({ from, to })
+  try {
+    select(1, 4)
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(shown()).toEqual([])
+    // What is selected when it opens counts too.
+    afterUiEvent(() => setOpen(true))
+    await vi.waitFor(() => expect(shown()).toEqual(['第一段']))
+    select(4, 6)
+    await vi.waitFor(() => expect(shown()).toEqual(['内容']))
+    select(1)
+    await vi.waitFor(() => expect(shown()).toEqual([]))
+
+    // Taken off, it stays off until something else is selected.
+    select(1, 4)
+    await vi.waitFor(() => expect(shown()).toEqual(['第一段']))
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-reference > .ai-subtle')!.click())
+    expect(shown()).toEqual([])
+    handle.editor.view.dispatch(handle.editor.state.tr.setSelection(handle.editor.state.selection))
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(shown()).toEqual([])
+
+    // One sent from the menu is not listed twice, and gives way to the next selection.
+    afterUiEvent(() => setQuote(captureAiReference(handle.editor, 'selection', '文.md')!))
+    expect(shown()).toEqual(['第一段'])
+    select(4, 6)
+    await vi.waitFor(() => expect(shown()).toEqual(['内容']))
+
+    const input = host.querySelector<HTMLTextAreaElement>('textarea')!
+    input.value = '改成文字'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('.ai-send')!.disabled).toBe(false))
+    expect(onUpdate).not.toHaveBeenCalled()
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-send')!.click())
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+    expect(JSON.parse(start.mock.calls[0][1]).references).toEqual([{ number: 1, title: '选中文字', markdown: '内容', excerpt: false }])
+    receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+      item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '好了', revision: { reference: 1, markdown: '文字', placement: 'replace' } }) } } })
+    afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    expect(handle.toMarkdown().trim()).toBe('第一段文字\n\n第二段内容')
+  } finally {
+    dispose()
+    handle.destroy()
+    host.remove()
+    page.remove()
+    vi.restoreAllMocks()
+  }
+})
+
+it('keeps the selection visible while the sidebar has the focus', () => {
+  const page = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: page, scrollRoot: page, markdown: '第一段内容', onUpdate: vi.fn() })
+  try {
+    handle.editor.commands.setTextSelection({ from: 1, to: 4 })
+    const marked = () => page.querySelector('.editor-ai-selection')?.textContent
+    expect(marked()).toBeUndefined()
+    keepAiSelection(handle.editor, true)
+    expect(marked()).toBe('第一段')
+    expect(handle.toMarkdown().trim()).toBe('第一段内容')
+    keepAiSelection(handle.editor, false)
+    expect(marked()).toBeUndefined()
+  } finally { handle.destroy(); page.remove() }
 })

@@ -3290,6 +3290,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .editor-ai-source { background: var(--ob-bg-active); }
+.editor-ai-selection { background: var(--ob-selection); }
 .editor-ai-removed { color: var(--ob-text-faint); text-decoration: line-through; }
 .editor-ai-added {
   color: var(--ob-accent);
