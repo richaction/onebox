@@ -3,7 +3,6 @@
 //! Streams WebKit already decodes (H.264 in 8-bit 4:2:0, HEVC, AAC) are copied unchanged, so a
 //! typical MKV is only rewrapped. Anything else is encoded with VideoToolbox (H.264) and AAC.
 
-use serde::Deserialize;
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -16,7 +15,7 @@ pub(crate) trait Job {
     fn progress(&self, fraction: f64);
 }
 
-/// Locates a bundled sidecar (`ffmpeg`, `ffprobe`) next to the app executable.
+/// Locates the bundled `ffmpeg` sidecar next to the app executable.
 /// `ONEBOX_FFMPEG_DIR` overrides the folder, which tests use.
 pub(crate) fn sidecar(name: &str) -> Option<PathBuf> {
     let mut folders = Vec::new();
@@ -47,41 +46,82 @@ fn target_suffix() -> &'static str {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, PartialEq)]
 struct Probe {
-    #[serde(default)]
     streams: Vec<Stream>,
-    format: Option<Format>,
+    duration: Option<f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, PartialEq)]
 struct Stream {
     index: u32,
-    codec_type: Option<String>,
-    codec_name: Option<String>,
-    pix_fmt: Option<String>,
-    width: Option<u32>,
-    #[serde(default)]
-    side_data_list: Vec<SideData>,
-    height: Option<u32>,
-    #[serde(default)]
-    disposition: Disposition,
+    video: bool,
+    audio: bool,
+    codec: String,
+    pixels: String,
+    size: Option<(u32, u32)>,
+    rotation: i32,
+    attached_picture: bool,
 }
 
-#[derive(Debug, Deserialize)]
-struct SideData {
-    rotation: Option<i32>,
+/// Splits at commas that are not inside brackets, as in `yuv420p(tv, bt709), 1920x1080 [SAR 1:1]`.
+fn fields(line: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut parts) = (0i32, 0, Vec::new());
+    for (at, char) in line.char_indices() {
+        match char {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth <= 0 => {
+                parts.push(line[start..at].trim());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(line[start..].trim());
+    parts
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct Disposition {
-    #[serde(default)]
-    attached_pic: u8,
-}
-
-#[derive(Debug, Deserialize)]
-struct Format {
-    duration: Option<String>,
+/// Reads ffmpeg's own description of its input. The sidecar is built from a pinned
+/// version, so this saves shipping ffprobe, which is as large as ffmpeg itself.
+fn describe(report: &str) -> Option<Probe> {
+    let lines = report.lines().map(str::trim).skip_while(|line| !line.starts_with("Input #0"));
+    let mut probe = Probe::default();
+    let mut opened = false;
+    for line in lines {
+        opened = true;
+        if let Some(rest) = line.strip_prefix("Duration: ") {
+            let time = rest.split(',').next().unwrap_or_default();
+            let parts: Option<Vec<f64>> = time.split(':').map(|part| part.parse().ok()).collect();
+            probe.duration = parts.filter(|p| p.len() == 3).map(|p| p[0] * 3600.0 + p[1] * 60.0 + p[2]);
+        } else if let Some(rest) = line.strip_prefix("Stream #0:") {
+            let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let Ok(index) = rest[..digits].parse() else { continue };
+            let mut stream = Stream { index, ..Default::default() };
+            for (kind, video) in [(": Video: ", true), (": Audio: ", false)] {
+                let Some(at) = rest.find(kind) else { continue };
+                let parts = fields(&rest[at + kind.len()..]);
+                (stream.video, stream.audio) = (video, !video);
+                let word = |text: &str| text.split([' ', '(']).next().unwrap_or_default().to_owned();
+                stream.codec = word(parts[0]);
+                if video {
+                    stream.pixels = parts.get(1).map(|part| word(part)).unwrap_or_default();
+                    stream.size = parts.iter().skip(1).find_map(|part| {
+                        let (width, height) = part.split(' ').next()?.split_once('x')?;
+                        Some((width.parse().ok()?, height.parse().ok()?))
+                    });
+                    stream.attached_picture = rest.ends_with("(attached pic)");
+                }
+                break;
+            }
+            probe.streams.push(stream);
+        } else if let Some(angle) = line.strip_prefix("Display Matrix: rotation of ") {
+            if let (Some(stream), Some(Ok(angle))) = (probe.streams.last_mut(), angle.split(' ').next().map(str::parse::<f64>)) {
+                stream.rotation = angle.round() as i32;
+            }
+        }
+    }
+    opened.then_some(probe)
 }
 
 /// What to do with each kept stream.
@@ -100,33 +140,23 @@ fn plan(probe: Probe) -> Result<Plan, String> {
     let video = probe
         .streams
         .iter()
-        .find(|s| s.codec_type.as_deref() == Some("video") && s.disposition.attached_pic == 0)
+        .find(|s| s.video && !s.attached_picture)
         .ok_or("文件里没有可识别的视频画面")?;
-    let codec = video.codec_name.as_deref().unwrap_or_default();
-    let pix = video.pix_fmt.as_deref().unwrap_or_default();
     // WebKit's hardware decoder handles 8-bit 4:2:0 H.264 and all common HEVC profiles.
-    let copy_video = (codec == "h264" && matches!(pix, "yuv420p" | "yuvj420p")) || codec == "hevc";
+    let copy_video = (video.codec == "h264" && matches!(video.pixels.as_str(), "yuv420p" | "yuvj420p")) || video.codec == "hevc";
     let audio = probe
         .streams
         .iter()
-        .find(|s| s.codec_type.as_deref() == Some("audio"))
-        .map(|s| (s.index, matches!(s.codec_name.as_deref(), Some("aac" | "alac"))));
+        .find(|s| s.audio)
+        .map(|s| (s.index, matches!(s.codec.as_str(), "aac" | "alac")));
     Ok(Plan {
         video: video.index,
         copy_video,
-        hevc: codec == "hevc",
-        display_width: if video.side_data_list.iter().any(|s| s.rotation.unwrap_or(0) % 180 != 0) {
-            video.height
-        } else {
-            video.width
-        }.unwrap_or_default(),
-        height: video.height.unwrap_or(1080),
+        hevc: video.codec == "hevc",
+        display_width: video.size.map_or(0, |(width, height)| if video.rotation % 180 != 0 { height } else { width }),
+        height: video.size.map_or(1080, |(_, height)| height),
         audio,
-        duration: probe
-            .format
-            .and_then(|f| f.duration)
-            .and_then(|d| d.parse().ok())
-            .filter(|d: &f64| *d > 0.0),
+        duration: probe.duration.filter(|d| *d > 0.0),
     })
 }
 
@@ -192,19 +222,15 @@ fn arguments(plan: &Plan, input: &Path, output: &Path, subtitles: Option<Caption
     args
 }
 
-fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
-    let output = Command::new(ffprobe)
-        .args(["-v", "error", "-show_entries"])
-        .arg("stream=index,codec_type,codec_name,pix_fmt,width,height:stream_side_data=rotation:stream_disposition=attached_pic:format=duration")
-        .args(["-of", "json"])
+fn probe(ffmpeg: &Path, input: &Path) -> Result<Probe, String> {
+    // Without an output ffmpeg describes the input, then exits with an error.
+    let output = Command::new(ffmpeg)
+        .args(["-nostdin", "-hide_banner", "-i"])
         .arg(input)
         .stdin(Stdio::null())
         .output()
         .map_err(|err| format!("无法启动视频转换组件：{err}"))?;
-    if !output.status.success() {
-        return Err("无法识别这个视频文件".into());
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| "无法识别这个视频文件".into())
+    describe(&String::from_utf8_lossy(&output.stderr)).ok_or_else(|| "无法识别这个视频文件".into())
 }
 
 /// Converts `input` into an MP4 at `output`.
@@ -213,10 +239,10 @@ pub(crate) fn to_mp4(input: &Path, output: &Path, job: &dyn Job) -> Result<(), S
 }
 
 pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: Option<CaptionStrip<'_>>) -> Result<(), String> {
-    let (Some(ffmpeg), Some(ffprobe)) = (sidecar("ffmpeg"), sidecar("ffprobe")) else {
+    let Some(ffmpeg) = sidecar("ffmpeg") else {
         return Err("缺少视频转换组件（ffmpeg），无法导入这种格式".into());
     };
-    let plan = plan(probe(&ffprobe, input)?)?;
+    let plan = plan(probe(&ffmpeg, input)?)?;
     let mut child = Command::new(ffmpeg)
         .args(arguments(&plan, input, output, subtitles))
         .stdin(Stdio::null())
@@ -265,38 +291,47 @@ pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: 
 mod tests {
     use super::*;
 
-    fn probe_json(json: &str) -> Probe {
-        serde_json::from_str(json).unwrap()
+    fn described(streams: &str) -> Probe {
+        describe(&format!("Input #0, matroska,webm, from 'a, b.mkv':\n  Duration: 00:00:12.50, start: 0.000000, bitrate: 9 kb/s\n{streams}")).unwrap()
+    }
+
+    fn joined(plan: &Plan) -> String {
+        arguments(plan, Path::new("in.mkv"), Path::new("out.mp4"), None)
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     #[test]
     fn copies_streams_webkit_can_play() {
-        let plan = plan(probe_json(
-            r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","height":720},
-                {"index":1,"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"12.5"}}"#,
+        let plan = plan(described(
+            "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1280x720 [SAR 1:1 DAR 16:9], 25 fps (default)
+    Side data:
+      Display Matrix: rotation of -90.00 degrees
+  Stream #0:1(eng): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp (default)",
         ))
         .unwrap();
         assert!(plan.copy_video);
+        assert_eq!((plan.display_width, plan.height), (720, 720));
         assert_eq!(plan.audio, Some((1, true)));
         assert_eq!(plan.duration, Some(12.5));
     }
 
     #[test]
     fn encodes_streams_webkit_cannot_play() {
-        let plan = plan(probe_json(
-            r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}},
-                {"index":1,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p10le","height":2160},
-                {"index":2,"codec_type":"audio","codec_name":"opus"}]}"#,
+        let plan = plan(described(
+            "  Stream #0:0: Video: mjpeg (Baseline), yuvj420p(pc), 300x300, 90k tbr (attached pic)
+    Metadata:
+      title           : Stream #0:7: Video: h264, yuv420p, 1x1
+  Stream #0:1: Video: h264 (High 10), yuv420p10le(tv), 3840x2160, 24 fps
+  Stream #0:2: Audio: opus, 48000 Hz, stereo, fltp",
         ))
         .unwrap();
         assert_eq!(plan.video, 1);
         assert!(!plan.copy_video);
         assert_eq!(plan.audio, Some((2, false)));
-        let args: Vec<String> = arguments(&plan, Path::new("in.mkv"), Path::new("out.mp4"), None)
-            .into_iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        let joined = args.join(" ");
+        let joined = joined(&plan);
         assert!(joined.contains("-map 0:1 -map 0:2"));
         assert!(joined.contains("-c:v h264_videotoolbox"));
         assert!(joined.contains("-b:v 16000k"));
@@ -305,19 +340,15 @@ mod tests {
 
     #[test]
     fn tags_hevc_for_apple_players() {
-        let plan = plan(probe_json(r#"{"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"}]}"#)).unwrap();
-        let joined = arguments(&plan, Path::new("a"), Path::new("b"), None)
-            .into_iter()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let joined = joined(&plan(described("  Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv), 64x64, 25 fps")).unwrap());
         assert!(joined.contains("-c:v copy -tag:v hvc1"));
         assert!(!joined.contains("-c:a"));
     }
 
     #[test]
     fn rejects_files_without_video() {
-        assert!(plan(probe_json(r#"{"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3"}]}"#)).is_err());
+        assert!(plan(described("  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp")).is_err());
+        assert!(describe("in.bin: Invalid data found when processing input").is_none());
     }
 
     struct Quiet;
@@ -341,12 +372,7 @@ mod tests {
     }
 
     fn codecs(file: &Path) -> Vec<String> {
-        probe(&sidecar("ffprobe").unwrap(), file)
-            .unwrap()
-            .streams
-            .into_iter()
-            .filter_map(|s| s.codec_name)
-            .collect()
+        probe(&sidecar("ffmpeg").unwrap(), file).unwrap().streams.into_iter().map(|s| s.codec).collect()
     }
 
     #[test]
@@ -369,7 +395,15 @@ mod tests {
         let output = dir.path().join("out.mp4");
         to_mp4(&source, &output, &Quiet).unwrap();
         assert_eq!(codecs(&output), ["h264"]);
-        assert!(plan(probe(&sidecar("ffprobe").unwrap(), &source).unwrap()).unwrap().copy_video);
+        assert!(plan(probe(&sidecar("ffmpeg").unwrap(), &source).unwrap()).unwrap().copy_video);
+        // Check the wording of the shipped version, which a sample in a test cannot.
+        let turned = dir.path().join("turned.mov");
+        let ffmpeg = sidecar("ffmpeg").unwrap();
+        assert!(Command::new(&ffmpeg).args(["-v", "error", "-display_rotation", "90", "-i"]).arg(&output)
+            .args(["-c", "copy"]).arg(&turned).status().unwrap().success());
+        let found = probe(&ffmpeg, &turned).unwrap();
+        assert_eq!((found.streams[0].rotation, found.streams[0].size), (90, Some((64, 64))));
+        assert!((found.duration.unwrap() - 1.0).abs() < 0.2);
     }
 
     #[test]

@@ -299,19 +299,9 @@ mod tests {
         assert!(!output.exists());
         export(&source, &output, Some(&cues), &TestJob(false)).unwrap();
         assert_eq!(original, fs::read(&source).unwrap());
-        let streams = Command::new(sidecar("ffprobe").unwrap())
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "stream=codec_name",
-                "-of",
-                "csv=p=0",
-            ])
-            .arg(&output)
-            .output()
-            .unwrap();
-        assert_eq!(String::from_utf8_lossy(&streams.stdout).trim(), "h264\naac");
+        let report = Command::new(&ffmpeg).args(["-hide_banner", "-i"]).arg(&output).output().unwrap();
+        let report = String::from_utf8_lossy(&report.stderr).into_owned();
+        assert!(report.contains(": Video: h264") && report.contains(": Audio: aac"));
         let check_frames = |file: &Path, bar: usize| {
             let frames = Command::new(&ffmpeg)
                 .args(["-v", "error", "-i"])

@@ -138,7 +138,7 @@ sh scripts/build-ffmpeg.sh
 bun run dev:app
 ```
 
-The FFmpeg script builds `ffmpeg` and `ffprobe` into `src-tauri/binaries/` and downloads their source on the first run. On other platforms, install the Tauri system dependencies and provide those two executables for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
+The FFmpeg script builds `ffmpeg` into `src-tauri/binaries/` and downloads its source on the first run. On other platforms, install the Tauri system dependencies and provide that executable for your build target. [Tauri sidecar naming guide](https://v2.tauri.app/develop/sidecar/)
 
 In the sidebar, choose **Add folder or drag it here**. Each folder appears as a separate root. Onebox restores the folders you add. To try the examples, make a copy of [examples/manual-testing](examples/manual-testing) and add it from the sidebar. The sample files are only in the repository.
 

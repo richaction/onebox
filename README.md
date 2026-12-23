@@ -138,7 +138,7 @@ sh scripts/build-ffmpeg.sh
 bun run dev:app
 ```
 
-FFmpeg 脚本会将 `ffmpeg` 和 `ffprobe` 构建到 `src-tauri/binaries/`，首次运行需要下载源码。其他平台需准备相应的 Tauri 系统依赖，并为目标架构提供这两个可执行文件。[Tauri 外部二进制文件命名说明](https://v2.tauri.app/develop/sidecar/)
+FFmpeg 脚本会将 `ffmpeg` 构建到 `src-tauri/binaries/`，首次运行需要下载源码。其他平台需准备相应的 Tauri 系统依赖，并为目标架构提供这个可执行文件。[Tauri 外部二进制文件命名说明](https://v2.tauri.app/develop/sidecar/)
 
 启动后，在侧栏点击「添加文件夹或拖入」。每次选中的文件夹都会作为独立根目录列出。再次启动时，Onebox 会恢复你添加的文件夹。需要测试时，可以复制仓库中的[样例目录](examples/manual-testing)，再从侧栏手动添加副本。安装包不包含这些样例。
 

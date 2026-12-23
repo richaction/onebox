@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds the ffmpeg and ffprobe sidecars that convert imported videos (MKV, AVI, FLV, WMV, ...) to MP4.
+# Builds the ffmpeg sidecar that converts imported videos (MKV, AVI, FLV, WMV, ...) to MP4.
 #
 # The build is LGPL-only (no --enable-gpl, no x264/x265): decoding uses FFmpeg's own decoders and
 # encoding uses macOS VideoToolbox (H.264) and AudioToolbox / native AAC. The binaries are static
 # apart from system frameworks, so they can be shipped inside the app bundle.
 #
-# Usage: scripts/build-ffmpeg.sh            (writes src-tauri/binaries/{ffmpeg,ffprobe}-<target triple>)
+# Usage: scripts/build-ffmpeg.sh            (writes src-tauri/binaries/ffmpeg-<target triple>)
 set -eu
 
 VERSION=9.0.3
@@ -35,16 +35,14 @@ cd "ffmpeg-$VERSION"
   --enable-static --disable-shared \
   --disable-autodetect \
   --enable-videotoolbox --enable-audiotoolbox --enable-zlib \
-  --disable-network --disable-devices --disable-doc --disable-debug --disable-ffplay \
-  --enable-ffmpeg --enable-ffprobe \
+  --disable-network --disable-devices --disable-doc --disable-debug --disable-ffplay --disable-ffprobe \
+  --enable-ffmpeg \
   --extra-cflags="-mmacosx-version-min=12.0" --extra-ldflags="-mmacosx-version-min=12.0"
 
 make -j"$(sysctl -n hw.ncpu)"
 
-for tool in ffmpeg ffprobe; do
-  install -m 755 "$tool" "$OUT/$tool-$TRIPLE"
-  strip -x "$OUT/$tool-$TRIPLE"
-done
+install -m 755 ffmpeg "$OUT/ffmpeg-$TRIPLE"
+strip -x "$OUT/ffmpeg-$TRIPLE"
 
 # Record exactly what was shipped: LGPL requires that recipients can rebuild it.
 ./ffmpeg -hide_banner -buildconf > "$OUT/ffmpeg-$TRIPLE.buildconf.txt" 2>&1 || true
