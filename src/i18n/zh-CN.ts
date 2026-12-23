@@ -766,8 +766,6 @@ export const zhCN = {
   'Videos': '视频',
   'Exit gallery mode (⌘⇧G)': '退出画廊模式（⌘⇧G）',
   'Exit': '退出',
-  'Contains 1 ': '此处有 1 个',
-  '· View in editor': '· 在编辑器中查看',
   'View item': '查看',
   'Copy image': '复制图片',
   'Reveal in editor': '在编辑器中定位',

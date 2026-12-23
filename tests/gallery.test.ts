@@ -71,12 +71,12 @@ it('toggles the mode as an undoable change of the document attribute only', () =
   expect(serializeMarkdown(off.doc)).toBe('![a](a.png)')
 })
 
-it('lists images in document order with headings, text and other blocks', () => {
+it('lists only media, in document order, leaving out headings, text and other blocks', () => {
   const items = galleryItems(doc([
     '# 旅行', '', '![海](a.png)', '', '![山](b.png)\n![河](c.png)', '', '一段说明', '', '| a |\n| --- |\n| 1 |', '', '---', '', '![](a.png)',
   ].join('\n')))
-  expect(items.map(item => item.kind === 'image' ? `${item.src}:${item.alt}` : `${item.kind}:${'text' in item ? item.text : item.kind === 'video' ? item.asset.name : item.label}`))
-    .toEqual(['heading:旅行', 'a.png:海', 'b.png:山', 'c.png:河', 'text:一段说明', 'other:表格', 'a.png:'])
+  expect(items.map(item => item.kind === 'image' && `${item.src}:${item.alt}`))
+    .toEqual(['a.png:海', 'b.png:山', 'c.png:河', 'a.png:'])
   // The same image twice gets distinct keys.
   const keys = items.map(item => item.key)
   expect(new Set(keys).size).toBe(keys.length)
@@ -87,7 +87,7 @@ it('keeps poster links out of the photo grid and preserves Markdown order and pl
     '![B](b.png)', '[Without cover](other.mov "onebox-video")', '<https://example.org/raw.mp4>'].join('\n\n')
   const parsed = doc(file)
   const items = galleryItems(parsed)
-  expect(items.map(i => i.kind)).toEqual(['image', 'video', 'image', 'video', 'text'])
+  expect(items.map(i => i.kind)).toEqual(['image', 'video', 'image', 'video'])
   expect(items.filter(i => i.kind === 'video').map(i => i.asset.href)).toEqual(['clip.mp4', 'other.mov'])
   const saved = serializeMarkdownForFile(parsed)
   expect(saved).toBe(file)
@@ -97,11 +97,15 @@ it('keeps poster links out of the photo grid and preserves Markdown order and pl
   expect(page.querySelector('a[href="other.mov"]')?.textContent).toBe('Without cover')
 })
 
-it('suggests gallery mode only for image-heavy documents', () => {
-  const photos = Array.from({ length: 6 }, (_, i) => `![](p${i}.png)`).join('\n\n')
-  expect(suggestsGallery(doc('# 相册\n\n' + photos))).toBe(true)
-  expect(suggestsGallery(doc(photos + '\n\n' + Array.from({ length: 4 }, () => '文字').join('\n\n')))).toBe(false)
-  expect(suggestsGallery(doc('![](a.png)\n\n![](b.png)'))).toBe(false)
+it('offers gallery mode from two images, animations or videos, whatever else the document holds', () => {
+  const image = '![](a.png)', video = '[![](v.png)](v.mp4 "onebox-video")', loop = '[![](l.jpg)](l.mp4 "onebox-animation")'
+  const text = Array.from({ length: 20 }, () => '文字').join('\n\n')
+  for (const pair of [[image, image], [image, video], [image, loop], [video, loop]]) {
+    expect(suggestsGallery(doc(pair.join('\n\n')))).toBe(true)
+    expect(suggestsGallery(doc(pair.join('\n\n' + text + '\n\n')))).toBe(true)
+  }
+  expect(suggestsGallery(doc('![](a.png)\n![](b.png)'))).toBe(true)
+  for (const one of [image, video, loop, text, '']) expect(suggestsGallery(doc(one))).toBe(false)
 })
 
 it('reorders standalone images', () => {
@@ -136,6 +140,5 @@ it('ships a gallery sample whose images all exist', () => {
   const images = items.filter(item => item.kind === 'image')
   expect(images).toHaveLength(9)
   expect(images.every(item => item.kind === 'image' && existsSync(folder + item.src))).toBe(true)
-  expect(items.filter(item => item.kind === 'heading').map(item => 'text' in item && item.text))
-    .toEqual(['画廊模式样张', '星云', '地球与极光', '行星'])
+  expect(items).toHaveLength(9)
 })

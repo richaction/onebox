@@ -3,8 +3,9 @@ import { isLatePress } from '../core/buttonClickTolerance'
 type Slot = { tile: HTMLElement; order: number; left: number; top: number; width: number; height: number }
 type Origin = { tile: HTMLElement; x: number; y: number }
 
-/** Keep the image in the grid. CSS order previews the move; only release edits the document. */
-export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: string, after: boolean) => void) {
+/** Keep the tile in the grid. CSS order previews the move; only release edits the document. */
+export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: string, after: boolean) => void,
+  selector = '.gallery-tile') {
   const scroller = grid.closest<HTMLElement>('.editor-scroll')
   let press: (Origin & { id?: number; mouse: boolean; started: number }) | undefined
   let hover: Origin | undefined
@@ -139,9 +140,11 @@ export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: stri
   }
 
   function tileAt(target: EventTarget | null) {
-    if (target instanceof Element && target.closest('button')) return
-    const tile = target instanceof Element ? target.closest<HTMLElement>('.gallery-tile') : null
-    return tile?.parentElement === grid ? tile : undefined
+    const tile = target instanceof Element ? target.closest<HTMLElement>(selector) : null
+    if (tile?.parentElement !== grid) return
+    // A control inside a tile keeps its own clicks; a video tile is itself a button.
+    const button = (target as Element).closest('button')
+    return button && button !== tile ? undefined : tile
   }
 
   function forgetHover() { hover = undefined }
@@ -198,7 +201,7 @@ export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: stri
       const bounds = grid.getBoundingClientRect()
       const children = Array.from(grid.children) as HTMLElement[]
       slots = children.flatMap((tile, index) => {
-        if (!tile.matches('.gallery-tile')) return []
+        if (!tile.matches(selector)) return []
         const box = tile.getBoundingClientRect()
         return [{ tile, order: index * 2, left: box.left - bounds.left, top: box.top - bounds.top,
           width: box.width, height: box.height }]

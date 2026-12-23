@@ -1,5 +1,4 @@
-import { t } from '../i18n'
-// Gallery mode presents an image-heavy document as a photo grid. It is a view of
+// Gallery mode presents a document's images, animations and videos, and nothing else. It is a view of
 // the same ProseMirror document, so every gallery edit is an ordinary transaction:
 // undo, autosave and external-change detection behave exactly as in the editor.
 import type { Node } from '@tiptap/pm/model'
@@ -11,22 +10,6 @@ import { markedVideo, type VideoAttachment } from './video'
 export type GalleryItem =
   | { kind: 'image'; key: string; pos: number; src: string; alt: string; animation?: VideoAttachment }
   | { kind: 'video'; key: string; pos: number; asset: VideoAttachment }
-  | { kind: 'heading'; key: string; pos: number; text: string; level: number }
-  | { kind: 'text'; key: string; pos: number; text: string }
-  | { kind: 'other'; key: string; pos: number; label: string }
-
-const otherLabels: Readonly<Record<string, string>> = {
-  table: t('Table'), codeBlock: t('Code'), blockquote: t('Blockquote'), bulletList: t('List'), orderedList: t('List'),
-  footnoteDefinition: t('Footnote'),
-}
-
-function otherLabel(node: Node) {
-  if (node.type.name === 'codeBlock' && /^(mermaid|echarts)$/u.test(node.attrs.language ?? '')) return t('Chart')
-  if (node.type.name === 'paragraph') {
-    if (node.childCount === 1 && node.firstChild?.type.name === 'math') return t('Equation')
-  }
-  return otherLabels[node.type.name] ?? t('Content')
-}
 
 /** Whether a paragraph holds only images: one standalone image or a 「组合为网格」 group. */
 function imageParagraph(node: Node) {
@@ -35,7 +18,7 @@ function imageParagraph(node: Node) {
   return galleryImageCount(node) > 0
 }
 
-/** The document as gallery entries, in document order. Keys are stable across unrelated edits. */
+/** The document's images, animations and videos, in document order. Keys are stable across unrelated edits. */
 export function galleryItems(doc: Node): GalleryItem[] {
   const items: GalleryItem[] = []
   const seen = new Map<string, number>()
@@ -64,52 +47,14 @@ export function galleryItems(doc: Node): GalleryItem[] {
         const src = child.attrs.src as string
         items.push({ kind: 'image', key: key('i:' + src), pos: pos + 1 + offset, src, alt: child.attrs.alt ?? '' })
       })
-      return
     }
-    if (node.type.name === 'heading') {
-      const text = node.textContent.trim()
-      if (text) items.push({ kind: 'heading', key: key('h:' + text), pos, text, level: node.attrs.level })
-      return
-    }
-    if (node.type.name === 'horizontalRule') return
-    if (node.type.name === 'paragraph' && !(node.childCount === 1 && node.firstChild?.type.name === 'math')) {
-      const text = node.textContent.trim()
-      if (text) items.push({ kind: 'text', key: key('t:' + text), pos, text })
-      return
-    }
-    items.push({ kind: 'other', key: key('o:' + pos), pos, label: otherLabel(node) })
   }
   doc.forEach((node, offset) => visit(node, offset))
   return items
 }
 
-/** Image count and share of image paragraphs among content blocks, for the gallery hint. */
-export function imageShare(doc: Node) {
-  let images = 0
-  let imageBlocks = 0
-  let blocks = 0
-  const visit = (node: Node) => {
-    if (node.type.name === 'viewportGroup') return node.forEach(visit)
-    if (node.type.name === 'heading' || node.type.name === 'horizontalRule') return
-    if (node.type.name === 'paragraph' && !node.textContent.trim() && !node.childCount) return
-    blocks++
-    if (markedVideo(node)?.animated) {
-      imageBlocks++
-      images++
-    } else if (imageParagraph(node)) {
-      imageBlocks++
-      node.forEach(child => { if (child.type.name === 'image') images++ })
-    }
-  }
-  doc.forEach(visit)
-  return { images, share: blocks ? imageBlocks / blocks : 0 }
-}
-
-/** Whether to suggest gallery mode: at least 6 images and over 70% image paragraphs. */
-export const suggestsGallery = (doc: Node) => {
-  const { images, share } = imageShare(doc)
-  return images >= 6 && share > 0.7
-}
+/** Whether to offer gallery mode: two or more images, animations or videos. */
+export const suggestsGallery = (doc: Node) => galleryItems(doc).length >= 2
 
 export const setGallery = (state: EditorState, layout: GalleryLayout | null): Transaction =>
   state.tr.setDocAttribute('gallery', layout)
@@ -118,6 +63,15 @@ export function setImageAlt(state: EditorState, pos: number, alt: string) {
   const node = state.doc.nodeAt(pos)
   if (node?.type.name !== 'image') return
   return state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, alt })
+}
+
+/** Moves the video block at `from` right before or `after` the one at `to`. */
+export function moveVideo(state: EditorState, from: number, to: number, after: boolean) {
+  const video = state.doc.nodeAt(from)
+  const target = state.doc.nodeAt(to)
+  if (from === to || !video || !target || !markedVideo(video) || !markedVideo(target)) return
+  const tr = state.tr.insert(after ? to + target.nodeSize : to, video)
+  return tr.delete(tr.mapping.map(from, 1), tr.mapping.map(from + video.nodeSize, -1))
 }
 
 /**

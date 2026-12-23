@@ -88,6 +88,85 @@ it('pastes ordinary URLs as links and offers media links in the middle of a para
   expect(download).not.toHaveBeenCalled()
 })
 
+it('lays videos out by their own shape and shows how long they are', async () => {
+  const observed: { seen: (entries: { isIntersecting: boolean }[]) => void; target?: Element }[] = []
+  vi.stubGlobal('IntersectionObserver', class {
+    entry: (typeof observed)[number]
+    constructor(seen: (typeof observed)[number]['seen']) { observed.push(this.entry = { seen }) }
+    observe(target: Element) { this.entry.target = target }
+    unobserve() {}
+    disconnect() {}
+  })
+  const create = document.createElement.bind(document)
+  const probes: HTMLVideoElement[] = []
+  vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+    const element = create(tag, options)
+    if (tag === 'video') probes.push(element as HTMLVideoElement)
+    return element
+  }) as typeof document.createElement)
+  try {
+    const { host } = mount('<!--onebox:gallery-->\n\n[![](tall.png)](tall.mp4 "onebox-video")\n\n[Clip](bare.mp4 "onebox-video")')
+    const tiles = () => [...host.querySelectorAll<HTMLElement>('.gallery-video')]
+    await vi.waitFor(() => expect(tiles()).toHaveLength(2))
+    const ratio = (index: number) => Number(tiles()[index].style.getPropertyValue('--ratio'))
+    expect(ratio(0)).toBeCloseTo(16 / 9)
+
+    const cover = tiles()[0].querySelector('img')!
+    Object.defineProperties(cover, { naturalWidth: { value: 900 }, naturalHeight: { value: 1600 } })
+    cover.dispatchEvent(new Event('load'))
+    await vi.waitFor(() => expect(ratio(0)).toBeCloseTo(9 / 16))
+
+    // Nothing is read until a tile scrolls into view, and the reader is released after.
+    const probe = (name: string) => probes.find(media => media.getAttribute('src') === name)
+    expect(probe('tall.mp4') ?? probe('bare.mp4')).toBeUndefined()
+    const read = async (index: number, name: string, duration: number, width: number, height: number) => {
+      const target = tiles()[index].querySelector('.gallery-video-cover')
+      observed.find(entry => entry.target === target)!.seen([{ isIntersecting: true }])
+      await vi.waitFor(() => expect(probe(name)).toBeTruthy())
+      const media = probe(name)!
+      Object.defineProperties(media, { duration: { value: duration }, videoWidth: { value: width }, videoHeight: { value: height } })
+      media.dispatchEvent(new Event('loadedmetadata'))
+      expect(media.hasAttribute('src')).toBe(false)
+    }
+    await read(0, 'tall.mp4', 67.2, 1000, 1000)
+    await read(1, 'bare.mp4', 3723, 720, 1280)
+    const badge = (index: number) => tiles()[index].querySelector('.gallery-video-duration')?.textContent
+    await vi.waitFor(() => expect([badge(0), badge(1)]).toEqual(['1:07', '1:02:03']))
+    expect(ratio(0)).toBeCloseTo(9 / 16)
+    expect(ratio(1)).toBeCloseTo(9 / 16)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('reorders videos by dragging, as one undoable edit, and still opens them with a click', async () => {
+  const clip = (name: string) => '[![](' + name + '.png)](' + name + '.mp4 "onebox-video width=60")'
+  const { host, markdown, handle } = mount('<!--onebox:gallery-->\n\n' + [clip('a'), '文字', clip('b'), clip('c')].join('\n\n'))
+  const tiles = () => [...host.querySelectorAll<HTMLElement>('.gallery-video')]
+  await vi.waitFor(() => expect(tiles()).toHaveLength(3))
+  const order = () => tiles().map(tile => tile.dataset.key)
+  const before = markdown()
+  tiles().forEach((tile, i) => vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue(new DOMRect(i * 110, 0, 100, 100)))
+  vi.spyOn(document, 'elementFromPoint').mockReturnValue(tiles()[0])
+  const pointer = (type: string, target: EventTarget, x: number) => afterUiEvent(() =>
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1,
+      pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 20 })))
+  const dragged = tiles()[2]
+  pointer('pointerdown', dragged.querySelector('svg')!, 270)
+  pointer('pointermove', window, 50)
+  await vi.waitFor(() => expect(Number(dragged.style.order)).toBeLessThan(Number(tiles()[0].style.order)))
+  pointer('pointerup', window, 50)
+  afterUiEvent(() => dragged.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  expect(document.querySelector('dialog.rich-preview-dialog')).toBeNull()
+  expect(order()).toEqual(['v:c.mp4', 'v:a.mp4', 'v:b.mp4'])
+  expect(markdown()).toContain([clip('c'), clip('a'), '文字', clip('b')].join('\n\n'))
+  pointer('pointerdown', tiles()[0], 20)
+  pointer('pointerup', tiles()[0], 20)
+  afterUiEvent(() => tiles()[0].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })))
+  await vi.waitFor(() => expect(document.querySelector('dialog.rich-preview-dialog')).toBeTruthy())
+  document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!.close()
+  afterUiEvent(() => handle.editor.commands.undo())
+  expect(markdown()).toBe(before)
+})
+
 it('shows only the video collection in video-only files', async () => {
   const { host } = mount('<!--onebox:gallery-->\n\n[Clip](clip.mp4 "onebox-video")')
   await vi.waitFor(() => expect(host.querySelectorAll('.gallery-video')).toHaveLength(1))
@@ -103,8 +182,8 @@ it('opens a gallery file as a photo grid and keeps the editor mounted but hidden
   const { host, tiles, order } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
   expect(host.querySelector<HTMLElement>('.editor-mount')!.hidden).toBe(true)
-  expect(host.querySelector('.gallery-heading')!.textContent).toBe('旅行')
-  expect(host.querySelector('.gallery-text')!.textContent).toBe('一段说明')
+  // Only media is shown; the document's text stays in the file, out of sight.
+  expect(host.querySelector('.gallery-view')!.textContent).not.toMatch(/旅行|一段说明/)
   expect(order()).toEqual(['a.png', 'b.png', 'c.png'])
   expect(host.querySelector('.gallery-count')!.textContent).toBe('画廊 · 3 张')
 })
@@ -143,8 +222,8 @@ it('toggles gallery mode as a document change and back', async () => {
   await vi.waitFor(() => expect(control()).toBeTruthy())
   expect(control().layout()).toBeNull()
   afterUiEvent(() => control().toggle())
-  expect(control().layout()).toBe('portrait')
-  expect(markdown()).toBe('<!--onebox:gallery-->\n\n![a](a.png)\n\n![b](b.png)')
+  expect(control().layout()).toBe('rows')
+  expect(markdown()).toBe('<!--onebox:gallery rows-->\n\n![a](a.png)\n\n![b](b.png)')
   await vi.waitFor(() => expect(host.querySelector('.gallery-view')).toBeTruthy())
   afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-action')].find(b => b.textContent === '退出')!.click())
   expect(control().layout()).toBeNull()
@@ -159,6 +238,26 @@ it('switches to proportional rows from the toolbar', async () => {
   afterUiEvent(() => [...host.querySelectorAll<HTMLButtonElement>('.gallery-segment button')].find(b => b.textContent === '原比例')!.click())
   expect(host.querySelector('.gallery-view')!.getAttribute('data-layout')).toBe('rows')
   expect(markdown().startsWith('<!--onebox:gallery rows-->\n\n# 旅行')).toBe(true)
+})
+
+it('sizes the rows from the page width and each image as it loads', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private seen: () => void) {}
+    observe() { queueMicrotask(this.seen) }
+    unobserve() {}
+    disconnect() {}
+  })
+  try {
+    const { tiles } = mount(album.replace('onebox:gallery', 'onebox:gallery rows'))
+    const width = (index: number) => parseFloat(tiles()[index].style.getPropertyValue('--row-width'))
+    await vi.waitFor(() => expect(width(0)).toBeGreaterThan(0))
+    expect(width(0)).toBe(width(1))
+    const image = tiles()[0].querySelector('img')!
+    Object.defineProperties(image, { naturalWidth: { value: 1600 }, naturalHeight: { value: 800 } })
+    image.dispatchEvent(new Event('load'))
+    await vi.waitFor(() => expect(width(0) / width(1)).toBeCloseTo(2, 1))
+  } finally { vi.unstubAllGlobals() }
 })
 
 it('browses in the shared image preview, paging with the arrow keys', async () => {

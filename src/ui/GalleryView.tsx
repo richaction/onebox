@@ -3,11 +3,12 @@ import { t } from '../i18n'
 // transaction on the same editor, so undo, autosave and conflict detection apply.
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { bindGalleryPaste } from './galleryPaste'
 import { bindGalleryDrag } from './galleryDrag'
+import { fitRows } from './galleryRows'
 import { Portal } from '@solidjs/web'
-import { galleryItems, moveImage, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
+import { galleryItems, moveImage, moveVideo, setGallery, setImageAlt, type GalleryItem } from '../core/galleryModel'
 import type { GalleryLayout } from '../core/markdown'
 import type { ImageAsset, WatchImage } from '../core/imageAssetCache'
 import { removeMediaReference } from '../core/editorCaret'
@@ -18,12 +19,50 @@ import { createDialog, dialogButton, dialogField } from './dialogKit'
 
 type ImageItem = Extract<GalleryItem, { kind: 'image' }>
 type VideoItem = Extract<GalleryItem, { kind: 'video' }>
-type HeadingItem = Extract<GalleryItem, { kind: 'heading' }>
-type TextItem = Extract<GalleryItem, { kind: 'text' }>
-type OtherItem = Extract<GalleryItem, { kind: 'other' }>
 type Size = 'small' | 'medium' | 'large'
 const sizeKey = 'onebox:gallery-size'
 const tileSizes: Readonly<Record<Size, number>> = { small: 120, medium: 180, large: 240 }
+/** Row heights for videos, which need more room than photos to be readable. */
+const videoHeights: Readonly<Record<Size, number>> = { small: 220, medium: 300, large: 400 }
+
+/** 0:07, 12:34 or 1:02:03. */
+function clock(seconds: number) {
+  const total = Math.max(1, Math.round(seconds))
+  const two = (n: number) => String(n).padStart(2, '0')
+  const minutes = Math.floor(total / 60)
+  return (minutes < 60 ? String(minutes) : Math.floor(minutes / 60) + ':' + two(minutes % 60)) + ':' + two(total % 60)
+}
+
+type Space = { width: number; gap: number }
+/** Follows a grid's inner width, which the rows are fitted to. */
+function watchSpace(grid: HTMLElement, update: (next: Space) => void) {
+  const observer = new ResizeObserver(() =>
+    update({ width: grid.clientWidth, gap: parseFloat(getComputedStyle(grid).columnGap) || 0 }))
+  observer.observe(grid)
+  return () => observer.disconnect()
+}
+const sameSpace = { equals: (a: Space, b: Space) => a.width === b.width && a.gap === b.gap }
+
+/** Reads a video's length and shape from its header, without keeping a player around. */
+function readVideoInfo(url: string, done: (duration: number, ratio: number) => void) {
+  const media = document.createElement('video')
+  const release = () => {
+    media.onloadedmetadata = media.onerror = null
+    media.removeAttribute('src')
+    media.load()
+  }
+  media.preload = 'metadata'
+  media.muted = true
+  media.onloadedmetadata = () => {
+    const ratio = media.videoHeight ? media.videoWidth / media.videoHeight : 0
+    const duration = media.duration
+    release()
+    done(duration, ratio)
+  }
+  media.onerror = release
+  media.src = url
+  return release
+}
 
 function savedSize(): Size {
   try {
@@ -70,12 +109,21 @@ export default function GalleryView(props: {
   const items = createMemo(() => galleryItems(props.doc))
   const images = createMemo(() => items().filter((item): item is ImageItem => item.kind === 'image'))
   const videos = createMemo(() => items().filter((item): item is VideoItem => item.kind === 'video'))
-  const nonVideos = createMemo(() => items().filter(item => item.kind !== 'video'))
   const [size, setSize] = createSignal<Size>(savedSize())
   let grid!: HTMLDivElement
   const [menu, setMenu] = createSignal<{ key: string; x: number; y: number }>()
   /** Natural aspect ratios as images load, for the 「原比例」 rows. */
   const [ratios, setRatios] = createSignal<Record<string, number>>({})
+  const [space, setSpace] = createSignal<Space>({ width: 0, gap: 0 }, sameSpace)
+  onSettled(() => watchSpace(grid, setSpace))
+  /** Image widths for the 「原比例」 rows. */
+  const rowWidths = createMemo(() => {
+    const { width, gap } = space()
+    if (props.layout !== 'rows' || !width) return []
+    const known = ratios()
+    // As tall as a 「竖屏」 tile, so switching layouts keeps the scale.
+    return fitRows(images().map(item => known[item.key] ?? 1), width, tileSizes[size()] * 4 / 3, gap)
+  })
   const byKey = (key: string | undefined) => key === undefined ? undefined : images().find(item => item.key === key)
 
   const copy = (item: ImageItem) => props.onCopyMedia?.({ kind: item.animation ? 'video' : 'image', href: item.src })
@@ -212,7 +260,7 @@ export default function GalleryView(props: {
   })
 
   /** One image tile; a component so each tile owns its image subscription. */
-  function ImageTile(tile: { item: () => ImageItem }) {
+  function ImageTile(tile: { item: () => ImageItem; width?: number }) {
     const image = tile.item
     const url = useImage(() => image().animation?.poster ?? image().src, props.context,
       image().animation && !image().animation?.poster ? undefined : props.watchImage)
@@ -242,7 +290,7 @@ export default function GalleryView(props: {
     return (
       <figure class="gallery-tile" data-key={image().key} tabindex={0} draggable={false}
         title={props.editable ? t('Click to view, drag to reorder') : t('Click to view')}
-        style={{ '--ratio': ratio() }}
+        style={{ '--ratio': ratio(), '--row-width': tile.width ? tile.width + 'px' : undefined }}
         aria-label={image().alt || t('Image')}
         // A click previews straight away; there is no selection state.
         onClick={() => openPreview(image().key)}
@@ -264,8 +312,68 @@ export default function GalleryView(props: {
     )
   }
 
-  function VideoTile(tile: { item: () => VideoItem }) {
+  /** The videos, in rows like the images, and reordered by dragging in the same way. */
+  function VideoGrid() {
+    let list!: HTMLDivElement
+    let videoDrag: ReturnType<typeof bindGalleryDrag> | undefined
+    const [space, setSpace] = createSignal<Space>({ width: 0, gap: 0 }, sameSpace)
+    onSettled(() => watchSpace(list, setSpace))
+    const widths = createMemo(() => {
+      const { width, gap } = space()
+      const known = ratios()
+      return width ? fitRows(videos().map(item => known[item.key] ?? 16 / 9), width, videoHeights[size()], gap) : []
+    })
+    createEffect(() => props.editable, editable => {
+      if (!editable) return
+      videoDrag = bindGalleryDrag(list, (from, to, after) => {
+        const source = videos().find(item => item.key === from)
+        const target = videos().find(item => item.key === to)
+        if (!source || !target || !props.editable) return
+        const tr = moveVideo(props.view.state, source.pos, target.pos, after)
+        if (tr && !tr.doc.eq(props.view.state.doc)) props.view.dispatch(tr)
+      }, '.gallery-video')
+      return () => { videoDrag?.destroy(); videoDrag = undefined }
+    })
+    createEffect(() => [props.doc, size()], () => videoDrag?.cancel())
+    return (
+      <div class="gallery-videos" ref={list} data-sortable={props.editable ? '' : undefined}>
+        <For each={videos()} keyed={item => item.key}>{(item, index) => <VideoTile item={item} width={widths()[index()]} />}</For>
+      </div>
+    )
+  }
+
+  function VideoTile(tile: { item: () => VideoItem; width?: number }) {
     const asset = () => tile.item().asset
+    let cover!: HTMLSpanElement
+    const [duration, setDuration] = createSignal('')
+    createEffect(() => [asset().href, props.context()] as const, ([href]) => {
+      const resolve = props.resolveVideo
+      if (!resolve) return
+      let alive = true
+      let release: (() => void) | undefined
+      const read = () => void resolve(href).then(url => {
+        if (alive) release = readVideoInfo(url, (seconds, ratio) => {
+          release = undefined
+          setDuration(Number.isFinite(seconds) && seconds > 0 ? clock(seconds) : '')
+          // The cover decides the shape; the video's own shape stands in when there is none.
+          const key = tile.item().key
+          if (ratio) setRatios(current => current[key] ? current : { ...current, [key]: ratio })
+        })
+      }).catch(() => { /* A missing file keeps its cover; opening it explains the problem. */ })
+      const observer = typeof IntersectionObserver === 'undefined' ? undefined
+        : new IntersectionObserver(entries => {
+          if (!entries.some(entry => entry.isIntersecting)) return
+          observer?.disconnect()
+          read()
+        })
+      if (observer) observer.observe(cover)
+      else read()
+      return () => {
+        alive = false
+        observer?.disconnect()
+        release?.()
+      }
+    })
     const open = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
       const resolve = props.resolveVideo
       if (!resolve) return props.onExit(tile.item().pos)
@@ -281,18 +389,26 @@ export default function GalleryView(props: {
     }
     function Poster() {
       const url = useImage(() => asset().poster!, props.context, props.watchImage)
-      return <Show when={url()}><img src={url()} alt="" decoding="async" loading="lazy" draggable={false} /></Show>
+      return <Show when={url()}><img src={url()} alt="" decoding="async" loading="lazy" draggable={false}
+        onLoad={event => {
+          const img = event.currentTarget
+          const key = tile.item().key
+          if (img.naturalWidth && img.naturalHeight) setRatios(current => ({ ...current, [key]: img.naturalWidth / img.naturalHeight }))
+        }} /></Show>
     }
     return (
-      <button type="button" class="gallery-video" onClick={open} aria-label={asset().caption ? asset().name : t('Video')}
+      <button type="button" class="gallery-video" onClick={open}
+        data-key={tile.item().key} draggable={false}
+        style={{ '--ratio': ratios()[tile.item().key] ?? 16 / 9, '--row-width': tile.width ? tile.width + 'px' : undefined }} aria-label={asset().caption ? asset().name : t('Video')}
         onContextMenu={event => {
           if (!props.editable) return
           event.preventDefault()
           setMenu({ key: tile.item().key, x: event.clientX, y: event.clientY })
         }}>
-        <span class="gallery-video-cover">
+        <span class="gallery-video-cover" ref={cover}>
           <Show when={asset().poster}><Poster /></Show>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 5a1 1 0 0 1 1.5-.86l12 7a1 1 0 0 1 0 1.72l-12 7A1 1 0 0 1 7 19Z" /></svg>
+          <Show when={duration()}><span class="gallery-video-duration">{duration()}</span></Show>
         </span>
         <Show when={asset().caption}><span class="gallery-video-title">{asset().name}</span></Show>
       </button>
@@ -331,7 +447,7 @@ export default function GalleryView(props: {
   }
 
   return (
-    <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px' }}
+    <section class="gallery-view" data-layout={props.layout} style={{ '--gallery-tile': tileSizes[size()] + 'px', '--gallery-video': videoHeights[size()] + 'px' }}
       aria-label={t('Gallery')}>
       <Show when={props.toolbarHost?.()} fallback={<Toolbar inline />}>{(host) => (
         <Portal mount={host()}><Toolbar /></Portal>
@@ -340,28 +456,11 @@ export default function GalleryView(props: {
         <h2 class="gallery-section-title">{t('Images')} <span>{images().length}</span></h2>
       </Show>
       <div class="gallery-grid" ref={grid} data-sortable={props.editable ? '' : undefined}>
-        <For each={nonVideos()} keyed={item => item.key}>{(item) => (
-          <Switch fallback={<ImageTile item={item as () => ImageItem} />}>
-            <Match when={item().kind === 'heading'}>
-              <h2 class="gallery-heading" data-level={(item() as HeadingItem).level}>{(item() as HeadingItem).text}</h2>
-            </Match>
-            <Match when={item().kind === 'text'}>
-              <p class="gallery-text">{(item() as TextItem).text}</p>
-            </Match>
-            <Match when={item().kind === 'other'}>
-              <button type="button" class="gallery-other" onClick={() => props.onExit(item().pos)}>
-                {t('Contains 1 ')}{(item() as OtherItem).label} {t('· View in editor')}
-              </button>
-            </Match>
-          </Switch>
-        )}</For>
-        <span class="gallery-row-end" aria-hidden="true" />
+        <For each={images()} keyed={item => item.key}>{(item, index) => <ImageTile item={item} width={rowWidths()[index()]} />}</For>
       </div>
       <Show when={videos().length}>
         <h2 class="gallery-section-title">{t('Videos')} <span>{videos().length}</span></h2>
-        <div class="gallery-videos">
-          <For each={videos()} keyed={item => item.key}>{item => <VideoTile item={item} />}</For>
-        </div>
+        <VideoGrid />
       </Show>
       <Show when={menu()}>{(open) => {
         const item = () => byKey(open().key)

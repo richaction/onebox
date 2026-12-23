@@ -106,7 +106,7 @@ export interface GalleryControl {
   layout: () => GalleryLayout | null
   /** The document looks like a photo album (many images, little else). */
   suggested: () => boolean
-  /** Turns gallery mode on (as portrait tiles) or off. */
+  /** Turns gallery mode on (in original-ratio rows) or off. */
   toggle: () => void
 }
 
@@ -172,7 +172,7 @@ export default function EditorShell(props: {
   const toggleGallery = () => {
     const editor = handle?.editor
     if (!editor?.isEditable) return
-    editor.view.dispatch(setGallery(editor.state, gallery() ? null : 'portrait'))
+    editor.view.dispatch(setGallery(editor.state, gallery() ? null : 'rows'))
   }
   /** Leaves gallery mode; with a position, puts the editor's selection there. */
   const exitGallery = (pos?: number) => {

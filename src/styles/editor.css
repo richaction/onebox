@@ -3617,19 +3617,19 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   font-size: 16px; font-weight: 600; color: var(--ob-text);
 }
 .gallery-section-title span { color: var(--ob-text-secondary); font-size: 13px; font-weight: 400; }
-.gallery-grid:has(> :not(.gallery-row-end)) + .gallery-section-title {
+.gallery-grid:has(> *) + .gallery-section-title {
   border-top: 1px solid var(--ob-border); margin-top: 24px; padding-top: 20px;
 }
-.gallery-videos {
-  display: grid; gap: 16px 12px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--gallery-tile) * 1.45)), 1fr));
-}
+/* Every video keeps its own shape, in rows fitted by fitRows like the images. */
+.gallery-videos { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 12px; }
 .gallery-video {
+  transform-origin: top left; user-select: none; -webkit-user-select: none;
+  flex: 0 1 var(--row-width, calc(var(--ratio, 1.778) * var(--gallery-video)));
   min-width: 0; padding: 0; border: 0; background: none; color: var(--ob-text);
   font: inherit; text-align: start; cursor: pointer; border-radius: 8px;
 }
 .gallery-video-cover {
-  position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9;
+  position: relative; display: grid; place-items: center; aspect-ratio: var(--ratio, 1.778);
   overflow: hidden; background: #212328; border-radius: 8px;
 }
 .gallery-video-cover img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
@@ -3637,21 +3637,20 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   position: relative; box-sizing: content-box; width: 20px; height: 20px; padding: 9px;
   border-radius: 50%; background: rgb(0 0 0 / .52); color: white;
 }
+.gallery-video-duration {
+  position: absolute; right: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px;
+  background: rgb(0 0 0 / .65); color: white; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums;
+}
 .gallery-video:hover svg { background: var(--ob-text); color: var(--ob-bg); }
 .document-video > figcaption { color: var(--ob-text-secondary); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .media-caption-option { margin-top: 10px; color: var(--ob-text-secondary); font-size: 13px; }
 .media-caption-option summary { cursor: pointer; }
 .media-caption-option[open] summary { margin-bottom: 8px; }
-.gallery-video-title { display: block; margin-top: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
-.rich-preview-dialog-content[data-kind='video'] .video-card { width: min(100%, calc(68dvh * var(--video-ratio, 1.778))); }
-.gallery-heading, .gallery-text, .gallery-other { grid-column: 1 / -1; margin: 0; }
-.gallery-heading { padding: 18px 0 6px; font-size: 18px; font-weight: 600; }
-.gallery-heading[data-level="1"] { font-size: 22px; }
-.gallery-text { padding: 4px 0 8px; color: var(--ob-text-secondary); line-height: 1.6; white-space: pre-wrap; }
-.gallery-other {
-  padding: 10px 12px; border: 1px dashed var(--ob-border); border-radius: 8px; font: inherit; font-size: 13px;
-  text-align: left; color: var(--ob-text-secondary); background: none; cursor: pointer;
+.gallery-video-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  margin-top: 6px; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4;
 }
+.rich-preview-dialog-content[data-kind='video'] .video-card { width: min(100%, calc(68dvh * var(--video-ratio, 1.778))); }
 .gallery-tile {
   transform-origin: top left;
   /* Uniform portrait tiles (3:4, the usual upright photo); images are centre-cropped. */
@@ -3682,36 +3681,31 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .gallery-tile > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .gallery-tile:focus-visible { box-shadow: 0 0 0 1px var(--ob-text-secondary); }
 .gallery-tile:focus:not(:focus-visible) { box-shadow: none; }
-.gallery-grid[data-sortable] .gallery-tile { cursor: grab; }
-.gallery-grid[data-sortable] :is(.gallery-tile, img) { -webkit-user-drag: none; }
-.gallery-grid[data-reordering] { isolation: isolate; }
-.gallery-grid[data-reordering]::before {
+:is(.gallery-grid, .gallery-videos)[data-sortable] > :is(.gallery-tile, .gallery-video) { cursor: grab; }
+:is(.gallery-grid, .gallery-videos)[data-sortable] :is(.gallery-tile, .gallery-video, img) { -webkit-user-drag: none; }
+:is(.gallery-grid, .gallery-videos)[data-reordering] { isolation: isolate; }
+:is(.gallery-grid, .gallery-videos)[data-reordering]::before {
   content: ''; position: absolute; pointer-events: none; z-index: -1;
   left: var(--opening-x); top: var(--opening-y); width: var(--opening-width); height: var(--opening-height);
   border-radius: 6px; background: var(--ob-bg-hover);
 }
-.gallery-grid .gallery-tile[data-moving] {
+:is(.gallery-grid, .gallery-videos) > [data-moving] {
   z-index: 2; pointer-events: none; will-change: transform;
   box-shadow: 0 8px 24px rgb(0 0 0 / .2), 0 2px 6px rgb(0 0 0 / .12);
 }
-.gallery-grid[data-gallery-press], .gallery-grid[data-gallery-press] .gallery-tile { cursor: grabbing; }
+:is(.gallery-grid, .gallery-videos)[data-gallery-press], :is(.gallery-grid, .gallery-videos)[data-gallery-press] > :is(.gallery-tile, .gallery-video) { cursor: grabbing; }
 .gallery-tile figcaption {
   position: absolute; inset: auto 0 0; padding: 18px 8px 6px; font-size: 12px; color: white;
   background: linear-gradient(transparent, rgb(0 0 0 / .55)); opacity: 0; transition: opacity .12s;
 }
 .gallery-tile:hover figcaption, .gallery-tile:focus-visible figcaption { opacity: 1; }
-.gallery-row-end { display: none; }
-/* 原比例: each tile grows with its aspect ratio, so every row fills the width at
-   one height; the trailing spacer keeps the last row from stretching. */
-.gallery-view[data-layout="rows"] .gallery-grid { display: flex; flex-wrap: wrap; }
+/* 原比例: every image whole, each row equally tall and filling the width. The
+   widths come from fitRows; the fallback only covers the moment before measuring. */
+.gallery-view[data-layout="rows"] .gallery-grid { display: flex; flex-wrap: wrap; align-items: flex-start; }
 .gallery-view[data-layout="rows"] .gallery-tile {
-  aspect-ratio: auto; height: var(--gallery-tile);
-  flex: calc(var(--ratio, 1) * 100) 1 calc(var(--ratio, 1) * var(--gallery-tile));
+  aspect-ratio: var(--ratio, 1); max-width: 100%;
+  flex: 0 1 var(--row-width, calc(var(--ratio, 1) * var(--gallery-tile) * 4 / 3));
 }
-.gallery-view[data-layout="rows"] .gallery-heading,
-.gallery-view[data-layout="rows"] .gallery-text,
-.gallery-view[data-layout="rows"] .gallery-other { flex: 1 0 100%; }
-.gallery-view[data-layout="rows"] .gallery-row-end { display: block; flex: 10000 1 0; }
 .gallery-menu { position: fixed; z-index: 30; width: 160px; padding: 4px; }
 .gallery-menu .block-menu-item { width: 100%; }
 .ob-dialog:is(.image-picker, .video-picker, .article-picker) { max-height: calc(100dvh - 24px); overflow-y: auto; }
