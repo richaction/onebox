@@ -151,6 +151,20 @@ fn http_error(status: u32) -> String {
     format!("服务器返回 HTTP {status}")
 }
 
+const ATTEMPTS: usize = 3;
+const UNREACHABLE: &str = "连接失败";
+
+/// Whether an operation failed for the route to the server, not for what the server answered.
+pub fn unreachable(error: &str) -> bool {
+    error.starts_with(UNREACHABLE)
+}
+
+/// A proxy can take long to reach a server once and answer at once the next time.
+fn passing(error: &curl::Error) -> bool {
+    error.is_operation_timedout() || error.is_couldnt_connect() || error.is_ssl_connect_error()
+        || error.is_got_nothing() || error.is_recv_error() || error.is_send_error()
+}
+
 fn fetch(
     mut url: Url,
     referer: Option<&str>,
@@ -159,7 +173,8 @@ fn fetch(
     task: &dyn Task,
     report: bool,
 ) -> Result<Url, String> {
-    for _ in 0..6 {
+    let (mut redirects, mut failures) = (0, 0);
+    while redirects < 6 {
         if task.cancelled() {
             return Err("已取消".into());
         }
@@ -213,7 +228,17 @@ fn fetch(
         if let Some(error) = fault {
             return Err(error);
         }
-        result.map_err(|e| format!("请求失败 · {e}"))?;
+        if let Err(error) = result {
+            if written > 0 || !passing(&error) {
+                return Err(format!("请求失败 · {error}"));
+            }
+            failures += 1;
+            if failures < ATTEMPTS {
+                continue;
+            }
+            let host = url.host_str().unwrap_or_default();
+            return Err(format!("{UNREACHABLE}，已试 {ATTEMPTS} 次，请检查网络或更换代理节点（{host}）"));
+        }
         let status = easy.response_code().map_err(|e| e.to_string())?;
         if (300..400).contains(&status) {
             let next = easy
@@ -221,6 +246,7 @@ fn fetch(
                 .map_err(|e| e.to_string())?
                 .ok_or("重定向地址缺失")?;
             url = url.join(next).map_err(|_| "重定向地址无效")?;
+            redirects += 1;
             continue;
         }
         if !(200..300).contains(&status) {
@@ -602,6 +628,33 @@ mod tests {
         assert_eq!(source.media.path(), "/video.mp4");
         assert_eq!(source.cover.unwrap().path(), "/cover.png");
         assert!(parse_work(page, "7713906970054511887").is_none());
+    }
+
+    #[test]
+    fn retries_only_failures_to_reach_the_server() {
+        for code in [7, 28, 35, 52, 56] {
+            assert!(passing(&curl::Error::new(code)), "{code}");
+        }
+        // A cancelled or refused transfer and a bad certificate are final.
+        for code in [23, 42, 60] {
+            assert!(!passing(&curl::Error::new(code)), "{code}");
+        }
+        struct Unproxied(std::cell::Cell<usize>);
+        impl Task for Unproxied {
+            // Nothing listens on this port, so every attempt is refused at once.
+            fn x_proxy(&self) -> Option<(&str, &str)> {
+                self.0.set(self.0.get() + 1);
+                Some(("http://127.0.0.1:1", ""))
+            }
+            fn cancelled(&self) -> bool { false }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+        }
+        let task = Unproxied(Default::default());
+        let url = Url::parse("https://video.twimg.com/a.mp4").unwrap();
+        let error = fetch(url, None, &mut tempfile::tempfile().unwrap(), MAX_PAGE, &task, false).unwrap_err();
+        assert!(unreachable(&error) && error.contains("video.twimg.com"), "{error}");
+        assert_eq!(task.0.get(), ATTEMPTS);
+        assert!(!unreachable(&http_error(403)));
     }
 
     #[test]

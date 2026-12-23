@@ -260,6 +260,7 @@ const patterns: [RegExp, string, boolean?][] = [
   [/^文章配图超过 (.+?) 张，暂不支持导入$/u, 'Articles with more than {0} images cannot be imported'],
   [/^无法解析(.+?)返回的数据$/u, 'Cannot parse data from {0}'],
   [/^请求失败 · (.+?)$/u, 'Request failed · {0}'],
+  [/^连接失败，已试 (\d+) 次，请检查网络或更换代理节点（(.+?)）$/u, 'Could not connect after {0} attempts. Check your network or switch the proxy node ({1})'],
   [/^服务器返回 HTTP (.+?)$/u, 'Server returned HTTP {0}'],
   [/^已识别作品 (.+?)，公开作品页未提供可下载的视频$/u, 'Post {0} has no downloadable public video'],
 ]

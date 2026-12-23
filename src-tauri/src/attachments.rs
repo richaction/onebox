@@ -1469,7 +1469,8 @@ pub(crate) fn with_x_session<T>(app: &AppHandle, link: &str, task: &dyn onebox_v
         let public = { let id = id.clone(); move |lookup: &Lookup| onebox_video::x_lookup(&id, lookup) };
         onebox_video::supply_x_post(&id, find_x(app, link, &id, false, task, public, Ok)?)?;
     }
-    run().inspect_err(|_| onebox_video::forget_x_post(&id))
+    // Reading the post again does not help when its media server cannot be reached.
+    run().inspect_err(|error| if !onebox_video::unreachable(error) { onebox_video::forget_x_post(&id) })
 }
 
 #[tauri::command]
