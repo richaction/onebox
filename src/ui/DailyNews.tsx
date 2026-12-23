@@ -158,8 +158,6 @@ export default function DailyNewsPanel(props: {
       scroller.scrollTop = 0
       queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
     } })
-    if (news.analysis.status() === 'failed') items.push({ label: t('Retry discussion analysis'), run: news.analysis.retry })
-    if (news.digest.status() === 'failed') items.push({ label: t('Generate missing summaries'), run: news.digest.retry })
     return items
   }
   const slot = createMemo(() => current()?.slot)

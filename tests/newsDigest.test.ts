@@ -14,6 +14,16 @@ const term = (title: string, rank = 1) => ({ title, link: 'https://www.zhihu.com
 const makeHot = (title: string) => JSON.stringify({ data: [term(title)] })
 const site = 'https://www.zhihu.com/question/423'
 const question = JSON.stringify({ data: [{ title: '新发现', link: site, detail: '一项由研究人员开展的新实验有了最新进展。' }] })
+/** The scheduler notices the failure, and tries again once some time has passed. */
+async function later() {
+  const tick = async () => {
+    window.dispatchEvent(new Event('focus'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  await tick()
+  vi.spyOn(Date, 'now').mockReturnValue(now + 16 * 60000)
+  await tick()
+}
 let dispose: () => void
 let news: DailyNews
 
@@ -110,8 +120,7 @@ it('does not block the feed while signed out and retries only unsupported output
   expect(news.editions()[0].stories.find(s => s.listings[0].feed === 'zhihu_search')!.digest).toBeNull()
   expect(host.textContent).not.toContain(generated.title)
   expect(host.querySelector('.daily-gpt')).toBeNull()
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-more')!.click())
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-menu button:last-child')!.click())
+  await later()
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
   expect(JSON.parse(start.mock.calls[1][1]).stories).toHaveLength(1)
   finish([{ id: 0, ...generated }])
@@ -165,7 +174,7 @@ it('also summarizes fresh material outside the combined cutoff', async () => {
   expect(news.editions()[0].extra?.[0].digest).toEqual(generated)
 })
 
-it('continues after a broken batch and can fill only the missing summaries from More', async () => {
+it('continues after a broken batch and fills only the missing summaries by itself later', async () => {
   const { mount, start, finish } = fixture()
   const data = Array.from({ length: 13 }, (_, i) => term('新闻' + i, i + 1))
   vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'zhihu_search' ? JSON.stringify({ data }) : '')
@@ -178,8 +187,7 @@ it('continues after a broken batch and can fill only the missing summaries from 
   expect(host.querySelector('.daily-gpt')).toBeNull()
   expect(host.querySelectorAll('.daily-story')).toHaveLength(13)
   expect(news.editions()[0].stories[12].digest).toEqual(generated)
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-more')!.click())
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-menu button:last-child')!.click())
+  await later()
   await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(3))
   expect(JSON.parse(start.mock.calls[2][1]).stories).toHaveLength(12)
   finish(data.slice(0, 12).map((_, id) => ({ id, ...generated })))

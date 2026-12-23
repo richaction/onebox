@@ -121,8 +121,26 @@ export function createDailyNews() {
       if (!disposed) setBusy(false)
     }
   }
+  // Summaries that failed are tried again later, a few times per brief, without asking the reader.
+  const tries = { slot: 0, digest: { count: 0, at: 0 }, analysis: { count: 0, at: 0 } }
+  function work() {
+    const slot = latest()?.slot ?? 0
+    if (tries.slot !== slot) Object.assign(tries, { slot, digest: { count: 0, at: 0 }, analysis: { count: 0, at: 0 } })
+    for (const [name, job] of [['digest', digest], ['analysis', analysis]] as const) {
+      const last = tries[name]
+      if (job.status() !== 'failed') {
+        last.at = 0
+        void job.start()
+      } else if (!last.at) last.at = Date.now()
+      else if (last.count < 2 && Date.now() - last.at >= retryDelay) {
+        last.count++
+        last.at = 0
+        void job.start(true)
+      }
+    }
+  }
   onSettled(() => {
-    const tick = () => void check().then(() => { if (!running) { void digest.start(); void analysis.start() } })
+    const tick = () => void check().then(() => { if (!running) work() })
     queueMicrotask(tick)
     const timer = setInterval(tick, 60000)
     window.addEventListener('focus', tick)
