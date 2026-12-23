@@ -78,6 +78,10 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
   exportItem.type = 'button'
   exportItem.className = 'block-menu-item'
   exportItem.textContent = t('Export')
+  const copyItem = doc.createElement('button')
+  copyItem.type = 'button'
+  copyItem.className = 'block-menu-item'
+  copyItem.textContent = t('Merge and copy')
   const close = () => {
     menu.hidden = true
     preview.remove()
@@ -90,9 +94,16 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     media.pause()
     void job.start({ kind: 'export', mode: mode === 'off' ? 'both' : mode, shift })
   }
+  function copyMerged() {
+    if (!canExport() || !track) return
+    close()
+    media.pause()
+    void job.start({ kind: 'copy', mode: mode === 'off' ? 'both' : mode, shift, node: mediaActions?.block?.() })
+  }
   function updateExportAction() {
     if (mediaActions) {
       mediaActions.exportVideo = canExport() ? exportVideo : undefined
+      mediaActions.copyMerged = canExport() && track ? copyMerged : undefined
       mediaActions.captions = editing || exporting ? undefined : (host, dismiss) => {
         if (disposed) return () => {}
         closeEditorMenu = dismiss
@@ -116,7 +127,11 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     event.stopPropagation()
     close()
     preview.replaceChildren(captions)
-    if (canExport()) preview.append(exportItem)
+    if (canExport()) {
+      exportItem.textContent = track ? t('Merge and export') : t('Export')
+      preview.append(exportItem)
+      if (track) preview.append(copyItem)
+    }
     card.append(preview)
     captions.setAttribute('aria-expanded', 'false')
     const rect = card.getBoundingClientRect()
@@ -135,11 +150,12 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     }
     captions.focus({ preventScroll: true })
   }
-  exportItem.onpointerenter = () => {
+  exportItem.onpointerenter = copyItem.onpointerenter = () => {
     menu.hidden = true
     captions.setAttribute('aria-expanded', 'false')
   }
   exportItem.onclick = exportVideo
+  copyItem.onclick = copyMerged
   const outside = (e: Event) => {
     if (preview.parentNode && !e.composedPath().includes(preview) && !e.composedPath().includes(menu)) close()
   }
@@ -254,6 +270,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     if (changed) {
       const keepMode = state.edited && track !== undefined
       track = next
+      updateExportAction()
       zh.title = next?.language === 'zh' ? t('Double-click to edit original') : t('Double-click to edit translation')
       en.title = next?.language === 'en' ? t('Double-click to edit original') : t('Double-click to edit translation')
       select(keepMode ? mode : dual ? 'both' : next?.language ?? 'off')
@@ -272,7 +289,8 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
         progressRow.append(meter)
         return
       }
-      status.textContent = state.error ?? (state.videoExport === 'done' ? t('Video exported') : t('Video export cancelled'))
+      status.textContent = state.error ?? ({ done: t('Video exported'), copied: t('Copied. Paste it into a document or gallery.'),
+        cancelled: t('Cancelled'), failed: '', active: '' })[state.videoExport]
       if (!state.error) dismissTimer = setTimeout(dismiss, 3200)
     } else if (state.error) note(state.error)
     if (next) {
@@ -320,7 +338,7 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
     track = undefined
     dismiss()
     if (mediaActions) {
-      mediaActions.exportVideo = undefined
+      mediaActions.exportVideo = mediaActions.copyMerged = undefined
       mediaActions.captions = undefined
     }
     close()

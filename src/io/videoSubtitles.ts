@@ -3,13 +3,16 @@ import { invoke } from './invoke'
 import { Channel } from '@tauri-apps/api/core'
 import { downloadDir, join } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
+import type { JSONContent } from '@tiptap/core'
+import { rememberMedia } from '../core/mediaClipboard'
 import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
 type VideoExport = { kind: 'export'; mode: 'en' | 'zh' | 'both'; shift: number }
-type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | VideoExport
-type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean; videoExport?: 'active' | 'done' | 'failed' | 'cancelled' }
+type VideoCopy = Omit<VideoExport, 'kind'> & { kind: 'copy'; node?: JSONContent }
+type Action = 'whisper' | 'qwen' | 'bilingual' | 'translate' | File | VideoExport | VideoCopy
+type State = { track?: Track; progress?: string; fraction?: number; error?: string; edited?: boolean; videoExport?: 'active' | 'done' | 'copied' | 'failed' | 'cancelled' }
 
 // Jobs outlive their video node when the editor unmounts it during scrolling.
 const sessions = new Map<string, ReturnType<typeof session>>()
@@ -102,11 +105,11 @@ function session(source: Source, release: () => void) {
         const original = decodeURIComponent(source.href.split(/[?#]/, 1)[0]).split(/[/\\]/).at(-1)!
         const filename = cues ? original.replace(/\.[^.]*$/, '') + '-subtitled.mp4' : original
         const extension = filename.split('.').at(-1)!.toLowerCase()
-        const path = await save({
+        const path = action.kind === 'copy' ? null : await save({
           defaultPath: await join(await downloadDir(), filename),
           filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
         })
-        if (!path || signal.aborted) { videoExport = undefined; return }
+        if ((!path && action.kind === 'export') || signal.aborted) { videoExport = undefined; return }
         const id = 'export:' + crypto.randomUUID()
         const cancel = () => void invoke('cancel_media_import', { id }).catch(() => {})
         signal.addEventListener('abort', cancel, { once: true })
@@ -114,10 +117,13 @@ function session(source: Source, release: () => void) {
           const updates = new Channel<number>(fraction => {
             if (job?.signal !== signal || signal.aborted) return
             if (fraction >= 1) progress(t('Saving video…'), 1)
-            else progress(t('Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
+            else progress(t(cues ? 'Merging captions · {0}%' : 'Exporting video · {0}%', Math.floor(fraction * 100)), fraction)
           })
-          await invoke('export_video', { ...source, id, path, cues, updates })
-          videoExport = 'done'
+          const copied = await invoke<{ path: string; stamp: number } | null>('export_video', { ...source, id, path, cues, updates })
+          if (action.kind === 'copy' && copied) rememberMedia(action.node && {
+            kind: 'video', document: source.document, href: source.href, file: copied.path, node: action.node, stamp: copied.stamp,
+          })
+          videoExport = action.kind === 'copy' ? 'copied' : 'done'
         } finally {
           signal.removeEventListener('abort', cancel)
         }

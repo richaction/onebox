@@ -764,8 +764,8 @@ export default function App() {
   const pasteCopied = async (editor: EditorHandle, document: string, copied: CopiedMedia, range?: Range | 'end') => {
     const { schema, doc } = editor.editor.state
     let node = copied.node
-    if (isRelativeResource(copied.href) && folderOf(copied.document) !== folderOf(document)) {
-      const file = folderOf(copied.document) + '/' + decodeURIComponent(copied.href)
+    if (copied.file || (isRelativeResource(copied.href) && folderOf(copied.document) !== folderOf(document))) {
+      const file = copied.file ?? folderOf(copied.document) + '/' + decodeURIComponent(copied.href)
       if (copied.kind === 'video') {
         const { href, poster } = await desktopAttachments.localVideo(document, file, crypto.randomUUID())
         node = videoParagraph({ ...markedVideo(schema.nodeFromJSON(node))!, href, poster })

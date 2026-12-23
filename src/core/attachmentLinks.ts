@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import type { EditorState } from '@tiptap/pm/state'
 
@@ -12,7 +13,15 @@ export interface MediaResource {
 }
 
 export type MenuPanel = (host: HTMLElement, close: () => void) => () => void
-export type VideoActions = { exportVideo?: () => void; captions?: MenuPanel }
+export type VideoActions = {
+  /** Saves the video, with its captions in the picture if it has any. */
+  exportVideo?: () => void
+  /** Copies a video with its captions in the picture. Only for a video that has captions. */
+  copyMerged?: () => void
+  captions?: MenuPanel
+  /** How the document shows the video now. */
+  block?: () => JSONContent | undefined
+}
 
 type MediaTargetData =
   | ({ kind: MediaResource['kind']; href?: string; openPreview?: never; snapshot?: never } & VideoActions)

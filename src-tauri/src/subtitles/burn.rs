@@ -5,15 +5,16 @@ use crate::{
     attachments::ConvertTask,
     convert::{encode_mp4, CaptionStrip, Job},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc},
 };
 use tauri::{AppHandle, Manager};
+use tauri_plugin_fs::FsExt;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Cue {
     start: f64,
     end: f64,
@@ -83,7 +84,50 @@ fn copy_original(input: &Path, output: &mut std::fs::File, job: &dyn Job) -> Res
     Ok(())
 }
 
-fn export(input: &Path, output: &Path, cues: Option<&[Cue]>, job: &dyn Job) -> Result<(), String> {
+/// Merged videos kept for the next export or copy. Several, because the clipboard may still point to one.
+const KEPT: usize = 3;
+
+/// The video with its captions in the picture. Merging takes a while, so exporting and copying share
+/// the result for as long as neither the video nor the chosen captions change.
+fn merged(cache: &Path, input: &Path, cues: &[Cue], job: &dyn Job) -> Result<PathBuf, String> {
+    let text = |e: std::io::Error| e.to_string();
+    let meta = input.metadata().map_err(text)?;
+    let changed = meta.modified().map_err(text)?.duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+    let key = serde_json::to_vec(&(input, meta.len(), changed.to_string(), cues)).map_err(|e| e.to_string())?;
+    let key = crate::attachments::copy_with_hash(key.as_slice(), std::io::sink())?;
+    let folder = cache.join(&key[..24]);
+    let stem = input.file_stem().and_then(|name| name.to_str()).ok_or("无效文件名")?;
+    let file = folder.join(format!("{stem}-subtitled.mp4"));
+    if !file.is_file() {
+        std::fs::create_dir_all(cache).map_err(text)?;
+        let staged = tempfile::Builder::new().suffix(".mp4").tempfile_in(cache).map_err(text)?;
+        burn(input, staged.path(), cues, job)?;
+        if job.cancelled() {
+            return Err("已取消".into());
+        }
+        std::fs::create_dir_all(&folder).map_err(text)?;
+        staged.persist(&file).map_err(|e| e.to_string())?;
+    }
+    // Last used counts, not last made.
+    let _ = std::fs::File::open(&file).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    prune(cache, &folder);
+    Ok(file)
+}
+
+/// Removes copies made here that can be made again, never a video from a document.
+fn prune(cache: &Path, current: &Path) {
+    let used = |folder: &Path| std::fs::read_dir(folder).ok()?.flatten().filter_map(|file| file.metadata().ok()?.modified().ok()).max();
+    let mut folders: Vec<_> = std::fs::read_dir(cache).into_iter().flatten().flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()) && entry.path() != current)
+        .map(|entry| (used(&entry.path()), entry.path()))
+        .collect();
+    folders.sort_by(|a, b| b.cmp(a));
+    for (_, folder) in folders.into_iter().skip(KEPT - 1) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+fn export(cache: &Path, input: &Path, output: &Path, cues: Option<&[Cue]>, job: &dyn Job) -> Result<(), String> {
     // A missing track means a byte-for-byte copy. An invalid track must never silently
     // produce an uncaptioned file with an MP4 extension.
     let extension = if cues.is_some() {
@@ -103,7 +147,7 @@ fn export(input: &Path, output: &Path, cues: Option<&[Cue]>, job: &dyn Job) -> R
     let mut tmp = tempfile::NamedTempFile::new_in(output.parent().ok_or("无效文件名")?)
         .map_err(|e| e.to_string())?;
     if let Some(cues) = cues {
-        burn(input, tmp.path(), cues, job)?;
+        std::fs::copy(merged(cache, input, cues, job)?, tmp.path()).map_err(|e| e.to_string())?;
     } else {
         copy_original(input, tmp.as_file_mut(), job)?;
     }
@@ -168,18 +212,41 @@ fn burn(input: &Path, output: &Path, cues: &[Cue], job: &dyn Job) -> Result<(), 
     encode_mp4(input, output, job, Some(strip))
 }
 
+/// A merged video on the clipboard, with the clipboard's change count.
+#[derive(Serialize)]
+pub(crate) struct Copied {
+    path: PathBuf,
+    stamp: isize,
+}
+
+#[cfg(target_os = "macos")]
+fn copy(path: PathBuf) -> Result<Copied, String> {
+    let stamp = objc2::rc::autoreleasepool(|_| {
+        let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+        crate::clipboard::write_files_to_pasteboard(&board, std::slice::from_ref(&path))
+    })?;
+    Ok(Copied { path, stamp })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn copy(_: PathBuf) -> Result<Copied, String> {
+    Err("当前平台不支持复制媒体到系统剪贴板".into())
+}
+
+/// Saves the video, with captions in the picture if there are any. Without a path it goes to the clipboard.
 #[tauri::command]
 pub(crate) async fn export_video(
     app: AppHandle,
     document: String,
     href: String,
-    path: String,
+    path: Option<String>,
     cues: Option<Vec<Cue>>,
     id: String,
     updates: tauri::ipc::Channel<f64>,
-) -> Result<(), String> {
+) -> Result<Option<Copied>, String> {
     let input = video(app.clone(), document, href)?;
-    let output = crate::fs::selected_path(&app, path)?;
+    let output = path.map(|path| crate::fs::selected_path(&app, path)).transpose()?;
+    let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("merged-videos");
     let jobs = app.state::<MediaJobs>();
     let cancelled = Arc::new(AtomicBool::new(false));
     {
@@ -190,16 +257,20 @@ pub(crate) async fn export_video(
         active.insert(id.clone(), cancelled.clone());
     }
     let result = tokio::task::spawn_blocking(move || {
-        export(
-            &input,
-            &output,
-            cues.as_deref(),
-            &ConvertTask { cancelled, updates },
-        )
+        let job = ConvertTask { cancelled, updates };
+        match output {
+            Some(output) => export(&cache, &input, &output, cues.as_deref(), &job).map(|()| None),
+            None => copy(merged(&cache, &input, cues.as_deref().ok_or("没有可用的字幕")?, &job)?).map(Some),
+        }
     })
     .await;
     jobs.0.lock().map_err(|e| e.to_string())?.remove(&id);
-    result.map_err(|e| e.to_string())?
+    let copied = result.map_err(|e| e.to_string())??;
+    if let Some(copied) = &copied {
+        // Pasting it into a document reads it from here.
+        app.fs_scope().allow_file(&copied.path).map_err(|e| e.to_string())?;
+    }
+    Ok(copied)
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -223,21 +294,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source.MOV");
         let output = dir.path().join("copy.mov");
+        let cache = dir.path().join("cache");
         let original = vec![17u8; 1024 * 1024 + 37];
         fs::write(&source, &original).unwrap();
         assert!(export(
+            &cache,
             &source,
             &output.with_extension("mp4"),
             None,
             &TestJob(false)
         )
         .is_err());
-        assert!(export(&source, &output, None, &TestJob(true)).is_err());
+        assert!(export(&cache, &source, &output, None, &TestJob(true)).is_err());
         assert!(!output.exists());
-        export(&source, &output, None, &TestJob(false)).unwrap();
+        export(&cache, &source, &output, None, &TestJob(false)).unwrap();
         assert_eq!(fs::read(&output).unwrap(), original);
         fs::write(&output, b"existing").unwrap();
-        assert!(export(&source, &output, None, &TestJob(false)).is_err());
+        assert!(export(&cache, &source, &output, None, &TestJob(false)).is_err());
         assert_eq!(fs::read(&output).unwrap(), b"existing");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
     }
@@ -251,6 +324,7 @@ mod tests {
         let path = dir.path();
         let source = path.join("source.mp4");
         let output = path.join("带字幕 1.mp4");
+        let cache = path.join("cache");
         let cues = [Cue {
             start: 0.24,
             end: 0.68,
@@ -294,10 +368,10 @@ mod tests {
             .unwrap()
             .success());
         let original = fs::read(&source).unwrap();
-        assert!(export(&source, &source, Some(&cues), &TestJob(false)).is_err());
-        assert!(export(&source, &output, Some(&cues), &TestJob(true)).is_err());
+        assert!(export(&cache, &source, &source, Some(&cues), &TestJob(false)).is_err());
+        assert!(export(&cache, &source, &output, Some(&cues), &TestJob(true)).is_err());
         assert!(!output.exists());
-        export(&source, &output, Some(&cues), &TestJob(false)).unwrap();
+        export(&cache, &source, &output, Some(&cues), &TestJob(false)).unwrap();
         assert_eq!(original, fs::read(&source).unwrap());
         let report = Command::new(&ffmpeg).args(["-hide_banner", "-i"]).arg(&output).output().unwrap();
         let report = String::from_utf8_lossy(&report.stderr).into_owned();
@@ -328,10 +402,35 @@ mod tests {
             }
         };
         check_frames(&output, 54);
+        // The next export or copy reuses the merged file, which a cancelled job could not make.
+        let kept = merged(&cache, &source, &cues, &TestJob(true)).unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), fs::read(&output).unwrap());
+        assert_eq!(kept.file_name().unwrap(), "source-subtitled.mp4");
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
         let single = path.join("English.mp4");
         let mut single_cues = cues;
         single_cues[0].zh.clear();
-        export(&source, &single, Some(&single_cues), &TestJob(false)).unwrap();
+        export(&cache, &source, &single, Some(&single_cues), &TestJob(false)).unwrap();
         check_frames(&single, 34);
+        // Other captions make another file, and so does a changed video.
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+        fs::File::options().append(true).open(&source).unwrap().write_all(b"x").unwrap();
+        assert!(merged(&cache, &source, &single_cues, &TestJob(true)).is_err());
+        assert!(kept.is_file());
+    }
+
+    #[test]
+    fn keeps_only_the_merged_videos_used_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, age: u64| {
+            let folder = dir.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            let file = fs::File::create(folder.join("v.mp4")).unwrap();
+            file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+            folder
+        };
+        let [current, old, recent, newer] = [("a", 900), ("b", 300), ("c", 200), ("d", 100)].map(|(name, age)| make(name, age));
+        prune(dir.path(), &current);
+        assert!(current.exists() && recent.exists() && newer.exists() && !old.exists());
     }
 }

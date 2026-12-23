@@ -1116,6 +1116,24 @@ it('clips from the toolbar or selection menu into the Inbox note without losing 
     afterUiEvent(() => find.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(pane.querySelector('.md-find')).toBeNull()
     expect(pane.querySelector('.md-hit')).toBeNull()
+
+it('pastes a video with merged captions as a file of its own, keeping its size', async () => {
+  setup('第一版')
+  vi.spyOn(desktopAttachments, 'clipboardStamp').mockResolvedValue(9)
+  const local = vi.spyOn(desktopAttachments, 'localVideo').mockResolvedValue({ href: 'assets/burned.mp4', name: 'x', poster: null })
+  const editor = await openDocument(mount())
+  // Even in the same folder, the merged file is imported rather than the original linked again.
+  rememberMedia({ kind: 'video', document: doc.path, href: 'assets/a.mp4', file: '/cache/k/a-subtitled.mp4', stamp: 9,
+    node: videoParagraph({ href: 'assets/a.mp4', name: '标题', widthPercent: 60 }) })
+  const data = new DataTransfer()
+  data.items.add(new File([''], 'a-subtitled.mp4', { type: 'video/mp4' }))
+  editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(JSON.stringify(editor.getJSON())).toContain('assets/burned.mp4'))
+  expect(local.mock.calls[0].slice(0, 2)).toEqual([doc.path, '/cache/k/a-subtitled.mp4'])
+  expect(JSON.stringify(editor.getJSON())).toContain('width=60')
+  expect(JSON.stringify(editor.getJSON())).not.toContain('assets/a.mp4')
+  rememberMedia()
+})
     expect(element.querySelector('.editor-search-split')).toBeTruthy()
   } finally {
     localStorage.removeItem('onebox.sourceSearch.recent')

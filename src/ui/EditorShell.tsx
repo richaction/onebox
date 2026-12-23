@@ -53,7 +53,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' | 'edit' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'animation' | 'export' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'copy-merged' | 'animation' | 'export' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -251,7 +251,10 @@ export default function EditorShell(props: {
       const animated = block && markedVideo(block)?.animated
       actions.push({ label: animated ? t('Show as video') : t('Show as animated image'), search: '', icon: '↻', mediaAction: 'animation' })
     }
-    if (media.kind === 'video' && media.exportVideo) actions.push(exportVideoAction)
+    if (media.kind === 'video' && media.exportVideo) {
+      actions.push(media.copyMerged ? { ...exportVideoAction, label: t('Merge and export') } : exportVideoAction)
+      if (media.copyMerged) actions.push({ label: t('Merge and copy'), search: '', icon: 'copy', mediaAction: 'copy-merged' })
+    }
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
@@ -503,6 +506,8 @@ export default function EditorShell(props: {
       const { kind, href, pos, openPreview, snapshot } = current.media
       if (item.mediaAction === 'remove') {
         if (pos !== undefined) removeMediaReference(editor.view, pos)
+      } else if (item.mediaAction === 'copy-merged') {
+        if (current.media.kind === 'video') current.media.copyMerged?.()
       } else if (item.mediaAction === 'animation') {
         if (pos !== undefined) toggleAnimation(editor.view, pos)
       } else if (item.mediaAction === 'export') {

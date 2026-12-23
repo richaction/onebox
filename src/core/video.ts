@@ -307,7 +307,13 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   card.className = 'video-card'
   card.dataset.videoHref = asset.href
   const actions: { kind: 'video'; href: string } & VideoActions = { kind: 'video', href: asset.href }
-  if (editor) registerMediaTarget(card, actions, editor.getPos)
+  if (editor) {
+    registerMediaTarget(card, actions, editor.getPos)
+    actions.block = () => {
+      const pos = editor.getPos()
+      return pos === undefined ? undefined : editor.view.state.doc.nodeAt(pos)?.toJSON()
+    }
+  }
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
   if (asset.animated) frame.classList.add('animation-frame')

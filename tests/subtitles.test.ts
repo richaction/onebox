@@ -165,7 +165,7 @@ it('offers export in the editor video context menu and surfaces failures on the 
     afterUiEvent(() => offset[1].click())
     expect(document.querySelector('.block-menu-submenu .video-cc-offset')?.textContent).toContain('+100 ms')
     const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-popup [role="option"]')]
-      .find(button => button.textContent?.trim() === '导出')
+      .find(button => button.textContent?.trim() === '合并并导出')
     expect(item).toBeTruthy()
     afterUiEvent(() => item!.click())
     await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('无法写入'))
@@ -200,8 +200,8 @@ it('exports from the preview context menu with the current CC selection, timing 
     button('+').click()
     expect(card.querySelector('.video-cc')).toBeNull()
     card.querySelector('video')!.dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true }))
-    button('导出').dispatchEvent(new FocusEvent('blur'))
-    button('导出').click()
+    button('合并并导出').dispatchEvent(new FocusEvent('blur'))
+    button('合并并导出').click()
     expect(card.querySelector<HTMLElement>('.video-cc-menu')!.hidden).toBe(true)
     const meter = card.querySelector<HTMLProgressElement>('.video-export-status progress')!
     expect(meter.hasAttribute('value')).toBe(false)
@@ -269,7 +269,7 @@ it('cancels a video export outside CC and restores the context action', async ()
     expect(actions.exportVideo).toBeUndefined()
     await vi.waitFor(() => expect(calls).toHaveBeenCalledWith('export_video', expect.anything()))
     card.querySelector<HTMLButtonElement>('.video-export-status button')!.click()
-    await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('已取消视频导出'))
+    await vi.waitFor(() => expect(card.querySelector('.video-export-status')?.textContent).toContain('已取消'))
     expect(calls).toHaveBeenCalledWith('cancel_media_import', { id: (calls.mock.calls[1][1] as { id: string }).id })
     expect(actions.exportVideo).toBeTruthy()
   } finally { destroy() }
