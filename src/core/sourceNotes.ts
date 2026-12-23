@@ -1,6 +1,4 @@
 import type { JSONContent } from '@tiptap/core'
-import { schema } from './schema'
-import { serializeDocument } from './serializeDocument'
 import { isAnimation, resolveSourceVideo, sourceByline, videoLink, videoWatchPage, type SearchItem } from '../io/siteSearch'
 import { desktopAttachments } from '../io/tauri'
 import { videoParagraph } from './video'
@@ -98,26 +96,4 @@ const noteDate = (now: Date) => [now.getFullYear(), now.getMonth() + 1, now.getD
 
 export function prepareSourceNote(keyword: string, root?: string, now = new Date()) {
   return invoke<string>('append_source_note', { root, date: noteDate(now), keyword, content: '' })
-}
-
-export async function appendSourceNotes(items: SearchItem[], root?: string, now = new Date(), job?: SourceDownload) {
-  const date = noteDate(now)
-  const topics = new Map<string, SearchItem[]>()
-  for (const item of items) {
-    const group = topics.get(item.keyword) ?? []
-    group.push(item)
-    topics.set(item.keyword, group)
-  }
-  const paths: string[] = []
-  for (const [keyword, group] of topics) {
-    const append = (content: string) => invoke<string>('append_source_note', { root, date, keyword, content })
-    job?.signal.throwIfAborted()
-    const blocks = job && group.some(row => row.media?.length)
-      ? await downloadSourceBlocks(group, await append(''), job)
-      : sourceBlocks(group)
-    const content = await serializeDocument(schema.nodeFromJSON({ type: 'doc', content: blocks }))
-    job?.signal.throwIfAborted()
-    paths.push(await append(content))
-  }
-  return paths
 }

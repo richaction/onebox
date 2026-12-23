@@ -127,7 +127,7 @@ pub(crate) fn copy_with_hash(
     Ok(hex::encode(hash.finalize()))
 }
 
-pub(crate) const ASSET_HASH_LEN: usize = 12;
+const ASSET_HASH_LEN: usize = 12;
 
 /// Asset file name: a short prefix of the content hash. The full hash is still
 /// used to verify content, so a prefix collision fails instead of overwriting.

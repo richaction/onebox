@@ -7,11 +7,6 @@ import { selectionType } from './selectionType'
 
 const isGroup = (node: Node) => node.type.name === 'viewportGroup'
 
-function documentBlock($pos: ResolvedPos) {
-  const depth = $pos.depth > 0 && isGroup($pos.node(1)) ? 1 : 0
-  return $pos.doc.resolve($pos.posAtIndex($pos.index(depth), depth))
-}
-
 function isDocumentBlockStart($pos: ResolvedPos) {
   return ($pos.depth === 0 || ($pos.depth === 1 && isGroup($pos.parent))) &&
     $pos.nodeAfter && !isGroup($pos.nodeAfter) && NodeSelection.isSelectable($pos.nodeAfter)
@@ -61,12 +56,6 @@ class BlockRangeBookmark implements SelectionBookmark {
   }
 }
 
-export function extendBlockSelection(anchor: NodeSelection, target: NodeSelection) {
-  if (anchor.from === target.from) return anchor
-  return ListRowsSelection.between(anchor.$from, target.$from)
-    ?? BlockRangeSelection.between(documentBlock(anchor.$from), documentBlock(target.$from))
-}
-
 export function isBlockSelection(selection: Selection) {
   return selection instanceof BlockRangeSelection || selection instanceof ListRowsSelection ||
     (selection instanceof NodeSelection && selection.node.isBlock)
@@ -107,31 +96,6 @@ export function imageRangeSelectionPlugin() {
         return selectedImages(selection) ? { 'data-image-range': '' } : {}
       },
       decorations({ selection }) { return selectedImages(selection) },
-    },
-  })
-}
-
-export function blockRangeSelectionPlugin() {
-  let cache: { selection: BlockRangeSelection; decorations: DecorationSet } | undefined
-  return new Plugin({
-    props: {
-      attributes(state): Record<string, string> {
-        return isBlockSelection(state.selection) ? { 'data-block-selection': '' } : {}
-      },
-      decorations({ doc, selection }) {
-        if (!(selection instanceof BlockRangeSelection)) return null
-        if (cache?.selection === selection) return cache.decorations
-        const blocks: Decoration[] = []
-        doc.nodesBetween(selection.from, selection.to, (node, pos) => {
-          if (isGroup(node)) return true
-          const edge = pos === selection.first.pos ? 'start' : pos === selection.last.pos ? 'end' : 'middle'
-          blocks.push(Decoration.node(pos, pos + node.nodeSize, { 'data-block-range-selected': edge }))
-          return false
-        })
-        const decorations = DecorationSet.create(doc, blocks)
-        cache = { selection, decorations }
-        return decorations
-      },
     },
   })
 }

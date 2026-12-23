@@ -245,7 +245,6 @@ pub fn run() {
             workspace::create_workspace_entry,
             workspace::source_notes::append_source_note,
             workspace::trash_workspace_entry,
-            workspace::asset_cleanup::workspace_unused_assets,
             workspace::asset_check::check_workspace_assets,
             workspace::asset_check::trash_unused_assets,
             workspace::open_workspace_attachment,
