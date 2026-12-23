@@ -463,6 +463,13 @@ export default function EditorShell(props: {
   const runItem = (index: number, child = false) => {
     const current = currentPopup
     const item = child ? children()[index] : items()[index]?.item
+    if (item && 'ai' in item && item.ai === 'quote') {
+      // As good as the AI button: nothing about the document keeps the sidebar from opening.
+      const { range, kind } = current?.contextMenu ?? {}
+      closeMenu()
+      props.onQuoteSelection?.(range, kind)
+      return
+    }
     const editor = handle?.editor
     if (!current || !item || !editor || editor.view.composing || current.selection.$from.doc !== editor.state.doc) return
     if ('gallery' in item) {
@@ -546,9 +553,7 @@ export default function EditorShell(props: {
     closeMenu()
     if ('ai' in item) {
       const { range, kind } = current.contextMenu ?? {}
-      if (item.ai === 'quote') {
-        props.onQuoteSelection?.(range, kind)
-      } else if (range) startInlineEdit(range, kind)
+      if (range) startInlineEdit(range, kind)
       return
     }
     if ('attachment' in item) {
