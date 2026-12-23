@@ -13,6 +13,8 @@ export type AiModel = {
 type UsageWindow = { usedPercent: number; windowDurationMins?: number | null; resetsAt?: number | null }
 export type AiUsage = { limitId?: string | null; primary?: UsageWindow | null; secondary?: UsageWindow | null }
 type AssistantItem = { type: string; id: string; text: string; phase?: string }
+/** One thing the AI did on the way to its answer: the text is a summary, a query or an address. */
+export type AiStep = { id: string; kind: 'thinking' | 'search' | 'page' | 'find'; text: string; done: boolean; failed?: boolean }
 export type AiEvent =
   | { method: 'account/updated' | 'disconnected' }
   | { method: 'account/login/completed'; params: { loginId: string | null; success: boolean; error?: string } }
@@ -20,6 +22,7 @@ export type AiEvent =
   | { method: 'turn/started' | 'turn/completed'; params: { threadId: string; turn: { id: string; status: string; error?: { message: string } } } }
   | { method: 'item/agentMessage/delta'; params: { threadId: string; turnId: string; itemId: string; delta: string } }
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
+  | { method: 'item/step'; params: { threadId: string; turnId: string; step: AiStep | { id: string; delta: string } } }
 
 export type Purpose = 'layout' | 'subtitles' | 'translation' | 'queries' | 'briefing' | 'match' | 'topic' | 'posts' | 'senses' | 'discover' | 'extract' | 'research' | 'review'
 

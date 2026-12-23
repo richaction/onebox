@@ -17,7 +17,7 @@ it.each([
   { reference: 1, kind: 'page', marker: 'p .editor-ai-added', markdown: '# 标题\n\n第一段旧内容。\n\n第二段旧内容。',
     proposal: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。',
     result: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。' },
-] as const)('previews a sidebar revision before saving ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
+] as const)('writes a finished revision into the document and can take it back ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
   let receive!: (event: AiEvent) => void
   const mocks = [
     vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} }),
@@ -57,26 +57,33 @@ it.each([
       }) },
     } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-    expect(page.querySelector(marker)).not.toBeNull()
+    // Written at once, without a preview to confirm.
+    expect(page.querySelector(marker)).toBeNull()
+    expect(handle.toMarkdown()).toBe(result)
+    expect(onUpdate).toHaveBeenCalledOnce()
     expect(host.querySelector('.ai-change')?.textContent).toContain('已生成建议')
-    expect(host.querySelector('.ai-change pre')).toBeNull()
+    expect(host.querySelector('.ai-change')?.textContent).toContain('已应用到文档')
+    afterUiEvent(() => action('恢复原文')!.click())
+    expect(handle.toMarkdown()).toBe(markdown)
+
+    // Taken back, it can still be compared and applied again.
+    onUpdate.mockClear()
+    afterUiEvent(() => action('查看建议')!.click())
+    expect(page.querySelector(marker)).not.toBeNull()
     if (kind === 'page') {
-      expect(page.querySelectorAll('p .editor-ai-removed')).toHaveLength(2)
-      expect(page.querySelector('.editor-ai-added strong')?.textContent).toBe('新')
+      // Only the blocks in view are drawn again, so look at one of the two changed paragraphs.
+      expect(page.querySelector('p .editor-ai-removed')?.textContent).toBe('旧')
+      expect(page.querySelector('p .editor-ai-added')?.textContent).toBe('新')
       expect(page.querySelector('.editor-ai-block-change')?.textContent).toBe('补充段落。')
       expect(page.querySelector('h1 .editor-ai-removed')).toBeNull()
     }
     expect(handle.toMarkdown()).toBe(markdown)
-    expect(onUpdate).not.toHaveBeenCalled()
-
     afterUiEvent(() => action('隐藏差异')!.click())
     expect(page.querySelector(marker)).toBeNull()
     expect(onUpdate).not.toHaveBeenCalled()
     afterUiEvent(() => action('显示差异')!.click())
     afterUiEvent(() => action('✓ 确认')!.click())
-    expect(page.querySelector(marker)).toBeNull()
     expect(handle.toMarkdown()).toBe(result)
-    expect(onUpdate).toHaveBeenCalledOnce()
     afterUiEvent(() => action('恢复原文')!.click())
     expect(handle.toMarkdown()).toBe(markdown)
     if (reference && kind === 'selection') {
@@ -490,4 +497,63 @@ it('requests the Fast tier only when Fast mode is on and the model has it', asyn
   expect(serviceTier(model, true)).toBe('priority')
   expect(serviceTier(model, false)).toBeUndefined()
   expect(serviceTier({ model: 'n' }, true)).toBeUndefined()
+})
+
+it('shows the steps while it works, writes into an empty document and folds the steps afterwards', async () => {
+  let receive!: (event: AiEvent) => void
+  vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} })
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
+  vi.spyOn(ai, 'usage').mockResolvedValue({})
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }])
+  vi.spyOn(ai, 'newThread').mockResolvedValue('thread')
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+  const start = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+  const host = document.body.appendChild(document.createElement('div'))
+  const page = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: page, scrollRoot: page, markdown: '', onUpdate: vi.fn() })
+  const dispose = render(() => createComponent(AiSidebar, {
+    open: true, loading: false, title: '空.md', history: { active: 0, next: 0, conversations: [] },
+    editor: () => handle.editor, quote: undefined, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
+  }), host)
+  const step = (value: Extract<AiEvent, { method: 'item/step' }>['params']['step']) =>
+    afterUiEvent(() => receive({ method: 'item/step', params: { threadId: 'thread', turnId: 'turn', step: value } }))
+  const text = () => host.querySelector('.ai-process')!.textContent
+  try {
+    const input = host.querySelector<HTMLTextAreaElement>('[aria-label="向 AI 提问"]')!
+    input.value = '分析网站并写到文档'
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    const send = () => host.querySelector<HTMLButtonElement>('.ai-send')!
+    await vi.waitFor(() => expect(send().disabled).toBe(false))
+    afterUiEvent(() => send().click())
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+    expect(text()).toContain('正在思考…')
+    step({ id: 'r', kind: 'thinking', text: '', done: false })
+    step({ id: 'r', delta: '**看首页**\n\n先读' })
+    step({ id: 'r', delta: '官网。' })
+    expect(host.querySelector('.ai-process strong')?.textContent).toBe('看首页')
+    expect(host.querySelector('.ai-process p')?.textContent).toBe('先读官网。')
+    step({ id: 's', kind: 'search', text: '', done: false })
+    expect(text()).toContain('正在搜索网页…')
+    step({ id: 's', kind: 'search', text: 'spacewrite', done: true })
+    step({ id: 'p', kind: 'page', text: 'https://www.example.com/about', done: true })
+    expect([...host.querySelectorAll('.ai-process li')].map(el => el.textContent)).toEqual(['看首页先读官网。', '搜索 spacewrite', '阅读 example.com/about'])
+    // Another conversation's steps stay out.
+    afterUiEvent(() => receive({ method: 'item/step', params: { threadId: 'other', turnId: 'x', step: { id: 'o', kind: 'search', text: '别处', done: true } } }))
+    expect(text()).not.toContain('别处')
+    receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+      item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '已写入分析。', revision: { reference: null, markdown: '# 分析\n\n正文', placement: 'below' } }) } } })
+    afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    expect(handle.toMarkdown().trim()).toBe('# 分析\n\n正文')
+    expect(text()).toMatch(/^用时 \d+ 秒$/)
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-process-heading')!.click())
+    expect(host.querySelectorAll('.ai-process li')).toHaveLength(3)
+    handle.editor.commands.undo()
+    expect(handle.toMarkdown().trim()).toBe('')
+  } finally {
+    dispose()
+    handle.destroy()
+    host.remove()
+    page.remove()
+    vi.restoreAllMocks()
+  }
 })

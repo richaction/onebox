@@ -260,7 +260,7 @@ function resolve(editor: Editor, id: number | undefined) {
   return resolveAnchor(editor.state, id)
 }
 
-export function aiReferenceRange(editor: Editor, reference: AiReference) {
+export function aiReferenceRange(editor: Editor, reference: Pick<AiReference, 'anchor'>) {
   return resolve(editor, reference.anchor)
 }
 

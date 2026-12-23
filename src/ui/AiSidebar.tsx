@@ -4,12 +4,13 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
-  applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
+  aiReferenceRange, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, showAiRevisionPreview, undoAiRevision,
   type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
-import { ai, type AiAccount, type AiEvent, type AiModel, type AiUsage } from '../io/ai'
+import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
 import AiComposerControls from './AiComposerControls'
+import AiProcess from './AiProcess'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
 import AiConversationMenu from './AiConversationMenu'
 import WorkspaceResizeHandle, { initialSidebarWidth } from './WorkspaceResizeHandle'
@@ -21,6 +22,9 @@ type Message = {
   text: string
   request: Request
   status?: 'working' | 'done' | 'stopped' | 'failed'
+  steps?: AiStep[]
+  started?: number
+  ended?: number
   revision?: AiRevision
   undo?: AiUndo
   change?: 'applied' | 'dismissed' | 'undone'
@@ -38,6 +42,16 @@ type Job = {
   items: Map<string, string>
   final?: string
   latest?: string
+}
+
+/** Adds a step, or brings one that was announced before up to date. */
+function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) {
+  const known = steps.find(({ id }) => id === step.id)
+  if (!('delta' in step)) {
+    if (known) Object.assign(known, step, { text: step.text || known.text })
+    else steps.push(step)
+  } else if (known) known.text += step.delta
+  else steps.push({ id: step.id, kind: 'thinking', text: step.delta, done: false })
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -255,11 +269,11 @@ export default function AiSidebar(props: {
     const raw = current.final ?? current.latest ?? ''
     const output = status === 'done' ? decodeAiAnswer(raw) : { answer: partialAiAnswer(raw) }
     updateMessage(current.index, {
-      text: output.answer, revision: output.revision, status,
+      text: output.answer, revision: output.revision, status, ended: Date.now(),
       error: error ?? (status === 'done' && !output.answer && !output.revision ? t('No response. Try again.') : undefined),
     })
     const message = messages[current.index]
-    if (output.revision && props.open && message) previewRevision(current.index, undefined, { ...message, revision: output.revision })
+    if (output.revision && message) writeRevision(current.index, { ...message, revision: output.revision })
     scrollLatest()
   }
 
@@ -309,6 +323,12 @@ export default function AiSidebar(props: {
           if (next) updateMessage(current.index, { text: next })
           scrollLatest()
         })
+        return
+      }
+      case 'item/step': {
+        const { step } = event.params
+        setMessages((draft) => { if (draft[current.index]) addStep(draft[current.index].steps ??= [], step) })
+        scrollLatest()
         return
       }
       case 'item/completed':
@@ -418,7 +438,7 @@ export default function AiSidebar(props: {
     const request = { text, references: references(), insertion: captureAiInsertion(editor) }
     const index = messages.length
     setMessages((draft) => {
-      draft.push({ role: 'user', text, request }, { role: 'assistant', text: '', request, status: 'working' })
+      draft.push({ role: 'user', text, request }, { role: 'assistant', text: '', request, status: 'working', started: Date.now() })
     })
     setDraft('')
     setConversationUpdatedAt(Date.now())
@@ -431,7 +451,7 @@ export default function AiSidebar(props: {
     const message = messages[index]
     if (!message || job || working() || !account() || !selectedModel()) return
     clearRevisionPreview()
-    updateMessage(index, { text: '', status: 'working', revision: undefined, error: undefined, previewHidden: undefined })
+    updateMessage(index, { text: '', status: 'working', steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined })
     void generate(message.request, index)
   }
 
@@ -513,11 +533,34 @@ export default function AiSidebar(props: {
     clearAiRevisionPreview(preview.editor, previewOwner)
   }
 
+  const usualMethod = (revision: AiRevision, reference?: AiReference): AiRevisionMethod =>
+    reference?.anchor && !reference.shortened && revision.placement !== 'below' ? 'replace' : 'below'
+
+  /** Puts a finished change into the document. One that no longer fits is offered as a preview instead. */
+  function writeRevision(index: number, message: Message) {
+    const editor = props.editor()
+    const { revision } = message
+    if (!editor || !revision) return
+    const reference = changeReference(message)
+    clearRevisionPreview()
+    let undo: AiUndo | undefined
+    try { undo = applyAiRevision(editor, revision, usualMethod(revision, reference), reference, message.request.insertion) }
+    catch { /* The preview says what is wrong. */ }
+    if (!undo) {
+      if (props.open) previewRevision(index, undefined, message)
+      return
+    }
+    updateMessage(index, { undo: markRaw(undo), change: 'applied' })
+    const range = aiReferenceRange(editor, { anchor: undo.anchor })
+    const changed = range && editor.view.nodeDOM(range.from)
+    if (changed instanceof HTMLElement) changed.scrollIntoView?.({ block: 'nearest' })
+  }
+
   function previewRevision(index: number, requestedMethod?: AiRevisionMethod, message = messages[index]) {
     const editor = props.editor()
     if (!editor || !message?.revision || message.change) return
     const reference = changeReference(message)
-    const method = requestedMethod ?? (reference?.anchor && !reference.shortened && message.revision.placement !== 'below' ? 'replace' : 'below')
+    const method = requestedMethod ?? usualMethod(message.revision, reference)
     clearRevisionPreview()
     try {
       if (showAiRevisionPreview(editor, previewOwner, message.revision, method, reference, message.request.insertion)) {
@@ -703,6 +746,8 @@ export default function AiSidebar(props: {
           <article class={['ai-message', { 'ai-message-user': message().role === 'user' }]}>
             <Show when={message().role === 'user'} fallback={
               <>
+                <Show when={message().started}>{started => <AiProcess steps={message().steps ?? []} working={message().status === 'working'}
+                  writing={!!message().text} started={started()} ended={message().ended} />}</Show>
                 <div class={message().revision ? 'ai-change' : undefined}>
                   <Show when={message().status === 'working'} fallback={
                     <Show when={message().text}>
@@ -714,7 +759,7 @@ export default function AiSidebar(props: {
                         }} />
                     </Show>
                   }>
-                    <div class="ai-stream" aria-live="off">{message().text || t('Generating…')}</div>
+                    <div class="ai-stream" aria-live="off">{message().text}</div>
                   </Show>
                   <Show when={message().status === 'stopped'}><div class="ai-message-status">{t('Stopped')}</div></Show>
                   <Show when={message().error}><div class="ai-message-status ai-error" role="status">{message().error}</div></Show>
