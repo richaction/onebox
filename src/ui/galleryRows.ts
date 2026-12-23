@@ -16,8 +16,9 @@ export function fitRows(ratios: readonly number[], width: number, height: number
       const full = (width - gap * (end - from - 1)) / sum
       // More images only make the row lower; one alone is always allowed.
       if (from < end - 1 && full < height * 0.4) break
-      // A last row that would have to grow a lot stays at the usual height, left-aligned.
-      const short = end === count && full > height * 1.25
+      // A last row that nearly fills the width does so, or it looks misaligned. One that
+      // would have to grow a lot stays at the usual height, left-aligned.
+      const short = end === count && full > height * 1.5
       const penalty = short ? 0.3 * (1 - height / full) : Math.log2(full / height) ** 2
       if (cost[from] + penalty >= cost[end]) continue
       cost[end] = cost[from] + penalty

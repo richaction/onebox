@@ -1691,7 +1691,8 @@ body {
   /* A block first child: absolutely placed, it keeps its static top, the heading's first line. */
   display: block;
   position: absolute;
-  inset-inline-end: calc(100% + 10px);
+  /* Beyond the fold arrow. */
+  inset-inline-end: calc(100% + 28px);
   box-sizing: border-box;
   block-size: 18px;
   margin-block-start: calc((var(--ob-heading-line) - 18px) / 2);
@@ -3885,7 +3886,18 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 /* Keep the zero-height wrapper in flow for the virtual viewport's position lookup. */
 .ProseMirror .onebox-block.md-heading-hidden { height: 0 !important; overflow: clip; visibility: hidden; }
 .ProseMirror .viewport-group > .md-heading-hidden { display: none !important; }
-.md-fold { vertical-align: middle; margin-inline-end: 2px; }
+/* In the page margin beside the heading's first line, so that headings and text share one edge. */
+.md-fold {
+  position: absolute;
+  inset-inline-end: calc(100% + 4px);
+  inline-size: 22px;
+  block-size: 22px;
+  margin-block-start: calc((var(--ob-heading-line) - 22px) / 2);
+}
+@media (max-width: 600px) {
+  /* The page margin is too narrow to hold it. */
+  .md-fold { position: static; margin-block-start: 0; margin-inline-end: 2px; vertical-align: middle; }
+}
 .md-fold::before {
   content: '';
   width: 6px;

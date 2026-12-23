@@ -35,3 +35,12 @@ it('leaves a lone image at the usual height and fits a panorama to the page', ()
   expect(fitRows([8], 1152, 240, 4)).toEqual([1152])
   expect(fitRows([], 1152, 240, 4)).toEqual([])
 })
+
+it('fills the width with a last row that is nearly full, like the rows above it', () => {
+  const landscape = 1.767, portrait = 0.5625
+  const found = rows([landscape, landscape, portrait, landscape], 691, 300, 12)
+  expect(found.map(row => row.count)).toEqual([1, 2, 1])
+  for (const row of found) expect(row.used).toBeGreaterThan(690)
+  // On a wide page the same video would become huge, so it keeps its size.
+  expect(fitRows([landscape], 1152, 300, 12)[0]).toBeCloseTo(530, 0)
+})
