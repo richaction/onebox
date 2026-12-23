@@ -671,6 +671,7 @@ export const zhCN = {
   'Use your X email, username or phone. If you signed up with Google or Apple and need an X password, choose “Forgot password?” on X.': '请用 X 绑定的邮箱、用户名或手机号登录。通过 Google 或 Apple 注册且没有 X 密码？可在 X 选择「忘记密码」设置。',
   'Scan with Zhihu': '用知乎 App 扫码',
   'Copy selected sources': '复制所选资料',
+  'This content is only visible after signing in to {0}.': '这条内容需要登录{0}才能查看。',
   'Sign in on {0}': '登录{0}',
   'X may restrict accounts for automated access. You can paste a public post link without signing in.': 'X 可能限制自动访问的账号。粘贴公开帖子链接可免登录读取。',
   'Searching…': '正在搜索…',

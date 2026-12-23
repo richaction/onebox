@@ -1,3 +1,4 @@
+import { signInReason, signInSite } from './SiteLogin'
 import { nativeMessage } from '../i18n/native'
 import { t } from '../i18n'
 // The image picking tray: every candidate image downloads into a private staging
@@ -238,7 +239,8 @@ export function openImageTray(options: { id: string; text: string; initialIndex:
     desktopAttachments.stageImages(options.text, options.id, true, onEvent).then(count => {
       if (!settled && !count) status.textContent = t('No downloadable images at this URL')
     }, error => {
-      if (!settled) status.textContent = String(error instanceof Error ? error.message : error)
+      const site = signInSite(error)
+      if (!settled) status.textContent = site ? signInReason(site) : String(error instanceof Error ? error.message : error)
     })
   })
 }

@@ -90,6 +90,7 @@ mod platform {
         static ZHIHU_DETAIL: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_POST: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -312,6 +313,11 @@ mod platform {
     }
 
     async fn load_source(app: AppHandle, url: Url, login: Option<Bounds>, slot: Slot) -> Result<(), String> {
+        let script = login.is_some().then_some(include_str!("site-login.js"));
+        load_with(app, url, login, slot, script).await
+    }
+
+    async fn load_with(app: AppHandle, url: Url, login: Option<Bounds>, slot: Slot, script: Option<&'static str>) -> Result<(), String> {
         on_main(&app.clone(), move |mtm| {
             clear_search(slot);
             let (parent, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
@@ -321,15 +327,16 @@ mod platform {
             // Leave proxyConfigurations unset. Login and search use the same
             // system proxy rules (including PAC and exceptions) and site store.
             unsafe { config.setWebsiteDataStore(&data_store(mtm)) };
-            if login.is_some() {
-                let source = NSString::from_str(include_str!("site-login.js"));
+            if let Some(source) = script {
+                let source = NSString::from_str(source);
                 unsafe {
                     let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                         WKUserScript::alloc(mtm), &source, WKUserScriptInjectionTime::AtDocumentStart, true,
                     );
                     config.userContentController().addUserScript(&script);
                 }
-            } else {
+            }
+            if login.is_none() {
                 unsafe { config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All) };
             }
             let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect, &config) };
@@ -392,6 +399,45 @@ mod platform {
         }).await.unwrap_or(Ok(None));
         on_main(&app, move |_| clear_search(slot)).await?;
         result
+    }
+
+    // Open one X post in the reader's own session.
+    pub async fn x_post(app: &AppHandle, page: &str, article: bool, stop: &std::sync::atomic::AtomicBool) -> Result<Option<serde_json::Value>, String> {
+        static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        // An article needs the whole post, which takes longer than its media alone.
+        let read = format!("window.__oneboxArticle = {article};\n{}", include_str!("x-post-read.js"));
+        let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
+        let _lock = READER.lock().await;
+        if stopped() { return Ok(None) }
+        let url = Url::parse(page).map_err(|e| e.to_string())?;
+        load_with(app.clone(), url, None, &X_POST, Some(include_str!("x-post-capture.js"))).await?;
+        let mut state = None;
+        for _ in 0..160 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if stopped() { break }
+            let (send, receive) = oneshot::channel();
+            let read = read.clone();
+            on_main(app, move |_| X_POST.with(|slot| {
+                let view = slot.borrow();
+                let Some(view) = view.as_ref() else { return };
+                let send = RefCell::new(Some(send));
+                let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {
+                    let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string());
+                    if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
+                });
+                unsafe { view.web.evaluateJavaScript_completionHandler(&NSString::from_str(&read), Some(&handler)) };
+            })).await?;
+            let raw = tokio::time::timeout(std::time::Duration::from_secs(3), receive).await.ok().and_then(Result::ok).flatten();
+            if let Some(value) = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) {
+                state = Some(value);
+                break;
+            }
+        }
+        on_main(app, |_| clear_search(&X_POST)).await?;
+        let Some(mut state) = state else { return Ok(None) };
+        if state["login"] == true { return Err("site-login:x".into()) }
+        if state["missing"] == true { return Err("你的 X 账号也看不到这条帖子，它可能已删除、限制了可见范围，或被敏感内容设置隐藏".into()) }
+        Ok(Some(state["post"].take()))
     }
 
     // Read a question or search page for the daily brief. It has a view of its
@@ -619,11 +665,12 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
             return platform::search(app, &site, parse(home)?, None).await;
         }
         if let Some(id) = question {
-            if site != "zhihu" || login.is_some() || id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            if site != "zhihu" || id.is_empty() || id.len() > 20 || !id.bytes().all(|b| b.is_ascii_digit()) {
                 return Err("无效的资料链接".into());
             }
             let url = parse(&format!("https://www.zhihu.com/question/{id}"))?;
-            return platform::search(app, &site, url, None).await;
+            // In the sign-in window, this page asks a flagged visitor for the human check.
+            return platform::search(app, &site, url, login).await;
         }
         let address = match (site.as_str(), login.is_some()) {
             ("x", true) => "https://x.com/i/flow/login",
@@ -667,6 +714,14 @@ pub async fn site_detail(app: AppHandle, href: String) -> Result<Option<String>,
     return platform::detail(app, url).await;
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, url); Ok(None) }
+}
+
+/// Reads a post in the X session of the search view. `None` when the page did not load.
+pub(crate) async fn x_post(app: &AppHandle, page: &str, article: bool, stop: &std::sync::atomic::AtomicBool) -> Result<Option<serde_json::Value>, String> {
+    #[cfg(target_os = "macos")]
+    return platform::x_post(app, page, article, stop).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, page, article, stop); Ok(None) }
 }
 
 fn topic_url(href: &str) -> Result<Url, String> {

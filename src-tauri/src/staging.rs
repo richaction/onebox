@@ -157,7 +157,7 @@ pub(crate) async fn stage_images(
             .map_err(|e| e.to_string())?;
         let task = StageTask { cancelled, network: OnceLock::new() };
         let scope = if all { onebox_video::images::Scope::All } else { onebox_video::images::Scope::Linked };
-        let urls = onebox_video::images::sources(&text, dir.path(), &task, scope)?;
+        let urls = crate::attachments::with_x_session(&app, &text, &task, || onebox_video::images::sources(&text, dir.path(), &task, scope))?;
         let count = urls.len();
         lock(&app).insert(job.clone(), Stage { dir, files: vec![None; count], urls });
         let _ = updates.send(StageEvent::Total { count });

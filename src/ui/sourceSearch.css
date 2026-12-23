@@ -189,41 +189,11 @@
 .source-actions { justify-content: space-between; padding: 9px 14px; border-top: 1px solid var(--ob-border); }
 .source-running { margin-inline-start: 8px; font-size: 12px; color: var(--ob-text-secondary); }
 .source-running button { width: auto; padding-inline: 8px; color: var(--ob-text); }
-.source-login {
-  width: min(620px, 94vw);
-  height: min(580px, 88vh);
-  padding: 0;
-  border: 1px solid var(--ob-border);
-  border-radius: 14px;
-  background: var(--ob-bg);
-  color: var(--ob-text);
-  overflow: hidden;
-}
-.source-login[open] { display: flex; flex-direction: column; }
-.source-login::backdrop { background: var(--ob-dialog-scrim); }
-.source-login-help {
-  margin: 0;
-  padding: 0 18px 10px;
-  color: var(--ob-text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.source-login-page { flex: 1; }
 @container (width < 560px) {
   .source-results { grid-template-columns: 1fr; grid-template-rows: 38% 1fr; }
   .source-list { border-right: 0; border-bottom: 1px solid var(--ob-border); }
 }
 
-.source-login.zhihu-login { width: min(364px, 94vw); height: min(384px, 92vh); background: white; color: #27282b; }
-.source-login.zhihu-full { width: min(960px, 96vw); height: min(740px, 94vh); }
-.zhihu-login .source-actions { padding: 10px; font-size: 12px; border: none; }
-.zhihu-login .source-actions strong { font-weight: 500; color: #696b72; }
-.zhihu-login .source-actions button { color: #42464d; }
-.zhihu-login button:enabled:hover { background: #f2f4f7; }
-.zhihu-instructions { display: grid; gap: 5px; text-align: center; margin-top: 8px; }
-.zhihu-instructions strong { font-size: 19px; letter-spacing: -.02em; }
-.zhihu-instructions span { font-size: 12px; color: #73777e; }
-.zhihu-login .zhihu-method { color: #1769cc; font-size: 13px; align-self: center; margin: 2px 0 14px; }
 
 .source-panel[hidden], .source-external-video img[hidden] { display: none; }
 .source-thumbnails { display: flex; gap: 4px; }

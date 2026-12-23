@@ -3,7 +3,7 @@ import { allStories, featured, foreign, headlineKey, hours, quoteSite, storyTitl
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
-import { createSiteLogin } from './SiteLogin'
+import { SignInPrompt } from './SiteLogin'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import './dailyNews.css'
 
@@ -84,7 +84,6 @@ export default function DailyNewsPanel(props: {
   explore: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
-  const { connect, Login } = createSiteLogin()
   let resume = untrack(() => props.resume)
   const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
   const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
@@ -149,6 +148,7 @@ export default function DailyNewsPanel(props: {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
+  const firstQuestion = () => allStories(current()).flatMap(story => story.listings).find(row => row.feed === 'zhihu')?.url.match(/\/question\/(\d+)/)?.[1]
   let scroller!: HTMLDivElement
   function actions() {
     const items: ContextAction[] = []
@@ -277,12 +277,11 @@ export default function DailyNewsPanel(props: {
           </div>
         </Show>
         <Show when={current() && current() === news.editions()[0] && ['login', 'blocked'].includes(news.analysis.status())}>
-          <div class="daily-info daily-reading" role="status">
-            {news.analysis.status() === 'login' ? t('Sign in to Zhihu to summarize the discussions.')
-              : t('Zhihu asks you to confirm that you are human. Reading has stopped.')}
-            <button type="button" onClick={async () => { if (await connect('zhihu', '')) news.analysis.retry() }}>
-              {news.analysis.status() === 'login' ? t('Sign in on {0}', siteName('zhihu')) : t('Verify on Zhihu')}
-            </button>
+          <div class="daily-reading">
+            <SignInPrompt site="zhihu" verify={news.analysis.status() === 'blocked' ? firstQuestion() : undefined} onDone={news.analysis.retry}
+              reason={news.analysis.status() === 'login' ? t('Sign in to Zhihu to summarize the discussions.')
+                : t('Zhihu asks you to confirm that you are human. Reading has stopped.')}
+              action={news.analysis.status() === 'login' ? undefined : t('Verify on Zhihu')} />
           </div>
         </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
@@ -353,6 +352,5 @@ export default function DailyNewsPanel(props: {
         }</For>
       </div>
     </div>
-    <Login />
   </section>
 }

@@ -1,0 +1,47 @@
+/* The site's page is a native view laid over .source-login-page, so that box must
+   never leave the window. It follows the window down to very small sizes. */
+.source-login {
+  box-sizing: border-box;
+  width: min(620px, calc(100vw - 32px));
+  height: min(700px, calc(100dvh - 32px));
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ob-border);
+  border-radius: 14px;
+  background: var(--ob-bg);
+  color: var(--ob-text);
+  font: 14px/1.5 system-ui;
+  overflow: hidden;
+}
+.source-login[open] { display: flex; flex-direction: column; }
+.source-login::backdrop { background: var(--ob-dialog-scrim); }
+.source-login button { padding: 5px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.source-login button:enabled:hover { background: var(--ob-bg-hover); }
+.source-login .source-actions { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 6px; padding: 9px 14px; border: 0; }
+.source-login .source-actions strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-login-help { flex: none; margin: 0; padding: 0 18px 10px; color: var(--ob-text-secondary); font-size: 12px; line-height: 1.5; }
+.source-login-page { flex: 1; min-width: 0; min-height: 0; }
+
+.source-login.zhihu-login { width: min(364px, calc(100vw - 32px)); height: min(400px, calc(100dvh - 32px)); background: white; color: #27282b; }
+.source-login.zhihu-full { width: min(960px, calc(100vw - 32px)); height: min(740px, calc(100dvh - 32px)); }
+.zhihu-login .source-actions { padding: 10px; font-size: 12px; }
+.zhihu-login .source-actions strong { font-weight: 500; color: #696b72; }
+.zhihu-login .source-actions button { color: #42464d; }
+.zhihu-login button:enabled:hover { background: #f2f4f7; }
+.zhihu-instructions { display: grid; flex: none; gap: 5px; text-align: center; margin-top: 8px; }
+.zhihu-instructions strong { font-size: 19px; letter-spacing: -.02em; }
+.zhihu-instructions span { font-size: 12px; color: #73777e; }
+.zhihu-login .zhihu-method { flex: none; color: #1769cc; font-size: 13px; align-self: center; margin: 2px 0 14px; }
+
+/* Leave a short window to the page itself. */
+@media (max-height: 460px) {
+  .source-login-help, .zhihu-instructions { display: none; }
+  .source-login .source-actions { padding-block: 4px; }
+  .zhihu-login .zhihu-method { margin-bottom: 4px; }
+}
+
+.sign-in-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
+.sign-in-prompt button { padding: 4px 10px; border: 1px solid var(--ob-border); border-radius: 6px; background: transparent; color: var(--ob-text); font: inherit; cursor: pointer; }
+.sign-in-prompt button:hover { background: var(--ob-bg-hover); }

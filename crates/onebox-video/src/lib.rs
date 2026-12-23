@@ -40,13 +40,6 @@ pub trait Task {
     fn step(&self, _done: usize, _total: usize) {}
 }
 
-/// Extra request options for JSON APIs; media downloads use the defaults.
-#[derive(Default)]
-struct Extra<'a> {
-    headers: &'a [String],
-    post: bool,
-}
-
 pub fn share_url(text: &str) -> Result<Url, String> {
     let text = text.replace(r"\:", ":");
     let start = text.find("https://").ok_or("请输入 HTTPS 视频链接")?;
@@ -86,7 +79,6 @@ fn public(ip: IpAddr) -> bool {
 fn request(
     url: &Url,
     referer: Option<&str>,
-    extra: &Extra,
     task: &dyn Task,
 ) -> Result<Easy, String> {
     if url.scheme() != "https"
@@ -99,11 +91,9 @@ fn request(
     let host = url.host_str().ok_or("链接缺少域名")?;
     // Only the fixed X metadata and media hosts may delegate DNS to a configured proxy.
     let proxy = match host {
-        "cdn.syndication.twimg.com"
-        | "pbs.twimg.com"
+        "pbs.twimg.com"
         | "video.twimg.com"
-        | "api.fxtwitter.com"
-        | "api.x.com" => task.x_proxy(),
+        | "api.fxtwitter.com" => task.x_proxy(),
         _ => None,
     };
     let mut easy = Easy::new();
@@ -123,17 +113,6 @@ fn request(
         easy.low_speed_time(Duration::from_secs(25))?;
         if let Some(origin) = referer {
             easy.referer(origin)?;
-        }
-        if !extra.headers.is_empty() {
-            let mut list = List::new();
-            for header in extra.headers {
-                list.append(header)?;
-            }
-            easy.http_headers(list)?;
-        }
-        if extra.post {
-            easy.post(true)?;
-            easy.post_fields_copy(b"")?;
         }
         easy.progress(true)?;
         Ok(easy)
@@ -173,20 +152,8 @@ fn http_error(status: u32) -> String {
 }
 
 fn fetch(
-    url: Url,
-    referer: Option<&str>,
-    file: &mut File,
-    limit: u64,
-    task: &dyn Task,
-    report: bool,
-) -> Result<Url, String> {
-    fetch_with(url, referer, &Extra::default(), file, limit, task, report)
-}
-
-fn fetch_with(
     mut url: Url,
     referer: Option<&str>,
-    extra: &Extra,
     file: &mut File,
     limit: u64,
     task: &dyn Task,
@@ -196,7 +163,7 @@ fn fetch_with(
         if task.cancelled() {
             return Err("已取消".into());
         }
-        let mut easy = request(&url, referer, extra, task)?;
+        let mut easy = request(&url, referer, task)?;
         file.set_len(0)
             .and_then(|_| file.seek(SeekFrom::Start(0)))
             .map_err(|e| e.to_string())?;
@@ -465,7 +432,7 @@ pub fn public_x_post(link: &str, task: &dyn Task) -> Result<Value, String> {
     let url = share_url(link)?;
     let (id, _) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
-    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| {
+    x::resolve(id, &mut file, task, |post| {
         let author = post["user"]["screen_name"].as_str().ok_or("拿不到帖子作者")?;
         let media = x::post_previews(post);
         let text = post["text"].as_str().unwrap_or_default();
@@ -484,7 +451,40 @@ pub fn x_playback(link: &str, task: &dyn Task) -> Result<Value, String> {
     let url = share_url(link)?;
     let (id, index) = x::post(&url, "video")?.ok_or("请输入公开 X 帖子链接")?;
     let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
-    x::resolve(id, &mut file, task, x::Provider::FxTwitter, |post| x::playback(post, index))
+    x::resolve(id, &mut file, task, |post| x::playback(post, index))
+}
+
+/// The post behind an X link. Other links have none.
+pub fn x_post_id(link: &str) -> Option<String> {
+    let url = share_url(link).ok()?;
+    ["video", "photo"].iter().find_map(|kind| x::post(&url, kind).ok().flatten()).map(|(id, _)| id.to_owned())
+}
+
+/// The post's own page. A short `/i/status` address costs another redirect.
+pub fn x_post_page(link: &str, id: &str) -> String {
+    let handle = share_url(link).ok()
+        .and_then(|url| url.path_segments()?.next().map(str::to_owned))
+        .filter(|name| name.len() <= 15 && !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .unwrap_or_else(|| "i".into());
+    format!("https://x.com/{handle}/status/{id}")
+}
+
+/// Look a post up once, without an account.
+pub fn x_lookup(id: &str, task: &dyn Task) -> Result<Value, String> {
+    x::lookup(id, &mut tempfile::tempfile().map_err(|e| e.to_string())?, task)
+}
+
+pub fn x_post_supplied(id: &str) -> bool {
+    x::is_supplied(id)
+}
+
+pub fn forget_x_post(id: &str) {
+    x::forget(id)
+}
+
+/// Hand over a post for the operations that follow. Media outside X's own hosts is still refused.
+pub fn supply_x_post(id: &str, post: Value) -> Result<(), String> {
+    x::supply(id, post)
 }
 
 /// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.

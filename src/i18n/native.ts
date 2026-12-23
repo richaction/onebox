@@ -219,7 +219,7 @@ const messages: Record<string, string> = {
   '无法解析 X 帖子': 'Cannot parse X post',
   '没有可用的视频封面': 'No video cover available',
   'X 帖子已解析，视频服务器返回 HTTP 403': 'X post resolved, but the video server returned HTTP 403',
-  '这条帖子被 X 标记为敏感内容，需要登录才能查看': 'X flagged this post as sensitive. Sign in to view it.',
+  '你的 X 账号也看不到这条帖子，它可能已删除、限制了可见范围，或被敏感内容设置隐藏': 'Your X account cannot see this post either. It may be deleted, restricted, or hidden by your sensitive content settings.',
   '无法读取这条公开 X 帖子': 'Cannot load public X post',
   '这条 X 链接没有可下载的公开视频': 'No public video to download from this X link',
   'X 未提供可下载的 MP4 视频': 'No downloadable MP4 provided by X',
@@ -271,8 +271,8 @@ const patterns: [RegExp, string, boolean?][] = [
 export function nativeMessage(value: string): string {
   if (locale !== 'en') return value
   if (Object.hasOwn(messages, value)) return messages[value]
-  const failure = /^X 解析失败（官方：(.+?)；FxTwitter：(.+)）$/u.exec(value)
-  if (failure) return `Could not resolve X post (X API: ${nativeMessage(failure[1])}, FxTwitter: ${nativeMessage(failure[2])})`
+  const lookup = /^FxTwitter 解析失败（(.+)）$/u.exec(value)
+  if (lookup) return `Could not resolve X post (FxTwitter: ${nativeMessage(lookup[1])})`
   for (const [pattern, template, translateStage] of patterns) {
     const match = pattern.exec(value)
     if (match) return template.replace(/\{(\d+)\}/g, (_, index) => {

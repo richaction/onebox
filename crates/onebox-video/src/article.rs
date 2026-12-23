@@ -1,18 +1,13 @@
 //! Read a public X Article or long post and normalize its body into neutral blocks.
 //!
-//! The body comes from FxTwitter first, with X's guest GraphQL API as a fallback.
+//! The body comes from FxTwitter, or from the post opened in the reader's own X session.
 //! Articles have Draft.js blocks. Long posts (Note Tweets) have a separate full text.
-use super::{fetch, fetch_with, images, prefix, x, Extra, Task, MAX_PAGE};
+use super::{fetch, images, prefix, x, Task};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
 use tempfile::NamedTempFile;
 use url::Url;
 
-/// Public bearer token of the x.com web client, used only to request a guest token.
-const BEARER: &str = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA";
-/// GraphQL query id of TweetResultByRestId. X rotates these; a stale id fails loudly.
-const QUERY_ID: &str = "qxWQxcMLiTPcavz9Qy5hwQ";
-const FEATURES: &str = r#"{"creator_subscriptions_tweet_preview_api_enabled":true,"premium_content_api_read_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"responsive_web_grok_analyze_button_fetch_trends_enabled":false,"responsive_web_grok_analyze_post_followups_enabled":false,"responsive_web_jetfuel_frame":false,"responsive_web_grok_share_attachment_enabled":false,"articles_preview_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"responsive_web_grok_show_grok_translated_post":false,"responsive_web_grok_analysis_button_from_backend":false,"creator_subscriptions_quote_tweet_preview_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":true,"payments_enabled":false,"profile_label_improvements_pcf_label_in_post_enabled":true,"rweb_tipjar_consumption_enabled":true,"verified_phone_label_enabled":false,"responsive_web_grok_image_annotation_enabled":false,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_enhance_cards_enabled":false,"responsive_web_twitter_article_notes_tab_enabled":true,"rweb_video_screen_enabled":false}"#;
 const MAX_IMAGES: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -112,7 +107,8 @@ struct Parsed {
     skipped: usize,
 }
 
-struct Source {
+/// An article or long post that was read, with its images still to download.
+pub struct Source {
     parsed: Parsed,
     author: Option<String>,
     published: Option<String>,
@@ -509,10 +505,6 @@ fn parse(article: &Value) -> Result<Parsed, String> {
     })
 }
 
-fn read_json(file: &mut NamedTempFile, what: &str) -> Result<Value, String> {
-    serde_json::from_reader(file.as_file_mut()).map_err(|_| format!("无法解析{what}返回的数据"))
-}
-
 fn fx_source(id: &str, value: &Value) -> Result<Source, String> {
     let status = &value["status"];
     let author = status["author"]["screen_name"].as_str().map(str::to_owned);
@@ -547,42 +539,8 @@ fn civil_date(secs: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn graphql(id: &str, file: &mut NamedTempFile, task: &dyn Task) -> Result<Source, String> {
-    let auth = vec![format!("Authorization: Bearer {BEARER}")];
-    let activate = Url::parse("https://api.x.com/1.1/guest/activate.json").unwrap();
-    let post = Extra {
-        headers: &auth,
-        post: true,
-    };
-    fetch_with(activate, None, &post, file.as_file_mut(), MAX_PAGE, task, false)?;
-    let guest = read_json(file, " X 官方接口")?;
-    let token = guest["guest_token"]
-        .as_str()
-        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or("未获得访客令牌")?
-        .to_owned();
-    let mut url =
-        Url::parse(&format!("https://api.x.com/graphql/{QUERY_ID}/TweetResultByRestId")).unwrap();
-    let variables = json!({"tweetId": id, "withCommunity": false,
-        "includePromotedContent": false, "withVoice": false});
-    url.query_pairs_mut()
-        .append_pair("variables", &variables.to_string())
-        .append_pair("features", FEATURES)
-        .append_pair(
-            "fieldToggles",
-            r#"{"withArticleRichContentState":true,"withArticlePlainText":false}"#,
-        );
-    let headers = vec![auth[0].clone(), format!("x-guest-token: {token}")];
-    let get = Extra {
-        headers: &headers,
-        post: false,
-    };
-    fetch_with(url, None, &get, file.as_file_mut(), MAX_PAGE, task, false)?;
-    graphql_source(id, &read_json(file, " X 官方接口")?)
-}
-
-fn graphql_source(id: &str, value: &Value) -> Result<Source, String> {
-    let mut result = &value["data"]["tweetResult"]["result"];
+/// X's own shape of a post, as its web page holds it.
+fn x_source(id: &str, mut result: &Value) -> Result<Source, String> {
     if result["__typename"] == "TweetWithVisibilityResults" {
         result = &result["tweet"];
     }
@@ -611,18 +569,33 @@ fn graphql_source(id: &str, value: &Value) -> Result<Source, String> {
     Source::article(article, author, published)
 }
 
-pub fn download(link: &str, dir: &Path, task: &dyn Task) -> Result<Article, String> {
+/// Look an article up once, without an account.
+pub fn public_source(link: &str, task: &dyn Task) -> Result<Source, String> {
     let url = Url::parse(link.trim()).map_err(|_| "X 文章链接无效")?;
-    let id = status_id(&url)?.to_owned();
+    let id = status_id(&url)?;
+    let mut file = tempfile::tempfile().map_err(|e| e.to_string())?;
+    let value = super::fxtwitter::fetch_post(id, &mut file, task);
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    fx_source(id, &value.map_err(|error| format!("FxTwitter 解析失败（{error}）"))?)
+}
+
+/// Read an article from a post opened in the reader's own session.
+pub fn session_source(link: &str, post: &Value) -> Result<Source, String> {
+    let url = Url::parse(link.trim()).map_err(|_| "X 文章链接无效")?;
+    x_source(status_id(&url)?, &post["result"])
+}
+
+/// The ID of a plain post link, or why the link cannot be imported as an article.
+pub fn post_id(link: &str) -> Result<String, String> {
+    let url = Url::parse(link.trim()).map_err(|_| "X 文章链接无效")?;
+    status_id(&url).map(str::to_owned)
+}
+
+pub fn download(link: &str, source: Source, dir: &Path, task: &dyn Task) -> Result<Article, String> {
+    let id = post_id(link)?;
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
-    let mut file = temp()?;
-    let source = x::with_fallback(task, x::Provider::FxTwitter, |provider| match provider {
-        x::Provider::FxTwitter => {
-            let value = super::fxtwitter::fetch_post(&id, file.as_file_mut(), task)?;
-            fx_source(&id, &value)
-        }
-        x::Provider::Official => graphql(&id, &mut file, task),
-    })?;
     let parsed = source.parsed;
     let author = source.author;
     let total = parsed.images.len();
@@ -689,10 +662,10 @@ mod tests {
         assert_eq!(source.parsed.images.len(), 1);
         fx["status"]["is_note_tweet"] = json!(false);
         assert!(fx_source("42", &fx).is_err());
-        let gql=json!({"data":{"tweetResult":{"result":{"rest_id":"42","note_tweet":{
-            "note_tweet_results":{"result":{"text":"Full text"}}}}}}});
-        assert_eq!(graphql_source("42",&gql).unwrap().parsed.blocks, vec![Block::Paragraph(vec![span("Full text")])]);
-        assert!(graphql_source("43",&gql).is_err());
+        let post = json!({"rest_id":"42","note_tweet":{
+            "note_tweet_results":{"result":{"text":"Full text"}}}});
+        assert_eq!(x_source("42", &post).unwrap().parsed.blocks, vec![Block::Paragraph(vec![span("Full text")])]);
+        assert!(x_source("43", &post).is_err());
     }
 
     #[test]
@@ -849,7 +822,8 @@ mod tests {
         let task = Live(std::env::var("HTTPS_PROXY").ok());
         let link = std::env::var("ONEBOX_TEST_X_ARTICLE")
             .unwrap_or("https://x.com/thedankoe/status/2012956603297964167".into());
-        let article = download(&link, dir.path(), &task).unwrap();
+        let source = public_source(&link, &task).unwrap();
+        let article = download(&link, source, dir.path(), &task).unwrap();
         if std::env::var_os("ONEBOX_TEST_X_ARTICLE").is_some() {
             assert!(!article.blocks.is_empty());
             println!("{} blocks, {} images, {:?}",article.blocks.len(),article.images.len(),article.published);
@@ -858,10 +832,5 @@ mod tests {
         assert!(!article.title.is_empty());
         assert!(article.blocks.len() > 10);
         assert_eq!(article.images.len(), 4);
-        // The fallback alone must also read the body.
-        let mut file = NamedTempFile::new_in(dir.path()).unwrap();
-        let id = link.rsplit('/').next().unwrap();
-        let official = graphql(id, &mut file, &task).unwrap();
-        assert!(official.parsed.blocks.len() > 10);
     }
 }

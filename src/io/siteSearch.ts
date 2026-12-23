@@ -76,6 +76,8 @@ export const siteSearch = {
   check: (site: Site) => invoke('site_search', { site, query: '', check: true }),
   post: (link: string) => invoke<Source>('public_x_post', { link }),
   start: (site: Site, query: string, login?: BrowserBounds) => invoke('site_search', { site, query, login }),
+  /** Opens a question in the sign-in window, where Zhihu asks a flagged visitor for its human check. */
+  verify: (question: string, login: BrowserBounds) => invoke('site_search', { site: 'zhihu', query: '', question, login }),
   question: (question: string) => invoke('site_search', { site: 'zhihu', query: '', question }),
   detail: async (href: string): Promise<Pick<Source, 'excerpt' | 'media' | 'publishedAt'> | null> => {
     const raw = await invoke<string | null>('site_detail', { href })

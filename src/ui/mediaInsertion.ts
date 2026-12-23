@@ -1,3 +1,5 @@
+import { signIn, signInLabel, signInReason, signInSite } from './SiteLogin'
+import type { Site } from '../io/siteSearch'
 import { t } from '../i18n'
 import type { Editor, JSONContent, Range } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
@@ -91,6 +93,10 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     card.remove()
   }
   const cancel = button(t('Cancel'), finish)
+  /** Offers the sign-in that a failed step needs, then runs it again. */
+  const signInAction = (site: Site, again: () => void) => button(signInLabel(site), () => {
+    void signIn(site).then(ok => { if (ok) again() })
+  }, true)
   const show = (text: string, state: 'busy' | 'ready' | 'error', ...actions: HTMLButtonElement[]) => {
     message.textContent = text
     card.dataset.state = state
@@ -225,9 +231,10 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     } catch (error) {
       await minimumFeedback
       if (sequence !== attempt) return
-      const actions = [button(t('Retry'), () => void start(), true)]
+      const site = signInSite(error)
+      const actions = [site ? signInAction(site, () => void start()) : button(t('Retry'), () => void start(), true)]
       if (job.text) actions.push(button(t('Insert original link'), () => { if (!insert(true)) pending(true) }))
-      show(error instanceof Error ? error.message : String(error), 'error', ...actions)
+      show(site ? signInReason(site) : error instanceof Error ? error.message : String(error), 'error', ...actions)
     } finally {
       if (sequence === attempt) running = false
     }
@@ -382,8 +389,20 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           }
           preview.clear()
           const reason = document.createElement('span')
+          const site = signInSite(detail)
+          if (site) {
+            reason.textContent = signInReason(site)
+            const access = document.createElement('button')
+            access.type = 'button'
+            access.className = 'video-cover-retry'
+            access.textContent = signInLabel(site)
+            access.onclick = () => void signIn(site).then(ok => { if (ok && active()) recognize(0) })
+            hint.replaceChildren(reason, access)
+            return
+          }
           const codes = [...new Set(detail.match(/HTTP \d{3}/gu))]
-          reason.textContent = [message, ...codes].join(' · ')
+          // Say what to do when there is more to it than a failed request.
+          reason.textContent = detail && !codes.length && detail.length < 80 ? detail : [message, ...codes].join(' · ')
           reason.title = detail
           const again = document.createElement('button')
           again.type = 'button'
@@ -417,8 +436,21 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       timer = setTimeout(async () => {
         if (id !== probe || current !== job || input.disabled) return
         if (!post) { void preview.load(link); return }
-        const info = await desktopAttachments.xPostPhotos(link).catch(() => null)
+        let access: Site | undefined
+        const info = await desktopAttachments.xPostPhotos(link).catch(error => { access = signInSite(error); return null })
         if (id !== probe || current !== job || input.disabled) return
+        if (access) {
+          const site = access
+          const reason = document.createElement('span')
+          reason.textContent = signInReason(site)
+          const open = document.createElement('button')
+          open.type = 'button'
+          open.className = 'video-cover-retry'
+          open.textContent = signInLabel(site)
+          open.onclick = () => void signIn(site).then(ok => { if (ok && id === probe && current === job) recognize(0) })
+          hint.replaceChildren(reason, open)
+          return
+        }
         confirm.disabled = false
         hint.textContent = defaultHint
         if (info?.thumbnail) {
@@ -448,11 +480,12 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         }
       }, delay)
     }
-    input.addEventListener('input', () => {
+    input.addEventListener('input', event => {
       job.local = undefined
       tileTitle.textContent = t('Choose local file')
       confirm.disabled = !input.value.trim()
-      recognize(300)
+      // A pasted link is complete. Only typing is worth waiting for.
+      recognize(event instanceof InputEvent && event.inputType.startsWith('insertFrom') ? 0 : 300)
     })
     input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
     const separator = document.createElement('div')

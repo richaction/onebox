@@ -1,8 +1,13 @@
-import { createSignal, onCleanup, onSettled, Show } from 'solid-js'
-import { searchProviders } from '../core/providers'
+import { createSignal, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { render } from '@solidjs/web'
+import { searchProviders, SITES } from '../core/providers'
 import { t } from '../i18n'
+import { siteName } from '../io/researchSites'
 import { siteSearch, type Site } from '../io/siteSearch'
+import './siteLogin.css'
 
+// `verify` is a Zhihu question that a signed-in reader was refused.
+type Options = { cancelLabel?: string; verify?: string }
 type Attempt = { site: Site; query: string; finish: (ok: boolean) => void }
 
 // The native sign-in view shares the website store with both search entry points.
@@ -25,15 +30,62 @@ export function createSiteLogin() {
     setAttempt(request)
   })
   onCleanup(() => current?.finish(false))
-  const Login = (props: { cancelLabel?: string }) => <Show when={attempt()} keyed>
-    {request => <SiteLogin {...request} cancelLabel={props.cancelLabel} />}
+  const Login = (props: Options) => <Show when={attempt()} keyed>
+    {request => <SiteLogin {...request} cancelLabel={props.cancelLabel} verify={props.verify} />}
   </Show>
   return { connect, Login }
 }
 
-function SiteLogin(props: Attempt & { cancelLabel?: string }) {
+let active: { site: Site; result: Promise<boolean> } | undefined
+
+/**
+ * Asks the reader to sign in to a site, from anywhere in the app. Resolves to true
+ * once signed in, so that the caller can carry on with what it was doing.
+ */
+export function signIn(site: Site, options: Options = {}): Promise<boolean> {
+  // One window at a time. A second request for the same site shares its answer.
+  if (active) return active.site === site ? active.result : active.result.then(() => signIn(site, options))
+  const host = document.body.appendChild(document.createElement('div'))
+  const result = new Promise<boolean>(resolve => {
+    const dispose = render(() => {
+      const { connect, Login } = createSiteLogin()
+      onSettled(() => {
+        void connect(site, '').then(ok => {
+          active = undefined
+          dispose()
+          host.remove()
+          resolve(ok)
+        })
+      })
+      return <Login {...options} />
+    }, host)
+  })
+  active = { site, result }
+  return result
+}
+
+/** The site that must be signed in to before an operation can succeed, if that is why it failed. */
+export function signInSite(error: unknown): Site | undefined {
+  const name = /^site-login:(\w+)$/.exec(error instanceof Error ? error.message : String(error))?.[1]
+  return SITES.find(site => site === name)
+}
+
+export const signInLabel = (site: Site) => t('Sign in on {0}', siteName(site))
+export const signInReason = (site: Site) => t('This content is only visible after signing in to {0}.', siteName(site))
+
+/** An inline notice with the reason and a button. Runs `onDone` after a successful sign-in. */
+export function SignInPrompt(props: { site: Site; reason?: string; action?: string; verify?: string; onDone: () => void }) {
+  return <div class="sign-in-prompt" role="status">
+    <span>{props.reason ?? signInReason(props.site)}</span>
+    <button type="button" onClick={() => void signIn(props.site, { verify: props.verify }).then(ok => { if (ok) props.onDone() })}>
+      {props.action ?? signInLabel(props.site)}
+    </button>
+  </div>
+}
+
+function SiteLogin(props: Attempt & Options) {
   const zhihu = props.site === 'zhihu'
-  const [full, setFull] = createSignal(false)
+  const [full, setFull] = createSignal(!!untrack(() => props.verify))
   let dialog!: HTMLDialogElement
   let page!: HTMLDivElement
   onSettled(() => {
@@ -62,7 +114,7 @@ function SiteLogin(props: Attempt & { cancelLabel?: string }) {
     dialog.showModal()
     resize.observe(page)
     window.addEventListener('resize', place)
-    void siteSearch.start(props.site, props.query, bounds()).then(poll, () => props.finish(false))
+    void (props.verify ? siteSearch.verify(props.verify, bounds()) : siteSearch.start(props.site, props.query, bounds())).then(poll, () => props.finish(false))
     return () => {
       stopped = true
       clearTimeout(timer)
@@ -88,7 +140,7 @@ function SiteLogin(props: Attempt & { cancelLabel?: string }) {
       </div>
     </Show>
     <div class="source-login-page" ref={page} />
-    <Show when={zhihu}>
+    <Show when={zhihu && !props.verify}>
       <button class="zhihu-method" onClick={() => setFull(!full())}>
         {full() ? t('Scan with Zhihu') : t('Other sign-in options')}
       </button>

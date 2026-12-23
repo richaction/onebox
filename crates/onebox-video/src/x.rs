@@ -1,4 +1,4 @@
-use super::{fetch, fxtwitter, Source, Task, MAX_PAGE};
+use super::{fxtwitter, Source, Task};
 use serde_json::Value;
 use std::fs::File;
 use std::sync::Mutex;
@@ -58,85 +58,65 @@ pub(super) fn post<'a>(
 /// Posts may carry more than four media items now; links number them from 1.
 pub(super) const MAX_MEDIA: usize = 20;
 
-pub(super) fn official_metadata(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
-    let mut api = Url::parse("https://cdn.syndication.twimg.com/tweet-result").unwrap();
-    api.query_pairs_mut()
-        .append_pair("id", id)
-        .append_pair("lang", "en")
-        .append_pair("token", "1");
-    fetch(api, None, file, MAX_PAGE, task, false).and_then(|_| {
-        let value: Value = serde_json::from_reader(&mut *file).map_err(|_| "无法解析 X 帖子")?;
-        if value["id_str"].as_str() == Some(id) {
-            Ok(value)
-        } else if value["__typename"] == "TweetTombstone" {
-            Err("这条帖子被 X 标记为敏感内容，需要登录才能查看".into())
-        } else {
-            Err("无法读取这条公开 X 帖子".into())
-        }
-    })
+// A post read in the reader's own session. The preview, the picker and the
+// download that follow use it instead of opening the page again.
+struct Supplied {
+    id: String,
+    created: Instant,
+    post: Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Provider {
-    Official,
-    FxTwitter,
+static SUPPLIED: Mutex<Option<Supplied>> = Mutex::new(None);
+
+fn supplied(id: &str) -> Option<Value> {
+    let slot = SUPPLIED.lock().ok()?;
+    let entry = slot.as_ref()?;
+    (entry.id == id && entry.created.elapsed() < Duration::from_secs(300)).then(|| entry.post.clone())
 }
 
-pub(super) fn with_fallback<T>(
-    task: &dyn Task,
-    first: Provider,
-    mut attempt: impl FnMut(Provider) -> Result<T, String>,
-) -> Result<T, String> {
-    use Provider::*;
+pub(super) fn supply(id: &str, post: Value) -> Result<(), String> {
+    if post["id_str"].as_str() != Some(id) {
+        return Err("无法读取这条公开 X 帖子".into());
+    }
+    if let Ok(mut slot) = SUPPLIED.lock() {
+        *slot = Some(Supplied { id: id.to_owned(), created: Instant::now(), post });
+    }
+    Ok(())
+}
+
+pub(super) fn is_supplied(id: &str) -> bool {
+    supplied(id).is_some()
+}
+
+/// Media addresses expire, so a failed use must not be repeated from memory.
+pub(super) fn forget(id: &str) {
+    if let Ok(mut slot) = SUPPLIED.lock() {
+        if slot.as_ref().is_some_and(|entry| entry.id == id) { *slot = None }
+    }
+}
+
+pub(super) fn lookup(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
+    let post = fxtwitter::fetch_post(id, file, task)
+        .and_then(|value| fxtwitter::normalize(&value, id).ok_or_else(|| "无法读取这条公开 X 帖子".into()));
     if task.cancelled() {
         return Err("已取消".into());
     }
-    let primary = attempt(first);
-    if task.cancelled() {
-        return Err("已取消".into());
-    }
-    primary.or_else(|error| {
-        let result = attempt(match first {
-            Official => FxTwitter,
-            FxTwitter => Official,
-        });
-        if task.cancelled() {
-            return Err("已取消".into());
-        }
-        result.map_err(|other| {
-            // Keep error labels stable for nativeMessage in both languages.
-            let (official, fx) = match first {
-                Official => (error, other),
-                FxTwitter => (other, error),
-            };
-            if [&official, &fx].iter().all(|e| e.trim_start_matches("X ") == "未返回文章正文") {
-                return "未能读取公开 X 文章或长帖，请检查链接或插入原始链接".into();
-            }
-            if official == fx {
-                return official;
-            }
-            format!("X 解析失败（官方：{official}；FxTwitter：{fx}）")
-        })
-    })
+    post.map_err(|error| format!("FxTwitter 解析失败（{error}）"))
 }
 
 pub(super) fn resolve<T>(
     id: &str,
     file: &mut File,
     task: &dyn Task,
-    first: Provider,
     extract: impl Fn(&Value) -> Result<T, String>,
 ) -> Result<T, String> {
-    with_fallback(task, first, |provider| {
-        let post = match provider {
-            Provider::Official => official_metadata(id, file, task)?,
-            Provider::FxTwitter => {
-                let value = fxtwitter::fetch_post(id, file, task)?;
-                fxtwitter::normalize(&value, id).ok_or("无法读取这条公开 X 帖子")?
-            }
-        };
-        extract(&post)
-    })
+    if task.cancelled() {
+        return Err("已取消".into());
+    }
+    if let Some(post) = supplied(id) {
+        return extract(&post);
+    }
+    extract(&lookup(id, file, task)?)
 }
 
 fn cdn_url(value: &Value, host: &str) -> Option<Url> {
@@ -225,7 +205,7 @@ pub(super) fn preview_cover(
     if let Some(url) = cached_video(id, selected, false).and_then(|s| s.cover) {
         return Ok(url);
     }
-    let (cover, source) = resolve(id, file, task, Provider::FxTwitter, |post| {
+    let (cover, source) = resolve(id, file, task, |post| {
         let cover = video_cover(post, selected).ok_or("没有可用的视频封面")?;
         Ok((cover, video(post, selected).ok()))
     })?;
@@ -253,7 +233,7 @@ pub(super) fn video_source(
     if let Some(source) = cached_video(id, selected, true) {
         return Ok(source);
     }
-    resolve(id, file, task, Provider::FxTwitter, |post| video(post, selected))
+    resolve(id, file, task, |post| video(post, selected))
 }
 
 fn video_cover(value: &Value, selected: Option<usize>) -> Option<Url> {
@@ -320,43 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn prefers_the_requested_provider_and_keeps_error_labels_in_either_order() {
-        use Provider::*;
-        for (first, second) in [(FxTwitter, Official), (Official, FxTwitter)] {
-            let mut calls = vec![];
-            let result = with_fallback(&Probe(false), first, |provider| {
-                calls.push(provider);
-                Ok(1)
-            });
-            assert_eq!(result, Ok(1));
-            assert_eq!(calls, [first]);
-            calls.clear();
-            let result = with_fallback(&Probe(false), first, |provider| {
-                calls.push(provider);
-                if provider == first {
-                    Err("没有可用的视频封面".into())
-                } else {
-                    Ok(2)
-                }
-            });
-            assert_eq!(result, Ok(2));
-            assert_eq!(calls, [first, second]);
-            let result = with_fallback(&Probe(false), first, |provider| {
-                let code = if provider == Official { 403 } else { 502 };
-                Err::<(), _>(crate::http_error(code))
-            });
-            assert_eq!(result.unwrap_err(), "X 解析失败（官方：服务器返回 HTTP 403；FxTwitter：服务器返回 HTTP 502）");
-            let missing = with_fallback::<()>(&Probe(false), first, |provider| match provider {
-                Official => Err("X 未返回文章正文".into()),
-                FxTwitter => Err("未返回文章正文".into()),
-            });
-            assert_eq!(missing.unwrap_err(), "未能读取公开 X 文章或长帖，请检查链接或插入原始链接");
-            assert_eq!(with_fallback::<()>(&Probe(true), first, |_| panic!()).unwrap_err(), "已取消");
-        }
-    }
-
-    #[test]
-    fn resolves_fx_formats_and_falls_back_to_the_direct_mp4() {
+    fn resolves_fx_formats_and_the_direct_mp4() {
         let mut fx = json!({"status": {"id": "42", "media": {"all": [{
             "type": "video", "format": "video/mp4", "url": "https://video.twimg.com/default.mp4",
             "thumbnail_url": "https://pbs.twimg.com/cover.jpg",
@@ -407,6 +351,26 @@ mod tests {
         assert!(cached_video("42", Some(1), false).is_none());
         *PREVIEW.lock().unwrap() = Some(preview(Instant::now() - Duration::from_secs(301)));
         assert!(cached_video("42", Some(1), false).is_none());
+    }
+
+    #[test]
+    fn uses_a_post_from_the_session_for_its_own_id_and_x_media_only() {
+        let post = |id: &str, url: &str| json!({"id_str": id, "text": "作品 https://t.co/a", "mediaDetails": [
+            {"type": "video", "media_url_https": "https://pbs.twimg.com/cover.jpg",
+                "video_info": {"variants": [{"content_type": "video/mp4", "bitrate": 9, "url": url}]}}]});
+        let mut file = tempfile::tempfile().unwrap();
+        assert!(supply("978", post("977", "https://video.twimg.com/a.mp4")).is_err());
+        supply("977", post("977", "https://video.twimg.com/a.mp4")).unwrap();
+        let source = resolve("977", &mut file, &Probe(false), |post| video(post, Some(1))).unwrap();
+        assert_eq!((source.media.path(), source.title.as_str()), ("/a.mp4", "作品"));
+        assert!(supplied("978").is_none());
+        supply("977", post("977", "https://other.invalid/a.mp4")).unwrap();
+        assert!(resolve("977", &mut file, &Probe(false), |post| video(post, None)).is_err());
+        assert!(resolve("977", &mut file, &Probe(true), |post| video(post, None)).is_err());
+        forget("978");
+        assert!(is_supplied("977"));
+        forget("977");
+        assert!(!is_supplied("977"));
     }
 
     #[test]

@@ -36,7 +36,7 @@
     const root = document.documentElement
     if (!root) return
     const home = x ? /^\/(home|search)\/?$/.test(location.pathname)
-      : /^\/(follow|hot|search)?\/?$/.test(location.pathname)
+      : /^\/(follow|hot|search|question\/\d+)?\/?$/.test(location.pathname)
     const signedIn = document.querySelector(x
       ? '[data-testid="SideNav_AccountSwitcher_Button"], [data-testid="SideNav_NewTweet_Button"], [data-testid="AppTabBar_Profile_Link"], a[href="/compose/post"], a[href="/notifications"]'
       : '.AppHeader-profile, .AppHeader-userInfo .Avatar')

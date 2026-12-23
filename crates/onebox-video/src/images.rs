@@ -60,7 +60,7 @@ pub fn post_photo_count(link: &str, dir: &Path, task: &dyn Task) -> Result<Optio
         return Ok(None);
     };
     let mut file = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    x::resolve(id, file.as_file_mut(), task, x::Provider::FxTwitter, |post| Ok(count_photos(post, selected)))
+    x::resolve(id, file.as_file_mut(), task, |post| Ok(count_photos(post, selected)))
 }
 
 fn count_photos(value: &Value, selected: Option<usize>) -> Option<PostPhotos> {
@@ -114,7 +114,7 @@ pub fn sources(link: &str, dir: &Path, task: &dyn Task, scope: Scope) -> Result<
     };
     let mut metadata = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     let selected = if scope == Scope::All { None } else { selected };
-    x::resolve(id, metadata.as_file_mut(), task, x::Provider::FxTwitter, |post| post_photos(post, selected, "orig"))
+    x::resolve(id, metadata.as_file_mut(), task, |post| post_photos(post, selected, "orig"))
 }
 
 /// Downloads one image URL and checks that it really is a supported image.
