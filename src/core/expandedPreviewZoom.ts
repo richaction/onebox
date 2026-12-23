@@ -55,6 +55,7 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
   let painted = { ...offset, scale }
   let geometry: { viewport: DOMRect; media: DOMRect } | undefined
   let frame = 0
+  let settle: ReturnType<typeof setTimeout> | undefined
   const zoomOut = button(t('Zoom out'), '−', () => zoom(scale / zoomStep))
   const reset = button(t('Reset zoom'), '100%', () => {
     scale = 1
@@ -109,6 +110,11 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
       content.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0)`
     }
     if (scale !== painted.scale) {
+      // WebKit redraws a large photo for the new scale in one long frame. Scale the drawn
+      // picture while zooming, and redraw it sharply once the gesture pauses.
+      content.dataset.zooming = ''
+      clearTimeout(settle)
+      settle = setTimeout(() => { delete content.dataset.zooming }, 200)
       media.style.transform = `scale(${scale})`
       const percentage = `${Math.round(scale * 100)}%`
       if (reset.textContent !== percentage) reset.textContent = percentage
@@ -265,6 +271,8 @@ export function enableExpandedPreviewZoom(viewport: HTMLElement, content: HTMLEl
     zoomed: () => scale > 1,
     destroy() {
       cancelAnimationFrame(frame)
+      clearTimeout(settle)
+      delete content.dataset.zooming
       resize.disconnect()
       viewport.removeEventListener('wheel', onWheel, captureWheel)
       viewport.onkeydown = viewport.onmousemove = null

@@ -3115,6 +3115,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .rich-preview-dialog-content > img { max-inline-size: 100%; }
 
 .rich-preview-dialog-content[data-zoomable] { will-change: transform; }
+.rich-preview-dialog-content[data-zooming] > img { will-change: transform; }
 
 .rich-preview-dialog-content[data-zoomable] > :is(svg, img, .motion-image, .rich-preview-chart) {
   --fit-height: max(0px, calc(100dvh - var(--preview-bar-size, 34px) - 2 * var(--preview-inset)));

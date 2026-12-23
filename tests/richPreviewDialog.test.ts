@@ -159,6 +159,9 @@ it('zooms around the pointer and allows dragging at and below the default scale'
     await frame()
     expect(reset.textContent).toBe('100%')
     expect(translation()).toEqual([0, 0])
+    // Prepared for cheap scaling only during the gesture, then drawn sharply again.
+    expect(image.parentElement!.hasAttribute('data-zooming')).toBe(true)
+    await vi.waitFor(() => expect(image.parentElement!.hasAttribute('data-zooming')).toBe(false))
   } finally {
     destroy()
     trigger.remove()
