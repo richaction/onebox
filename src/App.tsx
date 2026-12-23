@@ -298,7 +298,7 @@ export default function App() {
   const [sidePin, setSidePin] = createSignal<number>()
   const [browserWidth, setBrowserWidth] = createSignal(savedBrowserWidth())
   const [sideInstant, setSideInstant] = createSignal(false)
-  let sideSwitching = false
+  let sideSwitching: Promise<void> | undefined
   const pinDocument = () => setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width || undefined)
   createEffect(() => aiOpen() || !!wechat() || !!browser(), (open) => {
     // Panels also close outside switchSide (another document, a removed root).
@@ -324,43 +324,59 @@ export default function App() {
   const sideWidth = (side: Side) => side === 'ai' ? sidePanel('ai')?.getBoundingClientRect().width || 306
     : side === 'wechat' ? WECHAT_PANEL_WIDTH
     : side === 'browser' ? sidePanel('browser')?.getBoundingClientRect().width || browserWidth() : 0
-  const switchSide = async (next: Side, show: () => void) => {
-    if (sideSwitching) return
-    sideSwitching = true
-    const current: Side = aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
+  const currentSide = (): Side => aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
+  const switchSide = (next: Side, show: () => void) => {
+    // Finish the native resize before doing the next one. Keep the latest queued
+    // request, including a send-to-AI while the drawer is still closing.
+    const file = path()
+    const run = async () => {
+      if (disposed || sideSwitching !== pending || (next && file !== path())) return
+      const current = currentSide()
+      if (current === next) return show()
+      await changeSide(current, next, () => {
+        if (!disposed && (!next || file === path())) show()
+      })
+    }
+    const pending: Promise<void> = (sideSwitching ?? Promise.resolve()).then(run, run)
+    sideSwitching = pending
+    const clear = () => { if (sideSwitching === pending) sideSwitching = undefined }
+    void pending.then(clear, clear)
+    return pending
+  }
+  const changeSide = async (current: Side, next: Side, show: () => void) => {
     // The browser opens next time as wide as it was left (by the divider or the window edge).
     const leaving = current === 'browser' && next !== 'browser' ? sideWidth('browser') : 0
     if (leaving >= 360) {
       setBrowserWidth(Math.round(leaving))
       saveBrowserWidth(leaving)
     }
-    try {
-      // A window that does not answer must not keep the panels from opening, now or later.
-      const frames = windowGrowth && await within(windowGrowth.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined), 1000)
-      if (!frames) {
-        // The window keeps its size (full screen, or no room): the panel takes its width from the document once.
-        setSidePin(undefined)
-        show()
-        if (next) requestAnimationFrame(pinDocument)
-        return
-      }
-      // Hold the document at its width while the window moves; the panel fills whatever is left,
-      // so it opens and closes like a drawer pulled out of the window's edge.
-      setSideInstant(true)
-      if (sidePin() === undefined) pinDocument()
-      if (next) show()
-      await within(windowGrowth!.animate(frames.from, frames.to).catch(() => {}), 1000)
-      if (!next) {
-        show()
-        setSidePin(undefined)
-      }
-      setTimeout(() => setSideInstant(false), 100)
-    } finally {
-      sideSwitching = false
+    // A window that does not answer must not keep the panels from opening, now or later.
+    const frames = windowGrowth && await within(windowGrowth.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined), 1000)
+    if (!frames) {
+      // The window keeps its size (full screen, or no room): the panel takes its width from the document once.
+      setSidePin(undefined)
+      show()
+      if (next) requestAnimationFrame(pinDocument)
+      return
     }
+    // Hold the document at its width while the window moves; the panel fills whatever is left,
+    // so it opens and closes like a drawer pulled out of the window's edge.
+    setSideInstant(true)
+    if (sidePin() === undefined) pinDocument()
+    if (next) show()
+    await within(windowGrowth!.animate(frames.from, frames.to).catch(() => {}), 1000)
+    if (!next) {
+      show()
+      setSidePin(undefined)
+    }
+    setTimeout(() => setSideInstant(false), 100)
   }
   const openAi = () => {
-    if (!path() || preview() || aiOpen()) return
+    if (!path() || preview()) return
+    if (aiOpen()) {
+      sidePanel('ai')?.querySelector<HTMLTextAreaElement>('.ai-compose textarea')?.focus({ preventScroll: true })
+      if (!sideSwitching) return
+    }
     void switchSide('ai', () => {
       setWechat(undefined)
       setBrowser(undefined)
@@ -370,7 +386,7 @@ export default function App() {
   const openWechat = () => {
     if (!handle || !path()) return
     const snapshot = () => handle && path() ? { path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) } : undefined
-    if (!aiOpen() && wechat()) {
+    if (!sideSwitching && !aiOpen() && wechat()) {
       setWechat(snapshot())
       return
     }
@@ -407,7 +423,7 @@ export default function App() {
     if (view && !view.isDestroyed) setBrowserSource(view, source ?? null)
     const label = source && view ? view.state.doc.textBetween(source.from, source.to).trim() || source.href : undefined
     const next = { request: { url, id: ++browserRequests }, source: label }
-    if (browser() && !aiOpen() && !wechat()) {
+    if (!sideSwitching && browser() && !aiOpen() && !wechat()) {
       setBrowser(next)
       return
     }

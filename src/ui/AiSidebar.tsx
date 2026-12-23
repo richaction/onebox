@@ -42,6 +42,7 @@ type Conversation = { id: number; messages: Message[]; draft: string; references
 export type AiConversationHistory = { active: number; next: number; conversations: Conversation[] }
 type Job = {
   index: number
+  editor: Editor
   thread?: string
   turn?: string
   stopping?: boolean
@@ -282,20 +283,29 @@ export default function AiSidebar(props: {
     streamFrame = 0
     setWorking(false)
     setStopping(false)
-    const raw = current.final ?? current.latest ?? ''
-    const output = status === 'done' ? decodeAiAnswer(raw) : { answer: partialAiAnswer(raw) }
-    const editor = props.editor()
-    const source = messages[current.index]?.request.document
-    const blocks = output.revision?.blocks
-    const target = editor && source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
-    if (editor && source) releaseAiDocument(editor, source)
-    updateMessage(current.index, {
-      text: output.answer, revision: output.revision, target: target && markRaw(target), status, ended: Date.now(),
-      error: error ?? (status === 'done' && !output.answer && !output.revision ? t('No response. Try again.') : undefined),
-    })
     const message = messages[current.index]
-    // Shown in the document as a draft. The reader settles it there with ✕ or ✓.
-    if (output.revision && message) previewRevision(current.index, undefined, { ...message, revision: output.revision, target })
+    if (!message) return
+    const { document: source, references } = message.request
+    const { answer, revision } = status === 'done'
+      ? decodeAiAnswer(current.final ?? current.latest ?? '', references.length)
+      : { answer: partialAiAnswer(current.final ?? current.latest ?? '') }
+    const editor = current.editor
+    const ready = editor === props.editor() && !editor.isDestroyed
+    const blocks = revision?.blocks
+    const target = ready && source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
+    if (source) releaseAiDocument(editor, source)
+    const result = { text: answer, revision, target: target && markRaw(target), status, ended: Date.now(),
+      error: error ?? (status === 'done' && !revision ? t('Invalid AI response. Nothing was written. Try again.') : undefined) }
+    updateMessage(current.index, result)
+    if (revision) {
+      const completed = { ...message, ...result }
+      const reference = changeReference(completed)
+      if (!ready || (blocks && !target) || (revision.reference !== null && !reference)) {
+        setNotice(t('The insertion point changed. Send your request again.'))
+      } else {
+        applyRevision(current.index, editor, completed, revision.placement)
+      }
+    }
     scrollLatest()
   }
 
@@ -360,7 +370,7 @@ export default function AiSidebar(props: {
         return
       case 'turn/completed': {
         const { status, error } = event.params.turn
-        if (status === 'completed') complete(current, 'done')
+        if (status === 'completed' && !current.stopping) complete(current, 'done')
         else if (status === 'interrupted' || current.stopping) complete(current, 'stopped')
         else complete(current, 'failed', error?.message || t('Generation failed. Try again.'))
       }
@@ -422,9 +432,10 @@ export default function AiSidebar(props: {
 
   async function generate(request: Request, index: number) {
     const model = selectedModel()
-    if (!model) return
+    const editor = props.editor()
+    if (!model || !editor) return
     const effort = selectedEffort() ?? model.defaultReasoningEffort
-    const current: Job = { index, items: new Map() }
+    const current: Job = { index, editor, items: new Map() }
     job = current
     setWorking(true)
     setStopping(false)
@@ -494,7 +505,9 @@ export default function AiSidebar(props: {
     if (!message || job || working() || !account() || !selectedModel()) return
     clearRevisionPreview()
     const editor = props.editor()
-    const request = message.request.document && editor ? { ...message.request, document: captureAiDocument(editor) } : message.request
+    if (!editor) return
+    const request = { ...message.request, insertion: captureAiInsertion(editor),
+      document: message.request.references.some(item => !item.external) ? undefined : captureAiDocument(editor) }
     updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined })
     void generate(request, index)
   }
@@ -613,17 +626,6 @@ export default function AiSidebar(props: {
     updateMessage(index, { change: 'dismissed', reviewing: false })
   }
 
-  /** Offers a plain answer as a draft for the document, too. */
-  function draftAnswer(index: number) {
-    const message = messages[index]
-    if (!message?.text) return
-    // Reference numbers mean nothing outside this conversation.
-    const markdown = message.request.references.length ? message.text.replace(/\s?\[\d+\](?!\()/gu, '') : message.text
-    const revision: AiRevision = { markdown, reference: null, placement: 'below' }
-    updateMessage(index, { revision, change: undefined })
-    previewRevision(index, 'below', { ...message, revision, change: undefined })
-  }
-
   function showLatestRevision() {
     const index = messages.findLastIndex((message) => message.revision && !message.change)
     if (index >= 0 && !messages[index]?.previewHidden && !activePreview()) previewRevision(index)
@@ -646,6 +648,11 @@ export default function AiSidebar(props: {
       setNotice(t('The original or preview changed. Preview again.'))
       return
     }
+    applyRevision(index, editor, message, method)
+  }
+
+  function applyRevision(index: number, editor: Editor, message: Message, method: AiRevisionMethod) {
+    if (!message.revision) return
     try {
       const undo = applyAiRevision(editor, message.revision, method, changeReference(message), message.request.insertion)
       if (!undo) {
@@ -674,7 +681,6 @@ export default function AiSidebar(props: {
   }
 
   createEffect(() => props.open, (open) => {
-    // A draft stays in the document until it is settled there.
     if (!open) { setMenu(undefined); return }
     if (!initialized) void untrack(refreshAccount)
     untrack(showLatestRevision)
@@ -898,9 +904,8 @@ export default function AiSidebar(props: {
                 </div>
                 <Show when={message().status !== 'working'}>
                   <div class="ai-row ai-reply-actions">
-                    <Show when={message().text}><button type="button" class="ai-subtle" onClick={() => void copy(message().text)}>{t('Copy response')}</button></Show>
-                    <Show when={message().text && !message().revision && message().status === 'done'}>
-                      <button type="button" class="ai-subtle" onClick={() => draftAnswer(index)}>{t('Put into the document')}</button>
+                    <Show when={message().revision?.markdown || message().text}>
+                      {(body) => <button type="button" class="ai-subtle" onClick={() => void copy(body())}>{t('Copy response')}</button>}
                     </Show>
                     <Show when={message().status === 'failed' || message().status === 'stopped' || message().error}>
                       <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>

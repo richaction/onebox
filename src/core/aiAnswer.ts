@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import MarkdownIt from 'markdown-it'
-import type { AiRevision } from './aiDocument'
+import type { AiRevision, AiRevisionMethod } from './aiDocument'
 
 const markdown = MarkdownIt({ html: false, linkify: false }).disable(['image', 'link', 'autolink'])
 const escape = markdown.utils.escapeHtml
@@ -15,26 +15,29 @@ markdown.renderer.rules.text = (tokens, index, _options, env) =>
 export function aiAnswerHtml(answer: string, references: number) {
   return markdown.render(answer, { citationCount: references })
 }
-export function decodeAiAnswer(raw: string): { answer: string; revision?: AiRevision } {
+/** Only complete, well-targeted responses may change the document. */
+export function decodeAiAnswer(raw: string, citations = 0): { answer: string; revision?: AiRevision & { placement: AiRevisionMethod } } {
   try {
     const data = JSON.parse(raw)
     if (typeof data?.answer !== 'string') return { answer: raw }
+    const answer: string = data.answer
     const patch = data.revision
-    const { from, to } = patch?.blocks ?? {}
-    const blocks = Number.isSafeInteger(from) && Number.isSafeInteger(to) ? { from, to } as { from: number; to: number } : undefined
-    // Replacing a passage with nothing deletes it.
-    const deletes = patch?.placement !== 'below' && (!!blocks || Number.isSafeInteger(patch?.reference))
-    return {
-      answer: data.answer,
-      revision: typeof patch?.markdown === 'string' && (patch.markdown.trim() || deletes) && patch.markdown.length <= 120_000
-        ? {
-          markdown: patch.markdown, reference: Number.isSafeInteger(patch.reference) ? patch.reference : null,
-          ...(patch.placement === 'below' && { placement: 'below' as const }),
-          ...(blocks && { blocks }),
-        }
-        : undefined,
+    // Threads started with the older schema can still return the full answer here.
+    if (patch === null && answer.trim() && answer.length <= 120_000) {
+      const markdown = citations ? answer.replace(/\s?\[(\d+)\](?!\()/gu, (label, id) =>
+        Number(id) > 0 && Number(id) <= citations ? '' : label) : answer
+      return { answer, revision: { markdown, reference: null, placement: 'below' } }
     }
-  } catch { return { answer: raw } }
+    if (typeof patch?.markdown !== 'string' || patch.markdown.length > 120_000) return { answer }
+    const { reference, placement, markdown } = patch
+    const { from, to } = patch.blocks ?? {}
+    if (patch.blocks != null && (!Number.isSafeInteger(from) || from < 1 || !Number.isSafeInteger(to) || to < from)) return { answer }
+    if (reference != null && (!Number.isSafeInteger(reference) || reference < 1 || patch.blocks != null)) return { answer }
+    if (placement !== 'below' && placement !== 'replace') return { answer }
+    if (placement === 'replace' && reference == null && !patch.blocks) return { answer }
+    if (!markdown.trim() && (placement !== 'replace' || markdown !== '')) return { answer }
+    return { answer, revision: { markdown, reference: reference ?? null, placement, ...(patch.blocks && { blocks: { from, to } }) } }
+  } catch { return { answer: partialAiAnswer(raw) || raw } }
 }
 
 export function partialAiAnswer(raw: string) {

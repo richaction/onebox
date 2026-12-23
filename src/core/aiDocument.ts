@@ -420,6 +420,11 @@ function change(editor: Editor, from: number, to: number, slice: Slice, trackUnd
   const tr = closeHistory(editor.state.tr)
   const step = new ReplaceStep(from, to, slice)
   if (tr.maybeStep(step).failed || tr.doc.eq(doc)) return
+  // Follow an insertion from the composer so the next reply goes after this
+  // one. Leave a reader who moved elsewhere or is editing in place.
+  if (trackUndo && from === to && !editor.isFocused && from === afterBlock(editor.state, editor.state.selection.to)) {
+    tr.setSelection(Selection.near(tr.doc.resolve(from + slice.size), -1))
+  }
   const anchor = trackUndo ? track(tr, from, from + slice.size)
     : reference === undefined ? 0 : track(tr, from, from + slice.size, reference)
   editor.view.dispatch(tr)
@@ -434,6 +439,7 @@ function revisionLocation(state: EditorState, method: AiRevisionMethod, referenc
     return { from: range.from, to: range.to, original: range.original }
   }
   const fallback = resolveAnchor(state, insertion)
+  if (reference?.anchor !== undefined && !range) return
   if (!range && !fallback) return
   const end = state.doc.resolve(range?.to ?? fallback!.to)
   const depth = range && end.parent.type.name !== 'viewportGroup' ? blockDepth(end) : 0
@@ -515,7 +521,14 @@ function prepareRevision(editor: Editor, revision: AiRevision, method: AiRevisio
   const { from, to, original } = location
   if (!revision.markdown.trim()) return original ? removal(editor.state, from, to) : undefined
   const parsed = parseMarkdown(revision.markdown, schema)
-  if (!original) return { from, to, slice: new Slice(parsed.content, 0, 0) }
+  if (!original) {
+    // An empty editor contains a required paragraph. Fill it instead of leaving
+    // an extra blank line before the first heading (also in a viewport group).
+    const end = doc.resolve(from)
+    const empty = doc.childCount === 1 && end.parent.childCount === 1 &&
+      end.nodeBefore?.type === schema.nodes.paragraph && end.nodeBefore.content.size === 0
+    return { from: empty ? from - end.nodeBefore!.nodeSize : from, to, slice: new Slice(parsed.content, 0, 0) }
+  }
 
   const start = doc.resolve(from)
   const end = doc.resolve(to)

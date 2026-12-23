@@ -123,11 +123,14 @@ describe('AI changes in Markdown', () => {
     expect(handle!.toMarkdown()).toBe('https://nsh.dev/\n\nNative Shell 是一个 Rust 跨平台 UI 框架。\n\n下段。')
   })
 
-  it('reads the placement of a suggestion, defaulting to a rewrite', () => {
+  it('requires an explicit placement before applying an edit', () => {
     const decode = (placement?: string) => decodeAiAnswer(JSON.stringify({ answer: 'ok', revision: { markdown: 'x', reference: 1, placement } })).revision
     expect(decode('below')).toEqual({ markdown: 'x', reference: 1, placement: 'below' })
-    expect(decode('replace')).toEqual({ markdown: 'x', reference: 1 })
-    expect(decode()).toEqual({ markdown: 'x', reference: 1 })
+    expect(decode('replace')).toEqual({ markdown: 'x', reference: 1, placement: 'replace' })
+    expect(decode()).toBeUndefined()
+    expect(decode('other')).toBeUndefined()
+    expect(decodeAiAnswer('{"answer":"unfinished","revision":').revision).toBeUndefined()
+    expect(decodeAiAnswer(JSON.stringify({ answer: 'ok', revision: { markdown: '', placement: 'replace', reference: null } })).revision).toBeUndefined()
   })
 
   it('preserves a manually edited passage and does not undo a proposal after another edit inside it', () => {
@@ -173,7 +176,7 @@ describe('AI reply rendering', () => {
   })
 
   it('streams a structured answer and exposes only valid citations as controls', () => {
-    const reply = JSON.stringify({ answer: 'See [1]\n**note** [9]', revision: { reference: 1, markdown: 'Proposed edit' } })
+    const reply = JSON.stringify({ answer: 'See [1]\n**note** [9]', revision: { reference: 1, markdown: 'Proposed edit', placement: 'replace' } })
     expect(partialAiAnswer(reply.slice(0, 25))).toContain('See [1]')
     expect(decodeAiAnswer(reply).revision?.markdown).toBe('Proposed edit')
     const html = aiAnswerHtml(decodeAiAnswer(reply).answer + '\n\n<img src=x> ![x](https://example.com/a)', 1)

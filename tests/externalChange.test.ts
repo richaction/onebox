@@ -1180,6 +1180,23 @@ it('opens the AI sidebar from the menu like its button, and takes only a selecti
   await vi.waitFor(() => expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一'))
   // Opening it once more without a selection keeps what was quoted.
   editor.commands.setTextSelection(4)
+  editor.view.focus()
   send()
+  expect(document.activeElement).toBe(element.querySelector('.ai-compose textarea'))
   expect(element.querySelector('.ai-reference span')?.textContent).toBe('第一')
+  // The system window can be slow to respond. A send during close must reopen the sidebar.
+  let release!: (value: boolean) => void
+  isFullscreen.mockImplementationOnce(() => new Promise<boolean>(resolve => { release = resolve }))
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.ai-toggle')!.click())
+  await vi.waitFor(() => expect(release).toBeDefined())
+  editor.commands.setTextSelection({ from: 2, to: 4 })
+  send()
+  const beforeReopen = isFullscreen.mock.calls.length
+  release(true)
+  await vi.waitFor(() => {
+    expect(isFullscreen.mock.calls.length).toBeGreaterThan(beforeReopen)
+    expect(element.querySelector('#onebox-ai-sidebar')!.hasAttribute('inert')).toBe(false)
+    expect(element.querySelector('.ai-reference span')?.textContent).toBe('一版')
+    expect(document.activeElement).toBe(element.querySelector('.ai-compose textarea'))
+  })
 })

@@ -17,7 +17,7 @@ it.each([
   { reference: 1, kind: 'page', marker: 'p .editor-ai-added', markdown: '# 标题\n\n第一段旧内容。\n\n第二段旧内容。',
     proposal: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。',
     result: '# 标题\n\n第一段**新**内容。\n\n第二段新内容。\n\n补充段落。' },
-] as const)('shows a finished revision in the document and writes it only when accepted ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
+] as const)('writes a finished revision directly, with undo and review ($kind $reference)', async ({ reference, kind, marker, markdown, proposal, result }) => {
   let receive!: (event: AiEvent) => void
   const mocks = [
     vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} }),
@@ -53,20 +53,10 @@ it.each([
     receive({ method: 'item/completed', params: {
       threadId: 'thread', turnId: 'turn',
       item: { id: 'revision', type: 'agentMessage', text: JSON.stringify({
-        answer: '已生成建议', revision: { reference, markdown: proposal },
+        answer: '已生成建议', revision: { reference, markdown: proposal, placement: reference ? 'replace' : 'below' },
       }) },
     } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-    const settle = (label: string) => afterUiEvent(() => page.querySelector<HTMLButtonElement>(`.editor-ai-decision [aria-label="${label}"]`)!.click())
-    expect(page.querySelector(marker)).not.toBeNull()
-    expect(handle.toMarkdown()).toBe(markdown)
-    // ✕ leaves everything as it was, and the suggestion can be looked at again.
-    settle('放弃')
-    expect(page.querySelector(marker + ', .editor-ai-decision')).toBeNull()
-    expect(handle.toMarkdown()).toBe(markdown)
-    expect(onUpdate).not.toHaveBeenCalled()
-    afterUiEvent(() => action('查看建议')!.click())
-    settle('接受')
     expect(page.querySelector(marker + ', .editor-ai-decision')).toBeNull()
     expect(handle.toMarkdown()).toBe(result)
     expect(onUpdate).toHaveBeenCalledOnce()
@@ -508,7 +498,7 @@ it('requests the Fast tier only when Fast mode is on and the model has it', asyn
   expect(serviceTier({ model: 'n' }, true)).toBeUndefined()
 })
 
-it('shows the steps while it works, drafts into an empty document and folds the steps afterwards', async () => {
+it('shows the steps while it works, writes Markdown into an empty document and folds the steps afterwards', async () => {
   let receive!: (event: AiEvent) => void
   vi.spyOn(ai, 'events').mockImplementation(async (callback) => { receive = callback; return () => {} })
   vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
@@ -552,17 +542,16 @@ it('shows the steps while it works, drafts into an empty document and folds the 
     receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
       item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '已写入分析。', revision: { reference: null, markdown: '# 分析\n\n正文', placement: 'below' } }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-    expect(handle.toMarkdown().trim()).toBe('')
-    expect(page.querySelector('.editor-ai-draft h1')?.textContent).toBe('分析')
-    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:last-child')!.click())
-    expect(handle.toMarkdown().trim()).toBe('# 分析\n\n正文')
+    expect(page.querySelector('.editor-ai-decision')).toBeNull()
+    expect(handle.editor.state.doc.firstChild?.type.name).toBe('heading')
+    expect(handle.toMarkdown()).toBe('# 分析\n\n正文')
     expect(text()).toMatch(/^用时 \d+ 秒$/)
     afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-process-heading')!.click())
     expect(host.querySelectorAll('.ai-process li')).toHaveLength(3)
     handle.editor.commands.undo()
     expect(handle.toMarkdown().trim()).toBe('')
 
-    // A plain answer stays in the sidebar until it is wanted in the document.
+    // Older threads also write their plain Markdown answers directly.
     input.value = '这是什么？'
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
     afterUiEvent(() => send().click())
@@ -570,11 +559,7 @@ it('shows the steps while it works, drafts into an empty document and folds the 
     receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'b', type: 'agentMessage', text: JSON.stringify({ answer: '一个写作工具。', revision: null }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
     expect(page.querySelector('.editor-ai-draft')).toBeNull()
-    afterUiEvent(() => [...host.querySelectorAll('button')].find(button => button.textContent === '写入文档')!.click())
-    expect(page.querySelector('.editor-ai-draft')?.textContent?.trim()).toBe('一个写作工具。')
-    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:first-child')!.click())
-    expect(page.querySelector('.editor-ai-draft')).toBeNull()
-    expect(handle.toMarkdown().trim()).toBe('')
+    expect(handle.toMarkdown()).toBe('一个写作工具。')
   } finally {
     dispose()
     handle.destroy()
@@ -643,8 +628,6 @@ it('follows the selection while it is open, and sends what is selected then', as
     receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
       item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '好了', revision: { reference: 1, markdown: '文字', placement: 'replace' } }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
-    expect(handle.toMarkdown().trim()).toBe('第一段内容\n\n第二段内容')
-    afterUiEvent(() => page.querySelector<HTMLButtonElement>('.editor-ai-decision button:last-child')!.click())
     expect(handle.toMarkdown().trim()).toBe('第一段文字\n\n第二段内容')
   } finally {
     dispose()
@@ -706,11 +689,10 @@ describe('without a selection', () => {
       receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer, revision }) } } })
       afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
     }
-    const settle = (accept: boolean) => afterUiEvent(() => page.querySelector<HTMLButtonElement>(`.editor-ai-decision button:${accept ? 'last' : 'first'}-child`)!.click())
-    return { host, page, handle, start, ask, reply, settle, text: () => handle.toMarkdown().trim() }
+    return { host, page, handle, start, ask, reply, text: () => handle.toMarkdown().trim() }
   }
 
-  it('sends the whole document, once until it changes, and answers without touching it', async () => {
+  it('writes an answer, reusing the document context if the write is undone', async () => {
     const { host, page, handle, ask, reply, text } = await open('# 题\n\n第一段\n\n- 甲\n- 乙')
     const first = await ask('这篇讲了什么？')
     expect(first.references).toEqual([])
@@ -720,8 +702,11 @@ describe('without a selection', () => {
     expect(host.querySelector('.ai-reference, .ai-source')).toBeNull()
     reply('讲了甲和乙。', null)
     expect(page.querySelector('.editor-ai-decision')).toBeNull()
+    expect(text()).toContain('讲了甲和乙。')
+    handle.editor.commands.undo()
     expect((await ask('再短点')).document).toBe('unchanged')
     reply('甲乙。', null)
+    handle.editor.commands.undo()
     handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 2))
     expect((await ask('现在呢')).document.blocks[0].markdown).toBe('# 题新')
     reply('变了。', null)
@@ -743,44 +728,81 @@ describe('without a selection', () => {
   })
 
   it.each([false, true])('changes, adds to and deletes the blocks it names, in place (grouped %s)', async (grouped) => {
-    const { page, handle, ask, reply, settle, text } = await open('第一段\n\n第二段\n\n第三段\n\n第四段', grouped)
+    const { page, handle, ask, reply, text } = await open('第一段\n\n第二段\n\n第三段\n\n第四段', grouped)
     await ask('把第二段改短')
     reply('改了', { markdown: '二', reference: null, blocks: { from: 2, to: 2 }, placement: 'replace' })
-    expect(page.querySelector('.editor-ai-removed')).not.toBeNull()
-    expect(text()).toBe('第一段\n\n第二段\n\n第三段\n\n第四段')
-    settle(true)
+    expect(page.querySelector('.editor-ai-decision')).toBeNull()
     expect(text()).toBe('第一段\n\n二\n\n第三段\n\n第四段')
     await ask('第三段后面补一句')
     reply('加了', { markdown: '补充', reference: null, blocks: { from: 3, to: 3 }, placement: 'below' })
-    settle(true)
     expect(text()).toBe('第一段\n\n二\n\n第三段\n\n补充\n\n第四段')
     await ask('删掉二和第三段')
     reply('删了', { markdown: '', reference: null, blocks: { from: 2, to: 3 }, placement: 'replace' })
-    // Only struck through until it is accepted, with nothing empty offered in exchange.
-    expect(page.querySelector('.editor-ai-removed')).not.toBeNull()
-    expect(page.querySelector('.editor-ai-draft')).toBeNull()
-    settle(false)
-    expect(text()).toContain('第三段')
-    await ask('还是删掉')
-    reply('删了', { markdown: '', reference: null, blocks: { from: 2, to: 3 }, placement: 'replace' })
-    settle(true)
     expect(text()).toBe('第一段\n\n补充\n\n第四段')
     handle.editor.commands.undo()
     expect(text()).toBe('第一段\n\n二\n\n第三段\n\n补充\n\n第四段')
     await ask('全删')
     reply('删了', { markdown: '', reference: null, blocks: { from: 1, to: 5 }, placement: 'replace' })
-    settle(true)
     expect(text()).toBe('')
   })
 
+  it('appends successive answers in order without duplicating a completion', async () => {
+    const { ask, reply, text } = await open('开头')
+    await ask('介绍')
+    reply('介绍', { markdown: '## 简介\n\n**重点**', reference: null, blocks: null, placement: 'below' })
+    afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
+    await ask('补充')
+    reply('补充', { markdown: '补充段', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('开头\n\n## 简介\n\n**重点**\n\n补充段')
+  })
+
+  it('never writes a partial answer if generation is interrupted or fails', async () => {
+    const { ask, text } = await open('原文')
+    for (const status of ['interrupted', 'failed'] as const) {
+      await ask('分析')
+      receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn',
+        item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '不应写入', revision: null }) } } })
+      afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status } } }))
+      expect(text()).toBe('原文')
+    }
+  })
+
+  it('honors Stop even if completion beats the interrupt acknowledgement', async () => {
+    vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
+    const { host, ask, reply, text } = await open('保留')
+    await ask('删除')
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-send-stop')!.click())
+    reply('删除', { markdown: '', reference: null, blocks: { from: 1, to: 1 }, placement: 'replace' })
+    expect(text()).toBe('保留')
+  })
+
+  it('preserves a cursor moved elsewhere while waiting for the answer', async () => {
+    const { handle, ask, reply, text } = await open('第一段\n\n第二段')
+    handle.editor.commands.setTextSelection(7)
+    await ask('补充')
+    handle.editor.commands.setTextSelection(2)
+    reply('补充', { markdown: '补充段', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第一段\n\n第二段\n\n补充段')
+    expect(handle.editor.state.selection.from).toBe(2)
+  })
+
+  it('keeps invalid or stale targets from falling back to the cursor', async () => {
+    const { handle, ask, reply, text } = await open('第一段\n\n第二段')
+    await ask('补充第二段')
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 7))
+    reply('加了', { markdown: '不应插入', reference: null, blocks: { from: 2, to: 2 }, placement: 'below' })
+    expect(text()).toBe('第一段\n\n第新二段')
+    await ask('修改')
+    reply('改了', { markdown: '不应插入', reference: 6, blocks: null, placement: 'replace' })
+    expect(text()).toBe('第一段\n\n第新二段')
+  })
+
   it('deletes a selected passage, and leaves blocks alone that were edited meanwhile', async () => {
-    const { page, host, handle, ask, reply, settle, text } = await open('保留这里，删掉这里。\n\n第二段')
+    const { page, host, handle, ask, reply, text } = await open('保留这里，删掉这里。\n\n第二段')
     handle.editor.commands.setTextSelection({ from: 6, to: 11 })
     await vi.waitFor(() => expect(host.querySelector('.ai-reference span')?.textContent).toBe('删掉这里。'))
     await ask('删掉')
     reply('删了', { markdown: '', reference: 1, blocks: null, placement: 'replace' })
-    expect(page.querySelector('.editor-ai-removed')?.textContent).toBe('删掉这里。')
-    settle(true)
     expect(text()).toBe('保留这里，\n\n第二段')
 
     handle.editor.commands.setTextSelection(2)

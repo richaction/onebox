@@ -427,7 +427,7 @@ export const zhCN = {
   'Edit suggested Markdown': '编辑建议的 Markdown',
   '✓ Confirm': '✓ 确认',
   'Hide changes': '隐藏差异',
-  'Put into the document': '写入文档',
+  'Invalid AI response. Nothing was written. Try again.': 'AI 回复格式不完整，未写入正文。请重试。',
   'Accept': '接受',
   'Ask about this document, or have it changed…': '问这篇文档，或让 AI 修改…',
   'Show changes': '显示差异',
