@@ -36,6 +36,7 @@ import { blockNodeViews, type ViewportObserver } from './viewport/blockNodeView'
 import { HeightCache } from './viewport/heights'
 import { createViewportObserver } from './viewport/observer'
 import { markedVideo, videoBlockPlugin } from './video'
+import { videoRowsPlugin } from './videoRows'
 import { createVisibilityPlugin } from './viewport/visibility'
 
 export interface EditorHandle {
@@ -175,6 +176,7 @@ export function createEditor(opts: {
       // Tiptap 在创建 EditorView 时会覆盖 editorProps.nodeViews。
       return [
         createVisibilityPlugin(),
+        videoRowsPlugin(),
         emptyContinuationPlugin(),
         linkNavigationPlugin(opts),
         slashHintPlugin(),

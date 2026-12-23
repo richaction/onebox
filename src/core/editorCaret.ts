@@ -48,6 +48,10 @@ export function mediaGutterAt(view: EditorView, event: MouseEvent) {
     const middle = bounds.left + bounds.width / 2
     if (event.clientX <= middle) return
     row = page.ownerDocument.elementFromPoint(middle, event.clientY)?.closest<HTMLElement>(selector) ?? null
+    // Beside videos that share a line, the caret belongs after the last one.
+    let item = row?.closest('.video-row-item')
+    while (item && !item.classList.contains('video-row-end') && item.nextElementSibling?.classList.contains('video-row-item')) item = item.nextElementSibling
+    if (item) row = item.matches(selector) ? item as HTMLElement : item.querySelector<HTMLElement>(selector)
   }
   if (!row || !view.dom.contains(row)) return
   const surface = row.querySelector(':scope > .editor-image, :scope > a > .editor-image, :scope > .video-card')

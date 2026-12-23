@@ -3442,7 +3442,24 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 .video-card {
   margin-inline: auto;
-  inline-size: var(--editor-video-width, min(100%, calc(70vh * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
+  inline-size: var(--editor-video-width, min(100%, calc(var(--video-max-height, 70vh) * var(--video-ratio, 1.77778) + 2 * var(--ob-media-inset))));
+}
+.document-video[data-tall] { --video-max-height: 55vh; }
+/* Consecutive portrait videos share a centered line at one height; see videoRows.ts. */
+@media (min-width: 601px) {
+  .ProseMirror .video-row-item {
+    --row-extra: calc(2 * var(--ob-media-inset) + 8px);
+    --row-height: min(55vh, calc((100% - var(--row-count) * var(--row-extra) - 1px) / var(--row-ratios)));
+    --row-margin: calc((100% - 1px - var(--row-ratios) * var(--row-height) - var(--row-count) * var(--row-extra)) / 2);
+    display: inline-block;
+    box-sizing: border-box;
+    inline-size: calc(var(--row-ratio) * var(--row-height) + var(--row-extra));
+    padding-inline: 4px;
+    vertical-align: top;
+  }
+  .ProseMirror .video-row-start { margin-inline-start: var(--row-margin); }
+  .ProseMirror .video-row-end { margin-inline-end: var(--row-margin); }
+  .video-row-item .video-card { inline-size: var(--editor-video-width, 100%); }
 }
 .ProseMirror[contenteditable='true']:focus-within :is(.ProseMirror-selectednode > .document-video, .document-video.ProseMirror-selectednode)
   > .video-card > .editor-video-resize,

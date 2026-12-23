@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { galleryImageCount, pairedGalleryTail } from './imageGallery'
 import { markedVideo, videoPreview } from './video'
+import { reportVideoShape } from './videoRows'
 import { registerMediaTarget } from './attachmentLinks'
 import type { WatchImage } from './imageAssetCache'
 import type { EditorView } from '@tiptap/pm/view'
@@ -79,6 +80,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       if (asset && resolveVideo) {
         return videoPreview(document, asset, resolveVideo, {
           view, getPos, document: documentContext?.(), watchImage,
+          onShape: ratio => reportVideoShape(view, asset.href, ratio),
         })
       }
       const updateContent = (paragraph: typeof node) => {

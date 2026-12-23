@@ -14,6 +14,9 @@ import type { ImageAsset, WatchImage } from './imageAssetCache'
 
 export { OWN_INPUT_ATTRIBUTE }
 
+/** Upright enough that a full-width row would mostly be empty. */
+export const isTallVideo = (ratio: number) => ratio < 0.9
+
 export interface VideoAttachment { caption?: boolean; animated?: boolean; href: string; name: string; poster?: string | null; widthPercent?: number | null }
 
 /** Played as they are by WebKit. */
@@ -204,6 +207,8 @@ type VideoEditor = {
   getPos: () => number | undefined
   document?: string | null
   watchImage?: WatchImage
+  /** Width divided by height, once the cover or the video's header is known. */
+  onShape?: (ratio: number) => void
 }
 
 function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElement, asset: VideoAttachment,
@@ -221,14 +226,19 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
   })
 
   let savedWidth = asset.widthPercent ?? null
-  const rowWidth = () => dom.getBoundingClientRect().width
+  // Widths are saved relative to the page, also while the video shares its line with others.
+  const rowWidth = () => (dom.closest('.video-row-item')?.parentElement ?? dom).getBoundingClientRect().width
   const layoutWidth = () => {
     const available = rowWidth()
     return available ? Math.round(card.getBoundingClientRect().width * 100 / available) : maxImageWidth
   }
   const paint = (width: number | null) => {
     if (width === null) card.style.removeProperty('--editor-video-width')
-    else card.style.setProperty('--editor-video-width', `${width}%`)
+    else {
+      const cell = dom.getBoundingClientRect().width
+      const scale = dom.closest('.video-row-item') && cell ? rowWidth() / cell : 1
+      card.style.setProperty('--editor-video-width', `${width * scale}%`)
+    }
     handles.paint(Math.max(minImageWidth, width ?? layoutWidth()))
   }
   const handles = bindResizeHandles(card, {
@@ -265,7 +275,8 @@ function bindVideoEditing(dom: HTMLElement, card: HTMLElement, frame: HTMLElemen
     },
   })
   const observer = new ResizeObserver(() => {
-    if (savedWidth === null && !card.hasAttribute('data-resizing')) paint(null)
+    // Also when a resized video leaves a shared line: its width is then measured afresh.
+    if (!card.hasAttribute('data-resizing')) paint(savedWidth)
   })
   observer.observe(card)
   paint(savedWidth)
@@ -334,7 +345,10 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   let slowTimer: ReturnType<typeof setTimeout> | undefined
   const setStatus = (message = '') => { clearTimeout(slowTimer); status.textContent = message }
   const fit = (width: number, height: number) => {
-    if (width && height) dom.style.setProperty('--video-ratio', String(width / height))
+    if (!width || !height) return
+    dom.style.setProperty('--video-ratio', String(width / height))
+    dom.toggleAttribute('data-tall', isTallVideo(width / height))
+    editor?.onShape?.(width / height)
   }
   const stop = () => {
     if (!player) return
