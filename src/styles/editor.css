@@ -3739,6 +3739,8 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 .gallery-menu { position: fixed; z-index: 30; width: 160px; padding: 4px; }
 .gallery-menu .block-menu-item { width: 100%; }
+/* The editor's menus mark the row under the pointer from script. This one has no script for it. */
+.gallery-menu .block-menu-item:hover { background: var(--ob-bg-hover); }
 .ob-dialog:is(.image-picker, .video-picker, .article-picker) { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .video-picker .image-picker-preview:not(:empty) { display: grid; place-items: center; height: min(216px, 36dvh); }
 .image-picker-preview { color: var(--ob-text-secondary); font-size: 12px; }
