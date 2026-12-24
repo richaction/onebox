@@ -7,7 +7,14 @@ import {
 } from './markdownNodes'
 
 export const extensions: Extensions = [
-  StarterKit.configure({
+  StarterKit.extend({
+    addExtensions() {
+      // ⇧⌘S, the usual shortcut for strikethrough, is Save As here.
+      return this.parent!().map(extension => extension.name === 'strike' ? extension.extend({
+        addKeyboardShortcuts() { return { 'Mod-d': () => this.editor.commands.toggleStrike() } },
+      }) : extension)
+    },
+  }).configure({
     document: false, trailingNode: false, listItem: false, link: { openOnClick: false },
     orderedList: { HTMLAttributes: { role: 'list' } }, bulletList: { HTMLAttributes: { role: 'list' } },
   }),

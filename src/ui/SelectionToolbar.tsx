@@ -32,7 +32,7 @@ const inlineMarks = [
   { name: t('Italic'), symbol: 'I', mark: 'italic', shortcut: shortcutLabel('I') },
   { name: t('Underline'), symbol: 'U', mark: 'underline', shortcut: shortcutLabel('U') },
 ] as const
-const strikeMark = { name: t('Strikethrough'), symbol: 'S', mark: 'strike', shortcut: shortcutLabel('S', true) } as const
+const strikeMark = { name: t('Strikethrough'), symbol: 'S', mark: 'strike', shortcut: shortcutLabel('D') } as const
 export const inlineFormatMarks = [...inlineMarks, strikeMark] as const
 
 function asText(selection: EditorSelection) {

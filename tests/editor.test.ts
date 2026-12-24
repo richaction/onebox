@@ -3029,7 +3029,7 @@ it('turns a heading into text with ⌘T, and says so on an empty line until some
   expect(hint()).toBe('')
 })
 
-it.each([['b', '**'], ['i', '*'], ['u', '<u>'], ['e', '`']])('formats the selection, or what is typed next, with ⌘%s', (key, mark) => {
+it.each([['b', '**'], ['i', '*'], ['u', '<u>'], ['e', '`'], ['d', '~~']])('formats the selection, or what is typed next, with ⌘%s', (key, mark) => {
   const { handle } = mount()
   const { editor } = handle
   const mac = /Mac/.test(navigator.platform)
@@ -3046,4 +3046,8 @@ it.each([['b', '**'], ['i', '*'], ['u', '<u>'], ['e', '`']])('formats the select
   press()
   editor.view.dispatch(editor.state.tr.insertText('新'))
   expect(handle.toMarkdown().trim()).toBe(`一二${mark}新${end}三四`)
+  // Save As is left to the app.
+  editor.commands.setTextSelection({ from: 1, to: 3 })
+  const saveAs = new KeyboardEvent('keydown', { key: 'S', shiftKey: true, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })
+  expect(editor.view.someProp('handleKeyDown', handler => handler(editor.view, saveAs))).toBeFalsy()
 })

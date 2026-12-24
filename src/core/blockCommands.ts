@@ -21,7 +21,7 @@ export interface CommandItem extends MenuItem {
 }
 
 const mac = /Mac/.test(navigator.platform)
-export const shortcutLabel = (key: string, shift = false) => mac ? (shift ? '⇧' : '') + '⌘' + key : 'Ctrl+' + (shift ? 'Shift+' : '') + key
+export const shortcutLabel = (key: string) => (mac ? '⌘' : 'Ctrl+') + key
 
 export const paragraphCommand: CommandItem = {
   label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T', shortcut: shortcutLabel('T'),
