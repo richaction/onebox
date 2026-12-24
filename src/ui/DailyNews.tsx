@@ -317,7 +317,7 @@ export default function DailyNewsPanel(props: {
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
         <For each={stories()}>{({ row, story, summary }, i) =>
           <article data-story={headlineKey(row)}>
-            <span class="daily-rank" data-level={story.heat}>{String(i() + 1).padStart(2, '0')}</span>
+            <span class="daily-rank" data-level={i() < 3 ? 3 : i() < 10 ? 2 : 1}>{String(i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
               <h3>
                 <a href={row.url} title={storyTitle(story, row) !== row.title ? row.title : undefined} onClick={event => { event.preventDefault(); props.open(row.url) }}>
