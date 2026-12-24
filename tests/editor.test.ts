@@ -880,7 +880,8 @@ it('applies inline formats to selected text from the context menu', () => {
       .toEqual(['插入', 'AI', '行内格式', '链接'])
     expect(Array.from(document.querySelectorAll('.block-menu-results .block-menu-section'), (el) => el.textContent).slice(0, 2))
       .toEqual(['行内格式', '链接'])
-    expect(buttons().map((button) => button.title)).toEqual(['高亮', '粗体', '斜体', '下划线', '删除线'])
+    expect(buttons().map((button) => button.title.split(' ')[0])).toEqual(['高亮', '粗体', '斜体', '下划线', '删除线'])
+    expect(buttons()[1].title).toMatch(/^粗体 (⌘B|Ctrl\+B)$/)
     afterUiEvent(() => buttons()[1].click())
     expect(mounted.toMarkdown()).toBe('before **example** after')
     expect(buttons()[1].getAttribute('aria-label')).toBe('粗体，已应用')
@@ -3026,4 +3027,23 @@ it('turns a heading into text with ⌘T, and says so on an empty line until some
   editor.view.dispatch(editor.state.tr.insertText('a'))
   editor.view.dispatch(editor.state.tr.delete(1, 2))
   expect(hint()).toBe('')
+})
+
+it.each([['b', '**'], ['i', '*'], ['u', '<u>'], ['e', '`']])('formats the selection, or what is typed next, with ⌘%s', (key, mark) => {
+  const { handle } = mount()
+  const { editor } = handle
+  const mac = /Mac/.test(navigator.platform)
+  const press = () => editor.view.someProp('handleKeyDown', handler =>
+    handler(editor.view, new KeyboardEvent('keydown', { key, metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true })))
+  const end = mark.replace('<', '</')
+  handle.loadMarkdown('一二三四')
+  editor.commands.setTextSelection({ from: 1, to: 3 })
+  expect(press()).toBe(true)
+  expect(handle.toMarkdown().trim()).toBe(`${mark}一二${end}三四`)
+  press()
+  expect(handle.toMarkdown().trim()).toBe('一二三四')
+  editor.commands.setTextSelection(3)
+  press()
+  editor.view.dispatch(editor.state.tr.insertText('新'))
+  expect(handle.toMarkdown().trim()).toBe(`一二${mark}新${end}三四`)
 })

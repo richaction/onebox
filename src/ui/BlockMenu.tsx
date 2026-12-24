@@ -182,7 +182,7 @@ export default function BlockMenu(props: {
                       aria-haspopup={'children' in item ? 'listbox' : undefined}
                       aria-expanded={'children' in item ? (props.submenu?.label === item.label ? 'true' : 'false') : undefined}
                       aria-label={group.layout === 'inline' ? (applied ? t('{0}, active', item.label) : item.label) : undefined}
-                      title={group.layout === 'inline' ? item.label : undefined}
+                      title={group.layout === 'inline' ? [item.label, item.shortcut].filter(Boolean).join(' ') : undefined}
                       data-action={group.layout === 'inline' && 'mark' in item ? String(item.mark) : undefined}
                       data-applied={applied ? '' : undefined}
                       class={{ 'block-menu-item': true, highlighted: index === props.active }}

@@ -58,8 +58,8 @@ const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 �
 const unlinkAction: Action = { label: t('Unlink'), search: '取消链接 移除链接 unlink', icon: '⊘', unlink: true }
 const linkifyAction: Action = { label: t('Convert to link'), search: '转为链接 网址 link', icon: '↗', linkify: true }
 const addLinkAction: Action = { label: t('Add link…'), search: '添加链接 超链接 link', icon: '↗', addLink: true }
-const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark }) =>
-  ({ label: name, search: name, icon: symbol, mark }))
+const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark, shortcut }) =>
+  ({ label: name, search: name, icon: symbol, mark, shortcut }))
 const chartsAction: Submenu = { label: t('ECharts chart'), search: '数据图表 chart', icon: 'charts', children: chartCommands }
 const listsAction: Submenu = { label: t('List'), search: 'list', icon: '☷', children: listCommands }
 const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands, dividerCommand]

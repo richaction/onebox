@@ -3,7 +3,7 @@ import type { ChainedCommands, Editor } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import { Selection, TextSelection, type Selection as EditorSelection } from '@tiptap/pm/state'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
-import { blockCommands } from '../core/blockCommands'
+import { blockCommands, shortcutLabel } from '../core/blockCommands'
 
 export const selectionToolbarWidth = 214
 export const selectionToolbarHeight = 128
@@ -27,12 +27,12 @@ const blockTypes = blockCommands.map((item) => ({
 }))
 
 const inlineMarks = [
-  { name: t('Highlight'), symbol: 'A', mark: 'highlight' },
-  { name: t('Bold'), symbol: 'B', mark: 'bold' },
-  { name: t('Italic'), symbol: 'I', mark: 'italic' },
-  { name: t('Underline'), symbol: 'U', mark: 'underline' },
+  { name: t('Highlight'), symbol: 'A', mark: 'highlight', shortcut: undefined },
+  { name: t('Bold'), symbol: 'B', mark: 'bold', shortcut: shortcutLabel('B') },
+  { name: t('Italic'), symbol: 'I', mark: 'italic', shortcut: shortcutLabel('I') },
+  { name: t('Underline'), symbol: 'U', mark: 'underline', shortcut: shortcutLabel('U') },
 ] as const
-const strikeMark = { name: t('Strikethrough'), symbol: 'S', mark: 'strike' } as const
+const strikeMark = { name: t('Strikethrough'), symbol: 'S', mark: 'strike', shortcut: shortcutLabel('S', true) } as const
 export const inlineFormatMarks = [...inlineMarks, strikeMark] as const
 
 function asText(selection: EditorSelection) {
@@ -106,8 +106,8 @@ export default function SelectionToolbar(props: {
     catch { setCopyError(true) }
   }
 
-  const iconButton = (label: string, symbol: string, activate: () => void, disabled?: () => boolean, mark?: string) => (
-    <button type="button" class="selection-toolbar-icon" title={label} aria-label={label}
+  const iconButton = (label: string, symbol: string, activate: () => void, disabled?: () => boolean, mark?: string, shortcut?: string) => (
+    <button type="button" class="selection-toolbar-icon" title={shortcut ? label + ' ' + shortcut : label} aria-label={label}
       aria-pressed={mark ? (textSelection() && editor.isActive(mark) ? 'true' : 'false') : undefined}
       data-action={mark} disabled={disabled?.()} onClick={activate}>{symbol}</button>
   )
@@ -142,11 +142,11 @@ export default function SelectionToolbar(props: {
         </button>
         <div class="selection-toolbar-marks" role="group" aria-label={t('Text formatting')}>
           <For each={inlineMarks}>{(item) => iconButton(item.name, item.symbol, () =>
-            run((chain) => chain.toggleMark(item.mark), true), () => !canMark(), item.mark)}</For>
+            run((chain) => chain.toggleMark(item.mark), true), () => !canMark(), item.mark, item.shortcut)}</For>
           {iconButton(t('Clear formatting'), 'Tₓ', () => run((chain) => chain.unsetAllMarks(), true), () => !canMark())}
           {iconButton(t('Link'), '↗', () => { setLinkError(false); setPanel('link') }, () => !canMark(), 'link')}
-          {iconButton(strikeMark.name, strikeMark.symbol, () => run((chain) => chain.toggleStrike(), true), () => !canMark(), strikeMark.mark)}
-          {iconButton(t('Inline code'), '‹/›', () => run((chain) => chain.toggleCode(), true), () => !canMark(), 'code')}
+          {iconButton(strikeMark.name, strikeMark.symbol, () => run((chain) => chain.toggleStrike(), true), () => !canMark(), strikeMark.mark, strikeMark.shortcut)}
+          {iconButton(t('Inline code'), '‹/›', () => run((chain) => chain.toggleCode(), true), () => !canMark(), 'code', shortcutLabel('E'))}
           {iconButton(t('Inline math'), '√x', () => math(false), () => !latex())}
           {iconButton(t('More actions'), '⋯', () => { setCopyError(false); setPanel('more') })}
         </div>

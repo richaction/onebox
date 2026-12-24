@@ -20,8 +20,11 @@ export interface CommandItem extends MenuItem {
   run: (chain: ChainedCommands, source?: string) => ChainedCommands
 }
 
+const mac = /Mac/.test(navigator.platform)
+export const shortcutLabel = (key: string, shift = false) => mac ? (shift ? '⇧' : '') + '⌘' + key : 'Ctrl+' + (shift ? 'Shift+' : '') + key
+
 export const paragraphCommand: CommandItem = {
-  label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T', shortcut: /Mac/.test(navigator.platform) ? '⌘T' : 'Ctrl+T',
+  label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T', shortcut: shortcutLabel('T'),
   run: (chain) => chain.setParagraph(),
 }
 
