@@ -1007,3 +1007,59 @@ it('pastes Finder contents into the focused folder and only moves files from the
     host.remove()
   }
 })
+
+it('opens the folders that were open last time, and leaves a closed one closed', async () => {
+  const root = '/memory-test'
+  const folder = (path: string) => ({ path, name: path.split('/').at(-1)!, directory: true, markdown: false })
+  const file = (path: string) => ({ path, name: path.split('/').at(-1)!, directory: false, markdown: true })
+  const tree: Record<string, ReturnType<typeof folder>[]> = {
+    [root + '/a']: [folder(root + '/a/b')], [root + '/a/b']: [file(root + '/a/b/deep.md')], [root + '/c']: [file(root + '/c/note.md')],
+  }
+  vi.spyOn(desktopWorkspace, 'watchDirectories').mockResolvedValue(async () => {})
+  vi.spyOn(desktopWorkspace, 'entries').mockImplementation(async (_root, path) => {
+    if (!tree[path]) throw new Error('gone')
+    return tree[path]
+  })
+  let dispose = () => {}
+  let host!: HTMLElement
+  const open = (active: string | null) => {
+    host = document.body.appendChild(document.createElement('div'))
+    const [restoring, setRestoring] = createSignal(true)
+    const [shown, setShown] = createSignal<string | null>(null)
+    const end = render(() => createComponent(WorkspaceSidebar, {
+      workspace: { root, entries: [folder(root + '/a'), folder(root + '/c')] }, visible: true, get restoring() { return restoring() }, get active() { return shown() }, revision: 0,
+      onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+      onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+    }), host)
+    dispose = () => { end(); host.remove(); dispose = () => {} }
+    afterUiEvent(() => setShown(active))
+    afterUiEvent(() => setRestoring(false))
+    return { show: (path: string) => afterUiEvent(() => setShown(path)) }
+  }
+  const row = (path: string) => host.querySelector<HTMLElement>(`[data-workspace-entry="${root + path}"]`)
+  const toggle = (path: string) => afterUiEvent(() => row(path)!.querySelector<HTMLElement>('.workspace-row-button')!.click())
+  try {
+    // Without a memory the document's own folder opens, as before.
+    open(root + '/c/note.md')
+    await vi.waitFor(() => expect(row('/c/note.md')).toBeTruthy())
+    toggle('/c')
+    toggle('/a')
+    await vi.waitFor(() => expect(row('/a/b')).toBeTruthy())
+    toggle('/a/b')
+    await vi.waitFor(() => expect(row('/a/b/deep.md')).toBeTruthy())
+    dispose()
+
+    const { show } = open(root + '/c/note.md')
+    await vi.waitFor(() => expect(row('/a/b/deep.md')).toBeTruthy())
+    expect(row('/c/note.md')).toBeNull()
+    // Going to a document afterwards still shows where it is.
+    show(root + '/a/b/deep.md')
+    show(root + '/c/note.md')
+    await vi.waitFor(() => expect(row('/c/note.md')).toBeTruthy())
+    dispose()
+
+    delete tree[root + '/a/b']
+    open(null)
+    await vi.waitFor(() => expect((JSON.parse(localStorage.getItem('onebox:workspace-expanded:' + root)!) as string[]).sort()).toEqual([root + '/a', root + '/c']))
+  } finally { dispose(); localStorage.removeItem('onebox:workspace-expanded:' + root) }
+})

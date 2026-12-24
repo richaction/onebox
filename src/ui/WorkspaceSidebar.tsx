@@ -134,7 +134,19 @@ export default function WorkspaceSidebar(props: {
   const [directories, setDirectory] = createStore<Record<string, Directory>>(
     props.workspace ? { [root]: { entries: props.workspace.entries, loading: false } } : {},
   )
-  const [expanded, setExpanded] = createSignal(new Set<string>())
+  // Which folders are open is kept across launches, below the roots, which remember theirs on their own.
+  const expandedKey = `onebox:workspace-expanded:${root}`
+  const remembered = (() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(expandedKey) ?? 'null')
+      return Array.isArray(saved) ? saved.filter((path): path is string => typeof path === 'string' && !!owner(path) && !isRoot(path)) : undefined
+    } catch { return undefined }
+  })()
+  const [expanded, setExpanded] = createSignal(new Set<string>(remembered))
+  createEffect(expanded, (open) => {
+    if (!root) return
+    try { localStorage.setItem(expandedKey, JSON.stringify([...open].filter((path) => !isRoot(path)).slice(-300))) } catch { /* Keep session state. */ }
+  }, { defer: true })
   const [dragged, setDragged] = createSignal<WorkspaceEntry>()
   const [dropTarget, setDropTarget] = createSignal<DropLocation>()
   const orderKey = `onebox:workspace-order:${root}`
@@ -218,6 +230,8 @@ export default function WorkspaceSidebar(props: {
 
   createEffect(() => [props.active, props.reveal], (paths) => {
     if (!root) return
+    // The document of the last launch does not reopen a folder that was closed on purpose.
+    if (remembered && untrack(() => props.restoring) && !paths[1]) return
     const folders = new Set(paths.flatMap((path) => path ? parents(path) : []))
     if (!folders.size) return
     setExpanded((open) => new Set([...open, ...folders]))
@@ -362,6 +376,12 @@ export default function WorkspaceSidebar(props: {
     for (const folder of linked) {
       if (savedRootOpen(folder.path, false) || props.reveal === folder.path) expand(folder.path)
     }
+    if (remembered?.length) void Promise.all(remembered.map((path) => load(path))).then(() => {
+      if (disposed) return
+      // Deleted or moved since.
+      const gone = remembered.filter((path) => directories[path]?.error)
+      if (gone.length) setExpanded((open) => new Set([...open].filter((path) => !gone.includes(path))))
+    })
   })
 
   const toggle = (path: string) => {
