@@ -50,9 +50,9 @@ export function rememberSites(sites: Site[]) {
   try { localStorage.setItem(selectionKey, JSON.stringify(sites)) } catch { /* Session only. */ }
 }
 
-export function recentSearches(saved = localStorage.getItem(historyKey)): RecentSearch[] {
+export function recentSearches(saved?: string): RecentSearch[] {
   try {
-    const entries = JSON.parse(saved ?? '[]')
+    const entries = JSON.parse(saved ?? localStorage.getItem(historyKey) ?? '[]')
     if (!Array.isArray(entries)) return []
     return entries.flatMap(entry => {
       const sites = validSites(entry?.sites ?? [entry?.site])
