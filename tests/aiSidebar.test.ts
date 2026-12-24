@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureAiReference, keepAiSelection, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
+import { partialAiRevision } from '../src/core/aiAnswer'
 import { ai, type AiEvent } from '../src/io/ai'
 import AiSidebar, { type AiConversationHistory } from '../src/ui/AiSidebar'
 import AiSidebarToggle from '../src/ui/AiSidebarToggle'
@@ -812,4 +813,123 @@ it('disables sending after a disconnect and keeps the draft through reconnection
     page.remove()
     for (const mock of mocks) mock.mockRestore()
   }
+})
+
+it('reads the text for the document while it is being written, once its place is known', () => {
+  const whole = JSON.stringify({ answer: '说明 "text": 不算', revision: { blocks: { from: 2, to: 2 }, placement: 'replace', reference: null, text: '# 标题\n\n"正文" \u2028完' } })
+  const seen = Array.from(whole, (_, i) => partialAiRevision(whole.slice(0, i + 1))).filter(value => !!value)
+  expect(seen[0]).toEqual({ markdown: '#', reference: null, placement: 'replace', blocks: { from: 2, to: 2 } })
+  expect(seen.at(-1)!.markdown).toBe('# 标题\n\n"正文" \u2028完')
+  seen.slice(1).forEach((value, i) => expect(value.markdown.startsWith(seen[i].markdown)).toBe(true))
+  expect(partialAiRevision('{"answer":"还没到正文","revision":{"blocks":null,')).toBeUndefined()
+})
+
+describe('while the answer is being written', () => {
+  let receive: (event: AiEvent) => void
+  let finish = () => {}
+  afterEach(() => { finish(); vi.restoreAllMocks() })
+  const block = (text: string) => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })
+  const other = [block('另一篇')]
+
+  async function begin(paragraphs: string[], request = '分析') {
+    const listeners = new Set<(event: AiEvent) => void>()
+    receive = event => afterUiEvent(() => listeners.forEach(listener => listener(event)))
+    vi.spyOn(ai, 'events').mockImplementation(async listener => { listeners.add(listener); return () => { listeners.delete(listener) } })
+    vi.spyOn(ai, 'account').mockResolvedValue({ email: '', plan: 'test' })
+    vi.spyOn(ai, 'usage').mockResolvedValue({})
+    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }])
+    vi.spyOn(ai, 'newThread').mockResolvedValue('thread')
+    vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
+    const stop = vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
+    const start = vi.spyOn(ai, 'start').mockResolvedValue('turn')
+    const host = document.body.appendChild(document.createElement('div'))
+    const page = document.body.appendChild(document.createElement('div'))
+    const handle = createEditor({ element: page, scrollRoot: page, markdown: '', onUpdate: vi.fn() })
+    handle.loadBlocks(paragraphs.map(block))
+    const history: AiConversationHistory = { active: 0, next: 0, conversations: [] }
+    const [active, setActive] = createSignal(true)
+    const onWorking = vi.fn()
+    const mount = () => render(() => createComponent(AiSidebar, {
+      get active() { return active() }, get open() { return active() }, onWorking, loading: false, title: '文.md', history,
+      editor: () => active() ? handle.editor : undefined, quote: undefined, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
+    }), host)
+    let dispose = mount()
+    finish = () => { dispose(); handle.destroy(); host.remove(); page.remove(); finish = () => {} }
+    const input = host.querySelector<HTMLTextAreaElement>('.ai-compose textarea')!
+    input.value = request
+    afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
+    await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('.ai-send')?.disabled).toBe(false))
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-send')!.click())
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+    const write = (delta: string) => receive({ method: 'item/agentMessage/delta', params: { threadId: 'thread', turnId: 'turn', itemId: 'a', delta } })
+    const complete = (text: string, status = 'completed') => {
+      receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'a', type: 'agentMessage', text } } })
+      receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status } } })
+    }
+    return { host, page, handle, history, stop, onWorking, write, complete, text: () => handle.toMarkdown().trim(),
+      leave: () => { afterUiEvent(() => setActive(false)); handle.loadBlocks(other) },
+      back: (blocks: string[]) => { handle.loadBlocks(blocks.map(block)); afterUiEvent(() => setActive(true)) },
+      remount: () => { dispose(); dispose = mount() } }
+  }
+  const answer = (revision: object) => JSON.stringify({ answer: '好了', revision })
+
+  it('shows the text in its place in the document, and changes the document only at the end', async () => {
+    const { page, write, complete, text } = await begin(['第一段', '第二段'])
+    const whole = answer({ blocks: { from: 1, to: 1 }, placement: 'below', reference: null, text: '## 小标题\n\n很**重要**' })
+    write(whole.slice(0, -6))
+    await vi.waitFor(() => expect(page.querySelector('.editor-ai-live h2')?.textContent).toBe('小标题'))
+    expect(page.querySelector('.editor-ai-live')!.previousElementSibling?.textContent).toBe('第一段')
+    expect(text()).toBe('第一段\n\n第二段')
+    complete(whole)
+    expect(page.querySelector('.editor-ai-live')).toBeNull()
+    expect(text()).toBe('第一段\n\n## 小标题\n\n很**重要**\n\n第二段')
+  })
+
+  it('leaves nothing behind when it is stopped halfway', async () => {
+    const { page, write, complete, text } = await begin([''])
+    const whole = answer({ blocks: null, placement: 'below', reference: null, text: '写到一半' })
+    write(whole.slice(0, -4))
+    await vi.waitFor(() => expect(page.querySelector('.editor-ai-live')?.textContent).toBe('写到一'))
+    expect(page.querySelector('.editor-ai-filled')).not.toBeNull()
+    complete(whole, 'interrupted')
+    expect(page.querySelector('.editor-ai-live, .editor-ai-filled')).toBeNull()
+    expect(text()).toBe('')
+  })
+
+  it('goes on in the background, and writes into its own document when that is open again', async () => {
+    const { host, handle, stop, onWorking, leave, back, write, complete, remount, text } = await begin(['第一段', '第二段', ''])
+    expect(onWorking).toHaveBeenLastCalledWith(true)
+    leave()
+    expect(host.querySelector<HTMLElement>('aside')!.hidden).toBe(true)
+    const whole = answer({ blocks: { from: 2, to: 2 }, placement: 'replace', reference: null, text: '改好的第二段' })
+    write(whole.slice(0, -6))
+    complete(whole)
+    expect(onWorking).toHaveBeenLastCalledWith(false)
+    expect(stop).not.toHaveBeenCalled()
+    expect(text()).toBe('另一篇')
+    // Its sidebar is gone by now. The conversation holds the answer.
+    remount()
+    expect(text()).toBe('另一篇')
+    handle.editor.setEditable(false, false)
+    back(['第一段', '第二段'])
+    expect(text()).toBe('第一段\n\n第二段')
+    handle.editor.setEditable(true, false)
+    await vi.waitFor(() => expect(text()).toBe('第一段\n\n改好的第二段'))
+    expect(host.querySelector('.ai-change')?.textContent).toContain('已应用到文档')
+    remount()
+    expect(text()).toBe('第一段\n\n改好的第二段')
+  })
+
+  it('shows the rest when the reader comes back in time, and spares a passage that changed on disk', async () => {
+    const { page, leave, back, write, complete, text } = await begin(['第一段', '第二段'])
+    leave()
+    back(['新的开头', '第一段', '第二段'])
+    const whole = answer({ blocks: { from: 2, to: 2 }, placement: 'below', reference: null, text: '补充' })
+    write(whole.slice(0, -3))
+    await vi.waitFor(() => expect(page.querySelector('.editor-ai-live')?.textContent).toBe('补充'))
+    leave()
+    back(['新的开头', '第一段', '第二段改了'])
+    complete(whole)
+    expect(text()).toBe('新的开头\n\n第一段\n\n第二段改了')
+  })
 })

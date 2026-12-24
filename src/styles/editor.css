@@ -3319,6 +3319,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 :is(.editor-ai-block-change, .editor-ai-block-change > div) > :first-child { margin-top: 0; }
 :is(.editor-ai-block-change, .editor-ai-block-change > div) > :last-child { margin-bottom: 0; }
 .editor-ai-draft { padding: 6px 12px; border-inline-start: 2px solid var(--ob-accent); border-radius: 4px; background: color-mix(in srgb, var(--ob-accent) 6%, transparent); }
+.editor-ai-filled { display: none; }
 .editor-ai-decision { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0 10px; user-select: none; -webkit-user-select: none; }
 .editor-ai-decision button {
   inline-size: 34px; block-size: 28px; padding: 0; border: 1px solid var(--ob-border); border-radius: 7px;

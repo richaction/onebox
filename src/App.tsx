@@ -26,7 +26,7 @@ import { message as showMessage, open, save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent, Range } from '@tiptap/core'
 import type { Node, Slice } from '@tiptap/pm/model'
 import { replacePastedImageSources } from './core/pastedImages'
-import { createEffect, createSignal, flush as flushSolid, lazy, Loading, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createSignal, flush as flushSolid, For, lazy, Loading, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { render } from '@solidjs/web'
 import { documentImageReferences, isRelativeResource, relativeReferences, rewriteAttachmentLinks, type MediaResource } from './core/attachmentLinks'
 import type { EditorHandle } from './core/editor'
@@ -111,6 +111,8 @@ export default function App() {
   let sidebarToggle: HTMLButtonElement | undefined
   let aiToggle: HTMLButtonElement | undefined
   const aiHistoryByDocument = new Map<string, AiConversationHistory>()
+  // Documents the AI is working for. Their sidebar stays alive while another document is open.
+  const [aiWorking, setAiWorking] = createSignal<readonly string[]>([])
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let saveDeadlineTimer: ReturnType<typeof setTimeout> | undefined
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
@@ -2442,13 +2444,14 @@ export default function App() {
                 onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
-              <Show when={desktop && path()} keyed>
-                {(document) => <AiSidebar open={aiOpen()} loading={loading()} title={nameOf(document)} history={aiHistory(document)}
-                  editor={() => loading() ? undefined : handle?.editor}
+              <For each={desktop ? [...new Set([...aiWorking(), ...(path() ? [path()!] : [])])] : []}>
+                {(document) => <AiSidebar active={document === path()} open={aiOpen() && document === path()} loading={loading()}
+                  onWorking={(working) => setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document))} title={nameOf(document)} history={aiHistory(document)}
+                  editor={() => loading() || document !== path() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}
                   onResizing={holdDivider} onResizeBy={resizeSideBy} />}
-              </Show>
+              </For>
             </div>
             <Show when={!openingEntry() && preview()}>
               <FilePreview root={preview()?.workspaceRoot} entry={preview()} back={fileBackAction(preview()?.path)}

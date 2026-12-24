@@ -2,13 +2,13 @@ import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection, type Transaction } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
-import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer } from '../core/aiAnswer'
+import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer, partialAiRevision } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiRevisionPreview, undoAiRevision,
-  aiDocumentPassage, captureAiDocument, releaseAiDocument,
-  type AiDocument, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
+  aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream,
+  type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { aiFailure } from '../io/aiSession'
 import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
@@ -37,6 +37,8 @@ type Message = {
   change?: 'applied' | 'dismissed' | 'undone'
   error?: string
   reviewing?: boolean
+  /** Finished while another document was open. It is written when this one opens again. */
+  unwritten?: AiPlaces
   previewHidden?: boolean
 }
 type Conversation = { id: number; messages: Message[]; draft: string; references: AiReference[]; updatedAt?: number }
@@ -50,6 +52,9 @@ type Job = {
   items: Map<string, string>
   final?: string
   latest?: string
+  /** The passage the text being written is about, or null when it cannot be found. */
+  target?: AiReference | null
+  drawn?: number
 }
 
 /** Adds a step, or brings one that was announced before up to date. */
@@ -67,6 +72,9 @@ const excerpt = (text: string) => text.replace(/\s+/gu, ' ').slice(0, 70)
 const NEW_CONVERSATION_READY = t('You can start a new conversation.')
 
 export default function AiSidebar(props: {
+  /** False for a document in the background that the AI still works for. */
+  active?: boolean
+  onWorking?: (working: boolean) => void
   open: boolean
   loading: boolean
   title: string
@@ -140,6 +148,7 @@ export default function AiSidebar(props: {
   let initialized: Promise<void> | undefined
   let unlisten: (() => void) | undefined
   let disposed = false
+  let places: AiPlaces | undefined
   let thread: string | undefined
   let job: Job | undefined
   let follow = true
@@ -320,28 +329,51 @@ export default function AiSidebar(props: {
     setStopping(false)
     const message = messages[current.index]
     if (!message) return
-    const { document: source, references } = message.request
+    const { references } = message.request
+    clearAiRevisionPreview(current.editor, previewOwner)
     const { answer, revision } = status === 'done'
       ? decodeAiAnswer(current.final ?? current.latest ?? '', references.length)
       : { answer: partialAiAnswer(current.final ?? current.latest ?? '') }
     const editor = current.editor
     const ready = editor === props.editor() && !editor.isDestroyed
-    const blocks = revision?.blocks
-    const target = ready && source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
-    if (source) releaseAiDocument(editor, source)
-    const result = { text: answer, revision, target: target && markRaw(target), status, ended: Date.now(),
+    const unwritten = revision && !ready && places ? markRaw(places) : undefined
+    const result = { text: answer, revision, unwritten, status, ended: Date.now(),
       error: error ?? (status === 'done' && !revision ? t('Invalid AI response. Nothing was written. Try again.') : undefined) }
     updateMessage(current.index, result)
-    if (revision) {
-      const completed = { ...message, ...result }
-      const reference = changeReference(completed)
-      if (!ready || (blocks && !target) || (revision.reference !== null && !reference)) {
-        setNotice(t('The insertion point changed. Send your request again.'))
-      } else {
-        applyRevision(current.index, editor, completed, revision.placement)
-      }
-    }
+    if (ready) write(current.index, editor, { ...message, ...result })
+    else if (revision && !unwritten) setNotice(t('The insertion point changed. Send your request again.'))
     scrollLatest()
+  }
+
+  /** Puts a finished answer into the document. */
+  function write(index: number, editor: Editor, message: Message) {
+    const { revision, request: { document: source } } = message
+    const blocks = revision?.blocks
+    const target = source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
+    if (source) releaseAiDocument(editor, source)
+    if (!revision) return
+    const completed = { ...message, target: target && markRaw(target) }
+    updateMessage(index, { target: completed.target, unwritten: undefined })
+    if ((blocks && !target) || (revision.reference !== null && !changeReference(completed))) {
+      setNotice(t('The insertion point changed. Send your request again.'))
+    } else applyRevision(index, editor, completed, revision.placement ?? 'below')
+  }
+
+  /** Shows the answer in its place in the document while it is being written. */
+  function draw(current: Job) {
+    const { editor } = current
+    if (current.stopping || editor !== props.editor() || performance.now() - (current.drawn ?? -Infinity) < 80) return
+    const revision = partialAiRevision(current.latest ?? '')
+    if (!revision) return
+    const { request } = messages[current.index]
+    if (current.target === undefined) {
+      current.target = revision.blocks ? request.document && aiDocumentPassage(editor, request.document, revision.blocks.from, revision.blocks.to)
+        : request.references[(revision.reference ?? 0) - 1]
+      current.target ??= null
+    }
+    if (!current.target && (revision.blocks || revision.reference !== null)) return
+    showAiStream(editor, previewOwner, revision.markdown, revision.placement, current.target ?? undefined, request.insertion)
+    current.drawn = performance.now()
   }
 
   function receive(event: AiEvent) {
@@ -387,6 +419,7 @@ export default function AiSidebar(props: {
           if (job !== current) return
           const next = partialAiAnswer(current.latest ?? '')
           if (next) updateMessage(current.index, { text: next })
+          draw(current)
           scrollLatest()
         })
         return
@@ -542,7 +575,7 @@ export default function AiSidebar(props: {
     if (!editor) return
     const request = { ...message.request, insertion: captureAiInsertion(editor),
       document: message.request.references.some(item => !item.external) ? undefined : captureAiDocument(editor) }
-    updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined })
+    updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined, unwritten: undefined })
     void generate(request, index)
   }
 
@@ -720,6 +753,28 @@ export default function AiSidebar(props: {
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
   })
+  createEffect(working, (working) => props.onWorking?.(working))
+  // The work goes on while another document is open. Its places are kept, and found again when this one is back.
+  createEffect(() => props.editor(), (editor) => {
+    if (!editor) return
+    if (places) { returnAiPlaces(editor, places); places = undefined }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deliver = () => {
+      const index = untrack(() => messages.findIndex((message) => message.unwritten))
+      if (index < 0 || editor.isDestroyed) return
+      // A document that has just been opened can be edited a moment later.
+      if (!editor.isEditable && tries++ < 20) { timer = setTimeout(deliver, 100); return }
+      const message = untrack(() => ({ ...messages[index] }))
+      returnAiPlaces(editor, message.unwritten!)
+      untrack(() => write(index, editor, message))
+    }
+    let tries = 0
+    deliver()
+    return () => {
+      clearTimeout(timer)
+      if (job && !editor.isDestroyed) places = leaveAiPlaces(editor)
+    }
+  })
   createEffect(() => [props.editor(), activePreview()] as const, ([editor, preview]) => {
     if (preview && preview.editor !== editor) untrack(clearRevisionPreview)
   })
@@ -817,7 +872,7 @@ export default function AiSidebar(props: {
   })
 
   return (
-    <aside id="onebox-ai-sidebar"  data-activate-on-release class="ai-sidebar"
+    <aside id={props.active === false ? undefined : 'onebox-ai-sidebar'} hidden={props.active === false} data-activate-on-release class="ai-sidebar"
       aria-label="Onebox AI" inert={!props.open}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return

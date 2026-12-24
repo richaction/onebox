@@ -14,7 +14,9 @@ type AnchorEdit = { add?: [number, Anchor][]; remove?: readonly number[]; clear?
 type InlineChange = { value: DocumentNode[]; added?: boolean; removed?: boolean }
 type InlineChangeRun = { offset: number; parts: readonly InlineChange[] }
 type BlockAddition = { offset: number; blocks: DocumentNode[] }
-type DraftPreview = { id: number; html: string; method: AiRevisionMethod; reference?: AiReference; insertion: number }
+type DraftPreview = { id: number; html: string;
+  /** Text that is still being written. */
+  live?: Fragment; method: AiRevisionMethod; reference?: AiReference; insertion: number }
 type InlineSource = {
   owner: symbol
   anchor?: number
@@ -484,6 +486,24 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
     decorations.push(Decoration.inline(location.from, location.to, { class: 'editor-ai-removed' }))
     pos = afterBlock(state, pos)
   }
+  if (draft.live) {
+    const { live } = draft
+    const start = state.doc.resolve(pos)
+    const before = start.nodeBefore
+    // The empty paragraph of an empty document is what the text will take the place of.
+    if (draft.method === 'below' && state.doc.childCount === 1 && start.parent.childCount === 1 && before?.type.name === 'paragraph' && !before.content.size) {
+      decorations.push(Decoration.node(pos - before.nodeSize, pos, { class: 'editor-ai-filled' }))
+    }
+    decorations.push(Decoration.widget(pos, (view) => {
+      const document = view.dom.ownerDocument
+      const body = document.createElement('div')
+      body.className = 'editor-ai-live'
+      body.contentEditable = 'false'
+      body.append(DOMSerializer.fromSchema(view.state.schema).serializeFragment(live, { document }))
+      return body
+    }, { side: -1, ignoreSelection: true, key: `ai-draft-${draft.id}` }))
+    return DecorationSet.create(state.doc, decorations)
+  }
   if (decide) decorations.push(decision(pos, decide))
   if (draft.html.trim()) decorations.push(Decoration.widget(pos, (view) => {
     const doc = view.dom.ownerDocument
@@ -564,6 +584,60 @@ export function showAiRevisionPreview(editor: Editor, owner: symbol, revision: A
   }
   editor.view.dispatch(editor.state.tr.setMeta(inlineSource, { owner, draft, decide } satisfies InlineSource).setMeta('addToHistory', false))
   return true
+}
+
+/** Shows text in its place while it is being written. The document itself changes only once it is complete. */
+export function showAiStream(editor: Editor, owner: symbol, markdown: string, method: AiRevisionMethod,
+  reference: AiReference | undefined, insertion: number,
+) {
+  if (editor.isDestroyed || editor.view.composing || !revisionLocation(editor.state, method, reference, insertion)) return
+  const { view } = editor
+  const scroller = view.dom.closest('.editor-scroll')
+  const bottom = () => view.dom.querySelector('.editor-ai-live')?.getBoundingClientRect().bottom
+  const edge = () => scroller!.getBoundingClientRect().bottom - 24
+  const before = scroller ? bottom() : undefined
+  // Follow the text unless the reader scrolled away from its end or is working in the document.
+  const follows = !!scroller && !view.hasFocus() && (before === undefined || before <= edge() + 24)
+  let live: Fragment
+  try { live = parseMarkdown(markdown, editor.schema).content } catch { return }
+  view.dispatch(editor.state.tr.setMeta(inlineSource, { owner, draft: { id: ++nextDraftPreview, html: '', live, method, reference, insertion } } satisfies InlineSource)
+    .setMeta('addToHistory', false))
+  if (!follows) return
+  if (before === undefined) view.dom.querySelector('.editor-ai-live')?.scrollIntoView?.({ block: 'nearest' })
+  scroller.scrollTop += Math.max(0, (bottom() ?? 0) - edge())
+}
+
+/** Where everything that the AI refers to was when its document was closed. */
+export type AiPlaces = { doc: DocumentNode; ranges: { id: number; from: number; to: number }[] }
+
+export function leaveAiPlaces(editor: Editor): AiPlaces {
+  const { state } = editor
+  return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => resolveAnchor(state, id) ? [{ id, from, to }] : []) }
+}
+
+/** Finds the places again in the document that was opened anew. Passages that changed meanwhile are left out. */
+export function returnAiPlaces(editor: Editor, { doc: old, ranges }: AiPlaces) {
+  const { doc, tr } = editor.state
+  // Saving drops blank lines at the end, and other apps may have changed the file.
+  const start = old.content.findDiffStart(doc.content)
+  let end = start === null ? null : old.content.findDiffEnd(doc.content as never)
+  if (start !== null && end) {
+    const overlap = start - Math.min(end.a, end.b)
+    if (overlap > 0) end = { a: end.a + overlap, b: end.b + overlap }
+  }
+  const add = ranges.flatMap(({ id, from, to }): [number, Anchor][] => {
+    let range: { from: number; to: number } | undefined
+    if (start === null || !end || to <= start) range = { from, to }
+    else if (from >= end.a) range = { from: from + end.b - end.a, to: to + end.b - end.a }
+    else if (from === to) {
+      const pos = doc.resolve(Math.min(start, doc.content.size))
+      const depth = blockDepth(pos)
+      const at = depth ? pos.after(depth) : pos.pos
+      range = { from: at, to: at }
+    }
+    return range && range.to <= doc.content.size ? [[id, { ...range, original: doc.slice(range.from, range.to) }]] : []
+  })
+  editor.view.dispatch(tr.setMeta(anchors, { add } satisfies AnchorEdit).setMeta('addToHistory', false))
 }
 
 export function hasAiRevisionPreview(editor: Editor, owner: symbol) {

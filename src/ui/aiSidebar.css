@@ -75,6 +75,7 @@
   color: var(--ob-text);
   font-size: 13px;
 }
+.ai-sidebar[hidden] { display: none; }
 .ai-sidebar[inert] { margin-inline-end: calc(0px - var(--ai-width)); }
 .side-instant .ai-sidebar { transition: none; }
 /* While the window resizes for a side panel the document keeps its width and the panel takes the rest. */
