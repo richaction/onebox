@@ -1361,6 +1361,9 @@ body {
   pointer-events: none;
 }
 
+/* However narrow the column gets, the margins hold a heading's level and fold arrow. The text gives way. */
+.editor-shell { --ob-page-padding-inline: 68px; }
+
 .editor-scroll {
   flex: 1;
   min-height: 0;
@@ -3794,10 +3797,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   inline-size: 22px;
   block-size: 22px;
   margin-block-start: calc((var(--ob-heading-line) - 22px) / 2);
-}
-@media (max-width: 600px) {
-  /* The page margin is too narrow to hold it. */
-  .md-fold { position: static; margin-block-start: 0; margin-inline-end: 2px; vertical-align: middle; }
 }
 .md-fold::before {
   content: '';
