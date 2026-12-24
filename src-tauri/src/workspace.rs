@@ -462,7 +462,11 @@ pub(crate) async fn trash_workspace_entry(
             return Err("此项目不能移到废纸篓".into());
         }
         #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-        return trash::delete(entry).map_err(|err| format!("移到废纸篓失败：{err}"));
+        return trash::delete(&entry).map_err(|err| format!("移到废纸篓失败：{err}")).map(|()| {
+            if let Some(folder) = asset_check::emptied_assets(std::slice::from_ref(&real_root), &entry) {
+                let _ = trash::delete(folder);
+            }
+        });
         #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         Err("此平台不支持移到废纸篓".into())
     })

@@ -277,6 +277,36 @@ pub(crate) async fn trash_unused_assets(
     .map_err(|e| e.to_string())?
 }
 
+/// Nothing but files that systems leave behind, and captions of videos that are gone.
+fn hollow(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|entries| {
+        entries.into_iter().all(|entry| {
+            let Ok(entry) = entry else { return false };
+            let Ok(kind) = entry.file_type() else { return false };
+            if kind.is_dir() {
+                return hollow(&entry.path());
+            }
+            let name = entry.file_name();
+            kind.is_file()
+                && name.to_str().is_some_and(|name| {
+                    matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini")
+                        || name.strip_suffix(crate::subtitles::CACHE_SUFFIX).is_some_and(|video| !folder.join(video).exists())
+                })
+        })
+    })
+}
+
+/// The assets folder that `removed` was in, when that was the last of its attachments.
+pub(super) fn emptied_assets(roots: &[PathBuf], removed: &Path) -> Option<PathBuf> {
+    let root = roots.iter().filter(|root| removed.starts_with(root)).max_by_key(|root| root.as_os_str().len())?;
+    let folder = removed
+        .ancestors()
+        .skip(1)
+        .take_while(|folder| folder != root)
+        .find(|folder| folder.file_name().is_some_and(|name| name == "assets"))?;
+    hollow(folder).then(|| folder.to_owned())
+}
+
 fn clean(
     roots: Vec<PathBuf>,
     items: Vec<Candidate>,
@@ -296,6 +326,11 @@ fn clean(
             break;
         }
         result.removed.push(item.path);
+    }
+    let emptied: BTreeSet<_> = result.removed.iter().filter_map(|path| emptied_assets(&report.roots, path)).collect();
+    for folder in emptied {
+        // The attachments are gone either way. A folder that stays does no harm.
+        let _ = trash(&folder);
     }
     Ok(result)
 }
@@ -433,6 +468,45 @@ mod tests {
         assert_eq!(result.removed, vec![a]);
         assert!(result.error.unwrap().contains("denied"));
         assert!(b.exists());
+    }
+
+    #[test]
+    fn takes_an_emptied_assets_folder_along_but_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let assets = root.join("notes/assets");
+        let make = |path: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "x").unwrap();
+            path
+        };
+        let roots = [root.clone()];
+        let last = make("notes/assets/sub/a.png");
+        make("notes/assets/.DS_Store");
+        let captions = make("notes/assets/v.mp4.onebox-subtitles.json");
+        let video = make("notes/assets/v.mp4");
+        assert_eq!(emptied_assets(&roots, &last), None);
+        fs::remove_file(&video).unwrap();
+        assert_eq!(emptied_assets(&roots, &last), None);
+        let removed = Candidate { version: scan(roots.to_vec()).assets[&last].version.clone().unwrap(), path: last.clone() };
+        let bin = tempfile::tempdir().unwrap();
+        let result = clean(roots.to_vec(), vec![removed], |path| {
+            fs::rename(path, bin.path().join(path.file_name().unwrap())).map_err(|e| e.to_string())
+        }).unwrap();
+        assert_eq!(result.removed, [last.clone()]);
+        assert!(!assets.exists() && root.join("notes").exists());
+        // It goes to the Trash as a whole, captions included.
+        assert!(bin.path().join("assets").join(captions.file_name().unwrap()).exists());
+
+        // Other folders, a hidden file of someone else's and a workspace called assets stay.
+        fs::create_dir_all(root.join("notes/images")).unwrap();
+        assert_eq!(emptied_assets(&roots, &root.join("notes/images/a.png")), None);
+        make("notes/assets/.keep");
+        assert_eq!(emptied_assets(&roots, &last), None);
+        fs::remove_file(assets.join(".keep")).unwrap();
+        assert_eq!(emptied_assets(&roots, &last), Some(assets.clone()));
+        assert_eq!(emptied_assets(std::slice::from_ref(&assets), &last), None);
     }
 
     #[cfg(unix)]
