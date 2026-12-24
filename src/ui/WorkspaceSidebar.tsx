@@ -753,7 +753,7 @@ export default function WorkspaceSidebar(props: {
     if (available && !entry.directory && entry.markdown && items.length === 1 && props.updates) {
       const updates = props.updates
       actions.push(
-        { label: updates.checking(entry.path) ? t('Cancel update check') : t('Check for updates'), separator: true, run: () => updates.check(entry) },
+        { label: updates.checking(entry.path) ? t('Cancel AI update check') : t('Check for updates with AI'), separator: true, run: () => updates.check(entry) },
         { label: t('Update history'), run: () => updates.history(entry) },
       )
     }
