@@ -115,7 +115,7 @@ pub enum Reply {
     Missing(Vec<String>),
 }
 
-fn initialize(db: &Connection) -> Result<()> {
+pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA foreign_keys = ON;")?;
     let version = |db: &Connection| db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0));
     if version(db)? >= 7 {
@@ -445,7 +445,7 @@ fn published(db: &Connection, permalink: &str, timestamp: &str) -> Result<()> {
 
 fn dismiss(db: &mut Connection, term: &str, rows: &[Key], hidden: bool) -> Result<()> {
     if hidden {
-        limit_cache(db, 256 * 1024 * 1024)?;
+        limit_cache(db, CACHE_LIMIT)?;
     }
     let tx = db.transaction()?;
     for row in rows {
@@ -461,7 +461,7 @@ fn dismiss(db: &mut Connection, term: &str, rows: &[Key], hidden: bool) -> Resul
 }
 
 fn sort(db: &mut Connection, term: &str, rows: &[Key]) -> Result<()> {
-    limit_cache(db, 256 * 1024 * 1024)?;
+    limit_cache(db, CACHE_LIMIT)?;
     let tx = db.transaction()?;
     for row in rows {
         tx.prepare_cached("INSERT OR REPLACE INTO senses(term,permalink,site,label) VALUES(?,?,?,?)")?
@@ -496,6 +496,125 @@ fn clear(db: &mut Connection, search: Option<Search>) -> Result<()> {
     tx.commit()
 }
 
+const CACHE_LIMIT: i64 = 256 * 1024 * 1024;
+
+pub(crate) fn connect(dir: &std::path::Path) -> std::result::Result<Connection, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let db = Connection::open(dir.join("sources.sqlite3")).map_err(|e| e.to_string())?;
+    initialize(&db).map_err(|e| e.to_string())?;
+    Ok(db)
+}
+
+/// A post as it is stored, for a backup.
+#[derive(Serialize, Deserialize)]
+struct Post {
+    permalink: String,
+    created: i64,
+    updated: i64,
+    // Every keyword that found it, with the phrase the platform matched.
+    searches: Vec<(String, Option<String>)>,
+    site: String,
+    metrics: Option<std::collections::BTreeMap<String, serde_json::Number>>,
+    title: String,
+    href: String,
+    excerpt: String,
+    truncated: bool,
+    published_at: Option<String>,
+    translation: Option<String>,
+    translation_engine: Option<String>,
+    media: Option<Vec<Media>>,
+}
+
+/// Everything that searches found and the reader sorted or hid.
+#[derive(Serialize, Deserialize, Default)]
+pub(crate) struct Library {
+    posts: Vec<Post>,
+    // Keyword, post and platform.
+    dismissed: Vec<(String, String, String)>,
+    // The same and what the post is about.
+    senses: Vec<(String, String, String, String)>,
+}
+
+impl Library {
+    pub(crate) fn len(&self) -> usize {
+        self.posts.len()
+    }
+
+    // The app opens these links, so a damaged or edited file must not bring in others.
+    pub(crate) fn valid(&self) -> bool {
+        let web = |url: &str| url.starts_with("https://") || url.starts_with("http://");
+        self.posts.iter().all(|post| {
+            web(&post.permalink)
+                && web(&post.href)
+                && post.media.iter().flatten().all(|media| match media {
+                    Media::Image { url, .. } => web(url),
+                    Media::Video { poster, page, .. } => [poster, page].into_iter().flatten().all(|url| web(url)),
+                })
+        })
+    }
+}
+
+pub(crate) fn export(db: &mut Connection) -> Result<Library> {
+    let tx = db.transaction()?;
+    let mut found = std::collections::HashMap::<i64, Vec<_>>::new();
+    let mut stmt = tx.prepare("SELECT post,term,matched_query FROM searches ORDER BY term")?;
+    for row in stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))? {
+        let (post, search) = row?;
+        found.entry(post).or_default().push(search);
+    }
+    let posts = tx
+        .prepare("SELECT * FROM posts ORDER BY permalink")?
+        .query_map([], |r| {
+            let Item { site, metrics, title, href, excerpt, truncated, published_at, translation, translation_engine, media, .. } = item(r)?;
+            Ok(Post {
+                permalink: r.get("permalink")?, created: r.get("created")?, updated: r.get("updated")?,
+                searches: found.remove(&r.get("id")?).unwrap_or_default(),
+                site, metrics, title, href, excerpt, truncated, published_at, translation, translation_engine, media,
+            })
+        })?
+        .collect::<Result<_>>()?;
+    let dismissed = tx
+        .prepare("SELECT term,permalink,site FROM dismissed ORDER BY term,permalink")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_>>()?;
+    let senses = tx
+        .prepare("SELECT term,permalink,site,label FROM senses ORDER BY term,permalink")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_>>()?;
+    Ok(Library { posts, dismissed, senses })
+}
+
+/// Adds what is missing. A post that is here already only gives way to its full text.
+pub(crate) fn import(tx: &rusqlite::Transaction<'_>, library: Library) -> Result<usize> {
+    limit_cache(tx, CACHE_LIMIT)?;
+    let mut added = 0;
+    for post in library.posts {
+        let json = |value: std::result::Result<String, serde_json::Error>| value.expect("serializable columns");
+        let metrics = post.metrics.map(|value| json(serde_json::to_string(&value)));
+        let media = post.media.map(|value| json(serde_json::to_string(&value)));
+        added += tx.prepare_cached(
+            "INSERT INTO posts(permalink,site,title,href,excerpt,truncated,translation,media,created,updated,published_at,translation_engine,metrics)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+             ON CONFLICT(permalink) DO UPDATE SET excerpt=excluded.excerpt,truncated=0,
+             translation=excluded.translation,translation_engine=excluded.translation_engine
+             WHERE posts.truncated AND NOT excluded.truncated",
+        )?.execute(params![post.permalink, post.site, post.title, post.href, post.excerpt, post.truncated, post.translation,
+            media, post.created, post.updated, post.published_at, post.translation_engine, metrics])?;
+        for (term, matched) in post.searches {
+            tx.prepare_cached("INSERT OR IGNORE INTO searches(term,post,matched_query) SELECT ?1,id,?3 FROM posts WHERE permalink=?2")?
+                .execute(params![term, post.permalink, matched])?;
+        }
+    }
+    for (term, permalink, site) in library.dismissed {
+        tx.prepare_cached("INSERT OR IGNORE INTO dismissed(term,permalink,site) VALUES(?,?,?)")?.execute([term, permalink, site])?;
+    }
+    for (term, permalink, site, label) in library.senses {
+        tx.prepare_cached("INSERT OR IGNORE INTO senses(term,permalink,site,label) VALUES(?,?,?,?)")?
+            .execute([term, permalink, site, label])?;
+    }
+    Ok(added)
+}
+
 #[tauri::command]
 pub async fn source_store(
     webview: Webview,
@@ -506,11 +625,9 @@ pub async fn source_store(
     }
     let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let mut db = Connection::open(dir.join("sources.sqlite3")).map_err(|e| e.to_string())?;
-        initialize(&db).map_err(|e| e.to_string())?;
+        let mut db = connect(&dir)?;
         match request {
-            Request::Save { rows } => limit_cache(&db, 256 * 1024 * 1024)
+            Request::Save { rows } => limit_cache(&db, CACHE_LIMIT)
                 .and_then(|_| save(&mut db, rows)).map(|_| None),
             Request::Load {
                 search,

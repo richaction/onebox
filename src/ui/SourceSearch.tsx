@@ -1,4 +1,5 @@
 import { createEffect, createSignal, flush, For, onCleanup, Show } from 'solid-js'
+import { onRestore } from '../io/newsBackup'
 import { siteName } from '../io/researchSites'
 import { researchResults } from '../io/researchResults'
 import type { DailyNews } from '../io/dailyNews'
@@ -57,6 +58,7 @@ export default function SourceSearch(props: {
   const [sites, setSites] = createSignal<Site[]>(resume?.sites.length ? resume.sites : research ? [...SITES] : preferredSites())
   const [query, setQuery] = createSignal(resume?.query ?? '')
   const [recent, setRecent] = createSignal(history)
+  onCleanup(onRestore(() => setRecent(recentSearches())))
   const [result, setResult] = createSignal(blank)
   const [filter, setFilter] = createSignal<SearchItem['site']>()
   // What each hit is about. Undefined shows every meaning except irrelevant hits.

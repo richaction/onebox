@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { onRestore } from '../io/newsBackup'
 import { locale, t } from '../i18n'
 import { ai } from '../io/ai'
 import { research } from '../io/research'
@@ -80,6 +81,14 @@ export default function Research(props: {
     scroll.scrollTop = 0
     if (visible()) input?.focus()
   }
+  const readHistory = () => {
+    if (!owner) return
+    try {
+      const entries = JSON.parse(localStorage.getItem(historyKey(owner)) || '[]')
+      if (Array.isArray(entries)) setHistory(entries.filter(row => typeof row?.versions?.[0]?.question === 'string'))
+    } catch { /* A damaged cache must not prevent a new question. */ }
+  }
+  onCleanup(onRestore(readHistory))
   const account = async () => {
     const current = ++accountRequest
     const email = (await ai.account())?.email
@@ -92,12 +101,7 @@ export default function Research(props: {
       }
       owner = email
       setHistory([])
-      if (email) {
-        try {
-          const entries = JSON.parse(localStorage.getItem(historyKey(email)) || '[]')
-          if (Array.isArray(entries)) setHistory(entries.filter(row => typeof row?.versions?.[0]?.question === 'string'))
-        } catch { /* A damaged cache must not prevent a new question. */ }
-      }
+      readHistory()
     }
     return email
   }

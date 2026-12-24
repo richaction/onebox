@@ -1,8 +1,11 @@
-//! One portable file with every saved brief, the X accounts and their ratings.
+//! One portable file with every saved brief, the X accounts and their ratings, what searches found,
+//! and what the window itself keeps: research reports and settings.
 //! Restoring merges: it adds what is missing and never drops what is already here.
 use crate::news_store::{accounts, connect, decode, documents, invalid, load, load_x, save_accounts, store, Account};
+use crate::source_store::{self, Library};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -84,15 +87,24 @@ fn valid_brief(brief: &Value) -> bool {
         })
 }
 
-fn merge(db: &mut Connection, backup: &Value) -> Result<Value> {
+fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Result<Value> {
     let list = |key: &str| backup[key].as_array().cloned().ok_or_else(invalid);
     let (editions, briefs) = (list("editions")?, list("xBriefs")?);
     if !editions.iter().all(valid_edition) || !briefs.iter().all(valid_brief) {
         return Err(invalid());
     }
     let people: Vec<Account> = serde_json::from_value(backup["accounts"].clone()).map_err(|_| invalid())?;
+    // Backups from before the search library was included do not have it.
+    let library = match backup.get("sources") {
+        Some(value) => Library::deserialize(value).map_err(|_| invalid())?,
+        None => Library::default(),
+    };
+    if !library.valid() {
+        return Err(invalid());
+    }
     // All or nothing: a file that fails halfway changes nothing.
     let tx = db.transaction()?;
+    let found = sources.transaction()?;
     let (mut zhihu, mut x) = (0, 0);
     for edition in editions {
         let slot = edition["slot"].as_i64().ok_or_else(invalid)?;
@@ -128,12 +140,17 @@ fn merge(db: &mut Connection, backup: &Value) -> Result<Value> {
         }
     }
     let changed = save_accounts(&tx, people)?;
+    let added = source_store::import(&found, library)?;
+    found.commit()?;
     tx.commit()?;
-    Ok(json!({"zhihu":zhihu,"x":x,"accounts":changed}))
+    Ok(json!({"zhihu":zhihu,"x":x,"accounts":changed,"sources":added}))
 }
 
-fn write(db: &mut Connection, path: &Path) -> Reply {
-    let backup = collect(db).map_err(|e| e.to_string())?;
+fn write(db: &mut Connection, sources: &mut Connection, window: Value, path: &Path) -> Reply {
+    let mut backup = collect(db).map_err(|e| e.to_string())?;
+    let library = source_store::export(sources).map_err(|e| e.to_string())?;
+    backup["sources"] = serde_json::to_value(&library).map_err(|e| e.to_string())?;
+    backup["window"] = window;
     // Replace an older backup only once the new one is complete.
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid path")?).map_err(|e| e.to_string())?;
     let mut gzip = GzEncoder::new(&mut file, Compression::default());
@@ -143,7 +160,7 @@ fn write(db: &mut Connection, path: &Path) -> Reply {
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.to_string())?;
     let count = |key: &str| backup[key].as_array().map_or(0, Vec::len);
-    Ok(json!({"zhihu":count("editions"),"x":count("xBriefs"),"accounts":count("accounts")}))
+    Ok(json!({"zhihu":count("editions"),"x":count("xBriefs"),"accounts":count("accounts"),"sources":library.len()}))
 }
 
 fn read(path: &Path) -> Reply {
@@ -161,24 +178,27 @@ fn read(path: &Path) -> Reply {
     Ok(backup)
 }
 
-async fn run(webview: Webview, job: impl FnOnce(&mut Connection) -> Reply + Send + 'static) -> Reply {
+async fn run(webview: Webview, job: impl FnOnce(&mut Connection, &mut Connection) -> Reply + Send + 'static) -> Reply {
     if webview.label() != "main" {
         return Err("Unknown window".into());
     }
     let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
-    tokio::task::spawn_blocking(move || job(&mut connect(&dir)?)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || job(&mut connect(&dir)?, &mut source_store::connect(&dir)?)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn news_backup(webview: Webview, path: String) -> Reply {
-    run(webview, move |db| write(db, Path::new(&path))).await
+pub async fn news_backup(webview: Webview, path: String, window: Value) -> Reply {
+    run(webview, move |db, sources| write(db, sources, window, Path::new(&path))).await
 }
 
 #[tauri::command]
 pub async fn news_restore(webview: Webview, path: String) -> Reply {
-    run(webview, move |db| {
+    run(webview, move |db, sources| {
         let backup = read(Path::new(&path))?;
-        merge(db, &backup).map_err(|_| "备份内容不完整，没有改动任何数据。".to_string())
+        let mut added = merge(db, sources, &backup).map_err(|_| "备份内容不完整，没有改动任何数据。".to_string())?;
+        // The window checks and merges its own part.
+        added["window"] = backup["window"].clone();
+        Ok(added)
     })
     .await
 }
@@ -200,6 +220,30 @@ mod tests {
                 "posts":[{"id":"1","handle":"a","name":"A","text":"t","at":5,"likes":1,"url":"https://x.com/a/status/1"}]}))
             .collect();
         json!({"slot":slot,"fetched":slot,"accounts":1,"read":1,"posts":1,"items":items})
+    }
+
+    fn library(value: Value) -> Connection {
+        let mut db = Connection::open_in_memory().unwrap();
+        source_store::initialize(&db).unwrap();
+        let tx = db.transaction().unwrap();
+        source_store::import(&tx, Library::deserialize(value).unwrap()).unwrap();
+        tx.commit().unwrap();
+        db
+    }
+
+    fn post(id: u32, text: &str, truncated: bool, searches: Value) -> Value {
+        json!({"permalink":format!("https://x.com/i/status/{id}"),"created":id,"updated":id + 1,"searches":searches,"site":"x",
+            "metrics":{"likes":3},"title":"T","href":format!("https://x.com/a/status/{id}"),"excerpt":text,"truncated":truncated,
+            "published_at":"2026-01-18T18:33:47.000Z","translation":"译文","translation_engine":"hymt",
+            "media":[{"kind":"image","url":"https://pbs.twimg.com/media/a.jpg"},{"kind":"video","index":2,"poster":null,"page":null}]})
+    }
+
+    fn sources(posts: Vec<Value>) -> Value {
+        json!({"posts":posts,"dismissed":[["nsh","https://x.com/i/status/9","x"]],"senses":[["nsh","https://x.com/i/status/1","x","终端"]]})
+    }
+
+    fn exported(db: &mut Connection) -> Value {
+        serde_json::to_value(source_store::export(db).unwrap()).unwrap()
     }
 
     fn database(editions: Vec<Value>, briefs: Vec<Value>, people: Value) -> Connection {
@@ -228,10 +272,16 @@ mod tests {
         );
         execute(&mut old, serde_json::from_value(json!({"action":"xRecord","record":{"slot":3,"accounts":{"a":{"posts":1}}}})).unwrap()).unwrap();
         execute(&mut old, serde_json::from_value(json!({"action":"xReview","review":{"at":4,"scores":[]}})).unwrap()).unwrap();
-        assert_eq!(write(&mut old, &path).unwrap(), json!({"zhihu":2,"x":2,"accounts":2}));
+        let found = sources(vec![post(1, "全文", false, json!([["nsh", null], ["shell", "Native Shell"]])), post(2, "二", false, json!([["nsh", null]]))]);
+        let mut library_here = library(found.clone());
+        let window = json!({"onebox.theme":"dark"});
+        assert_eq!(write(&mut old, &mut library_here, window.clone(), &path).unwrap(), json!({"zhihu":2,"x":2,"accounts":2,"sources":2}));
+        assert_eq!(read(&path).unwrap()["window"], window);
         // An empty computer receives an exact copy.
         let mut empty = database(vec![], vec![], json!([]));
-        assert_eq!(merge(&mut empty, &read(&path).unwrap()).unwrap(), json!({"zhihu":2,"x":2,"accounts":2}));
+        let mut shelf = library(sources(vec![]));
+        assert_eq!(merge(&mut empty, &mut shelf, &read(&path).unwrap()).unwrap(), json!({"zhihu":2,"x":2,"accounts":2,"sources":2}));
+        assert_eq!(exported(&mut shelf), found);
         let moved = execute(&mut empty, Request::XOpen).unwrap();
         assert_eq!((&moved["records"][0]["accounts"]["a"]["posts"], &moved["reviews"][0]["at"]), (&json!(1), &json!(4)));
         assert_eq!(collect(&mut empty).unwrap(), collect(&mut old).unwrap());
@@ -241,15 +291,28 @@ mod tests {
             vec![brief(1, &["x", "y", "z"])],
             json!([{"handle":"theo","following":true,"updated":5}]),
         );
-        assert_eq!(merge(&mut used, &read(&path).unwrap()).unwrap(), json!({"zhihu":1,"x":1,"accounts":1}));
+        // A cut-off post gets its full text. The other one, and how it was sorted here, stay.
+        let mut own = sources(vec![post(1, "全", true, json!([["mine", null]])), post(2, "我的", false, json!([]))]);
+        own["senses"][0][3] = json!("游戏");
+        let mut shelf = library(own);
+        assert_eq!(merge(&mut used, &mut shelf, &read(&path).unwrap()).unwrap(), json!({"zhihu":1,"x":1,"accounts":1,"sources":1}));
+        let kept = exported(&mut shelf);
+        assert_eq!((&kept["posts"][0]["excerpt"], &kept["posts"][0]["truncated"]), (&json!("全文"), &json!(false)));
+        assert_eq!(kept["posts"][0]["searches"], json!([["mine", null], ["nsh", null], ["shell", "Native Shell"]]));
+        assert_eq!((&kept["posts"][1]["excerpt"], &kept["senses"][0][3]), (&json!("我的"), &json!("游戏")));
         let now = collect(&mut used).unwrap();
         assert_eq!(now["editions"].as_array().unwrap().len(), 3);
         assert_eq!(now["editions"][0]["stories"][0]["analysis"]["overview"], "总结");
         assert_eq!(now["xBriefs"][0]["items"].as_array().unwrap().len(), 3);
         assert_eq!(now["accounts"][0]["following"], true);
         // Restoring twice adds nothing more.
-        let again = merge(&mut used, &read(&path).unwrap()).unwrap();
-        assert_eq!((&again["zhihu"], &again["x"]), (&json!(0), &json!(0)));
+        let again = merge(&mut used, &mut shelf, &read(&path).unwrap()).unwrap();
+        assert_eq!((&again["zhihu"], &again["x"], &again["sources"]), (&json!(0), &json!(0), &json!(0)));
+        assert_eq!(exported(&mut shelf), kept);
+        // A backup from before the search library was included still works.
+        let mut older = read(&path).unwrap();
+        older.as_object_mut().unwrap().remove("sources");
+        assert_eq!(merge(&mut database(vec![], vec![], json!([])), &mut shelf, &older).unwrap()["sources"], 0);
         assert_eq!(collect(&mut used).unwrap(), now);
     }
 
@@ -260,26 +323,35 @@ mod tests {
         std::fs::write(&path, "hello").unwrap();
         assert!(read(&path).is_err());
         let mut db = database(vec![], vec![], json!([]));
+        let mut shelf = library(sources(vec![]));
+        let mut foreign = post(3, "三", false, json!([]));
+        foreign["href"] = json!("file:///etc/passwd");
+        let backup = json!({"editions":[edition(1, Value::Null)],"xBriefs":[],"accounts":[],"sources":sources(vec![post(1, "一", false, json!([])), foreign])});
+        assert!(merge(&mut db, &mut shelf, &backup).is_err());
+        assert_eq!(exported(&mut shelf)["posts"], json!([]));
         let mut unsafe_link = brief(2, &["b"]);
         unsafe_link["items"][0]["posts"][0]["url"] = json!("file:///etc/passwd");
         let backup = json!({"editions":[edition(1, Value::Null)],"xBriefs":[brief(1, &["a"]), unsafe_link],"accounts":[]});
-        assert!(merge(&mut db, &backup).is_err());
+        assert!(merge(&mut db, &mut shelf, &backup).is_err());
         let backup = json!({"editions":[edition(1, Value::Null)],"xBriefs":[],"accounts":[{"handle":"a/b","updated":1}]});
-        assert!(merge(&mut db, &backup).is_err());
+        assert!(merge(&mut db, &mut shelf, &backup).is_err());
         assert_eq!(collect(&mut db).unwrap()["editions"], json!([]));
     }
 
     #[test]
-    #[ignore = "copies the real archive: ONEBOX_TEST_NEWS_DB"]
+    #[ignore = "copies the real archive: ONEBOX_TEST_NEWS_DB and the folder ONEBOX_TEST_SOURCES"]
     fn live_round_trip() {
         let path = std::env::var("ONEBOX_TEST_NEWS_DB").unwrap();
         let mut real = Connection::open(path).unwrap();
         initialize(&real).unwrap();
+        let mut library_here = source_store::connect(Path::new(&std::env::var("ONEBOX_TEST_SOURCES").unwrap())).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("live");
-        println!("{} · {} bytes", write(&mut real, &file).unwrap(), std::fs::metadata(&file).unwrap().len());
+        println!("{} · {} bytes", write(&mut real, &mut library_here, Value::Null, &file).unwrap(), std::fs::metadata(&file).unwrap().len());
         let mut copy = database(vec![], vec![], json!([]));
-        println!("{}", merge(&mut copy, &read(&file).unwrap()).unwrap());
+        let mut shelf = library(json!({"posts":[],"dismissed":[],"senses":[]}));
+        println!("{}", merge(&mut copy, &mut shelf, &read(&file).unwrap()).unwrap());
+        assert_eq!(exported(&mut shelf), exported(&mut library_here));
         assert_eq!(collect(&mut copy).unwrap(), collect(&mut real).unwrap());
     }
 }

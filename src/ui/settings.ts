@@ -3,7 +3,7 @@ import { ai } from '../io/ai'
 import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
-import { announceRestore, newsBackup, type BackupCount } from '../io/newsBackup'
+import { newsBackup, type BackupCount } from '../io/newsBackup'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
@@ -179,8 +179,8 @@ function account(panel: HTMLElement, openAi?: () => void) {
 }
 
 const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
-function data(panel: HTMLElement) {
-  const summary = ({ zhihu, x, accounts }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs and {2} account records', zhihu, x, accounts)
+function data(panel: HTMLElement, reload?: ApplyLanguage) {
+  const summary = ({ zhihu, x, accounts, sources }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs, {2} account records and {3} search results', zhihu, x, accounts, sources)
   const add = (label: string, description: string, action: string, run: () => Promise<string | undefined>) => {
     const { row, detail } = setting(label, description)
     detail.setAttribute('role', 'status')
@@ -200,16 +200,29 @@ function data(panel: HTMLElement) {
   }
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
-  add(t('Back up daily news'), t('Saves every Zhihu and X brief, your X accounts and ratings to one file. No sign-in information is included.'), t('Back up…'), async () => {
+  add(t('Back up Onebox'), t('Saves daily news, X accounts, search results, research reports and settings to one file. Documents, AI chats and passwords are not included.'), t('Back up…'), async () => {
     const path = await save({ defaultPath: `Onebox-${day}.onebox-backup`, filters: [backupFilter] })
     return path ? t('Backed up: {0}.', summary(await newsBackup.save(path))) : undefined
   })
-  add(t('Restore daily news'), t('Adds what is missing here. Nothing on this computer is deleted.'), t('Restore…'), async () => {
+  const apply = dialogButton(t('Reload now'), async () => {
+    const detail = panel.querySelector<HTMLElement>('.settings-row:last-child [role=status]')!
+    const dialog = panel.closest('dialog')!
+    dialog.inert = true
+    try {
+      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+      await reload!()
+    } catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
+    finally { dialog.inert = false }
+  }, 'primary')
+  add(t('Restore a backup'), t('Adds what is missing here. Nothing on this computer is deleted.'), t('Restore…'), async () => {
     const path = await open({ multiple: false, filters: [backupFilter] })
     if (typeof path !== 'string') return
     const count = await newsBackup.restore(path)
-    announceRestore()
-    return count.zhihu + count.x + count.accounts ? t('Restored: {0}.', summary(count)) : t('Everything in this backup is already here.')
+    const parts = [count.zhihu + count.x + count.accounts + count.sources && t('Restored: {0}.', summary(count)),
+      count.reports && t('Research reports: {0}.', count.reports),
+      count.settings && t('Settings: {0}. They apply after reloading, which clears AI chats.', count.settings)].filter(Boolean)
+    if (count.settings && reload) panel.querySelector('.settings-row:last-child')!.append(apply)
+    return parts.join(' ') || t('Everything in this backup is already here.')
   })
 }
 
@@ -260,7 +273,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
         switch (key) {
           case 'general': general(panel, applyLanguage); break
           case 'account': closeAccount = account(panel, openAi && (() => { close(); openAi() })); break
-          case 'data': data(panel); break
+          case 'data': data(panel, applyLanguage); break
           case 'plugins': unmount = mountPlugins(panel); break
         }
       })
