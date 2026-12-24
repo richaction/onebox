@@ -448,9 +448,10 @@ it('hides trailing X share links in saved results and MD clips while preserving 
   const item = { site: 'x' as const, href, title: 'Author', keyword: '上海网约车', excerpt }
   const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [item], more: false })
   const onInsert = vi.fn(() => true)
-  saveSearches([{ query: item.keyword, sites: ['x'], resume: true }])
+  saveSearches([{ query: item.keyword, sites: ['x'] }])
   const host = document.body.appendChild(document.createElement('div'))
   const dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onInsert, onClose() {} }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   try {
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe(body))
     expect(host.querySelector('.source-row')?.textContent).toContain(body)
@@ -894,13 +895,14 @@ it('loads motion on visibility, pauses offscreen and imports MP4 animations as l
 it('distinguishes a paid Zhihu answer from a timeout and accepts short full text without the search author', async () => {
   const row = { site: 'zhihu' as const, keyword: '上海', title: '上海网约车', href: 'https://www.zhihu.com/question/11/answer/12',
     excerpt: '618：短回答阅读全文', truncated: true }
-  saveSearches([{ query: row.keyword, sites: ['zhihu'], resume: true }])
+  saveSearches([{ query: row.keyword, sites: ['zhihu'] }])
   const host = document.body.appendChild(document.createElement('div'))
   const load = vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [row], more: false })
   const save = vi.spyOn(sourceStore, 'save').mockResolvedValue(undefined)
   const detail = vi.spyOn(siteSearch, 'detail').mockRejectedValueOnce(new Error('site-paid'))
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ excerpt: '短回答' })
   const dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const issue = () => host.querySelector('.source-read-issue')?.textContent
   const retry = () => afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-read-issue button')!.click())
   try {

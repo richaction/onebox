@@ -46,18 +46,16 @@ export default function SourceSearch(props: {
   visible?: boolean
   siteSearch?: boolean
   news?: DailyNews
-  fromNews?: Topic
+  entry?: 'home' | 'results' | Topic
   returnToNews?: (topic: Topic) => void
   onActivity?: (activity?: ResearchActivity, quiet?: boolean) => void
   onInsert: (items: SourceClip[], job?: SourceDownload) => boolean | Promise<boolean | string[]>
   onExternal?: (url: string) => void
 }) {
   const research = props.siteSearch !== undefined
-  const history = recentSearches()
-  const resume = research && history[0]?.resume ? history[0] : undefined
-  const [sites, setSites] = createSignal<Site[]>(resume?.sites.length ? resume.sites : research ? [...SITES] : preferredSites())
-  const [query, setQuery] = createSignal(resume?.query ?? '')
-  const [recent, setRecent] = createSignal(history)
+  const [sites, setSites] = createSignal<Site[]>(research ? [...SITES] : preferredSites())
+  const [query, setQuery] = createSignal('')
+  const [recent, setRecent] = createSignal(recentSearches())
   onCleanup(onRestore(() => setRecent(recentSearches())))
   const [result, setResult] = createSignal(blank)
   const [filter, setFilter] = createSignal<SearchItem['site']>()
@@ -104,7 +102,9 @@ export default function SourceSearch(props: {
   const [saving, setSaving] = createSignal(false)
   const { connect, Login } = createSiteLogin()
   const [original, setOriginal] = createSignal<string>()
-  const [topicDraft, setTopicDraft] = createSignal(false)
+  // A draft (empty form or news topic) can coexist with an earlier search session.
+  const [draft, setDraft] = createSignal(false)
+  const viewingResults = () => props.visible !== false && !draft()
   const [topic, setTopic] = createSignal<Topic>()
   const currentStory = (context: Topic) => allStories(props.news?.editions().find(e => e.slot === context.slot))
     .find(s => s.listings.some(row => headlineKey(row) === headlineKey(context.row))) ?? context.story
@@ -140,9 +140,6 @@ export default function SourceSearch(props: {
   createEffect(() => props.visible !== false, visible => {
     if (visible) {
       input.focus()
-      if (resume && !generation && !props.fromNews && !topicDraft()) queueMicrotask(() => {
-        if (!disposed && !generation) void run(sites(), resume.query, 'restore')
-      })
     } else {
       closeRowMenu()
       closeClipMenu()
@@ -238,6 +235,7 @@ export default function SourceSearch(props: {
     }
   }
   const forget = (entry?: RecentSearch) => {
+    if (submitted && (!entry || (entry.query === submitted && entry.sites.join() === submittedSites.join()))) void reset()
     setRecent(saveSearches(entry ? recent().filter(item => item !== entry) : []))
     void sourceStore.clear(entry).catch(storageFailed)
   }
@@ -249,7 +247,7 @@ export default function SourceSearch(props: {
     updateStatus(snapshot)
     if (!snapshot.busy) queueMicrotask(() => void sortRows())
     const context = topic()
-    if (context && !topicDraft() && !snapshot.busy) {
+    if (context && !draft() && !snapshot.busy) {
       const story = currentStory(context)
       if (!topicSummary(story, context.row)) {
         for (const item of snapshot.rows) {
@@ -417,7 +415,7 @@ export default function SourceSearch(props: {
   }
   // Check again after rendering a batch or resizing. Short lists can have
   // more results even when there is no scrollbar yet.
-  createEffect(() => [items(), props.visible] as const, ([rows, visible]) => {
+  createEffect(() => [items(), viewingResults()] as const, ([rows, visible]) => {
     if (!list || !rows.length || visible === false) return
     const observer = new ResizeObserver(loadNearEnd)
     observer.observe(list)
@@ -432,7 +430,7 @@ export default function SourceSearch(props: {
   }
   const reset = (starting = false) => {
     generation++
-    setTopicDraft(false)
+    setDraft(false)
     if (!starting) setTopic(undefined)
     expanded.clear()
     backfill.clear()
@@ -440,9 +438,6 @@ export default function SourceSearch(props: {
     nearby = []
     clearActivity()
     submitted = ''
-    if (!starting && research && recent()[0]?.resume) {
-      setRecent(saveSearches(recent().map(item => ({ ...item, resume: undefined }))))
-    }
     const closed = session?.close()
     session = undefined
     limit = PAGE_SIZE
@@ -473,26 +468,39 @@ export default function SourceSearch(props: {
     setSites(values)
     if (!research) rememberSites(values)
   }
-  createEffect(() => props.fromNews, context => {
-    if (!context) return
-    setTopic(context)
-    setQuery(context.row.feed === 'x' ? storyTitle(context.story, context.row) : context.row.title)
-    setTopicDraft(true)
+  // The toolbar opens a fresh form without cancelling a search running in the background.
+  const showForm = () => {
+    setDraft(true)
+    setTopic(undefined)
+    setQuery('')
+    choose([...SITES])
+    input.focus()
+  }
+  createEffect(() => props.entry, entry => {
+    if (!entry) return
+    if (entry === 'home') return showForm()
+    if (entry === 'results') {
+      setDraft(false)
+      setQuery(submitted)
+      choose(submittedSites)
+      return
+    }
+    setTopic(entry)
+    setQuery(entry.row.feed === 'x' ? storyTitle(entry.story, entry.row) : entry.row.title)
+    setDraft(true)
     if (!sites().length) choose([...SITES])
     queueMicrotask(() => { if (!disposed) { input.focus(); input.select() } })
   })
   const newSearch = () => {
     void reset()
-    setQuery('')
-    choose([...SITES])
     setStorageError('')
-    input.focus()
+    showForm()
   }
   const toggle = (site: Site) => {
     const next = SITES.filter(value => value === site ? !sites().includes(value) : sites().includes(value))
     if (research || next.length) choose(next)
   }
-  const run = async (values = sites(), text = query(), mode: 'search' | 'history' | 'restore' = 'search') => {
+  const run = async (values = sites(), text = query(), mode: 'search' | 'history' = 'search') => {
     const keyword = text.trim()
     if (!keyword) return
     const link = postLink(keyword)
@@ -500,9 +508,9 @@ export default function SourceSearch(props: {
     if (props.siteSearch && !targets.length) return
     const term = (link || keyword).toLowerCase()
     const same = research && submitted.toLowerCase() === term && submittedSites.join() === targets.join()
+    if (mode !== 'search' || (!draft() && !same)) setTopic(undefined)
+    setDraft(false)
     if (same && (result().busy || searchActive())) return
-    if (mode !== 'search' || (!topicDraft() && !same)) setTopic(undefined)
-    setTopicDraft(false)
     const save = (rows: SearchItem[]) => {
       if (tracking) for (const row of rows) unseen.add(sourceKey(row))
       void store(submitted, rows, true)
@@ -525,12 +533,11 @@ export default function SourceSearch(props: {
     submitted = link || keyword
     submittedSites = targets
     const entry = { sites: targets, query: submitted, ...(props.siteSearch === false && !link && { official: true }) }
-    const local = (research && mode !== 'search') || localOnly()
+    const local = (research && mode === 'history') || localOnly()
     setStorageError('')
-    if (!localOnly() && mode !== 'restore') {
+    if (!localOnly()) {
       const older = recent().filter(item => item.sites.join() !== targets.join() || item.query.toLowerCase() !== term)
-        .map(({ resume: _, ...item }) => item)
-      setRecent(saveSearches([{ ...entry, ...(research && { resume: true }) }, ...older]))
+      setRecent(saveSearches([entry, ...older]))
     }
     setResult({ ...blank, busy: true })
     await closed
@@ -657,7 +664,7 @@ export default function SourceSearch(props: {
     try {
       while (!disposed && !storageError()) {
         const queue = backfill.get(site)
-        const row = props.visible === false ? queue?.values().next().value : nearby.find(candidate => {
+        const row = !viewingResults() ? queue?.values().next().value : nearby.find(candidate => {
           if (candidate.site !== site) return false
           const key = sourceKey(candidate)
           return queue?.has(key) || (candidate.truncated && !expanded.has(key) && !attempted.has(key))
@@ -733,12 +740,12 @@ export default function SourceSearch(props: {
       if (media.length && id === readId && !disposed) setDetail({ ...full })
     }
   }
-  createEffect(() => [active(), !localOnly(), props.visible !== false] as const, ([item, online, visible]) => {
+  createEffect(() => [active(), !localOnly(), viewingResults()] as const, ([item, online, visible]) => {
     if (!visible) return
     setShowMedia(online)
     void read(item, online)
   })
-  createEffect(() => [active(), result(), filter(), props.visible, localOnly(), original()] as const,
+  createEffect(() => [active(), result(), filter(), viewingResults(), localOnly(), original()] as const,
     ([item, snapshot, site, visible, local, page]) => {
       nearby = []
       if (!props.siteSearch || local || page) return
@@ -819,7 +826,7 @@ export default function SourceSearch(props: {
       truncated: !clip && !!displayed.trim() && item.truncated }])
     if (clip && proseSelection()?.clip.excerpt === clip.excerpt) document.getSelection()?.removeAllRanges()
   }
-  return <section class={['source-panel', { 'source-research': research, 'daily-draft': topicDraft() }]} hidden={props.visible === false}
+  return <section class={['source-panel', { 'source-research': research }]} hidden={props.visible === false}
     aria-label={research ? 'Research' : t('Search sources')} data-activate-on-release>
     <header class="sources-heading">
       <button type="button" onClick={props.onClose} aria-label={t('Back')} title={t('Back')}>
@@ -828,15 +835,15 @@ export default function SourceSearch(props: {
         </svg>
       </button>
       <strong>{research ? 'Research' : t('Search sources')}</strong>
-      <Show when={items().length && result().busy}>
+      <Show when={!draft() && items().length && result().busy}>
         <span class="source-running" role="status">{t('Searching…')}
           <button onClick={research ? stop : () => void reset()}>{t('Cancel')}</button>
         </span>
       </Show>
-      <Show when={updates() > 0}>
+      <Show when={!draft() && updates() > 0}>
         <button type="button" class="source-updates" onClick={revealUpdates}>{t('View new results ({0})', updates())} ↑</button>
       </Show>
-      <Show when={research && result() !== blank}>
+      <Show when={research && !draft() && result() !== blank}>
         <button type="button" class="source-new" onClick={newSearch}>
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -872,9 +879,8 @@ export default function SourceSearch(props: {
             setQuery(event.currentTarget.value)
             if (!event.currentTarget.value) {
               setTopic(undefined)
-              setTopicDraft(false)
-              if (result() !== blank) void reset()
-            } else if (!topicDraft() && event.currentTarget.value !== submitted) setTopic(undefined)
+              if (!draft() && result() !== blank) void reset()
+            } else if (!draft() && event.currentTarget.value !== submitted) setTopic(undefined)
           }} />
         <button type="submit" aria-busy={searching() ? 'true' : 'false'}
           disabled={searching() || !query().trim() || (props.siteSearch && !sites().length && !postLink(query().trim()))}>
@@ -882,7 +888,7 @@ export default function SourceSearch(props: {
         </button>
       </form>
       <div class="source-filters">
-        <Show when={props.siteSearch !== false && (!research || !result().rows.length || topicDraft())}><div class="source-tabs">
+        <Show when={props.siteSearch !== false && (!research || !result().rows.length || draft())}><div class="source-tabs">
           <For each={SITES}>{site =>
             <button aria-pressed={sites().includes(site) ? 'true' : 'false'}
               disabled={!research && sites().length === 1 && sites().includes(site)} onClick={() => toggle(site)}>
@@ -897,7 +903,7 @@ export default function SourceSearch(props: {
           }} />
           {t('Search locally only')}
         </label></Show>
-        <Show when={research && result().rows.length && !topicDraft()}>
+        <Show when={research && result().rows.length && !draft()}>
           <div class="source-tabs">
             <For each={[undefined, ...SITES] as const}>{site => {
               const count = () => pickRows(result().rows, site, sense()).length
@@ -908,14 +914,14 @@ export default function SourceSearch(props: {
             }}</For>
           </div>
         </Show>
-        <Show when={!topicDraft() && result().rows.length}>
+        <Show when={!draft() && result().rows.length}>
           <small class="source-cached">{t('{0} of {1} saved locally', savedCount(), result().rows.length)}</small>
           <Show when={research && !marked()}>
             <button type="button" class="source-mark-many" onClick={() => { lastMarked = undefined; setUndo(undefined); setNotice(''); setMarked(new Set<string>()) }}>{t('Delete several…')}</button>
           </Show>
         </Show>
       </div>
-      <Show when={research && !topicDraft() && result().rows.length && meanings().length > 1}>
+      <Show when={research && !draft() && result().rows.length && meanings().length > 1}>
         <div class="source-senses" role="group" aria-label={t('Meaning')}>
           <button type="button" aria-pressed={sense() === undefined ? 'true' : 'false'} onClick={() => changeSense()}>{t('Every meaning')}</button>
           <For each={meanings()}>{([label, count]) =>
@@ -933,7 +939,7 @@ export default function SourceSearch(props: {
           </div>
         }</Show>
       </Show>
-      <Show when={marked()}>{chosen =>
+      <Show when={!draft() && marked()}>{chosen =>
         <div class="source-sense-actions" role="group" aria-label={t('Delete several…')}>
           <button type="button" onClick={() => setMarked(markedRows().length === shownRows().length ? new Set<string>() : new Set(shownRows().map(sourceKey)))}>
             {chosen().size && markedRows().length === shownRows().length ? t('Select none') : t('Select all {0}', shownRows().length)}</button>
@@ -941,7 +947,7 @@ export default function SourceSearch(props: {
           <button type="button" onClick={() => setMarked(undefined)}>{t('Cancel')}</button>
         </div>
       }</Show>
-      <Show when={!topicDraft() && result().plan}>{value => {
+      <Show when={!draft() && result().plan}>{value => {
         const description = () => {
           const plan = value()
           if (plan === 'pending' || plan.mode !== 'ai') return ''
@@ -949,8 +955,8 @@ export default function SourceSearch(props: {
         }
         return <Show when={description()}>{text => <small class="source-plan" title={text()}>{text()}</small>}</Show>
       }}</Show>
-      <Show when={storageError()}><small role="alert">{storageError()}</small></Show>
-      <Show when={!topicDraft() && result() === blank && recent().length}>
+      <Show when={!draft() && storageError()}><small role="alert">{storageError()}</small></Show>
+      <Show when={!topic() && (draft() || result() === blank) && recent().length}>
         <section class="source-recent" aria-label={t('Recent searches')}>
           <header>
             <span>{t('Recent searches')}</span>
@@ -978,7 +984,7 @@ export default function SourceSearch(props: {
         </section>
       </Show>
     </div>
-    <Show when={result() !== blank && !items().length && (result().busy || !result().issues.length)}>
+    <Show when={!draft() && result() !== blank && !items().length && (result().busy || !result().issues.length)}>
       <div class="source-notice" role="status">
         <Show when={result().busy}>
           <strong>{t('Searching…')}</strong>
@@ -987,7 +993,7 @@ export default function SourceSearch(props: {
         <Show when={!result().busy && !result().issues.length}><strong>{t('No matches found.')}</strong></Show>
       </div>
     </Show>
-    <Show when={result().issues.length}>
+    <Show when={!draft() && result().issues.length}>
       <div class={items().length ? 'source-issues' : 'source-notice'} role="status">
         <For each={result().issues}>{issue =>
           <div class="source-issue">
@@ -1005,7 +1011,7 @@ export default function SourceSearch(props: {
         }</For>
       </div>
     </Show>
-    <Show when={items().length}>
+    <Show when={!draft() && items().length}>
       <div class="source-results">
         <div class="source-list" ref={list} onScroll={() => { closeRowMenu(); loadNearEnd() }}>
           <For each={items()}>{item =>
@@ -1133,7 +1139,7 @@ export default function SourceSearch(props: {
         <button class="source-connect" disabled={saving()} onClick={() => void insert(selected())}>{t('Insert selected ({0})', selected().length)}</button>
       </footer>
     </Show>
-    <Show when={saving() || notice()}>
+    <Show when={saving() || (!draft() && notice())}>
       <div class="source-save-status" role="status">
         {saving() ? progress() || t('Saving…') : notice()}
         <Show when={saving()}><button onClick={() => download?.abort()}>{t('Cancel')}</button></Show>

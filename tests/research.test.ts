@@ -813,9 +813,10 @@ it('opens the selected cached excerpt first, then reopens full text without anot
   const mount = () => render(() => createComponent(SourceSearch, { siteSearch: true, onActivity, onClose() {}, onInsert: () => false }), host)
   const open = (index: number) => afterUiEvent(() => host.querySelectorAll<HTMLButtonElement>('.source-row button')[index].click())
   const body = () => host.querySelector('.source-prose')?.textContent
-  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'] }])
   try {
     dispose = mount()
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
     await vi.waitFor(() => expect(body()).toBe('First full post'))
     expect(post).toHaveBeenCalledExactlyOnceWith(x.href)
     expect(detail).not.toHaveBeenCalled()
@@ -825,6 +826,7 @@ it('opens the selected cached excerpt first, then reopens full text without anot
     expect(host.textContent).not.toContain('联网查看全文')
     dispose()
     dispose = mount()
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
     await vi.waitFor(() => expect(body()).toBe('First full post'))
     open(1)
     await vi.waitFor(() => expect(body()).toBe('Answer in full'))
@@ -853,8 +855,9 @@ it('reads just the next two filtered results and slides forward by one without w
   const post = vi.spyOn(siteSearch, 'post')
   const detail = vi.spyOn(siteSearch, 'detail').mockImplementation(async href => ({ excerpt: '全文内容' + href.at(-1) }))
   const host = document.body.appendChild(document.createElement('div'))
-  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'] }])
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
   const open = (index: number) => click('.source-row:nth-child(' + (index + 1) + ') button')
   const requests = () => detail.mock.calls.map(([href]) => href)
@@ -894,8 +897,9 @@ it('drops the old lookahead on navigation and leaves cached neighbors in their s
   const pending = Promise.withResolvers<{ excerpt: string }>()
   const detail = vi.spyOn(siteSearch, 'detail').mockReturnValueOnce(pending.promise).mockResolvedValue({ excerpt: '完整正文' })
   const host = document.body.appendChild(document.createElement('div'))
-  saveSearches([{ query: 'Demo', sites: ['zhihu'], resume: true }])
+  saveSearches([{ query: 'Demo', sites: ['zhihu'] }])
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const open = (index: number) => afterUiEvent(() => host.querySelectorAll<HTMLButtonElement>('.source-row button')[index].click())
   try {
     await vi.waitFor(() => expect(detail).toHaveBeenCalledExactlyOnceWith(rows[1].href))
@@ -933,13 +937,14 @@ it('fills only missing fields after refresh and shares the background read with 
     .mockResolvedValue({ excerpt: '不替换已有正文', publishedAt: time })
   vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"empty"}')
     .mockResolvedValueOnce('{"status":"connected"}').mockResolvedValueOnce('{"status":"empty"}')
-  saveSearches([{ query, sites: ['zhihu'], resume: true }])
+  saveSearches([{ query, sites: ['zhihu'] }])
   const host = document.body.appendChild(document.createElement('div'))
   const onActivity = vi.fn()
   const [visible, show] = createSignal(true)
   dispose = render(() => createComponent(SourceSearch, {
     siteSearch: true, get visible() { return visible() }, onActivity, onClose() {}, onInsert: () => false,
   }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
   try {
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('正文1'))
@@ -971,15 +976,22 @@ it('returns to a focused new search with default sources and keeps history avail
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
   const { sourceStore } = await import('../src/io/sourceStore')
-  const { recentSearches, saveSearches } = await import('../src/io/siteSearch')
+  const { recentSearches } = await import('../src/io/siteSearch')
   const row = { site: 'x' as const, keyword: 'Demo', title: 'Demo', href: 'https://x.com/demo/status/123', excerpt: 'Saved text' }
   vi.spyOn(sourceStore, 'load').mockResolvedValue({ items: [row], more: false })
   const clear = vi.spyOn(sourceStore, 'clear').mockResolvedValue(undefined)
   const host = document.body.appendChild(document.createElement('div'))
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
-  saveSearches([{ query: 'Demo', sites: ['x'], resume: true }, { query: 'Earlier', sites: ['zhihu'] }])
+  localStorage.setItem('onebox.sourceSearch.recent', JSON.stringify([
+    { query: 'Demo', sites: ['x'], resume: true }, { query: 'Earlier', sites: ['zhihu'] },
+  ]))
   try {
     dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+    expect(host.querySelector<HTMLInputElement>('.source-field input')!.value).toBe('')
+    expect(host.querySelectorAll('.source-tabs button[aria-pressed=true]')).toHaveLength(2)
+    expect(host.querySelectorAll('.source-repeat')).toHaveLength(2)
+    expect(sourceStore.load).not.toHaveBeenCalled()
+    click('.source-repeat')
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('Saved text'))
     const button = host.querySelector<HTMLButtonElement>('.sources-heading .source-new')!
     expect(button.textContent).toContain('新搜索')
@@ -991,7 +1003,7 @@ it('returns to a focused new search with default sources and keeps history avail
     expect(host.querySelector('.source-results')).toBeNull()
     expect(host.querySelectorAll('.source-tabs button[aria-pressed=true]')).toHaveLength(2)
     expect([...host.querySelectorAll('.source-repeat')].map(el => el.textContent)).toEqual(['Demo', 'Earlier'])
-    expect(recentSearches()[0].resume).toBeUndefined()
+    expect(recentSearches()[0]).toEqual({ query: 'Demo', sites: ['x'] })
     expect(clear).not.toHaveBeenCalled()
     click('.source-repeat')
     await vi.waitFor(() => expect(host.querySelector('.source-prose')?.textContent).toBe('Saved text'))
@@ -1000,7 +1012,7 @@ it('returns to a focused new search with default sources and keeps history avail
   } finally { localStorage.removeItem('onebox.sourceSearch.recent') }
 })
 
-it('restores the entire keyword on reopen and only saves unseen hits on explicit search', async () => {
+it('loads the entire keyword from history and only saves unseen hits on explicit search', async () => {
   fixture()
   const { default: SourceSearch } = await import('../src/ui/SourceSearch')
   const { sourceStore } = await import('../src/io/sourceStore')
@@ -1028,9 +1040,10 @@ it('restores the entire keyword on reopen and only saves unseen hits on explicit
       { ...fresh, href: 'https://x.com/deleted/status/999' }, fresh,
     ] })
   })
-  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'], resume: true }])
+  saveSearches([{ query: 'Demo', sites: ['x', 'zhihu'] }])
   const host = document.body.appendChild(document.createElement('div'))
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const count = () => host.querySelector('.source-cached')?.textContent
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLButtonElement>(selector)!.click())
   try {
@@ -1379,9 +1392,10 @@ it('sorts hits by meaning, narrows the search to the chosen one and deletes many
   const turn = vi.spyOn(turns, 'structuredTurn').mockResolvedValue({ groups: [
     { label: '同人文', query: 'NSH 同人文', ids: [3, 4, 5] }, { label: '原生 UI 框架', query: 'NSH Rust UI', ids: [1, 2, 99] }, { label: '', query: '', ids: [6] }] })
   const { saveSearches } = await import('../src/io/siteSearch')
-  saveSearches([{ query: 'NSH', sites: ['zhihu'], resume: true }])
+  saveSearches([{ query: 'NSH', sites: ['zhihu'] }])
   const host = document.body.appendChild(document.createElement('div'))
   dispose = render(() => createComponent(SourceSearch, { siteSearch: true, onClose() {}, onInsert: () => false }), host)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-repeat')!.click())
   const titles = () => [...host.querySelectorAll('.source-row strong')].map(node => node.textContent)
   const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes(text))!
   const click = (text: string) => afterUiEvent(() => button(text).click())

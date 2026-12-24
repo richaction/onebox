@@ -559,12 +559,12 @@ export default function App() {
       setSourceNote(undefined)
     }
   })
-  const toggleSearch = () => {
+  const toggleSearch = (entry: 'home' | 'results') => {
     if (browser()) closeBrowser()
     setResearchOpened(true)
     if (!researchBusy()) setResearchActivity(undefined)
     if (navigation.view() === 'search') navigation.close()
-    else navigation.search()
+    else navigation.search(entry)
   }
   const toggleNews = () => {
     if (browser()) closeBrowser()
@@ -2448,7 +2448,7 @@ export default function App() {
             </button>
             <button type="button" class="source-search-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
-              onClick={toggleSearch}>
+              onClick={() => toggleSearch('home')}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
                 <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
               </svg>
@@ -2613,7 +2613,7 @@ export default function App() {
       </div>
       <Show when={noticeVisible() && !panelOpen() && !selectionPreview() && !!researchActivity()}>
         <div class="research-notice" role="status">
-          <button type="button" onClick={toggleSearch}>
+          <button type="button" onClick={() => toggleSearch('results')}>
             <ResearchMark />
             {researchLabel()} <span aria-hidden="true">→</span>
           </button>

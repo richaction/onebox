@@ -64,7 +64,7 @@ export function mergeWindow(backup: unknown): WindowCount {
       const id = ({ query, sites, official }: RecentSearch) => JSON.stringify([query, [...sites].sort(), !!official])
       const mine = recentSearches()
       const known = new Set(mine.map(id))
-      saveSearches([...mine, ...recentSearches(value).filter(entry => !known.has(id(entry))).map(entry => ({ ...entry, resume: undefined }))])
+      saveSearches([...mine, ...recentSearches(value).filter(entry => !known.has(id(entry)))])
     } else if (readUntil.includes(key)) {
       if (Number(value) > (Number(own) || 0)) localStorage.setItem(key, value)
     } else {
