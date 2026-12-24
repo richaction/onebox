@@ -119,6 +119,9 @@ export default function App() {
   let mediaCopyTimer: ReturnType<typeof setTimeout> | undefined
   let mediaCopyId = 0
   let savedDoc: Node | undefined = restored?.savedDoc
+  // The selected path changes before the editor has finished loading its contents.
+  let loadedPath = restored?.loadedPath ?? restored?.diskVersion?.path ?? null
+  let editedDoc: Node | undefined = restored?.editedDoc
   let writer: Promise<boolean> | undefined = restored?.writer
   // Version of the open file as last read or written by the editor; anything else on disk is an external edit.
   let diskVersion: { path: string; version: string } | undefined = restored?.diskVersion
@@ -592,10 +595,21 @@ export default function App() {
 
   /** Writes the document unless the file changed outside the editor; `overwrite` skips that check. */
   const writeDocument = async (target: string, doc: Node, overwrite = false) => {
+    if (loadBefore || !savedDoc || loadedPath !== target) {
+      setFailure(t('Document not fully loaded. The original file was left unchanged.'))
+      return false
+    }
+    const edited = editedDoc
+    const expected = overwrite ? undefined : knownVersion(target)
     setSaving(true)
     try {
       const content = await serializeDocument(doc)
-      const version = await desktopDocuments.write(target, content, overwrite ? undefined : knownVersion(target))
+      // A placeholder or a failed render can leave an empty editor without an edit.
+      if (!content.trim() && !edited?.eq(doc) && !doc.eq(savedDoc)) {
+        setFailure(t('Empty editor detected. The original file was left unchanged.'))
+        return false
+      }
+      const version = await desktopDocuments.write(target, content, expected)
       diskVersion = { path: target, version }
       savedDoc = doc
       if (conflictPath === target) markExternalChange(undefined)
@@ -631,11 +645,12 @@ export default function App() {
     }
   }
 
-  const onUpdate = (doc: Node) => {
+  const onUpdate = (doc: Node, fromEdit = true) => {
     if (wechat() && handle) setWechat({ path: path()!, doc: documentWithoutEmptyContinuation(handle.editor.state) })
     // The source link was deleted: the page stays, the way back goes.
     if (browser()?.source && handle && !browserSource(handle.editor.state)) setBrowser((current) => current && { request: current.request })
-    if (!path() || readonly()) return
+    if (!path() || readonly() || loadBefore || path() !== loadedPath) return
+    if (fromEdit) editedDoc = doc
     const large = doc.content.size >= LARGE_DOC_SIZE
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void flush(), large ? LARGE_DOC_SAVE_DELAY_MS : SAVE_DEBOUNCE_MS)
@@ -715,6 +730,8 @@ export default function App() {
         limit = Math.round(Math.min(512, Math.max(48, limit * Math.min(1.33, 7 / duration))))
       }
       savedDoc = editor.editor.state.doc
+      loadedPath = picked
+      editedDoc = undefined
       diskVersion = { path: picked, version: start.version }
       markExternalChange(undefined)
       setReadonly(start.readonly)
@@ -1093,6 +1110,8 @@ export default function App() {
 
   const clearDocument = (editor: EditorHandle) => {
     setPath(null)
+    loadedPath = null
+    editedDoc = undefined
     setReadonly(false)
     diskVersion = undefined
     markExternalChange(undefined)
@@ -1342,7 +1361,11 @@ export default function App() {
       return target === draft.entry.path ? draft
         : { ...draft, entry: { ...draft.entry, path: target, name: nameOf(target) } }
     })
-    if (activeDocument) setPath(activeDocument)
+    if (activeDocument) {
+      if (loadedPath === path()) loadedPath = activeDocument
+      if (diskVersion?.path === path()) diskVersion = { ...diskVersion, path: activeDocument }
+      setPath(activeDocument)
+    }
     setPreview((currentPreview) => {
       if (!currentPreview) return currentPreview
       const target = relocate(currentPreview.path)
@@ -1649,6 +1672,8 @@ export default function App() {
       editor.resetDocument(relocated)
       editor.refreshImages()
       savedDoc = editor.editor.state.doc
+      loadedPath = picked
+      editedDoc = undefined
       setFailure(undefined)
     }
     refreshWorkspace()
@@ -2154,7 +2179,7 @@ export default function App() {
           ? old.reconfigure({ plugins })
           : EditorState.fromJSON({ schema: view.state.schema, plugins }, old.toJSON()))
         if (clean) savedDoc = view.state.doc
-        else if (path() && !readonly()) onUpdate(view.state.doc)
+        else if (path() && !readonly()) onUpdate(view.state.doc, editedDoc === old.doc)
         const scroller = view.dom.closest('.editor-scroll')
         requestAnimationFrame(() => {
           if (editor.editor.isDestroyed) return
@@ -2224,7 +2249,7 @@ export default function App() {
         readonly: loadBefore?.readonly ?? readonly(),
         workspace: workspace(), preview: preview(), sidebarVisible: sidebarVisible(),
         emptyAfterDeletion: loadBefore?.emptyAfterDeletion ?? emptyAfterDeletion(),
-        savedDoc, writer, diskVersion, editorState: state, schemaSource: schema,
+        savedDoc, loadedPath, editedDoc, writer, diskVersion, editorState: state, schemaSource: schema,
         scrollTop: loadBefore?.scrollTop ?? handle?.editor.view.dom.closest('.editor-scroll')?.scrollTop ?? 0,
         focused: handle?.editor.isFocused ?? false,
       } satisfies DevelopmentSnapshot

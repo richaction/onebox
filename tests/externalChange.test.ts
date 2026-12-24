@@ -190,6 +190,31 @@ it('reloads the open document when it changes on disk without local edits', asyn
   expect(write).not.toHaveBeenCalled()
 })
 
+it('does not overwrite a loaded file when the editor becomes an empty placeholder on close', async () => {
+  const { disk, write } = setup('第一版')
+  const editor = await openDocument(mount())
+  // Like a remount, replacing view state bypasses the edit transaction listener.
+  const state = editor.state
+  editor.view.updateState(state.apply(state.tr.delete(0, state.doc.content.size)))
+  expect(editor.getText()).toBe('')
+  const preventDefault = vi.fn()
+  await requestClose({ preventDefault })
+  expect(preventDefault).toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  expect(disk.text).toBe('第一版')
+})
+
+it('still saves an intentional deletion of all text when closing', async () => {
+  const { disk, write } = setup('第一版')
+  const editor = await openDocument(mount())
+  afterUiEvent(() => editor.commands.clearContent())
+  const preventDefault = vi.fn()
+  await requestClose({ preventDefault })
+  expect(preventDefault).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledTimes(1)
+  expect(disk.text).toBe('')
+})
+
 it('saves large documents on a pause or after 15 seconds of typing, including edits during a write', async () => {
   const { disk, write } = setup('第一版')
   const editor = await openDocument(mount())

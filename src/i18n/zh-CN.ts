@@ -11,6 +11,8 @@ export const zhCN = {
   'Download Tencent HY-MT1.5 and llama.cpp (about 1.5 GB). Translations run offline on Apple silicon.': '下载腾讯 HY-MT1.5 和 llama.cpp（约 1.5 GB），在 Apple 芯片上离线翻译。',
   'Could not open': '打开失败',
   'Could not save': '保存失败',
+  'Document not fully loaded. The original file was left unchanged.': '文档尚未完整加载，已阻止覆盖原文件。',
+  'Empty editor detected. The original file was left unchanged.': '检测到编辑区异常变空，已阻止覆盖原文件。',
   'Attachment operation failed': '附件操作失败',
   'Could not load workspace': '读取工作区失败',
   'Copy failed': '复制失败',

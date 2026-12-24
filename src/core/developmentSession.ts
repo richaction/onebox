@@ -10,6 +10,8 @@ export interface DevelopmentSnapshot {
   emptyAfterDeletion?: boolean
   sidebarVisible: boolean
   savedDoc?: Node
+  loadedPath?: string | null
+  editedDoc?: Node
   writer?: Promise<boolean>
   diskVersion?: { path: string; version: string }
   editorState?: EditorState
