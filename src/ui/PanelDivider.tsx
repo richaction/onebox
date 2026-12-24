@@ -2,9 +2,8 @@ import { createSignal } from 'solid-js'
 import { reachesDragThreshold } from '../core/buttonClickTolerance'
 
 /**
- * The boundary between the document and a right-hand panel. Dragging it moves the boundary:
- * the document takes or gives the width and the window keeps its size. `onResizeBy` gets how far
- * the panel has widened since the drag started.
+ * The boundary between two columns. `onResizeBy` gets how far it has moved to the left since the
+ * drag started; who gets the width is up to the caller.
  */
 export default function PanelDivider(props: {
   label: string

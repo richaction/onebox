@@ -138,9 +138,9 @@ it('ends a sidebar resize when the release misses the handle and lets the other 
   const keys = ['onebox:workspace-width', 'onebox:ai-sidebar-width']
   const saved = keys.map((key) => localStorage.getItem(key))
   const dispose = render(() => [
-    createComponent(WorkspaceResizeHandle, { sidebar: 'workspace', get width() { return workspaceWidth() },
+    createComponent(WorkspaceResizeHandle, { get width() { return workspaceWidth() },
       onWidth: setWorkspaceWidth, onResize: workspaceResizing }),
-    createComponent(WorkspaceResizeHandle, { sidebar: 'ai', get width() { return aiWidth() },
+    createComponent(WorkspaceResizeHandle, { get width() { return aiWidth() },
       onWidth: setAiWidth, onResize: aiResizing }),
   ], host)
   const [left, right] = host.querySelectorAll('div')
@@ -168,7 +168,7 @@ it('ends a sidebar resize when the release misses the handle and lets the other 
     expect(workspaceWidth()).toBe(280)
 
     pointer(right, 'pointerdown', 718)
-    pointer(right, 'pointermove', 698)
+    pointer(right, 'pointermove', 738)
     expect(aiWidth()).toBe(326)
     // A second press still ends a resize if the platform never delivered its up.
     pointer(left, 'pointerdown', 278)

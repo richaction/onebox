@@ -58,7 +58,7 @@
 
 .ai-sidebar {
   --ai-accent: light-dark(#315588, #acc7f5);
-  --ai-width: clamp(var(--sidebar-min-width, 180px), var(--ai-preferred-width, 306px), var(--sidebar-width-limit, 460px));
+  --ai-width: 306px;
 
   position: relative;
   box-sizing: border-box;
@@ -83,8 +83,6 @@
 .side-pinned :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { flex: 1 1 0; min-width: 260px; }
 /* While the window opens or closes a panel, the panel may shrink to nothing. */
 .side-pinned.side-instant :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { min-width: 0; }
-.ai-resize-handle { inset-inline-start: -4px; }
-.ai-resize-handle::after { inset-inline: 3px auto; }
 
 @container editor-document (width < 660px) {
   .ai-sidebar {

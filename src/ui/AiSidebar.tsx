@@ -15,7 +15,7 @@ import AiComposerControls from './AiComposerControls'
 import AiProcess from './AiProcess'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
 import AiConversationMenu from './AiConversationMenu'
-import WorkspaceResizeHandle, { initialSidebarWidth } from './WorkspaceResizeHandle'
+import PanelDivider from './PanelDivider'
 import './aiSidebar.css'
 
 type Request = { text: string; references: readonly AiReference[]; insertion: number
@@ -80,9 +80,6 @@ export default function AiSidebar(props: {
   /** CSS pixels the divider drag has widened the sidebar by since it started. */
   onResizeBy?: (delta: number) => void
 }) {
-  const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('ai'))
-  const [resizingSidebar, setResizingSidebar] = createSignal(false)
-  let resizeStart: number | undefined
   const initial = props.history.conversations.find(({ id }) => id === props.history.active)
   const [conversationId, setConversationId] = createSignal(props.history.active)
   const [conversationUpdatedAt, setConversationUpdatedAt] = createSignal(initial?.updatedAt)
@@ -782,8 +779,8 @@ export default function AiSidebar(props: {
   })
 
   return (
-    <aside id="onebox-ai-sidebar"  data-activate-on-release class={['ai-sidebar', { 'ai-sidebar-resizing': resizingSidebar() }]}
-      aria-label="Onebox AI" inert={!props.open} style={{ '--ai-preferred-width': `${sidebarWidth()}px` }}
+    <aside id="onebox-ai-sidebar"  data-activate-on-release class="ai-sidebar"
+      aria-label="Onebox AI" inert={!props.open}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
         event.preventDefault()
@@ -799,16 +796,8 @@ export default function AiSidebar(props: {
         else props.onClose()
       }}>
       <Show when={props.open}>
-        <WorkspaceResizeHandle sidebar="ai" width={sidebarWidth()}
-          onWidth={(width) => {
-            if (resizeStart !== undefined) props.onResizeBy?.(width - resizeStart)
-            setSidebarWidth(width)
-          }}
-          onResize={(resizing) => {
-            resizeStart = resizing ? sidebarWidth() : undefined
-            setResizingSidebar(resizing)
-            props.onResizing?.(resizing)
-          }} />
+        <PanelDivider label={t('Resize AI sidebar')} controls="onebox-ai-sidebar" onResizing={(resizing) => props.onResizing?.(resizing)}
+          onResizeBy={(delta) => props.onResizeBy?.(delta)} />
       </Show>
       <header class="ai-sidebar-header">
         <AiConversationMenu current={{ id: conversationId(), title: excerpt(messages[0]?.text || '') || t('New conversation'), updatedAt: conversationUpdatedAt() }}

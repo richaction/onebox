@@ -88,8 +88,7 @@ body {
   --workspace-inset: 8px;
   --workspace-label-padding: 6px;
   --sidebar-min-width: 180px;
-  --sidebar-width-limit: min(460px, calc(100vw - 360px));
-  --workspace-width: clamp(var(--sidebar-min-width), var(--workspace-preferred-width, 252px), var(--sidebar-width-limit));
+  --workspace-width: clamp(var(--sidebar-min-width), var(--workspace-preferred-width, 252px), 460px);
   --sidebar-transition: 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
   display: flex;
   flex-direction: column;
@@ -211,6 +210,12 @@ body {
   margin-inline-start: 0;
 }
 
+.content-held .editor-content { flex: 0 0 var(--held-content); }
+/* While the window grows or shrinks by the workspace, that takes what is left and slides under the edge. */
+.first-sliding .workspace-slot { flex: 1 1 0; justify-content: flex-end; margin-inline-start: 0; overflow: hidden; transition: none; }
+.first-sliding .workspace { flex: 0 0 var(--workspace-width); }
+.side-instant .workspace-slot { transition: none; }
+
 .workspace-slot[inert]::after {
   position: absolute;
   inset: 0;
@@ -242,13 +247,11 @@ body {
 }
 
 .sidebar-resize-handle:is(:hover, :focus-visible)::after,
-.ai-sidebar-resizing .ai-resize-handle::after,
 .workspace-resizing .workspace-resize-handle::after {
   background: var(--ob-text-secondary);
 }
 
-.workspace-resizing,
-.app:has(.ai-sidebar-resizing) {
+.workspace-resizing {
   cursor: col-resize;
   user-select: none;
 }

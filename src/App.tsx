@@ -9,7 +9,7 @@ import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth, within } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
-import { saveBrowserWidth, savedBrowserWidth, WECHAT_PANEL_WIDTH } from './ui/wechatPanelWidth'
+import { dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, type Columns, type Side } from './core/columns'
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
@@ -53,7 +53,7 @@ import FileName, { splitName, type TitleEdit } from './ui/FileName'
 import type { AssetCheckActions } from './ui/AssetCheckDialog'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
-import WorkspaceResizeHandle, { initialSidebarWidth } from './ui/WorkspaceResizeHandle'
+import WorkspaceResizeHandle, { initialWorkspaceWidth, narrowestWorkspace, widestWorkspace } from './ui/WorkspaceResizeHandle'
 import PanelDivider from './ui/PanelDivider'
 
 const SAVE_DEBOUNCE_MS = 800
@@ -225,7 +225,7 @@ export default function App() {
   })
   const [aiOpen, setAiOpen] = createSignal(false)
   const [aiQuote, setAiQuote] = createSignal<{ path: string; reference: AiReference | null }>()
-  const [sidebarWidth, setSidebarWidth] = createSignal(initialSidebarWidth('workspace'))
+  const [sidebarWidth, setSidebarWidth] = createSignal(initialWorkspaceWidth())
   const [resizingSidebar, setResizingSidebar] = createSignal(false)
   const [workspaceRevision, setWorkspaceRevision] = createSignal(0)
   // The sidebar clears it when it unmounts (a cleanup write, on purpose).
@@ -287,45 +287,159 @@ export default function App() {
     if (sidebarVisible() && workspaceSlot?.contains(document.activeElement)) {
       sidebarToggle?.focus({ preventScroll: true })
     }
-    setSidebarVisible((visible) => !visible)
+    showSidebar(!sidebarVisible())
   }
 
-  // Right-hand panels (AI, WeChat preview) widen the window rather than narrowing the document,
-  // and give the room back when they close; switching between them resizes by the difference.
+  // The columns and who gives way when there is no room: see core/columns.ts.
   const windowGrowth = desktop ? createWindowGrowth() : undefined
-  // While a right panel is open the document keeps its width (sidePin) and the panel takes whatever
-  // the window has left, so resizing the window widens or narrows the panel, never the document.
+  // With a panel open the document has a fixed width and the panel takes the rest. Otherwise the document does.
   const [sidePin, setSidePin] = createSignal<number>()
-  const [browserWidth, setBrowserWidth] = createSignal(savedBrowserWidth())
+  // Holds document and panel at their width while the window follows a divider or the workspace slides.
+  const [contentHold, setContentHold] = createSignal<number>()
+  const [firstSliding, setFirstSliding] = createSignal(false)
   const [sideInstant, setSideInstant] = createSignal(false)
+  // The width the reader gave the document, also while the screen has no room for it.
+  let documentWidth = savedDocumentWidth() ?? Math.max(1, window.innerWidth - (sidebarVisible() ? sidebarWidth() : 0))
   let sideSwitching: Promise<void> | undefined
-  const pinDocument = () => setSidePin(document.querySelector('.editor-document-main')?.getBoundingClientRect().width || undefined)
+  const widthOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().width ?? 0
+  const firstWidth = () => desktop && sidebarVisible() ? sidebarWidth() : 0
+  const sideSelectors = { ai: '#onebox-ai-sidebar', wechat: '.wechat-panel', browser: '.browser-panel' }
+  const sidePanel = (side: Side) => document.querySelector<HTMLElement>(sideSelectors[side])
   createEffect(() => aiOpen() || !!wechat() || !!browser(), (open) => {
     // Panels also close outside switchSide (another document, a removed root).
-    if (!open && !sideSwitching) setSidePin(undefined)
+    if (!open && !sideSwitching) {
+      if (sidePin() !== undefined) void arrange(undefined, () => {})
+      setSidePin(undefined)
+    }
   })
-  // Dragging a panel's divider moves the boundary: the document gives or takes the width and the
-  // window keeps its size. The panel keeps at least 260px (its CSS minimum).
-  let dividerStart: number | undefined
-  const resizingSide = (resizing: boolean) => {
-    if (resizing && sidePin() === undefined) pinDocument()
-    dividerStart = resizing ? sidePin() : undefined
+
+  // Resizes by the window's edge belong to the last column. Our own ones, and those of full screen, do not count.
+  let arranging = 0
+  let quietUntil = 0
+  let layoutWork: Promise<unknown> = Promise.resolve()
+  /** Makes the window as wide as its columns, after `show` changed which are open. */
+  const arrange = (side: Side | undefined, show: () => void, moving?: 'first' | 'side', animated = true) => {
+    const run = async () => {
+      if (disposed) return
+      arranging++
+      try {
+        const first = firstWidth()
+        const wanted = side ? savedSideWidth(side) : 0
+        // A window that does not answer must not keep the columns from opening, now or later.
+        const frames = windowGrowth && await within(windowGrowth.plan(first + documentWidth + wanted).catch(() => undefined), 1000)
+        const widths = share(frames?.width ?? window.innerWidth, first, documentWidth, wanted)
+        const moves = frames && (frames.from.width !== frames.to.width || frames.from.x !== frames.to.x)
+        if (moves) {
+          if (moving === 'first') {
+            // The workspace fills what the window has left, so that it slides like a drawer.
+            setContentHold(widths.document + widths.side)
+            setFirstSliding(true)
+          }
+          setSideInstant(true)
+          setSidePin(widths.document)
+          if (side) show()
+          await within(windowGrowth!.animate(frames.from, frames.to, animated ? 200 : 0).catch(() => {}), 1000)
+          if (!side) show()
+        } else show()
+        setSidePin(side ? widths.document : undefined)
+        setFirstSliding(false)
+        setContentHold(undefined)
+        if (moves) setTimeout(() => setSideInstant(false), 100)
+      } finally {
+        arranging--
+        quietUntil = performance.now() + 250
+      }
+    }
+    const work = layoutWork.then(run, run)
+    layoutWork = work
+    return work
   }
+  const showSidebar = (visible: boolean) => {
+    if (visible === sidebarVisible()) return
+    if (desktop) {
+      // At once, so that the other columns do not move before the window has answered.
+      setContentHold(Math.max(1, window.innerWidth - firstWidth()))
+      setFirstSliding(true)
+    }
+    setSidebarVisible(visible)
+    if (desktop) void arrange(currentSide(), () => {}, 'first')
+  }
+
+  const columns = (): Columns => {
+    const side = currentSide()
+    const last = side ? sidePanel(side)?.getBoundingClientRect().width ?? 0 : 0
+    return { first: firstWidth(), document: widthOf('.editor-document-main') || Math.max(0, window.innerWidth - firstWidth() - last), side: last }
+  }
+  type Held = Awaited<ReturnType<NonNullable<typeof windowGrowth>['hold']>>
+  let divider: { start: Columns; from: number; held?: Held; last?: () => void } | undefined
+  /** A divider was taken or let go. Until the window answers, its size counts as fixed. */
+  const holdDivider = (taken: boolean) => {
+    if (taken) {
+      const { first, document: shown } = columns()
+      const side = currentSide()
+      // The pointer moves the divider from where it is. Everything else aims at the widths that were chosen.
+      const drag: NonNullable<typeof divider> = { from: shown, start: { first, document: documentWidth, side: side ? savedSideWidth(side) : 0 } }
+      divider = drag
+      arranging++
+      void windowGrowth?.hold().then(held => { drag.held = held; if (divider === drag) drag.last?.() }, () => {})
+      return
+    }
+    const drag = divider
+    divider = undefined
+    if (!drag) return
+    void (drag.held?.settled() ?? Promise.resolve()).then(() => {
+      arranging--
+      quietUntil = performance.now() + 250
+      if (!divider) setContentHold(undefined)
+    })
+  }
+  const roomFor = (held?: Held) => held ?? { most: window.innerWidth, fixed: true }
+  const resizeFirst = (width: number) => {
+    const drag = divider
+    if (!drag) { setSidebarWidth(Math.round(Math.max(narrowestWorkspace, Math.min(widestWorkspace, width)))); return }
+    drag.last = () => {
+      const next = dragFirst(drag.start, width, roomFor(drag.held), narrowestWorkspace, widestWorkspace)
+      setSidebarWidth(next.first)
+      setContentHold(next.content)
+      if (drag.start.side) setSidePin(next.document)
+      drag.held?.resize(next.window)
+    }
+    drag.last()
+  }
+  // The panels report how far their edge moved left. That is what the document loses.
   const resizeSideBy = (delta: number) => {
-    if (dividerStart === undefined) return
-    const room = document.querySelector('.editor-document')?.getBoundingClientRect().width
-    const widest = room ? room - 260 : Infinity
-    setSidePin(Math.round(Math.max(240, Math.min(widest, dividerStart - delta))))
+    const drag = divider
+    if (!drag) return
+    drag.last = () => {
+      const next = dragDocument(drag.start, drag.from - delta, roomFor(drag.held))
+      setSidePin(next.document)
+      setContentHold(next.content)
+      documentWidth = next.document
+      saveDocumentWidth(next.document)
+      drag.held?.resize(next.window)
+    }
+    drag.last()
   }
-  type Side = 'ai' | 'wechat' | 'browser' | undefined
-  const sidePanel = (side: Side) => side === 'ai' ? document.getElementById('onebox-ai-sidebar')
-    : side === 'wechat' ? document.querySelector<HTMLElement>('.wechat-panel')
-    : side === 'browser' ? document.querySelector<HTMLElement>('.browser-panel') : null
-  const sideWidth = (side: Side) => side === 'ai' ? sidePanel('ai')?.getBoundingClientRect().width || 306
-    : side === 'wechat' ? WECHAT_PANEL_WIDTH
-    : side === 'browser' ? sidePanel('browser')?.getBoundingClientRect().width || browserWidth() : 0
-  const currentSide = (): Side => aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
-  const switchSide = (next: Side, show: () => void) => {
+  if (desktop) {
+    // The window opens as wide as the columns were left.
+    onSettled(() => { if (!aiOpen()) void arrange(undefined, () => {}, undefined, false) })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const resized = () => {
+      if (arranging || performance.now() < quietUntil) return
+      clearTimeout(timer)
+      timer = setTimeout(() => void (windowGrowth?.keepsSize() ?? Promise.resolve(true)).catch(() => true).then(fixed => {
+        if (fixed || disposed || arranging) return
+        const { document: main, side: last } = columns()
+        const side = currentSide()
+        if (side) saveSideWidth(side, last)
+        else if (main) { documentWidth = main; saveDocumentWidth(main) }
+      }), 300)
+    }
+    window.addEventListener('resize', resized)
+    onCleanup(() => { clearTimeout(timer); window.removeEventListener('resize', resized) })
+  }
+  const currentSide = (): Side | undefined => aiOpen() ? 'ai' : wechat() ? 'wechat' : browser() ? 'browser' : undefined
+  const switchSide = (next: Side | undefined, show: () => void) => {
     // Finish the native resize before doing the next one. Keep the latest queued
     // request, including a send-to-AI while the drawer is still closing.
     const file = path()
@@ -333,43 +447,15 @@ export default function App() {
       if (disposed || sideSwitching !== pending || (next && file !== path())) return
       const current = currentSide()
       if (current === next) return show()
-      await changeSide(current, next, () => {
+      await arrange(next, () => {
         if (!disposed && (!next || file === path())) show()
-      })
+      }, 'side')
     }
     const pending: Promise<void> = (sideSwitching ?? Promise.resolve()).then(run, run)
     sideSwitching = pending
     const clear = () => { if (sideSwitching === pending) sideSwitching = undefined }
     void pending.then(clear, clear)
     return pending
-  }
-  const changeSide = async (current: Side, next: Side, show: () => void) => {
-    // The browser opens next time as wide as it was left (by the divider or the window edge).
-    const leaving = current === 'browser' && next !== 'browser' ? sideWidth('browser') : 0
-    if (leaving >= 360) {
-      setBrowserWidth(Math.round(leaving))
-      saveBrowserWidth(leaving)
-    }
-    // A window that does not answer must not keep the panels from opening, now or later.
-    const frames = windowGrowth && await within(windowGrowth.plan(current && sideWidth(current), sideWidth(next)).catch(() => undefined), 1000)
-    if (!frames) {
-      // The window keeps its size (full screen, or no room): the panel takes its width from the document once.
-      setSidePin(undefined)
-      show()
-      if (next) requestAnimationFrame(pinDocument)
-      return
-    }
-    // Hold the document at its width while the window moves; the panel fills whatever is left,
-    // so it opens and closes like a drawer pulled out of the window's edge.
-    setSideInstant(true)
-    if (sidePin() === undefined) pinDocument()
-    if (next) show()
-    await within(windowGrowth!.animate(frames.from, frames.to).catch(() => {}), 1000)
-    if (!next) {
-      show()
-      setSidePin(undefined)
-    }
-    setTimeout(() => setSideInstant(false), 100)
   }
   const openAi = () => {
     if (!path() || preview()) return
@@ -734,7 +820,7 @@ export default function App() {
   const revealLinkedFile = (file: string) => {
     const root = folderFor(file)
     if (root) {
-      setSidebarVisible(true)
+      showSidebar(true)
       workspaceSelection()?.selectOnly(file)
       setWorkspaceReveal(file)
     } else {
@@ -993,7 +1079,7 @@ export default function App() {
     setWorkspaceReveal(undefined)
     setWorkspace(current)
     setPreview(undefined)
-    setSidebarVisible(true)
+    showSidebar(true)
     setFailure(undefined)
     return current
   }
@@ -1792,7 +1878,7 @@ export default function App() {
         current = await desktopWorkspace.selectRoot(directory)
         if (disposed) return
         setWorkspace(current)
-        setSidebarVisible(true)
+        showSidebar(true)
         setWorkspaceReveal(directory)
       }
       if (directories.size) {
@@ -1961,7 +2047,7 @@ export default function App() {
           const target = session.path
           if (target) await runFileAction(editor => readDocument(editor, target), 'Could not open')
           if (disposed) return
-          setSidebarVisible(session.sidebarVisible)
+          showSidebar(session.sidebarVisible)
           setPreview(session.preview)
           restorePosition(session)
         } else if (import.meta.env.DEV) {
@@ -1971,7 +2057,7 @@ export default function App() {
           try {
             const position = JSON.parse(localStorage.getItem('onebox:dev-position') ?? 'null')
             if (position?.path === document) {
-              setSidebarVisible(position.sidebarVisible !== false)
+              showSidebar(position.sidebarVisible !== false)
               restorePosition(position)
             }
           } catch { /* Older development sessions may have no saved position. */ }
@@ -2220,8 +2306,8 @@ export default function App() {
   )
 
   return (
-    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined, 'side-instant': sideInstant() }]}
-      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--browser-width': `${browserWidth()}px`, '--traffic-light-center': titleBarButtonCenter() }}>
+    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined, 'side-instant': sideInstant(), 'content-held': contentHold() !== undefined, 'first-sliding': firstSliding() }]}
+      style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--held-content': `${contentHold() ?? 0}px`, '--traffic-light-center': titleBarButtonCenter() }}>
       <Show when={desktop}>
         <header class={['window-bar', { 'window-bar-mac': mac }]} inert={selectionFilePreviewOpen()}>
           <div class="window-drag-region" data-tauri-drag-region="" aria-hidden="true" />
@@ -2259,7 +2345,7 @@ export default function App() {
               {(current) => renderSidebar(current)}
             </Show>
             <Show when={sidebarVisible() && !selectionFilePreviewOpen()}>
-              <WorkspaceResizeHandle sidebar="workspace" width={sidebarWidth()} onWidth={setSidebarWidth} onResize={setResizingSidebar} />
+              <WorkspaceResizeHandle width={sidebarWidth()} onWidth={resizeFirst} onResize={resizing => { setResizingSidebar(resizing); holdDivider(resizing) }} />
             </Show>
           </div>
         </Show>
@@ -2351,9 +2437,9 @@ export default function App() {
                 />
               </div>
               <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">{t('Loading WeChat layout…')}</aside>}><WechatPreview path={current().path} doc={current().doc}
-                close={closeWechat} onResizing={resizingSide} onResizeBy={resizeSideBy} /></Loading>}</Show>
+                close={closeWechat} onResizing={holdDivider} onResizeBy={resizeSideBy} /></Loading>}</Show>
               <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
-                onResizing={resizingSide} onResizeBy={resizeSideBy}
+                onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
               <Show when={desktop && path()} keyed>
@@ -2361,7 +2447,7 @@ export default function App() {
                   editor={() => loading() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}
-                  onResizing={resizingSide} onResizeBy={resizeSideBy} />}
+                  onResizing={holdDivider} onResizeBy={resizeSideBy} />}
               </Show>
             </div>
             <Show when={!openingEntry() && preview()}>

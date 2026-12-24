@@ -9,7 +9,6 @@ import { ai, type AiEvent } from '../src/io/ai'
 import AiSidebar, { type AiConversationHistory } from '../src/ui/AiSidebar'
 import AiSidebarToggle from '../src/ui/AiSidebarToggle'
 import AiComposerMenu from '../src/ui/AiComposerMenu'
-import WorkspaceResizeHandle, { initialSidebarWidth } from '../src/ui/WorkspaceResizeHandle'
 
 it.each([
   { reference: 1, kind: 'selection', marker: '.editor-ai-added', markdown: 'onebox 文档', proposal: 'Onebox', result: 'Onebox 文档' },
@@ -339,40 +338,6 @@ it('keeps the model dropdown open while the pointer crosses the space above its 
     dispose()
     vi.useRealTimers()
     host.remove()
-  }
-})
-
-it('resizes the right sidebar in the opposite direction and keeps its own width preference', () => {
-  const aiKey = 'onebox:ai-sidebar-width'
-  const workspaceKey = 'onebox:workspace-width'
-  const originalAi = localStorage.getItem(aiKey)
-  const originalWorkspace = localStorage.getItem(workspaceKey)
-  localStorage.setItem(aiKey, '300')
-  localStorage.setItem(workspaceKey, '252')
-  const [width, setWidth] = createSignal(initialSidebarWidth('ai'))
-  const host = document.createElement('div')
-  document.body.append(host)
-  const dispose = render(() => createComponent(WorkspaceResizeHandle, {
-    sidebar: 'ai', get width() { return width() }, onWidth: setWidth, onResize: () => {},
-  }), host)
-  try {
-    const handle = host.querySelector('[role="separator"]')!
-    const press = (key: string) => afterUiEvent(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
-    press('ArrowLeft')
-    expect(width()).toBe(316)
-    expect(initialSidebarWidth('ai')).toBe(316)
-    press('Home')
-    expect(width()).toBe(180)
-    press('End')
-    expect(width()).toBe(Number(handle.getAttribute('aria-valuemax')))
-    expect(initialSidebarWidth('workspace')).toBe(252)
-  } finally {
-    dispose()
-    host.remove()
-    if (originalAi === null) localStorage.removeItem(aiKey)
-    else localStorage.setItem(aiKey, originalAi)
-    if (originalWorkspace === null) localStorage.removeItem(workspaceKey)
-    else localStorage.setItem(workspaceKey, originalWorkspace)
   }
 })
 

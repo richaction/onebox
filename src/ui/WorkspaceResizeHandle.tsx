@@ -1,45 +1,30 @@
 import { t } from '../i18n'
-import { createSignal, onSettled } from 'solid-js'
+import { flush, onSettled } from 'solid-js'
 import { reachesDragThreshold } from '../core/buttonClickTolerance'
 
-const minimum = 180
-const maximum = 460
-const sidebarSettings = {
-  workspace: { key: 'onebox:workspace-width', initialWidth: 252, label: t('Resize sidebar'), controls: 'workspace-sidebar' },
-  ai: { key: 'onebox:ai-sidebar-width', initialWidth: 306, label: t('Resize AI sidebar'), controls: 'onebox-ai-sidebar' },
-}
-type Sidebar = keyof typeof sidebarSettings
+export const narrowestWorkspace = 180
+export const widestWorkspace = 460
+const key = 'onebox:workspace-width'
 
-export function initialSidebarWidth(sidebar: Sidebar) {
-  const settings = sidebarSettings[sidebar]
+export function initialWorkspaceWidth() {
   try {
-    const saved = Number(localStorage.getItem(settings.key))
-    if (Number.isFinite(saved) && saved >= minimum && saved <= maximum) return saved
+    const saved = Number(localStorage.getItem(key))
+    if (Number.isFinite(saved) && saved >= narrowestWorkspace && saved <= widestWorkspace) return saved
   } catch { /* Storage can be unavailable. */ }
-  return settings.initialWidth
+  return 252
 }
 
+/** The right edge of the workspace. `onWidth` decides how much of the wanted width there is room for. */
 export default function WorkspaceResizeHandle(props: {
-  sidebar: Sidebar
   width: number
   onWidth: (width: number) => void
   onResize: (resizing: boolean) => void
 }) {
-  const settings = sidebarSettings[props.sidebar]
-  const direction = props.sidebar === 'ai' ? -1 : 1
-  const limit = () => Math.max(minimum, Math.min(maximum, window.innerWidth - 360))
-  const [available, setAvailable] = createSignal(limit())
-  const current = () => Math.min(props.width, available())
   let handle!: HTMLDivElement
   let drag: { id: number; x: number; width: number; moved: boolean } | undefined
 
   const remember = (width: number) => {
-    try { localStorage.setItem(settings.key, String(width)) } catch { /* Keep the session width. */ }
-  }
-  const change = (width: number) => {
-    const next = Math.round(Math.max(minimum, Math.min(available(), width)))
-    props.onWidth(next)
-    return next
+    try { localStorage.setItem(key, String(width)) } catch { /* Keep the session width. */ }
   }
   const stopDragging = () => {
     if (!drag) return
@@ -55,7 +40,7 @@ export default function WorkspaceResizeHandle(props: {
     const delta = event.clientX - drag.x
     if (!drag.moved && !reachesDragThreshold(delta, 0, event.pointerType)) return
     drag.moved = true
-    change(drag.width + delta * direction)
+    props.onWidth(drag.width + delta)
   }
   const release = (event: PointerEvent) => {
     resizeFromPointer(event)
@@ -63,8 +48,6 @@ export default function WorkspaceResizeHandle(props: {
   }
 
   onSettled(() => {
-    const resize = () => setAvailable(limit())
-    window.addEventListener('resize', resize)
     // A release or the next press can reach the window without hitting the handle.
     window.addEventListener('pointerup', release, true)
     window.addEventListener('pointercancel', finish, true)
@@ -72,7 +55,6 @@ export default function WorkspaceResizeHandle(props: {
     window.addEventListener('blur', stopDragging)
     return () => {
       stopDragging()
-      window.removeEventListener('resize', resize)
       window.removeEventListener('pointerup', release, true)
       window.removeEventListener('pointercancel', finish, true)
       window.removeEventListener('pointerdown', finish, true)
@@ -81,25 +63,28 @@ export default function WorkspaceResizeHandle(props: {
   })
 
   return (
-    <div ref={handle} class={`sidebar-resize-handle ${props.sidebar}-resize-handle`} role="separator" aria-label={settings.label}
-      aria-orientation="vertical" aria-controls={settings.controls} tabindex={0} data-pointer-drag-handle
-      aria-valuemin={minimum} aria-valuemax={available()} aria-valuenow={current()}
+    <div ref={handle} class="sidebar-resize-handle workspace-resize-handle" role="separator" aria-label={t('Resize sidebar')}
+      aria-orientation="vertical" aria-controls="workspace-sidebar" tabindex={0} data-pointer-drag-handle
+      aria-valuemin={narrowestWorkspace} aria-valuemax={widestWorkspace} aria-valuenow={props.width}
       onPointerDown={(event) => {
         if (event.defaultPrevented || event.button !== 0 || drag) return
         event.preventDefault()
-        drag = { id: event.pointerId, x: event.clientX, width: current(), moved: false }
+        drag = { id: event.pointerId, x: event.clientX, width: props.width, moved: false }
         event.currentTarget.setPointerCapture(event.pointerId)
         props.onResize(true)
       }}
       onPointerMove={(event) => { if (event.buttons & 1) resizeFromPointer(event); else finish(event) }}
       onLostPointerCapture={finish}
       onKeyDown={(event) => {
-        const width = event.key === 'ArrowLeft' ? current() - 16 * direction
-          : event.key === 'ArrowRight' ? current() + 16 * direction
-          : event.key === 'Home' ? minimum : event.key === 'End' ? available() : undefined
+        const width = event.key === 'ArrowLeft' ? props.width - 16 : event.key === 'ArrowRight' ? props.width + 16
+          : event.key === 'Home' ? narrowestWorkspace : event.key === 'End' ? widestWorkspace : undefined
         if (width === undefined) return
         event.preventDefault()
-        remember(change(width))
+        props.onResize(true)
+        props.onWidth(width)
+        flush()
+        props.onResize(false)
+        remember(props.width)
       }}
     />
   )

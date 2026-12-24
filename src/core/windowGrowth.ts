@@ -1,14 +1,14 @@
 import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from '@tauri-apps/api/window'
+import type { Room } from './columns'
 
 export interface Span { start: number; size: number }
 export interface Frame { x: number; y: number; width: number; height: number }
 
-/** Widens `window` by `extra` within `area`, sliding it left when the right edge would leave the screen. */
-export function growSpan(window: Span, area: Span, extra: number): Span {
-  const size = Math.max(window.size, Math.min(window.size + extra, area.size))
-  const end = area.start + area.size
-  const start = Math.max(area.start, Math.min(window.start, end - size))
-  return { start, size }
+/** Gives `window` the size `size` within `area`, sliding it left when the right edge would leave the screen. */
+export function fitSpan(window: Span, area: Span, size: number): Span {
+  const fitted = size > window.size ? Math.max(window.size, Math.min(size, area.size)) : size
+  const start = size > window.size ? Math.max(area.start, Math.min(window.start, area.start + area.size - fitted)) : window.start
+  return { start: Math.min(start, window.start), size: fitted }
 }
 
 /** Resolves to undefined when the window system does not answer in time. */
@@ -29,69 +29,42 @@ const nextFrame = () => new Promise<void>(resolve => {
   }
 })
 
-/** The narrowest a side panel gets, as in aiSidebar.css. */
-const narrowestPanel = 260
-
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
-/**
- * Side panels widen the window instead of narrowing the document beside them, and give the
- * width back when they close. Full-screen and maximized windows keep their size.
- */
+/** Makes the window as wide as its columns. Full-screen and maximized windows keep their size. */
 export function createWindowGrowth() {
   const window = getCurrentWindow()
-  // CSS width the window was last widened for; room the screen could not give (taken from the
-  // document instead, so it is not given back either); and how far the window slid left.
-  let panel = 0
-  let deficit = 0
+  // How far the window slid left to make room. It goes back when it gets narrower again.
   let shift = 0
+  const keepsSize = async () => await window.isFullscreen() || await window.isMaximized()
 
-  /**
-   * Plans the window frame for a side panel going from `from` to `to` CSS pixels wide.
-   * `from` is undefined when no panel is showing. Returns the inner frames to move between.
-   */
-  async function plan(from: number | undefined, to: number): Promise<{ from: Frame; to: Frame } | undefined> {
-    const previous = from ?? panel
-    if (await window.isFullscreen() || await window.isMaximized()) {
-      panel = 0; deficit = 0; shift = 0
-      return undefined
-    }
+  /** The frames to move between for an inner width in CSS pixels, or undefined when the window keeps its size. */
+  async function plan(width: number): Promise<{ from: Frame; to: Frame; width: number } | undefined> {
+    if (await keepsSize()) { shift = 0; return }
     const [factor, monitor, position, outer, inner] = await Promise.all([
       window.scaleFactor(), currentMonitor(), window.outerPosition(), window.outerSize(), window.innerSize(),
     ])
-    const start: Frame = { x: position.x, y: position.y, width: inner.width, height: inner.height }
-    const target = { ...start }
-    const change = Math.round((to - previous) * factor)
-    if (change > 0 && monitor) {
-      const area = monitor.workArea
-      const span = growSpan({ start: position.x, size: outer.width }, { start: area.position.x, size: area.size.width }, change)
-      const added = span.size - outer.width
-      // A window that grew at all leaves the document its width. The panel is then simply narrower,
-      // and only what it needs to reach its minimum comes from the document.
-      deficit += added ? Math.max(0, Math.round((Math.min(to, narrowestPanel) - previous) * factor) - added) : change
-      shift += span.start - position.x
-      target.x = span.start
-      target.width += added
-    } else if (change < 0) {
-      const back = Math.min(deficit, -change)
-      deficit -= back
-      target.width -= Math.min(-change - back, Math.max(0, inner.width - 400))
-      if (to === 0) {
-        target.x -= shift
-        deficit = 0
-        shift = 0
-      }
+    const from: Frame = { x: position.x, y: position.y, width: inner.width, height: inner.height }
+    const frame = outer.width - inner.width
+    const area = monitor ? { start: monitor.workArea.position.x, size: monitor.workArea.size.width } : { start: position.x, size: Infinity }
+    const span = fitSpan({ start: position.x, size: outer.width }, area, Math.round(width * factor) + frame)
+    const to = { ...from, x: span.start, width: span.size - frame }
+    if (to.width > from.width) shift += from.x - to.x
+    else if (to.width < from.width) {
+      const back = Math.min(shift, from.width - to.width)
+      to.x += back
+      shift -= back
     }
-    panel = to
-    return target.width === start.width && target.x === start.x ? undefined : { from: start, to: target }
+    return { from, to, width: to.width / factor }
   }
 
   /** Moves the window between frames, easing the width over `duration`. Moving sideways jumps: both edges at once look jittery. */
   async function animate(from: Frame, to: Frame, duration = 200) {
-    if (to.x !== from.x) {
-      await Promise.all([window.setPosition(new PhysicalPosition(to.x, to.y)), window.setSize(new PhysicalSize(to.width, to.height))])
+    if (to.x !== from.x || !duration) {
+      await Promise.all([to.x !== from.x && window.setPosition(new PhysicalPosition(to.x, to.y)), window.setSize(new PhysicalSize(to.width, to.height))])
       return
     }
+    if (to.width === from.width) return
     const begin = performance.now()
     for (;;) {
       const t = Math.min(1, (performance.now() - begin) / duration)
@@ -103,5 +76,30 @@ export function createWindowGrowth() {
     }
   }
 
-  return { plan, animate }
+  /** For a divider: how far the right edge can go, and a way to move it along with the pointer. */
+  async function hold(): Promise<Room & { resize(width: number): void; settled(): Promise<void> }> {
+    const [fixed, factor, monitor, position, inner] = await Promise.all([
+      keepsSize(), window.scaleFactor(), currentMonitor(), window.outerPosition(), window.innerSize(),
+    ])
+    const right = monitor ? monitor.workArea.position.x + monitor.workArea.size.width : Infinity
+    let wanted: number | undefined
+    let work: Promise<void> | undefined
+    const run = async () => {
+      while (wanted !== undefined) {
+        const next = wanted
+        wanted = undefined
+        await window.setSize(new PhysicalSize(Math.round(next * factor), inner.height)).catch(() => {})
+      }
+      work = undefined
+    }
+    return { fixed, most: fixed ? inner.width / factor : Math.max(inner.width, right - position.x) / factor,
+      resize(width) {
+        if (fixed) return
+        wanted = width
+        work ??= run()
+      },
+      settled: () => work ?? Promise.resolve() }
+  }
+
+  return { plan, animate, hold, keepsSize }
 }
