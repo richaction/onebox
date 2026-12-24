@@ -81,6 +81,16 @@ export const ongoingStories = (edition?: Edition) => edition?.extra?.filter(stor
 const featuredStories = 25
 export const featured = (edition?: Edition) => edition?.stories.filter(story => story.analysis !== null).slice(0, featuredStories) ?? []
 
+const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
+/** Whether at least half of what a reader would see is summarized. */
+export function mostlySummarized(edition: Edition) {
+  const shown = featured(edition).filter(readable)
+  return shown.length > 0 && shown.filter(story => story.analysis).length * 2 >= shown.length
+}
+// Once most of a brief is summarized, a topic without a summary waits out of sight for its own.
+export const shownStories = (edition?: Edition) => edition && mostlySummarized(edition)
+  ? edition.stories.filter(story => story.analysis || story.quote || !readable(story)).slice(0, featuredStories) : featured(edition)
+
 export type Topic = { slot: number; row: Headline; story: Story; scroll: number; offset?: number; keyword?: string; matchingSlots?: number[] }
 
 // Interleave original sentences so one long introduction cannot bury the

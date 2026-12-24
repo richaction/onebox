@@ -119,9 +119,10 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
   const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
   const outdated = ({ analysis }: Story) => analysis === undefined || (analysis !== null && (analysis.version ?? 1) < version)
 
-  /** Whether summaries of the shown topics are still to come without the reader's help. */
+  /** Whether summaries of the shown topics are still to come. Only signing in or a check at Zhihu needs the reader;
+   *  an account that does not answer for a while is no reason to call a brief finished. */
   function pending(edition: Edition) {
-    return ['unknown', 'ready'].includes(session.state()) && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+    return session.state() !== 'signedOut' && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
   }
 
   function queue(edition: Edition) {

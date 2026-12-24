@@ -1,5 +1,5 @@
-import { createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
+import { createEffect, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
+import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, mostlySummarized, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
 import { createAiSession } from './aiSession'
@@ -9,7 +9,7 @@ import { createArchive, newsKey as key } from './newsArchive'
 
 const readKey = key + '.read'
 const retryDelay = 15 * 60000
-// Announce a brief anyway when its summaries take longer than their retries.
+// Leave out the summaries that take longer than their retries.
 const longestWait = 45 * 60000
 
 export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }) }
@@ -31,9 +31,22 @@ export function createDailyNews() {
   let lastSlot = 0
   let attempts = 0
   const [clock, setClock] = createSignal(Date.now())
+  // When this window first saw the latest brief. Later additions to it do not start the wait again.
+  const [since, setSince] = createSignal({ slot: 0, at: 0 })
+  const [finished, setFinished] = createSignal(0)
+  const complete = (e: Edition) => !analysis.pending(e)
+    || (since().slot === e.slot && clock() - since().at >= longestWait && mostlySummarized(e))
   // A brief is announced once its summaries are there, so that it can be read in one go.
-  const ready = (e: Edition) => e.slot !== latest()?.slot || clock() - e.fetched >= longestWait || digest.status() === 'failed' || !analysis.pending(e)
-  const unread = () => editions().some(e => e.fetched > read() && e.stories.length && ready(e))
+  // It stays finished when topics are added later: they appear with their own summaries.
+  const done = (e: Edition) => e.slot !== latest()?.slot || finished() === e.slot || complete(e)
+  // Without an account that answers there is nothing to wait for: the headlines are there to read, but not announced.
+  const ready = (e: Edition) => done(e) || read() >= e.slot || !['unknown', 'ready'].includes(session.state())
+    || digest.status() === 'failed' || clock() - e.fetched >= longestWait
+  // One alert per brief, and none for an earlier one that never got finished.
+  const unread = () => {
+    const e = latest()
+    return !!e && read() < e.slot && e.stories.length > 0 && done(e)
+  }
   function markRead(fetched: number) {
     if (fetched <= untrack(read)) return
     setRead(fetched)
@@ -50,6 +63,11 @@ export function createDailyNews() {
     void digest.start(true)
     void analysis.start(true)
   })
+  createEffect(() => latest()?.slot, slot => { if (slot) setSince({ slot, at: Date.now() }) })
+  createEffect(() => {
+    const e = latest()
+    return e?.stories.length && complete(e) ? e.slot : 0
+  }, slot => { if (slot) setFinished(slot) })
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
     const story = allStories(edition).find(s => s.listings.some(row => headlineKey(row) === headlineKey(topic.row)))
@@ -172,6 +190,6 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, ready, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, ready, done, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
     retry: () => update(failed()), refresh: () => update(true) }
 }

@@ -298,7 +298,8 @@ it('rechecks a short edition after 15 minutes and keeps earlier results without 
     now.mockReturnValue(at(8, 30))
     window.dispatchEvent(new Event('focus'))
     await vi.waitFor(() => expect(news.editions()[0].stories).toHaveLength(3))
-    expect(news.unread()).toBe(true)
+    // One alert per brief, however often it grows.
+    expect(news.unread()).toBe(false)
     expect(news.editions()[0].stories.at(-1)?.listings[0].earlier).toBe(at(8, 15))
   } finally { dispose() }
 })

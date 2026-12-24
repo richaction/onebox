@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { allStories, featured, foreign, headlineKey, hours, newsSlot, quoteSite, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { allStories, foreign, headlineKey, hours, newsSlot, quoteSite, shownStories, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
@@ -172,7 +172,7 @@ export default function DailyNewsPanel(props: {
       ...story.analysis?.points ?? [], ...(story.analysis?.views ?? []).flatMap(view => [view.stance, view.detail, view.quote?.text]),
       ...story.listings.flatMap(item => [item.title, item.summary])].some(value => value?.toLowerCase().includes(needle))
   }
-  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : featured(current())).map(story => {
+  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : shownStories(current())).map(story => {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
@@ -237,7 +237,7 @@ export default function DailyNewsPanel(props: {
     return () => { release(); clearTimeout(timer) }
   })
   // Looking at a brief that is still being summarized does not use up its alert.
-  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.ready(current()!) && current()!.fetched, fetched => {
+  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.done(current()!) && current()!.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
   const showLatest = () => {
