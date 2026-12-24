@@ -1,8 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { hours } from '../core/dailyNews'
-import { followed, parseAccounts, defaultAccounts, type Kind, type XItem } from '../core/xBrief'
+import { followed, parseAccounts, defaultAccounts, type Kind, type XBrief, type XItem } from '../core/xBrief'
 import { locale, t } from '../i18n'
-import type { DailyNews } from '../io/dailyNews'
 import type { XBriefs, XFound } from '../io/xBrief'
 import { addXAccounts } from './AddXAccounts'
 import { showAccountReview } from './XAccountReview'
@@ -61,9 +60,9 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
     <span class="daily-rank" data-level={props.rank <= 3 ? 3 : props.rank <= 10 ? 2 : 1}>{String(props.rank).padStart(2, '0')}</span>
     <div class="daily-story">
       <h3><a href={lead().url} onClick={link(lead().url)}>{props.item.title}</a></h3>
-      <p><Rich text={props.item.overview} /></p>
+      <Show when={props.item.overview}><p>{props.item.original ? props.item.overview : <Rich text={props.item.overview} />}</p></Show>
       <button type="button" class="daily-toggle" aria-expanded={expanded() ? 'true' : 'false'} onClick={() => setExpanded(!expanded())}>
-        {kindLabels[props.item.kind]} · @{lead().handle}
+        {props.item.original ? t('Original post') : kindLabels[props.item.kind]} · @{lead().handle}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m4 6 4 4 4-4" />
         </svg>
@@ -89,7 +88,7 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
           }</For>
         </div>
         <div class="daily-meta">
-          <span>{t('Summarized by GPT')}</span>
+          <Show when={!props.item.original}><span>{t('Summarized by GPT')}</span></Show>
           <span class="x-rating">
             <Show when={!rated()} fallback={<span role="status">{rated() === 1 ? t('More from this account next time.') : t('Less from this account next time.')}</span>}>
               <button type="button" onClick={() => rate(1)}>{t('Useful')}</button>
@@ -102,18 +101,24 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
   </article>
 }
 
-export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
+export function XBriefView(props: { x: XBriefs; reading?: XBrief; release: () => void; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
   const x = untrack(() => props.x)
   const [chosen, setChosen] = createSignal<number>()
   const [loadFailed, setLoadFailed] = createSignal(false)
-  const current = createMemo(() => chosen() ? x.briefs().find(brief => brief.slot === chosen()) : x.latest())
+  const current = createMemo(() => {
+    if (props.reading && props.reading.slot === chosen()) return props.reading
+    if (chosen()) return x.briefs().find(brief => brief.slot === chosen())
+    if (x.status() === 'working' && x.latest()?.items[0]?.original) return x.briefs()[1] ?? x.latest()
+    return x.latest()
+  })
   // A new brief does not replace the one being read.
   createEffect(() => current()?.slot, slot => { if (slot) setChosen(slot) })
-  createEffect(() => props.visible && current()?.fetched, fetched => { if (fetched) x.markRead(fetched) })
+  createEffect(() => props.visible && x.status() !== 'working' && (!props.reading || current() === x.latest()) && current()?.fetched, fetched => { if (fetched) x.markRead(fetched) })
   async function choose(slot: number) {
     setLoadFailed(false)
     try {
       await x.select(slot)
+      props.release()
       setChosen(slot)
     } catch { setLoadFailed(true) }
   }
@@ -175,22 +180,14 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
       <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}
         <button type="button" class="x-score-button" onClick={() => showAccountReview(x, props.open)}>{t('Account scores')}</button>
         <button type="button" class="x-add-button" onClick={() => addXAccounts(x)}>＋ {t('Add X accounts')}</button>
-        <Show when={x.latest()!.slot > brief().slot && x.unread()}>
+        <Show when={x.latest() !== brief() && x.unread()}>
           <button type="button" class="source-updates" onClick={() => void choose(x.latest()!.slot)}>{t('Latest brief')} ↑</button>
         </Show>
       </div>
     </>}</Show>
-    <Show when={x.status() === 'signedOut'}>
-      <div class="daily-info daily-gpt" role="status">
-        <Show when={props.news.digest.status() !== 'signingIn'} fallback={t('Waiting for ChatGPT sign-in…')}>
-          <button type="button" onClick={props.news.digest.signIn}>{t('Sign in to ChatGPT for summaries')}</button>
-        </Show>
-      </div>
-    </Show>
     <Show when={x.status() === 'failed'}>
       <div class="daily-info" role="status">{t('Latest brief unavailable.')} <button onClick={x.refresh}>{t('Retry')}</button></div>
     </Show>
-    <Show when={!current() && x.status() === 'working'}><p>{t('Preparing the first X brief. This takes a few minutes.')}</p></Show>
     <Show when={current()}>{brief => <>
       <Show when={!brief().items.length}><p>{t('Nothing new worth your time this round.')}</p></Show>
       <For each={brief().items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>

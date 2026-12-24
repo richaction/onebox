@@ -112,13 +112,70 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
 function account(panel: HTMLElement, openAi?: () => void) {
   const { row, detail } = setting('ChatGPT', t('Loading account…'))
   panel.append(row)
+  const action = dialogButton(t('Sign in with ChatGPT'))
+  row.append(action)
   if (openAi) row.append(dialogButton(t('Open AI sidebar'), openAi))
   const note = document.createElement('p')
-  note.textContent = t('Subtitle translation and the AI sidebar use the same account.') + (openAi ? '' : t(' Open a Markdown document to manage sign-in in the AI sidebar.'))
+  note.textContent = t('ChatGPT enables AI writing, search terms, summaries and translation. You can use Onebox without signing in.')
   panel.append(note)
-  void ai.account().then(user => {
-    detail.textContent = user ? [user.email, user.plan].filter(Boolean).join(' · ') : t('Signed out')
-  }).catch(() => { detail.textContent = t('Cannot load account. Check the AI sidebar connection.') })
+  let disposed = false
+  let version = 0
+  let loginId: string | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let off: (() => void) | undefined
+  function cancel() {
+    if (loginId) void ai.cancelLogin(loginId).catch(() => {})
+    loginId = undefined
+    clearTimeout(timer)
+  }
+  async function refresh(error?: string) {
+    const id = ++version
+    action.disabled = true
+    try {
+      const user = await ai.account()
+      if (disposed || id !== version) return
+      detail.textContent = error || (user ? [user.email, user.plan].filter(Boolean).join(' · ') : t('Signed out'))
+      action.textContent = user ? t('Sign out') : t('Sign in with ChatGPT')
+      action.onclick = user ? async () => {
+        action.disabled = true
+        try { await ai.logout(); void refresh() }
+        catch (reason) { void refresh(String(reason)) }
+      } : signIn
+    } catch {
+      if (disposed || id !== version) return
+      detail.textContent = t('Cannot load account. Check the AI sidebar connection.')
+      action.textContent = t('Retry')
+      action.onclick = () => void refresh()
+    } finally { if (!disposed && id === version) action.disabled = false }
+  }
+  async function signIn() {
+    const id = ++version
+    action.disabled = true
+    try {
+      off ??= await ai.events(event => {
+        if (disposed) return
+        if (event.method === 'disconnected') {
+          cancel()
+          void refresh(t('Codex disconnected. Try again.'))
+        } else if (event.method === 'account/login/completed' && (!loginId || event.params.loginId === loginId)) {
+          loginId = undefined
+          clearTimeout(timer)
+          void refresh(event.params.success ? undefined : event.params.error)
+        }
+      })
+      if (disposed) { off(); return }
+      const token = await ai.login()
+      if (disposed || id !== version) { void ai.cancelLogin(token).catch(() => {}); return }
+      loginId = token
+      detail.textContent = t('Finish signing in to ChatGPT in your browser')
+      action.textContent = t('Cancel sign-in')
+      action.disabled = false
+      action.onclick = () => { cancel(); void refresh() }
+      timer = setTimeout(() => { cancel(); void refresh() }, 180000)
+    } catch (reason) { if (!disposed && id === version) void refresh(String(reason)) }
+  }
+  void refresh()
+  return () => { disposed = true; off?.(); cancel() }
 }
 
 const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
@@ -190,6 +247,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
       body.append(panel)
       return panel
     })
+    let closeAccount: (() => void) | undefined
     let unmount: (() => void) | undefined
     function show(id: typeof sections[number]['id']) {
       sections.forEach(({ id: key }, index) => {
@@ -201,7 +259,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
         if (!selected || panel.childElementCount > 1) return
         switch (key) {
           case 'general': general(panel, applyLanguage); break
-          case 'account': account(panel, openAi && (() => { close(); openAi() })); break
+          case 'account': closeAccount = account(panel, openAi && (() => { close(); openAi() })); break
           case 'data': data(panel); break
           case 'plugins': unmount = mountPlugins(panel); break
         }
@@ -218,6 +276,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
     }
     function close() {
       if (dialog.inert) return
+      closeAccount?.()
       unmount?.()
       dialog.close()
       dialog.remove()

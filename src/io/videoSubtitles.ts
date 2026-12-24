@@ -6,6 +6,7 @@ import { save } from '@tauri-apps/plugin-dialog'
 import type { JSONContent } from '@tiptap/core'
 import { rememberMedia } from '../core/mediaClipboard'
 import { parseSubtitle, segmentWords, subtitleVtt, type Cue, type Track } from '../core/subtitleTimeline'
+import { NoAiModel, preferredModel } from './structuredTurn'
 import { translateTrack } from './subtitleTranslation'
 
 type Source = { document: string; href: string }
@@ -87,6 +88,8 @@ function session(source: Source, release: () => void) {
     const { signal } = job
     let track = state.track
     let error: string | undefined
+    // Probe in parallel with transcription. Keep a usable original even without a model.
+    const model = action === 'bilingual' ? preferredModel().catch(reason => reason instanceof NoAiModel ? 'signedOut' as const : 'failed' as const) : undefined
     const exporting = typeof action !== 'string' && 'kind' in action
     let videoExport: State['videoExport']
     const progress = (progress: string, fraction?: number) => update({ track, progress, fraction, videoExport })
@@ -149,9 +152,16 @@ function session(source: Source, release: () => void) {
       }
       if (track && (action === 'translate' || action === 'bilingual')) {
         signal.throwIfAborted()
+        const selected = await model
+        signal.throwIfAborted()
+        if (typeof selected === 'string') {
+          error = selected === 'failed' ? t('Original captions saved. Try translating again later.')
+            : t('Original captions saved. Sign in to ChatGPT in Settings to translate them.')
+          return
+        }
         const total = track.cues.length
         progress(t('Translating with GPT…'))
-        await saveTrack(await translateTrack(track, signal, n => progress(t('GPT translation {0}/{1}', n, total), n / total)))
+        await saveTrack(await translateTrack(track, signal, n => progress(t('GPT translation {0}/{1}', n, total), n / total), selected))
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)

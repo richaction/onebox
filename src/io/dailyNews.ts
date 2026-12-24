@@ -2,6 +2,7 @@ import { createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
+import { createAiSession } from './aiSession'
 import { createNewsAnalysis } from './newsAnalysis'
 import { createNewsDigest } from './newsDigest'
 import { createArchive, newsKey as key } from './newsArchive'
@@ -31,7 +32,7 @@ export function createDailyNews() {
   let attempts = 0
   const [clock, setClock] = createSignal(Date.now())
   // A brief is announced once its summaries are there, so that it can be read in one go.
-  const ready = (e: Edition) => e.slot !== latest()?.slot || clock() - e.fetched >= longestWait || !analysis.pending(e)
+  const ready = (e: Edition) => e.slot !== latest()?.slot || clock() - e.fetched >= longestWait || digest.status() === 'failed' || !analysis.pending(e)
   const unread = () => editions().some(e => e.fetched > read() && e.stories.length && ready(e))
   function markRead(fetched: number) {
     if (fetched <= untrack(read)) return
@@ -39,11 +40,16 @@ export function createDailyNews() {
     try { localStorage.setItem(readKey, String(fetched)) } catch { /* Session only. */ }
   }
   const latest = () => archive.recent()[0]
-  const analysis = createNewsAnalysis(latest, archive.annotate)
+  const session = createAiSession()
+  const analysis = createNewsAnalysis(latest, archive.annotate, session)
   const digest = createNewsDigest(latest, archive.annotate, edition => {
     archive.save(edition)
     queueMicrotask(() => { flush(); void analysis.start() })
-  }, archive.recent)
+  }, archive.recent, session)
+  session.onReady(() => {
+    void digest.start(true)
+    void analysis.start(true)
+  })
   function addQuote(topic: Topic, quote: Quote) {
     const edition = editions().find(e => e.slot === topic.slot)
     const story = allStories(edition).find(s => s.listings.some(row => headlineKey(row) === headlineKey(topic.row)))
@@ -132,6 +138,7 @@ export function createDailyNews() {
   function work() {
     const slot = latest()?.slot ?? 0
     if (tries.slot !== slot) Object.assign(tries, { slot, digest: { count: 0, at: 0 }, analysis: { count: 0, at: 0 } })
+    if (latest() && session.state() !== 'ready' && session.state() !== 'unknown') { void session.check(); return }
     for (const [name, job] of [['digest', digest], ['analysis', analysis]] as const) {
       const last = tries[name]
       if (job.status() !== 'failed') {
@@ -165,6 +172,6 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { editions, slots, select, pin: archive.pin, search, storageError, unread, ready, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, ready, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
     retry: () => update(failed()), refresh: () => update(true) }
 }

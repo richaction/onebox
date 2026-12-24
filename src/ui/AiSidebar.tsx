@@ -10,6 +10,7 @@ import {
   aiDocumentPassage, captureAiDocument, releaseAiDocument,
   type AiDocument, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
+import { aiFailure } from '../io/aiSession'
 import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
 import AiComposerControls from './AiComposerControls'
 import AiProcess from './AiProcess'
@@ -145,6 +146,8 @@ export default function AiSidebar(props: {
   let scrollFrame = 0
   let streamFrame = 0
   let accountVersion = 0
+  let accountRequest = 0
+  let loginTimer: ReturnType<typeof setTimeout> | undefined
 
   function scrollLatest() {
     if (!follow) return
@@ -161,7 +164,7 @@ export default function AiSidebar(props: {
       const next = await ai.usage()
       if (!disposed && version === accountVersion) setUsage(next)
     } catch (error) {
-      if (!disposed && version === accountVersion) setUsageError(errorText(error))
+      if (!disposed && version === accountVersion) setUsageError(accountFailure(errorText(error)))
     } finally {
       if (version === accountVersion) setLoadingUsage(false)
     }
@@ -181,7 +184,7 @@ export default function AiSidebar(props: {
         setModels(next)
       }
     } catch (error) {
-      if (!disposed && version === accountVersion) setModelError(errorText(error))
+      if (!disposed && version === accountVersion) setModelError(accountFailure(errorText(error)))
     } finally {
       if (version === accountVersion) setLoadingModels(false)
     }
@@ -222,7 +225,7 @@ export default function AiSidebar(props: {
   }
 
   async function refreshAccount() {
-    if (loadingAccount()) return
+    const id = ++accountRequest
     setLoadingAccount(true)
     setAccountError('')
     try {
@@ -234,8 +237,12 @@ export default function AiSidebar(props: {
         throw error
       }))
       const next = await ai.account()
-      if (disposed) return
-      if (!next || next.email !== account()?.email) clearAccountData()
+      if (disposed || id !== accountRequest) return
+      if (!next || next.email !== account()?.email) {
+        if (job) complete(job, 'stopped')
+        disconnectThread()
+        clearAccountData()
+      }
       setAccount(next)
       if (next) queueMicrotask(() => {
         if (disposed) return
@@ -243,24 +250,55 @@ export default function AiSidebar(props: {
         void readUsage()
       })
     } catch (error) {
-      if (!disposed) setAccountError(errorText(error))
+      if (!disposed && id === accountRequest) invalidateAccount(errorText(error))
     } finally {
-      if (!disposed) setLoadingAccount(false)
+      if (!disposed && id === accountRequest) setLoadingAccount(false)
     }
+  }
+
+  function invalidateAccount(message: string) {
+    accountRequest++
+    clearAccountData()
+    setLoadingAccount(false)
+    setAccount(null)
+    setAccountError(message)
+    thread = undefined
+    clearTimeout(loginTimer)
+    setSigningIn(false)
+    setLogin(undefined)
+  }
+
+  function accountFailure(error: string) {
+    const reason = aiFailure(error)
+    if (reason === 'limited') return t('ChatGPT usage limit reached. Try again later.')
+    if (reason === 'expired' || reason === 'offline') {
+      const message = reason === 'expired' ? t('ChatGPT sign-in expired. Sign in again.') : t('Codex disconnected. Try again.')
+      invalidateAccount(message)
+      return message
+    }
+    return error
   }
 
   async function signIn() {
     if (signingIn() || loadingAccount() || working()) return
     setSigningIn(true)
     setAccountError('')
-    try { setLogin(await ai.login()) }
-    catch (error) { setAccountError(errorText(error)); setSigningIn(false) }
+    try {
+      const id = await ai.login()
+      if (!disposed && signingIn()) {
+        setLogin(id)
+        loginTimer = setTimeout(() => void cancelSignIn(), 180000)
+      }
+    } catch (error) { setAccountError(errorText(error)); setSigningIn(false) }
   }
 
   async function cancelSignIn() {
     const id = login()
     if (!id) return
-    try { await ai.cancelLogin(id); setLogin(undefined); setSigningIn(false) }
+    clearTimeout(loginTimer)
+    setLogin(undefined)
+    setSigningIn(false)
+    try { await ai.cancelLogin(id) }
     catch (error) { setAccountError(errorText(error)) }
   }
 
@@ -311,14 +349,13 @@ export default function AiSidebar(props: {
     switch (event.method) {
       case 'disconnected':
         if (job) complete(job, 'failed', t('Codex disconnected. Try again.'))
-        thread = undefined
-        setSigningIn(false)
-        setLogin(undefined)
+        invalidateAccount(t('Codex disconnected. Try again.'))
         return
       case 'account/updated':
         void refreshAccount()
         return
       case 'account/login/completed':
+        clearTimeout(loginTimer)
         setSigningIn(false)
         setLogin(undefined)
         if (!event.params.success && event.params.error) setAccountError(event.params.error)
@@ -369,7 +406,7 @@ export default function AiSidebar(props: {
         const { status, error } = event.params.turn
         if (status === 'completed' && !current.stopping) complete(current, 'done')
         else if (status === 'interrupted' || current.stopping) complete(current, 'stopped')
-        else complete(current, 'failed', error?.message || t('Generation failed. Try again.'))
+        else complete(current, 'failed', accountFailure(error?.message || t('Generation failed. Try again.')))
       }
     }
   }
@@ -468,7 +505,7 @@ export default function AiSidebar(props: {
       current.turn = turn
       if (current.stopping && !hasStarted) void interrupt(current)
     } catch (error) {
-      complete(current, current.stopping ? 'stopped' : 'failed', errorText(error))
+      if (job === current) complete(current, current.stopping ? 'stopped' : 'failed', accountFailure(errorText(error)))
     }
   }
 
@@ -679,7 +716,7 @@ export default function AiSidebar(props: {
 
   createEffect(() => props.open, (open) => {
     if (!open) { setMenu(undefined); return }
-    if (!initialized) void untrack(refreshAccount)
+    if (!initialized || untrack(accountError)) void untrack(refreshAccount)
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
   })
@@ -771,6 +808,7 @@ export default function AiSidebar(props: {
     clearRevisionPreview()
     rememberConversation()
     disposed = true
+    clearTimeout(loginTimer)
     unlisten?.()
     cancelAnimationFrame(scrollFrame)
     cancelAnimationFrame(streamFrame)

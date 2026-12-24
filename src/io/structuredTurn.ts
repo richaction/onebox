@@ -1,11 +1,13 @@
 import { t } from '../i18n'
 import { ai, type AiModel, type Purpose } from './ai'
 
+export class NoAiModel extends Error {}
+
 export async function preferredModel() {
   const models = await ai.models()
   const preferred = localStorage.getItem('onebox.ai.model')
   const model = models.find(m => m.model === preferred) ?? models.find(m => m.isDefault) ?? models[0]
-  if (!model) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
+  if (!model) throw new NoAiModel(t('Sign in with ChatGPT in the AI sidebar first'))
   return model
 }
 

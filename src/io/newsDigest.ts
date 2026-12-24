@@ -1,9 +1,10 @@
-import { createSignal, flush, onCleanup, onSettled } from 'solid-js'
+import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, needsTranslation, newsSlot, ongoingStories, regroup, storyTitle, topicSummary, validDigest, type Digest, type Edition, type Story } from '../core/dailyNews'
-import { ai, type AiModel } from './ai'
+import type { AiModel } from './ai'
+import type { AiSession } from './aiSession'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
-type Status = 'idle' | 'working' | 'signedOut' | 'signingIn' | 'failed'
+type Status = 'idle' | 'working' | 'signedOut' | 'failed'
 type Output = { stories: (Digest & { id: number; translation?: string })[] }
 type Result = { digest?: Digest | null; translation?: string }
 const batchSize = 12
@@ -57,13 +58,11 @@ async function findLinks(stories: Story[], model: AiModel, signal: AbortSignal) 
 }
 
 export function createNewsDigest(latest: () => Edition | undefined, save: (edition: Edition) => void,
-  replace: (edition: Edition) => void, history: () => Edition[]) {
+  replace: (edition: Edition) => void, history: () => Edition[], session: AiSession) {
   const [status, setStatus] = createSignal<Status>('idle')
   let controller: AbortController | undefined
   let slot = 0
   let disposed = false
-  let loginId: string | undefined
-  let unsubscribe: (() => void) | undefined
 
   async function start(retry = false) {
     const edition = latest()
@@ -84,7 +83,7 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
     controller = task
     setStatus('working')
     try {
-      const account = await ai.account()
+      const account = await session.check()
       if (task.signal.aborted) return
       if (!account) return setStatus('signedOut')
       const model = await preferredModel()
@@ -98,7 +97,7 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
         if (tried || !before || !unmatched()) return
         tried = true
         const signal = AbortSignal.any([task.signal, AbortSignal.timeout(150000)])
-        const links = await findLinks([...before.stories, ...ongoingStories(before)], model, signal).catch(() => undefined)
+        const links = await findLinks([...before.stories, ...ongoingStories(before)], model, signal).catch(session.report)
         const current = latest()
         if (task.signal.aborted || current?.slot !== edition.slot) return
         if (!links) { incomplete = true; return }
@@ -114,7 +113,7 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
         const signal = AbortSignal.any([task.signal, AbortSignal.timeout(150000)])
         // One bad batch should not prevent later stories from getting summaries.
         // Stop on repeated failures so an outage does not consume the entire queue.
-        const results = await summarize(batch, edition.fetched, model, signal).catch(() => undefined)
+        const results = await summarize(batch, edition.fetched, model, signal).catch(session.report)
         const current = latest()
         if (task.signal.aborted || current?.slot !== edition.slot) return
         if (!results?.size) {
@@ -141,39 +140,22 @@ export function createNewsDigest(latest: () => Edition | undefined, save: (editi
       if (consecutiveFailures < 2) await match()
       if (task.signal.aborted) return
       setStatus(incomplete ? 'failed' : 'idle')
-    } catch {
+    } catch (error) {
+      if (!task.signal.aborted) session.report(error)
       if (!task.signal.aborted) setStatus('failed')
     } finally {
       if (controller === task) controller = undefined
     }
   }
 
-  async function signIn() {
-    if (status() === 'signingIn') return
-    setStatus('signingIn')
-    try {
-      const id = await ai.login()
-      if (disposed) void ai.cancelLogin(id).catch(() => {})
-      else if (status() === 'signingIn') loginId = id
-    } catch { if (!disposed) setStatus('signedOut') }
-  }
-  onSettled(() => {
-    void ai.events(event => {
-      if (disposed) return
-      if (event.method === 'account/login/completed' && (!loginId || event.params.loginId === loginId)) {
-        loginId = undefined
-        if (event.params.success) void start(true)
-        else if (status() === 'signingIn') setStatus('signedOut')
-      } else if (event.method === 'account/updated' && status() === 'signedOut') {
-        void start(true)
-      }
-    }).then(off => { if (disposed) off(); else unsubscribe = off }).catch(() => {})
+  session.onPause(() => {
+    controller?.abort()
+    controller = undefined
+    setStatus('signedOut')
   })
   onCleanup(() => {
     disposed = true
     controller?.abort()
-    unsubscribe?.()
-    if (loginId) void ai.cancelLogin(loginId).catch(() => {})
   })
-  return { status, start, signIn, retry: () => void start(true) }
+  return { status, start }
 }

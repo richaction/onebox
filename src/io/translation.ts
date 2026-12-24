@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { invoke } from './invoke'
-import { preferredModel as translationModel, structuredTurn } from './structuredTurn'
+import type { AiModel } from './ai'
+import { NoAiModel, preferredModel as translationModel, structuredTurn } from './structuredTurn'
 
 export { translationModel }
 export const translateBatch = structuredTurn<{ lines?: { id: number; text: string }[]; text?: string }>
@@ -11,6 +12,10 @@ export function searchEngine() {
 }
 
 export const localTranslation = {
+  async installed() {
+    const info = await invoke<{ supported: boolean; hymt?: { ready: boolean } }>('subtitle_plugins')
+    return info.supported && !!info.hymt?.ready
+  },
   async prepare(signal: AbortSignal) {
     const { ensurePlugin } = await import('../ui/subtitlePlugins')
     return ensurePlugin('hymt', signal)
@@ -25,12 +30,34 @@ export const localTranslation = {
   },
 }
 
-export async function translateSource(excerpt: string, signal: AbortSignal, engine = searchEngine()) {
-  if (!excerpt) return ''
+type Engine = ReturnType<typeof searchEngine>
+
+export async function translateSource(excerpt: string, signal: AbortSignal, engine: Engine = searchEngine()) {
+  return (await translateWithEngine(excerpt, signal, engine)).text
+}
+
+// Never cross from an explicitly local engine to a remote one. Auto-fallback
+// uses an installed engine only and restarts from the original, not mixed chunks.
+export async function translateWithEngine(excerpt: string, signal: AbortSignal, engine: Engine, cachedLocal?: string): Promise<{ engine: Engine; text: string }> {
+  if (!excerpt) return { engine, text: '' }
   signal.throwIfAborted()
-  if (engine === 'hymt' && !await localTranslation.prepare(signal)) return ''
-  signal.throwIfAborted()
-  const model = engine === 'gpt' ? translationModel() : undefined
+  if (engine === 'gpt') {
+    try {
+      const model = await translationModel()
+      return { engine, text: await translateChunks(excerpt, signal, model) }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (cachedLocal) return { engine: 'hymt', text: cachedLocal }
+      if (!await localTranslation.installed().catch(() => false)) {
+        if (error instanceof NoAiModel) throw new Error(t('Sign in to ChatGPT in Settings or install the local translation plugin.'), { cause: error })
+        throw error
+      }
+    }
+  } else if (!await localTranslation.prepare(signal)) return { engine, text: '' }
+  return { engine: 'hymt', text: await translateChunks(excerpt, signal) }
+}
+
+async function translateChunks(excerpt: string, signal: AbortSignal, model?: AiModel) {
   const parts: string[] = []
   let rest = excerpt
   while (rest) {

@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { allStories, featured, foreign, headlineKey, hours, quoteSite, storyTitle, topicSummary, type Analysis, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { allStories, featured, foreign, headlineKey, hours, newsSlot, quoteSite, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
+import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
 import { showAccountReview } from './XAccountReview'
 import { addXAccounts } from './AddXAccounts'
@@ -87,7 +88,17 @@ export default function DailyNewsPanel(props: {
   // Coming back from a related search always returns to the topic it started from.
   const [tab, setTab] = createSignal<'zhihu' | 'x'>(x && !resume && localStorage.getItem(tabKey) === 'x' ? 'x' : 'zhihu')
   const [findingX, setFindingX] = createSignal(false)
+  // Pin what the reader actually interacted with, including same-slot updates.
+  const [reading, setReading] = createSignal<Edition>()
+  const [readingX, setReadingX] = createSignal<XBrief>()
+  function pinReading() {
+    if (tab() === 'x') {
+      if (!readingX() && x?.latest()?.items[0]?.original) setReadingX(x.latest())
+    } else if (!keyword() && !reading() && !news.analysis.manual()) setReading(current())
+  }
   const show = (next: 'zhihu' | 'x') => {
+    setReading(undefined)
+    setReadingX(undefined)
     setTab(next)
     try { localStorage.setItem(tabKey, next) } catch { /* Session only. */ }
     scroller.scrollTop = 0
@@ -102,7 +113,9 @@ export default function DailyNewsPanel(props: {
   const toggle = (key: string) => setExpanded(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key])
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
-  const slots = createMemo(() => matching() ?? news.slots())
+  // Let a completed issue stay on screen while the next one is being enriched.
+  const published = createMemo(() => news.editions().find(news.ready) ?? news.editions()[0])
+  const slots = createMemo(() => matching() ?? news.slots().filter(slot => slot !== news.editions()[0]?.slot || slot === published()?.slot || slot === chosen()))
   const calendarSlots = createMemo(() => {
     const groups = new Map<string, number[]>()
     for (const slot of slots()) {
@@ -116,7 +129,8 @@ export default function DailyNewsPanel(props: {
   const days = createMemo(() => [...calendarSlots().keys()])
   const current = createMemo(() => {
     if (matching()?.length === 0) return undefined
-    return chosen() ? news.editions().find(e => e.slot === chosen()) : news.editions()[0]
+    if (reading() && reading()?.slot === chosen() && !keyword()) return reading()
+    return chosen() ? news.editions().find(e => e.slot === chosen()) : published()
   })
   const day = () => current() ? issueDate(current()!.slot) : ''
   let generation = 0
@@ -125,7 +139,7 @@ export default function DailyNewsPanel(props: {
     setLoading(true)
     setLoadFailed(false)
     try {
-      if (await news.select(slot) && generation === task) setChosen(slot)
+      if (await news.select(slot) && generation === task) { setReading(undefined); setChosen(slot) }
     } catch {
       if (generation === task) setLoadFailed(true)
     } finally { if (generation === task) setLoading(false) }
@@ -140,7 +154,7 @@ export default function DailyNewsPanel(props: {
       if (task !== generation) return
       setKeyword(query)
       setMatching(matches)
-      const first = (matches ?? news.slots())[0]
+      const first = matches ? matches[0] : published()?.slot
       if (first) await choose(first)
     } catch { if (task === generation) setLoadFailed(true) }
     finally { if (task === generation) setLoading(false) }
@@ -160,7 +174,7 @@ export default function DailyNewsPanel(props: {
   function actions() {
     const items: ContextAction[] = []
     if (x && tab() === 'x') {
-      if (x.status() !== 'working') items.push({ label: t('Refresh X brief'), run: x.refresh })
+      if (x.status() !== 'working') items.push({ label: t('Refresh X brief'), run: () => { setReadingX(undefined); x.refresh() } })
       if (!findingX()) items.push({ label: t('Search X history'), run: () => {
         setFindingX(true)
         scroller.scrollTop = 0
@@ -171,7 +185,7 @@ export default function DailyNewsPanel(props: {
       items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
       return items
     }
-    if (!news.busy() && current() === news.editions()[0]) items.push({ label: t('Refresh trends'), run: news.refresh })
+    if (!news.busy() && current()?.slot === news.editions()[0]?.slot) items.push({ label: t('Refresh trends'), run: () => { setReading(undefined); news.refresh() } })
     if (!finding()) items.push({ label: t('Search news history'), run: () => {
       setFinding(true)
       scroller.scrollTop = 0
@@ -179,6 +193,9 @@ export default function DailyNewsPanel(props: {
     } })
     return items
   }
+  createEffect(() => news.session.state() !== 'unknown' && current()?.slot, value => {
+    if (value) setChosen(value)
+  })
   const slot = createMemo(() => current()?.slot)
   createEffect(() => [slot(), keyword()] as const, ([slot]) => {
     if (!slot && resume && news.slots().includes(resume.slot)) {
@@ -186,7 +203,6 @@ export default function DailyNewsPanel(props: {
       return
     }
     if (!slot) return
-    setChosen(slot)
     news.pin(slot)
     const origin = resume?.slot === slot ? resume : undefined
     resume = undefined
@@ -209,7 +225,7 @@ export default function DailyNewsPanel(props: {
     return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
   })
   // Looking at a brief that is still being summarized does not use up its alert.
-  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && news.ready(current()!) && current()!.fetched, fetched => {
+  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.ready(current()!) && current()!.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
   const showLatest = () => {
@@ -226,7 +242,7 @@ export default function DailyNewsPanel(props: {
         </svg>
       </button>
       <strong>{t('Daily news')}</strong>
-      <Show when={tab() === 'zhihu' && news.unread() && current() !== news.editions()[0]}>
+      <Show when={tab() === 'zhihu' && news.unread() && current() !== news.editions()[0] && published() === news.editions()[0]}>
         <button class="source-updates" onClick={showLatest}>{t('Latest brief')} ↑</button>
       </Show>
       <Show when={actions().length}>
@@ -249,7 +265,8 @@ export default function DailyNewsPanel(props: {
           if (restore) at.toggle.focus({ preventScroll: true })
         }} />
     }</Show>
-    <div class="daily-scroll" ref={scroller}>
+    <div class="daily-scroll" ref={scroller} onScroll={() => { if (scroller.scrollTop > 0) pinReading() }}
+      onClick={event => { if (event.target instanceof Element && event.target.closest('article .daily-toggle')) pinReading() }}>
       <div class="daily-body">
         <Show when={x}>{briefs =>
           <div class="daily-platforms" role="tablist" aria-label={t('Daily news')}>
@@ -261,7 +278,7 @@ export default function DailyNewsPanel(props: {
             </button>
           </div>
         }</Show>
-        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} news={news} visible={props.visible} finding={findingX()} closeFind={() => setFindingX(false)} open={props.open} />}</Show>
+        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} reading={readingX()} release={() => setReadingX(undefined)} visible={props.visible} finding={findingX()} closeFind={() => setFindingX(false)} open={props.open} />}</Show>
         <Show when={tab() === 'zhihu'}>
         <Show when={finding()}>
           <form class="daily-history" onSubmit={e => { e.preventDefault(); void find(String(new FormData(e.currentTarget).get('q') ?? '')) }}>
@@ -295,15 +312,6 @@ export default function DailyNewsPanel(props: {
           <div class="daily-info" role="status">
             {news.failed() ? t('Latest brief unavailable.') : t('Unavailable now · {0}', current()!.missing.map(f => publisher[f]).join(' / '))}
             <button onClick={news.retry}>{t('Retry')}</button>
-          </div>
-        </Show>
-        <Show when={current() && current() === news.editions()[0] &&
-          (news.digest.status() === 'signedOut' || news.digest.status() === 'signingIn')}>
-          <div class="daily-info daily-gpt" role="status">
-            <Show when={news.digest.status() === 'signedOut'}>
-              <button type="button" onClick={news.digest.signIn}>{t('Sign in to ChatGPT for summaries')}</button>
-            </Show>
-            <Show when={news.digest.status() === 'signingIn'}>{t('Waiting for ChatGPT sign-in…')}</Show>
           </div>
         </Show>
         <Show when={current() && current() === news.editions()[0] && ['login', 'blocked'].includes(news.analysis.status())}>
@@ -352,9 +360,9 @@ export default function DailyNewsPanel(props: {
                     </a>
                   }</For>
                   <Show when={story.analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
-                  <Show when={!story.analysis && row.feed !== 'x' && current() === news.editions()[0]}>
+                  <Show when={!story.analysis && row.feed !== 'x' && news.session.state() === 'ready' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
                     <button type="button" class="daily-analyze" disabled={news.analysis.waiting(story)}
-                      onClick={() => news.analysis.request(story)}>{news.analysis.waiting(story) ? t('Summarizing…') : t('Summarize discussion')}</button>
+                      onClick={() => { setReading(undefined); news.analysis.request(story) }}>{news.analysis.waiting(story) ? t('Summarizing…') : t('Summarize discussion')}</button>
                   </Show>
                   <Show when={!story.analysis && story.digest}>{digest =>
                     <span>{t('GPT summary')}

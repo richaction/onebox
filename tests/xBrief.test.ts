@@ -105,10 +105,10 @@ function mount(signedIn = true) {
   localStorage.setItem('onebox.x-accounts', JSON.stringify(editAccounts([], ['alice', 'bob', 'carol'], 1)))
   dispose = render(() => {
     news = createDailyNews()
-    x = createXBriefs()
+    x = createXBriefs(news.session)
     return createComponent(DailyNewsPanel, { news, x, visible: true, back() {}, open, explore() {} })
   }, host)
-  return { host, open, start, x: () => x }
+  return { host, open, start, x: () => x, notify: (event: AiEvent) => emit(event) }
 }
 const timelines = (...known: string[]) => vi.spyOn(xSource, 'timeline').mockImplementation(async handle => {
   if (!known.includes(handle)) throw new Error('X account unavailable')
@@ -145,12 +145,24 @@ it('never passes a failed fetch off as a quiet day', async () => {
   expect(host.textContent).toContain('暂时无法获取最新一期')
 })
 
-it('reads nothing while signed out of ChatGPT', async () => {
+it('shows originals without GPT and enriches the same brief on sign-in without refetching posts', async () => {
   const load = timelines('alice')
-  const { host, x } = mount(false)
-  await vi.waitFor(() => expect(x().status()).toBe('signedOut'))
-  expect(load).not.toHaveBeenCalled()
-  expect(host.querySelector('.daily-gpt button')).toBeTruthy()
+  const { host, x, start, notify } = mount(false)
+  await vi.waitFor(() => expect(x().latest()?.items[0].original).toBe(true))
+  expect(host.textContent).toContain('alice post')
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
+  expect(host.querySelector('.x-original')).toBeTruthy()
+  expect(host.querySelector('.daily-gpt')).toBeNull()
+  expect(start).not.toHaveBeenCalled()
+  expect(load).toHaveBeenCalledTimes(3)
+  vi.mocked(ai.account).mockResolvedValue({ email: 'user@example.org', plan: 'plus' })
+  notify({ method: 'account/login/completed', params: { success: true, loginId: 'id' } })
+  await vi.waitFor(() => expect(x().latest()?.items[0].title).toBe(item.title))
+  expect(load).toHaveBeenCalledTimes(3)
+  expect(start).toHaveBeenCalledOnce()
+  expect(host.querySelector('.x-original')?.textContent).toContain('alice post')
+  afterUiEvent(() => host.querySelector<HTMLElement>('nav button')!.click())
+  await vi.waitFor(() => expect(host.querySelector('h3')?.textContent).toBe(item.title))
 })
 
 it('makes three briefs a day without repeating posts, and tells GPT what was covered', async () => {

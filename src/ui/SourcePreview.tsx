@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
 import { t } from '../i18n'
 import { isAnimation, postLink, sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
-import { searchEngine, translateSource } from '../io/translation'
+import { searchEngine, translateWithEngine } from '../io/translation'
 import { animationElement, motionToggle } from '../core/video'
 import { showExpandedPreview } from '../core/expandedPreview'
 
@@ -335,10 +335,12 @@ export function createSourceTranslation(item: SearchItem, save: (text: string) =
     setBusy(true)
     setError('')
     try {
-      const text = await translateSource(sourceText(item), request.signal, engine)
+      const { text, engine: actual } = await translateWithEngine(sourceText(item), request.signal, engine,
+        item.translationEngine === 'hymt' ? item.translation : undefined)
       if (!text || request.signal.aborted) return
-      item.translationEngine = engine
       setTranslated(text)
+      if (item.translationEngine === actual && item.translation === text) return
+      item.translationEngine = actual
       item.translation = text
       save(text)
     } catch (reason) {

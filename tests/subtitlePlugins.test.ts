@@ -331,3 +331,36 @@ it('offers Whisper by default and reuses an installed Qwen for bilingual recogni
   whisper.ready = true
   expect(await bilingualEngine()).toBe('whisper')
 })
+
+it('signs in from settings without an open file and recovers when sign-in is interrupted', async () => {
+  const { ai } = await import('../src/io/ai')
+  const { catalog } = setup()
+  let notify!: Parameters<typeof ai.events>[0]
+  const off = vi.fn()
+  const events = vi.spyOn(ai, 'events').mockImplementation(async fn => { notify = fn; return off })
+  const login = vi.spyOn(ai, 'login').mockResolvedValue('login')
+  const cancel = vi.spyOn(ai, 'cancelLogin').mockResolvedValue(undefined)
+  const account = vi.spyOn(ai, 'account').mockResolvedValue(null)
+  vi.mocked(invoke).mockResolvedValue(catalog)
+  const done = openSettings()
+  try {
+    button('账户').click()
+    await vi.waitFor(() => expect(button('使用 ChatGPT 登录').disabled).toBe(false))
+    button('使用 ChatGPT 登录').click()
+    await vi.waitFor(() => expect(button('取消登录')).toBeTruthy())
+    notify({ method: 'disconnected' })
+    await vi.waitFor(() => expect(button('使用 ChatGPT 登录').disabled).toBe(false))
+    expect(cancel).toHaveBeenCalledWith('login')
+    button('使用 ChatGPT 登录').click()
+    await vi.waitFor(() => expect(button('取消登录')).toBeTruthy())
+    account.mockResolvedValue({ email: 'test@example.org', plan: 'Plus' })
+    notify({ method: 'account/login/completed', params: { loginId: 'login', success: true } })
+    await vi.waitFor(() => expect(button('退出登录')).toBeTruthy())
+    expect(document.querySelector('#settings-account-panel')?.textContent).toContain('test@example.org')
+  } finally {
+    document.querySelector<HTMLButtonElement>('.ob-dialog-close')?.click()
+    await done
+    for (const mock of [account, events, login, cancel]) mock.mockRestore()
+  }
+  expect(off).toHaveBeenCalledOnce()
+})

@@ -1,9 +1,9 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { accountWeights, candidates, editAccounts, fitTexts, followed, mergeAccounts, readItems, readSince, type Account, type FoundAccount, type Timeline, type XBrief, type XItem } from '../core/xBrief'
+import { accountWeights, candidates, editAccounts, fitTexts, followed, mergeAccounts, originalItems, readItems, readSince, type Account, type FoundAccount, type Timeline, type XBrief, type XItem } from '../core/xBrief'
 import { newsSlot } from '../core/dailyNews'
 import { activeLead, adjustWeights, brokenAccounts, findLeads, freshPlaces, judgeInput, pickFresh, readJudgements, record, recordsKept, reviewDue, scoreAccounts, trialPeriod, weakAccounts, type XRecord, type XReview } from '../core/xReview'
-import { ai } from './ai'
+import { createAiSession } from './aiSession'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -35,7 +35,7 @@ export const xStore = {
   save: (brief: XBrief) => invoke<void>('news_store', { request: { action: 'xSave', brief } }),
 }
 
-type Status = 'idle' | 'working' | 'signedOut' | 'failed'
+type Status = 'idle' | 'working' | 'failed'
 export type XBriefs = ReturnType<typeof createXBriefs>
 
 // Accounts of a window without the native database, or saved before they moved into it.
@@ -55,7 +55,7 @@ function localAccounts(): Account[] {
 export const lookUpAccount = async (account: FoundAccount): Promise<Profile> => JSON.parse(await xSource.profile(account))
 
 // Three briefs a day, on the same schedule as the Zhihu trends, made in the background whether or not the panel is open.
-export function createXBriefs() {
+export function createXBriefs(session = createAiSession()) {
   const [recent, setRecent] = createSignal<XBrief[]>([])
   const [older, setOlder] = createSignal<XBrief>()
   const [index, setIndex] = createSignal<number[]>([])
@@ -194,33 +194,60 @@ export function createXBriefs() {
       raised: moved.filter(row => row.step > 0).map(row => row.handle), lowered: moved.filter(row => row.step < 0).map(row => row.handle) })
   }
 
-  async function make(slot: number) {
-    if (!await ai.account()) return 'signedOut'
-    const now = Date.now()
-    const { timelines, ...counts } = await collect()
-    // A brief from a handful of accounts would pass for a quiet day.
-    if (disposed || counts.read < counts.accounts / 3) return 'failed'
-    const earlier = untrack(recent).filter(brief => brief.slot < slot)
-    const shown = new Set(earlier.flatMap(brief => brief.items.flatMap(item => item.posts.map(post => post.id))))
-    const since = readSince(now, earlier[0])
-    const posts = candidates(timelines, now, accountWeights(untrack(accounts)), shown, since)
-    let items: XItem[] | undefined = []
-    if (posts.length) {
-      // Only public posts are sent, never the account list or what the reader opened.
-      const texts = fitTexts(posts)
-      const input = posts.map((post, i) => ({ id: i + 1, author: '@' + post.handle, followers: post.followers, likes: post.likes, boost: post.boost,
-        text: texts[i], ...(post.quote && { quoted: post.quote.text.slice(0, 160) }) }))
-      const output = await structuredTurn('posts', JSON.stringify({ covered: earlier.flatMap(brief => brief.items.map(item => item.title)), posts: input }), await preferredModel(), AbortSignal.timeout(240000))
-      items = readItems(output, posts)
-      if (!items) return 'failed'
-    }
-    const brief: XBrief = { slot, fetched: now, hours: Math.round((now - since) / 3600000), ...counts, posts: posts.length, items }
-    if (disposed) return 'idle'
-    setRecent(rows => [brief, ...rows.filter(row => row.slot !== slot)].slice(0, remembered))
-    setIndex(slots => slots.includes(slot) ? slots : [slot, ...slots])
+  async function save(brief: XBrief) {
+    if (disposed) return
+    setRecent(rows => [brief, ...rows.filter(row => row.slot !== brief.slot)].slice(0, remembered))
+    setIndex(slots => slots.includes(brief.slot) ? slots : [brief.slot, ...slots])
     if (xStore.enabled()) await xStore.save(brief).catch(() => { setStorageError(true) })
-    gathered = timelines
-    const gave = record(slot, now, since, followed(untrack(accounts)), timelines, posts, items)
+    flush()
+  }
+
+  let controller: AbortController | undefined
+  session.onPause(() => controller?.abort())
+  async function make(slot: number, cached?: XBrief) {
+    const earlier = untrack(recent).filter(brief => brief.slot < slot)
+    const now = Date.now()
+    const since = readSince(now, earlier[0])
+    let raw = cached
+    if (!raw) {
+      const { timelines, ...counts } = await collect()
+      if (disposed || counts.read < counts.accounts / 3) return 'failed'
+      gathered = timelines
+      const shown = new Set(earlier.flatMap(brief => brief.items.flatMap(item => item.posts.map(post => post.id))))
+      const posts = candidates(timelines, now, accountWeights(untrack(accounts)), shown, since)
+      raw = { slot, fetched: now, hours: Math.round((now - since) / 3600000), ...counts, posts: posts.length, items: originalItems(posts) }
+      await save(raw)
+    }
+    if (!await session.check() || disposed) return 'idle'
+    const posts = raw.items.flatMap(item => item.posts)
+    let items: XItem[] = []
+    if (posts.length) {
+      controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(240000)])
+      try {
+        // Only public posts are sent, never the account list or what the reader opened.
+        const texts = fitTexts(posts)
+        const input = posts.map((post, i) => ({ id: i + 1, author: '@' + post.handle, followers: post.followers, likes: post.likes, boost: post.boost,
+          text: texts[i], ...(post.quote && { quoted: post.quote.text.slice(0, 160) }) }))
+        const output = await structuredTurn('posts', JSON.stringify({ covered: earlier.flatMap(brief => brief.items.map(item => item.title)), posts: input }), await preferredModel(), signal)
+        const summaries = readItems(output, posts)
+        if (disposed || signal.aborted || !summaries) return 'idle'
+        items = summaries
+        if (items.length) {
+          // A published original may already be bookmarked or found in history.
+          const cited = new Set(items.flatMap(item => item.posts.map(post => post.id)))
+          const remaining = cached?.items.filter(item => !cited.has(item.posts[0].id)) ?? []
+          await save({ ...raw, items: [...items, ...remaining] })
+        }
+      } catch (error) {
+        if (!signal.aborted) session.report(error)
+        // The original edition remains readable if GPT is unavailable.
+        return 'idle'
+      } finally { controller = undefined }
+    }
+    // Only AI selections over a fresh collection count toward account scores.
+    if (cached || disposed) return 'idle'
+    const gave = record(slot, now, since, followed(untrack(accounts)), gathered, posts, items)
     setRecords(rows => [gave, ...rows.filter(row => row.slot !== slot && now - row.fetched < recordsKept)])
     if (xStore.enabled()) await xStore.record(gave).catch(() => { setStorageError(true) })
     flush()
@@ -236,19 +263,24 @@ export function createXBriefs() {
       const now = Date.now()
       const slot = newsSlot(now)
       if (tries.slot !== slot) tries = { slot, count: 0, at: 0 }
-      if (!force && (untrack(latest)?.slot === slot || tries.count >= maximumTries || now - tries.at < retryDelay)) return
+      const current = untrack(latest)
+      const cached = !force && current?.slot === slot ? current : undefined
+      if (cached && (!cached.items[0]?.original || !await session.check())) return
+      if (!force && (tries.count >= maximumTries || now - tries.at < retryDelay)) return
       setStatus('working')
-      const result = await make(slot).catch(() => 'failed' as const)
+      const result = await make(slot, cached).catch(() => 'failed' as const)
       if (disposed) return
       setStatus(result)
-      // Signing in is noticed at the next tick. Anything else waits a while.
-      if (result !== 'signedOut') tries = { slot, count: tries.count + 1, at: Date.now() }
-      // A review that fails is tried again after the next brief.
-      if (result === 'idle') await maintain().catch(() => {})
+      tries = { slot, count: tries.count + 1, at: Date.now() }
+      if (result === 'idle' && !cached && untrack(records)[0]?.slot === slot && session.state() === 'ready') await maintain().catch(() => {})
       gathered = []
     } finally { running = false }
   }
 
+  session.onReady(() => {
+    tries = { slot: 0, count: 0, at: 0 }
+    void check()
+  })
   onSettled(() => {
     const tick = () => void check()
     queueMicrotask(tick)
@@ -264,13 +296,13 @@ export function createXBriefs() {
       window.removeEventListener('focus', tick)
     }
   })
-  onCleanup(() => { disposed = true })
+  onCleanup(() => { disposed = true; controller?.abort() })
 
   return { briefs, latest, slots: index, status, storageError, accounts, records, reviews, reviewing,
     /** Keeps an account from now on, as one the reader chose. */
     keep: (handle: string) => change([{ handle, following: true, by: 'manual', trial: 0, updated: Date.now() }]),
     drop: (handle: string) => change([{ handle, following: false, by: 'manual', trial: 0, updated: Date.now() }]),
-    unread: () => (latest()?.fetched ?? 0) > read() && !!latest()?.items.length,
+    unread: () => status() !== 'working' && (latest()?.fetched ?? 0) > read() && !!latest()?.items.length,
     markRead(fetched: number) {
       if (fetched <= untrack(read)) return
       setRead(fetched)

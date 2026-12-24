@@ -1,6 +1,7 @@
 import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, featured, newsSlot, storyTitle, topicSummary, type Analysis, type Edition, type Story } from '../core/dailyNews'
-import { ai, type AiModel } from './ai'
+import type { AiModel } from './ai'
+import type { AiSession } from './aiSession'
 import { invoke } from './invoke'
 import { sources, type Source } from './siteSearch'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -20,9 +21,10 @@ export const pace = { pause: 15000 }
 export const topicPages = { read: (url: string) => invoke<string | null>('zhihu_topic', { url }) }
 
 let lastRead = 0
-async function readPage(url: string): Promise<Source[]> {
+async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
   const wait = lastRead + pace.pause - performance.now()
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
+  signal.throwIfAborted()
   const raw = await topicPages.read(url).finally(() => { lastRead = performance.now() })
   const page = raw ? JSON.parse(raw) : undefined
   if (page?.status === 'login') throw new Error('site-login')
@@ -52,20 +54,20 @@ function questionFor(term: string, results: Source[]) {
   return best && 'https://www.zhihu.com/question/' + best.id
 }
 
-async function collect(story: Story) {
+async function collect(story: Story, signal: AbortSignal) {
   const questions = [...new Set(story.listings.filter(row => row.feed === 'zhihu').map(row => row.url.split(/[?#]/)[0]))].slice(0, 2)
   const found = new Map<string, Source>()
   const add = (items: Source[]) => { for (const item of items) if (!found.has(item.href)) found.set(item.href, item) }
   if (!questions.length) {
     const search = story.listings.find(row => row.feed === 'zhihu_search')
     if (!search) return []
-    const results = await readPage(search.url)
+    const results = await readPage(search.url, signal)
     const question = questionFor(search.title, results)
     // Search cards hold only an opening excerpt, so prefer the full answers.
-    if (question) add(await readPage(question).catch(() => []))
+    if (question) add(await readPage(question, signal).catch(() => []))
     add(results)
   }
-  for (const question of questions) add(await readPage(question))
+  for (const question of questions) add(await readPage(question, signal))
   return [...found.values()].filter(item => item.excerpt.length >= 20)
     .sort((a, b) => (b.metrics?.votes ?? 0) - (a.metrics?.votes ?? 0)).slice(0, maximumAnswers)
 }
@@ -104,10 +106,8 @@ async function analyze(story: Story, answers: Source[], model: AiModel, signal: 
     open: clean(output.open, 200), answers: answers.length }
 }
 
-export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
+export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void, session: AiSession) {
   const [status, setStatus] = createSignal<Status>('idle')
-  // Without ChatGPT there will be no summaries to wait for.
-  const [available, setAvailable] = createSignal(true)
   // Topics the reader asked for by hand. Scheduled work stays silent.
   const [asked, setAsked] = createSignal<readonly string[]>([])
   let controller: AbortController | undefined
@@ -121,19 +121,13 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
 
   /** Whether summaries of the shown topics are still to come without the reader's help. */
   function pending(edition: Edition) {
-    return available() && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+    return ['unknown', 'ready'].includes(session.state()) && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
   }
 
   function queue(edition: Edition) {
     const wanted = allStories(edition).filter(story => asked().includes(key(story)) && (!story.analysis || outdated(story)))
     const leading = featured(edition).filter(outdated)
     return [...new Set([...wanted, ...leading])].filter(story => readable(story) && !failed.has(key(story)))
-  }
-
-  async function signedIn() {
-    const account = !!await ai.account()
-    if (!disposed) setAvailable(account)
-    return account
   }
 
   async function start(retry = false) {
@@ -150,7 +144,10 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     if (controller || (!retry && status() !== 'idle')) return
     if (retry) failed.clear()
     // Merged topics should be read once, not once per headline.
-    if (!asked().length && edition.matched !== edition.fetched) return void signedIn().catch(() => {})
+    if (!asked().length && edition.stories.length > 1 && edition.matched !== edition.fetched) {
+      void session.check()
+      return
+    }
     if (!queue(edition).length) {
       if (retry) setStatus('idle')
       return
@@ -163,7 +160,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     const turns = new Set<Promise<void>>()
     const active = new Set<string>()
     try {
-      if (!await signedIn()) return setStatus('idle')
+      if (!await session.check() || task.signal.aborted) return setStatus('idle')
       const model = await preferredModel()
       while (!stop && !task.signal.aborted) {
         flush()
@@ -180,8 +177,8 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
         active.add(id)
         const finish = (analysis?: Analysis | null) => {
           active.delete(id)
-          setAsked(ids => ids.filter(value => value !== id))
           if (task.signal.aborted) return
+          setAsked(ids => ids.filter(value => value !== id))
           if (analysis === undefined) { failed.add(id); return }
           flush()
           const now = latest()
@@ -193,7 +190,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
         }
         let answers: Source[]
         try {
-          answers = await collect(story)
+          answers = await collect(story, task.signal)
           misses = 0
         } catch (error) {
           if (error instanceof Error && error.message === 'site-login') stop = 'login'
@@ -206,25 +203,36 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
         if (task.signal.aborted) return
         if (!answers.length) { finish(null); continue }
         const signal = AbortSignal.any([task.signal, AbortSignal.timeout(150000)])
-        const turn: Promise<void> = analyze(story, answers, model, signal).then(finish, () => finish()).finally(() => turns.delete(turn))
+        const turn: Promise<void> = analyze(story, answers, model, signal).catch(session.report).then(finish).finally(() => turns.delete(turn))
         turns.add(turn)
         if (turns.size >= parallelTurns) await Promise.race(turns)
       }
       await Promise.all(turns)
       if (!task.signal.aborted) setStatus(stop ?? (failed.size ? 'failed' : 'idle'))
-    } catch {
+    } catch (error) {
+      if (!task.signal.aborted) session.report(error)
       if (!task.signal.aborted) setStatus('failed')
     } finally {
-      if (controller === task) controller = undefined
+      if (controller === task) { controller = undefined; setAsked([]) }
     }
   }
 
+  session.onPause(() => {
+    controller?.abort()
+    controller = undefined
+    setAsked([])
+    setStatus('idle')
+  })
   onCleanup(() => {
     disposed = true
     controller?.abort()
   })
-  return { status, start, pending, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
+  return { status, start, pending, manual: () => asked().length > 0, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
     request(story: Story) {
+      if (session.state() !== 'ready' || latest()?.slot !== newsSlot(Date.now())) return
+      const current = allStories(latest()).find(item => item.listings.some(row => headlineKey(row) === key(story)))
+      if (!current || !readable(current) || (current.analysis && !outdated(current))) return
+      story = current
       setAsked(ids => [...ids, key(story)])
       flush()
       failed.delete(key(story))

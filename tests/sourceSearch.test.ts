@@ -729,7 +729,7 @@ it('replaces the whole passage once and switches back without retranslating or c
     expect(host.querySelector('.source-tools time')?.getAttribute('datetime')).toBe(item.publishedAt)
     const translate = '.source-tools .source-translate'
     click(translate)
-    expect(ai.newThread).toHaveBeenCalledWith('translation')
+    expect(ai.newThread).not.toHaveBeenCalled()
     models.resolve([{ model: 'mock', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }])
     await vi.waitFor(() => expect(ai.start).toHaveBeenCalledWith('preview', item.excerpt, 'mock', 'low', { purpose: 'translation' }))
     const ids = { threadId: 'preview', turnId: 'turn' }
@@ -920,4 +920,23 @@ it('distinguishes a paid Zhihu answer from a timeout and accepts short full text
     save.mockRestore()
     detail.mockRestore()
   }
+})
+
+it('uses installed local translation when GPT is signed out, without installing anything or changing preferences', async () => {
+  const { translateWithEngine } = await import('../src/io/translation')
+  const installed = vi.spyOn(localTranslation, 'installed').mockResolvedValue(true)
+  const run = vi.spyOn(localTranslation, 'run').mockResolvedValue('本地译文')
+  const mocks = [installed, run, vi.spyOn(ai, 'models').mockResolvedValue([]), vi.spyOn(ai, 'newThread'),
+    vi.spyOn(localTranslation, 'prepare')]
+  const signal = new AbortController().signal
+  try {
+    expect(await translateWithEngine('Text', signal, 'gpt')).toEqual({ engine: 'hymt', text: '本地译文' })
+    expect(localStorage.getItem(translationPreference)).toBeNull()
+    expect(await translateWithEngine('Text', signal, 'gpt', '已有译文')).toEqual({ engine: 'hymt', text: '已有译文' })
+    expect(run).toHaveBeenCalledOnce()
+    installed.mockResolvedValue(false)
+    await expect(translateSource('Text', signal)).rejects.toThrow(/登录.*本地翻译插件/)
+    expect(localTranslation.prepare).not.toHaveBeenCalled()
+    expect(ai.newThread).not.toHaveBeenCalled()
+  } finally { for (const mock of mocks) mock.mockRestore() }
 })

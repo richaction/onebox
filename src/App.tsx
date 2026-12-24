@@ -102,7 +102,7 @@ export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
   const news = desktop ? createDailyNews() : undefined
-  const xBriefs = desktop ? createXBriefs() : undefined
+  const xBriefs = news ? createXBriefs(news.session) : undefined
   const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)

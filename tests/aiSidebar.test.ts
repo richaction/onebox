@@ -781,3 +781,35 @@ describe('without a selection', () => {
     expect(text()).toBe('保留这里，\n\n第二段我改过')
   })
 })
+
+it('disables sending after a disconnect and keeps the draft through reconnection', async () => {
+  let receive!: (event: AiEvent) => void
+  const account = vi.spyOn(ai, 'account').mockResolvedValue({ email: 'user@example.org', plan: 'plus' })
+  const mocks = [account, vi.spyOn(ai, 'usage').mockResolvedValue({}),
+    vi.spyOn(ai, 'events').mockImplementation(async fn => { receive = fn; return () => {} }),
+    vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'test' }])]
+  const host = document.body.appendChild(document.createElement('div'))
+  const page = document.body.appendChild(document.createElement('div'))
+  const handle = createEditor({ element: page, scrollRoot: page, markdown: '原文', onUpdate() {} })
+  const dispose = render(() => createComponent(AiSidebar, {
+    open: true, loading: false, title: '样例.md', editor: () => handle.editor, quote: undefined,
+    history: { active: 0, next: 0, conversations: [{ id: 0, draft: '未发送', messages: [], references: [] }] },
+    pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
+  }), host)
+  const disabled = () => host.querySelector<HTMLButtonElement>('.ai-send')?.disabled
+  try {
+    await vi.waitFor(() => expect(disabled()).toBe(false))
+    afterUiEvent(() => receive({ method: 'disconnected' }))
+    expect(disabled()).toBe(true)
+    expect(host.querySelector('textarea')?.value).toBe('未发送')
+    afterUiEvent(() => receive({ method: 'account/updated' }))
+    await vi.waitFor(() => expect(disabled()).toBe(false))
+    expect(handle.toMarkdown()).toBe('原文')
+  } finally {
+    dispose()
+    handle.destroy()
+    host.remove()
+    page.remove()
+    for (const mock of mocks) mock.mockRestore()
+  }
+})

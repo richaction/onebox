@@ -1,5 +1,6 @@
 // A short keyword often names several things: NSH is a UI framework, a boy band pairing and a
 // stock. Every hit contains the word, so only its meaning tells which ones the reader wants.
+import type { AiSession } from './aiSession'
 import { ai } from './ai'
 import { sourceKey, type SearchItem } from './siteSearch'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -37,8 +38,9 @@ const clean = (value: unknown, limit: number) => typeof value === 'string'
   ? value.replace(/https?:\/\/\S+|[<>"\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit) : ''
 
 /** Sorts hits by meaning. Only public titles and excerpts are sent. Undefined while signed out. */
-export async function sortSenses(keyword: string, rows: SearchItem[], known: string[], signal: AbortSignal) {
-  if (!await ai.account()) return
+export async function sortSenses(keyword: string, rows: SearchItem[], known: string[], signal: AbortSignal, session?: AiSession) {
+  if (!await (session ? session.check() : ai.account())) return
+  signal.throwIfAborted()
   const model = await preferredModel()
   const labels = new Map<string, string>()
   const queries = new Map<string, string>()

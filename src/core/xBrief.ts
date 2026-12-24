@@ -25,7 +25,7 @@ export type XPost = { id: string; url: string; handle: string; name: string; tex
   quote?: { handle?: string; text: string } }
 export const kinds = ['ai', 'tool', 'money', 'free', 'insight', 'news'] as const
 export type Kind = typeof kinds[number]
-export type XItem = { kind: Kind; title: string; overview: string; points: string[]; reason: string; action: string; posts: XPost[] }
+export type XItem = { original?: boolean; kind: Kind; title: string; overview: string; points: string[]; reason: string; action: string; posts: XPost[] }
 // `hours` is how far back it looked. `read` of `accounts` answered.
 export type XBrief = { slot: number; fetched: number; hours?: number; accounts: number; read: number; posts: number; items: XItem[] }
 
@@ -192,6 +192,18 @@ export function fitTexts(posts: XPost[], budget = inputBudget) {
 const clean = (value: unknown, limit: number) => typeof value === 'string'
   ? value.replace(/https?:\/\/\S+|[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, limit) : ''
 const chinese = (text: string) => /\p{Script=Han}/u.test(text)
+
+// Keep the ranked candidates as ordinary searchable archive entries. A later
+// sign-in can enrich this edition directly from its posts, without another fetch.
+export function originalItems(posts: XPost[]): XItem[] {
+  return posts.map(post => {
+    const text = clean(post.text, 1200) || clean(post.quote?.text, 400)
+    const title = text.split(/(?<=[。！？!?])|(?<=\.) /u, 1)[0]
+    const split = title.length <= 80 ? title.length : 0
+    return { original: true, kind: 'news', title: split ? title : '@' + post.handle,
+      overview: text.slice(split).trim(), points: [], reason: '', action: '', posts: [post] }
+  })
+}
 
 /** Accepts only items that cite posts GPT was given, each post once. */
 export function readItems(output: unknown, posts: XPost[]): XItem[] | undefined {

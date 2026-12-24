@@ -18,8 +18,8 @@ function streamedLines(prefix: string, offset: number, size: number) {
   } catch { return 0 } // A brace can also be part of an unfinished subtitle string.
 }
 
-export async function translateTrack(track: Track, signal: AbortSignal, progress: (count: number) => void) {
-  const model = await translationModel()
+export async function translateTrack(track: Track, signal: AbortSignal, progress: (count: number) => void, selected?: Awaited<ReturnType<typeof translationModel>>) {
+  const model = selected ?? await translationModel()
   const { language, cues } = track
   const target = language === 'en' ? 'zh' : 'en'
   const translated = cues.map(c => ({ ...c }))

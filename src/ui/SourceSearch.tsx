@@ -62,7 +62,6 @@ export default function SourceSearch(props: {
   // What each hit is about. Undefined shows every meaning except irrelevant hits.
   const [senses, setSenses] = createSignal<ReadonlyMap<string, string>>(new Map())
   const [sense, setSense] = createSignal<string>()
-  const [sorting, setSorting] = createSignal<'idle' | 'working' | 'signedOut' | 'failed'>('idle')
   const senseQueries = new Map<string, string>()
   const sorted = new Set<string>()
   let sorter: AbortController | undefined
@@ -305,6 +304,11 @@ export default function SourceSearch(props: {
     const rows = latest.rows.filter(item => !dismissed.has(sourceKey(item)))
     display({ ...latest, rows }, pickRows(rows, undefined, sense()), 0)
   }
+  props.news?.session.onPause(() => sorter?.abort())
+  props.news?.session.onReady(() => {
+    sorted.clear()
+    void sortRows()
+  })
   // Every hit contains the keyword. Let GPT tell what each one is about, once per hit.
   async function sortRows() {
     const keyword = submitted
@@ -314,22 +318,19 @@ export default function SourceSearch(props: {
     const id = generation
     const task = sorter = new AbortController()
     for (const row of rows) sorted.add(sourceKey(row))
-    setSorting('working')
-    let state: 'idle' | 'signedOut' | 'failed' = 'idle'
     try {
       const known = [...new Set(senses().values())].filter(label => label !== IRRELEVANT)
-      const found = await sortSenses(keyword, rows, known, task.signal)
+      const found = await sortSenses(keyword, rows, known, task.signal, props.news?.session)
       if (disposed || id !== generation) return
-      if (!found) state = 'signedOut'
-      else {
+      if (found) {
         for (const [label, query] of found.queries) senseQueries.set(label, query)
         void sourceStore.sort(keyword, rows, found.labels).catch(() => { /* Sorted again next time. */ })
         applySenses(new Map([...senses(), ...found.labels]))
       }
-    } catch { state = 'failed' }
-    finally {
+    } catch (error) {
+      if (!task.signal.aborted) props.news?.session.report(error)
+    } finally {
       if (sorter === task) sorter = undefined
-      if (!disposed && id === generation) setSorting(state)
     }
   }
   const applySenses = (next: ReadonlyMap<string, string>) => {
@@ -458,7 +459,6 @@ export default function SourceSearch(props: {
     senseQueries.clear()
     setSenses(new Map())
     setSense(undefined)
-    setSorting('idle')
     setMarked(undefined)
     setUndo(undefined)
     setFilter(undefined)
@@ -514,7 +514,7 @@ export default function SourceSearch(props: {
       const current = session
       await current?.close()
       if (id !== generation || current !== session || !searchActive()) return
-      session = researchResults(submitted, targets, publish, previous, save, more, dismissed, keptSense(submitted)?.query)
+      session = researchResults(submitted, targets, publish, previous, save, more, dismissed, keptSense(submitted)?.query, props.news?.session)
       session.start()
       return
     }
@@ -570,7 +570,7 @@ export default function SourceSearch(props: {
     loadNext = more ? load : undefined
     const knownLink = research && link && (savedKeys.has(link) || dismissed.has(link))
     session = research && !link && !local
-      ? researchResults(entry.query, targets, publish, previous, save, loadNext, dismissed, keptSense(entry.query)?.query)
+      ? researchResults(entry.query, targets, publish, previous, save, loadNext, dismissed, keptSense(entry.query)?.query, props.news?.session)
       : sourceSession(entry.query, local || knownLink ? [] : targets, publish, previous, save, loadNext)
     if (!local && !knownLink) startSearch()
     session.start()
@@ -913,21 +913,13 @@ export default function SourceSearch(props: {
           </Show>
         </Show>
       </div>
-      <Show when={research && !topicDraft() && result().rows.length && (meanings().length > 1 || sorting() !== 'idle')}>
+      <Show when={research && !topicDraft() && result().rows.length && meanings().length > 1}>
         <div class="source-senses" role="group" aria-label={t('Meaning')}>
-          <Show when={meanings().length > 1}>
-            <button type="button" aria-pressed={sense() === undefined ? 'true' : 'false'} onClick={() => changeSense()}>{t('Every meaning')}</button>
-            <For each={meanings()}>{([label, count]) =>
-              <button type="button" aria-pressed={sense() === label ? 'true' : 'false'} data-irrelevant={label === IRRELEVANT ? '' : undefined}
-                onClick={() => changeSense(label)}>{label || t('Irrelevant')} {count}</button>
-            }</For>
-          </Show>
-          <Show when={sorting() === 'working'}><small role="status">{t('GPT is sorting the results by meaning…')}</small></Show>
-          <Show when={sorting() === 'signedOut'}><small>{t('Sign in to ChatGPT in the AI sidebar to sort results by meaning.')}</small></Show>
-          <Show when={sorting() === 'failed'}><small>{t('Could not sort the results.')} <button type="button" onClick={() => {
-            for (const row of latest.rows) if (about(row) === undefined) sorted.delete(sourceKey(row))
-            void sortRows()
-          }}>{t('Retry')}</button></small></Show>
+          <button type="button" aria-pressed={sense() === undefined ? 'true' : 'false'} onClick={() => changeSense()}>{t('Every meaning')}</button>
+          <For each={meanings()}>{([label, count]) =>
+            <button type="button" aria-pressed={sense() === label ? 'true' : 'false'} data-irrelevant={label === IRRELEVANT ? '' : undefined}
+              onClick={() => changeSense(label)}>{label || t('Irrelevant')} {count}</button>
+          }</For>
         </div>
         <Show when={sense()}>{label =>
           <div class="source-sense-actions">
@@ -950,13 +942,10 @@ export default function SourceSearch(props: {
       <Show when={!topicDraft() && result().plan}>{value => {
         const description = () => {
           const plan = value()
-          if (plan === 'pending') return t('AI is extracting search terms…')
-          const terms = submittedSites.map(site => label(site) + ' · ' + plan[site].join(' / ')).join('　')
-          if (plan.mode === 'ai') return t('AI search terms') + '　' + terms
-          return (plan.mode === 'signedOut' ? t('Sign in to ChatGPT for AI search terms') : t('AI unavailable')) +
-            ' · ' + t('Keyword search') + '　' + plan.x[0]
+          if (plan === 'pending' || plan.mode !== 'ai') return ''
+          return t('AI search terms') + '　' + submittedSites.map(site => label(site) + ' · ' + plan[site].join(' / ')).join('　')
         }
-        return <small class="source-plan" role="status" title={description()}>{description()}</small>
+        return <Show when={description()}>{text => <small class="source-plan" title={text()}>{text()}</small>}</Show>
       }}</Show>
       <Show when={storageError()}><small role="alert">{storageError()}</small></Show>
       <Show when={!topicDraft() && result() === blank && recent().length}>

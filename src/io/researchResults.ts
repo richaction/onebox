@@ -1,3 +1,4 @@
+import type { AiSession } from './aiSession'
 import { t } from '../i18n'
 import { needsSearchPlan, planSearch } from './searchQueries'
 import { searchOfficial } from './research'
@@ -14,7 +15,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
   previous: SearchItem[], save: (rows: SearchItem[]) => void,
   loadMore?: () => Promise<{ items: SearchItem[]; more: boolean }>, dismissed: ReadonlySet<string> = new Set(),
   // A phrase for the meaning the reader chose. The bare keyword only fills up what it leaves.
-  focus?: string) {
+  focus?: string, session?: AiSession) {
   const task = new AbortController()
   const { signal } = task
   const cached = new Map(previous.map(item => [sourceKey(item), item]))
@@ -99,7 +100,7 @@ export function researchResults(keyword: string, sites: Site[], publish: (state:
       if (!sites.length) void run('official', false)
       else if (!planning && !focus && needsSearchPlan(keyword)) {
         plan = 'pending'
-        planning = planSearch(keyword, signal).then(result => { plan = result; update() })
+        planning = planSearch(keyword, signal, session).then(result => { plan = result; update() })
       }
       for (const site of sites) void run(site, true)
     },

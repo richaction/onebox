@@ -1,3 +1,4 @@
+import type { AiSession } from './aiSession'
 import { ai } from './ai'
 import { preferredModel, structuredTurn } from './structuredTurn'
 import { SITES, type Site } from '../core/providers'
@@ -21,7 +22,7 @@ function terms(values: unknown) {
   return [...queries]
 }
 
-export async function planSearch(question: string, signal: AbortSignal): Promise<SearchPlan> {
+export async function planSearch(question: string, signal: AbortSignal, session?: AiSession): Promise<SearchPlan> {
   const plain = question.replace(/^(?:请你?|帮我|给我|麻烦|分析(?!师)|一下|研究(?!生)|搜索|调查|了解|查一查|查下|[:：，,\s])+/u, '')
     .replace(/^(?:(?:please|help me|analy[sz]e|research|explain)\s+)+/i, '').replace(/[?？。]+$/, '').trim() || question
   // Providers without a dedicated planner can already use the cleaned keyword.
@@ -35,7 +36,7 @@ export async function planSearch(question: string, signal: AbortSignal): Promise
   task.signal.addEventListener('abort', () => deadline.reject(task.signal.reason), { once: true })
   const timer = setTimeout(abort, 10000)
   try {
-    if (!await Promise.race([ai.account(), deadline.promise])) return fallback('signedOut')
+    if (!await Promise.race([session ? session.check() : ai.account(), deadline.promise])) return fallback('signedOut')
     task.signal.throwIfAborted()
     const response = await Promise.race([
       structuredTurn<{ xQueries: string[]; zhihuQueries: string[] }>('queries',
@@ -46,8 +47,9 @@ export async function planSearch(question: string, signal: AbortSignal): Promise
     const zhihu = terms(response.zhihuQueries)
     if (x.length && zhihu.length) return { mode: 'ai', ...generic, x, zhihu }
     return fallback('offline')
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
+    session?.report(error)
     return fallback('offline')
   } finally {
     clearTimeout(timer)
