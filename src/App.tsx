@@ -297,7 +297,16 @@ export default function App() {
 
   // The columns and who gives way when there is no room: see core/columns.ts.
   const windowGrowth = desktop ? createWindowGrowth(mac ? (x, width) => invoke('place_window', { x, width }) : undefined) : undefined
-  // Only resizable panels take the extra width. Beside the fixed WeChat preview the document grows.
+  // WeChat slides over any part of the document that cannot fit next to the phone preview.
+  const [wechatMain, setWechatMain] = createSignal<number>()
+  const [wechatReveal, setWechatReveal] = createSignal<number>()
+  const slideWechat = (closing: boolean, distance = wechatWidth) => {
+    const drawer = document.querySelector<HTMLElement>('.wechat-drawer')
+    if (!drawer?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const animation = drawer.animate([{ transform: `translateX(${distance}px)` }, { transform: 'translateX(0)' }],
+      { duration: 220, easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)', direction: closing ? 'reverse' : 'normal', fill: closing ? 'forwards' : 'backwards' })
+    return within(animation.finished.catch(() => {}), 300)
+  }
   const [sidePin, setSidePin] = createSignal<number>()
   // Holds document and panel at their width while the window follows a divider or the workspace slides.
   const [contentHold, setContentHold] = createSignal<number>()
@@ -330,11 +339,21 @@ export default function App() {
       try {
         const first = firstWidth()
         const wanted = side ? savedSideWidth(side) : 0
+        const openingWechat = side === 'wechat' && !wechat()
+        const closingWechat = !side && !!wechat()
+        const main = openingWechat ? widthOf('.editor-document-main') || documentWidth
+          : side === 'wechat' || closingWechat ? wechatMain() ?? documentWidth : documentWidth
+        if (openingWechat) setWechatMain(main)
         // A window that does not answer must not keep the columns from opening, now or later.
-        const frames = windowGrowth && await within(windowGrowth.plan(first + documentWidth + wanted).catch(() => undefined), 1000)
-        const widths = share(frames?.width ?? window.innerWidth, first, documentWidth, wanted)
+        const overlay = (openingWechat || closingWechat) && splitSearch()
+        const frames = windowGrowth && !overlay ? await within(windowGrowth.plan(first + main + wanted).catch(() => undefined), 1000) : undefined
+        const widths = share(frames?.width ?? window.innerWidth, first, main, wanted)
         const moves = frames && (frames.from.width !== frames.to.width || frames.from.x !== frames.to.x)
         if (moves) {
+          if (openingWechat || closingWechat) {
+            const expanded = openingWechat ? frames.width : window.innerWidth
+            setWechatReveal(Math.max(0, expanded - first - wechatWidth))
+          }
           if (moving === 'first') {
             // The workspace fills what the window has left, so that it slides like a drawer.
             setContentHold(widths.document + widths.side)
@@ -343,14 +362,27 @@ export default function App() {
           setSideInstant(true)
           setSidePin(widths.document)
           if (side) show()
-          await within(windowGrowth!.animate(frames.from, frames.to, animated ? 200 : 0).catch(() => {}), 1000)
+          const overlap = main - (wechatReveal() ?? main)
+          if (overlap > 0) flushSolid()
+          await Promise.all([
+            within(windowGrowth!.animate(frames.from, frames.to, animated ? 200 : 0).catch(() => {}), 1000),
+            overlap > 0 && slideWechat(closingWechat, overlap),
+          ])
           if (!side) show()
-        } else show()
+        } else {
+          if (closingWechat) await slideWechat(true)
+          show()
+          if (openingWechat) {
+            flushSolid()
+            await slideWechat(false)
+          }
+        }
         setSidePin(side ? widths.document : undefined)
         setFirstSliding(false)
         setContentHold(undefined)
         if (moves) setTimeout(() => setSideInstant(false), 100)
       } finally {
+        setWechatReveal(undefined)
         arranging--
         quietUntil = performance.now() + 250
       }
@@ -2426,6 +2458,8 @@ export default function App() {
             class={['editor-current-content', { 'editor-current-content-covered': (panelOpen() && !splitSearch()) || !!selectionPreview() }]}>
             <div class="editor-document" style={{
               '--wechat-width': `${wechatWidth}px`, '--ai-width': `${aiWidth()}px`,
+              '--wechat-main': wechat() && wechatMain() ? `${wechatMain()}px` : undefined,
+              '--wechat-reveal': wechatReveal() === undefined ? undefined : `${wechatReveal()}px`,
               '--ai-document-limit': aiDocumentLimit() ? `${aiDocumentLimit()}px` : undefined,
             }} inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
@@ -2497,8 +2531,10 @@ export default function App() {
                   sideBrowser={sideBrowserAvailable}
                 />
               </div>
-              <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">{t('Loading WeChat layout…')}</aside>}><WechatPreview path={current().path} doc={current().doc}
-                close={closeWechat} /></Loading>}</Show>
+              <Show when={wechat()}>{current => <div class="wechat-drawer">
+                <Loading fallback={<aside class="wechat-panel">{t('Loading WeChat layout…')}</aside>}><WechatPreview path={current().path} doc={current().doc}
+                  close={closeWechat} /></Loading>
+              </div>}</Show>
               <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
                 onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}

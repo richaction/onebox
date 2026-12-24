@@ -85,13 +85,20 @@
 /* While the window opens or closes a panel, the panel may shrink to nothing. */
 .side-pinned.side-instant :is(.ai-sidebar:not([inert]), .browser-panel) { min-width: 0; }
 
-/* Reserve the same phone preview width while the WeChat layout loads. */
-.wechat-panel { position: relative; flex: none; box-sizing: border-box; width: min(100%, var(--wechat-width)); }
+/* Keep the editor in place while the native window reveals the fixed-width drawer. */
+.editor-document-main:has(+ .wechat-drawer) { flex: 0 0 min(100%, var(--wechat-main, 100%)); }
+.wechat-drawer {
+  position: absolute;
+  z-index: 4;
+  inset: 0 0 0 var(--wechat-reveal, auto);
+  width: min(100%, var(--wechat-width));
+  background: var(--ob-bg);
+}
+.wechat-panel { position: relative; box-sizing: border-box; width: 100%; height: 100%; }
 
 @container editor-document (width < 660px) {
   .side-pinned .editor-document-main:has(~ .ai-sidebar:not([inert])) { flex: 1; }
   .side-pinned .ai-sidebar:not([inert]) { min-width: 0; }
-  .wechat-panel { position: absolute; z-index: 4; inset: 0 0 0 auto; }
   .ai-sidebar {
     --ai-overlay-width: min(100%, var(--ai-width));
     position: absolute;
