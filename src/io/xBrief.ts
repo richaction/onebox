@@ -140,7 +140,7 @@ export function createXBriefs() {
     if (xStore.enabled()) await xStore.review(review).catch(() => { setStorageError(true) })
   }
 
-  /** Drops what stopped working after every brief, and once a week rates all accounts and tries new ones. */
+  /** Drops what stopped working after every brief, and every three days rates all accounts and tries new ones. */
   async function maintain() {
     const now = Date.now()
     const rows = untrack(accounts)
@@ -158,6 +158,7 @@ export function createXBriefs() {
   async function review(now: number) {
     const rows = untrack(accounts)
     const previous = untrack(reviews).find(row => row.scores.length)
+    // A whole week counts each time. Three days alone would be too few posts to go by.
     const span = untrack(records).filter(row => now - row.fetched < 7.5 * 86400000)
     const timelines = gathered.filter(row => followed(rows).some(handle => handle.toLowerCase() === row.handle.toLowerCase()))
     const leads: (ReturnType<typeof findLeads>[number] & { timeline: Timeline })[] = []
@@ -166,13 +167,13 @@ export function createXBriefs() {
       try {
         const timeline: Timeline = JSON.parse(await xSource.timeline(lead.handle))
         if (activeLead(timeline, now)) leads.push({ ...lead, handle: timeline.handle, timeline })
-      } catch { /* Not available this week. */ }
+      } catch { /* Not available this time. */ }
     }
     const asked = judgeInput([...timelines, ...leads.map(row => row.timeline)], now)
     // Only public posts are sent. Neither the ratings nor who is followed by hand are.
     const judged = readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map((row, i) => ({ id: i + 1, ...row, handle: '@' + row.handle })) }),
       await preferredModel(), AbortSignal.timeout(240000)), asked)
-    // Without a judgement of most accounts the week is reviewed after the next brief instead.
+    // Without a judgement of most accounts the review waits for the next brief instead.
     if (disposed || judged.size < asked.length / 2) return
     const scores = scoreAccounts(span, rows, judged, previous)
     const removed = weakAccounts(scores, rows, previous, now)

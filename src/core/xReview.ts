@@ -1,4 +1,4 @@
-// Scores the followed X accounts by what they contributed, once a week, and renews the ones the app manages.
+// Scores the followed X accounts by what they contributed, every three days, and renews the ones the app manages.
 // Accounts the reader added are scored like the others, but never removed.
 import { defaultAccounts, followed, type Account, type Timeline, type XItem, type XPost } from './xBrief'
 
@@ -6,11 +6,12 @@ const day = 86400000
 /** How many accounts the app keeps on its own. */
 export const managedTarget = 100
 const managedLimit = 110
-const weeklyFresh = 3
-const mostChanges = 10
+// Per review. Two reviews make up most of a week, so each changes only a few accounts.
+const alwaysFresh = 2
+const mostChanges = 5
 export const trialPeriod = 14 * day
-const reviewEvery = 6.9 * day
-const enoughBriefs = 10
+const reviewEvery = 2.9 * day
+const enoughBriefs = 6
 export const recordsKept = 35 * day
 const unreadableBriefs = 9
 const unreadableDays = 3
@@ -67,7 +68,7 @@ export function record(slot: number, now: number, since: number, handles: readon
 
 const scored = (reviews: readonly XReview[]) => reviews.filter(review => review.scores.length).sort((a, b) => b.at - a.at)
 
-/** Whether a week's worth of briefs is there that no review has looked at. */
+/** Whether three days of briefs are there that no review has looked at. */
 export function reviewDue(records: readonly XRecord[], reviews: readonly XReview[], now: number) {
   const last = scored(reviews)[0]?.at
   const fresh = records.filter(row => row.fetched > (last ?? 0))
@@ -95,7 +96,7 @@ export function scoreAccounts(records: readonly XRecord[], rows: readonly Accoun
   }).sort((a, b) => b.score - a.score)
 }
 
-/** Managed accounts that do not work any more. Checked after every brief, not only once a week. */
+/** Managed accounts that do not work any more. Checked after every brief, not only with a review. */
 export function brokenAccounts(records: readonly XRecord[], rows: readonly Account[], now: number): Removal[] {
   const newest = [...records].sort((a, b) => b.fetched - a.fetched)
   return followed(rows).filter(handle => !isManual(rows, handle)).flatMap((handle): Removal[] => {
@@ -117,7 +118,7 @@ export function weakAccounts(scores: readonly Score[], rows: readonly Account[],
     const trial = rowOf(rows, handle)?.trial
     if (trial) return trial <= now && score < 50 ? [{ handle, why: 'trial', score }] : []
     const before = previous?.scores.find(row => key(row.handle) === key(handle))?.score
-    // Someone who posts rarely is not judged by a quiet week.
+    // Someone who posts rarely is not judged by a few quiet days.
     return posts >= 5 && score < 35 && before !== undefined && before < 35 ? [{ handle, why: 'score', score }] : []
   }).slice(0, mostChanges)
 }
@@ -148,10 +149,10 @@ export const activeLead = (timeline: Timeline, now: number) => {
   return recent.length >= 3 && recent.some(post => now - post.at < 7 * day)
 }
 
-/** How many new accounts to try: enough to fill the gaps, and a few every week in any case. */
+/** How many new accounts to try: enough to fill the gaps, and a few with every review in any case. */
 export function freshPlaces(rows: readonly Account[], leaving: number) {
   const managed = followed(rows).filter(handle => !isManual(rows, handle)).length - leaving
-  return Math.max(0, Math.min(mostChanges, Math.max(weeklyFresh, managedTarget - managed), managedLimit - managed))
+  return Math.max(0, Math.min(mostChanges, Math.max(alwaysFresh, managedTarget - managed), managedLimit - managed))
 }
 
 export function pickFresh<T extends { handle: string }>(leads: readonly T[], judged: ReadonlyMap<string, Judgement>, places: number) {
@@ -161,7 +162,7 @@ export function pickFresh<T extends { handle: string }>(leads: readonly T[], jud
   }).sort((a, b) => b.quality - a.quality).slice(0, places)
 }
 
-/** One step a week at most, so that one odd week does not turn the list over. */
+/** One step per review at most, so that one odd day does not turn the list over. */
 export function adjustWeights(scores: readonly Score[], rows: readonly Account[]) {
   return scores.flatMap(({ handle, score, posts }) => {
     const before = rowOf(rows, handle)?.auto ?? 0

@@ -12,10 +12,10 @@ const whys: Record<XReview['removed'][number]['why'], string> = { unreadable: t(
 /** Below this an account of the reader's own is pointed out. Removing it stays the reader's decision. */
 const weak = 35
 
-/** Shows how the X accounts did, and what the weekly review changed. Every change can be taken back here. */
+/** Shows how the X accounts did, and what the last reviews changed. Every change can be taken back here. */
 export function showAccountReview(x: XBriefs, open: (url: string) => void) {
   const { dialog, body, footer } = createDialog({ className: 'x-accounts x-review', title: t('Account scores'),
-    description: t('AI scores all accounts every week. It replaces only those it manages, never the ones you added.'), onClose: () => dialog.close() })
+    description: t('AI scores all accounts every three days. It replaces only those it manages, never the ones you added.'), onClose: () => dialog.close() })
 
   const element = <K extends keyof HTMLElementTagNameMap>(name: K, className = '', text = '') => {
     const made = document.createElement(name)
@@ -62,17 +62,17 @@ export function showAccountReview(x: XBriefs, open: (url: string) => void) {
   status.setAttribute('role', 'status')
   const records = untrack(x.records)
   status.textContent = untrack(x.reviewing) ? t('Scoring the accounts now. This takes a few minutes.')
-    : latest ? t('Reviewed on {0}. The next review follows after a week.', date.format(latest.at))
+    : latest ? t('Reviewed on {0}. The next review follows after three days.', date.format(latest.at))
       : reviewDue(records, reviews, Date.now()) ? t('Enough data is there. The first scores follow with the next brief.')
-        : t('Collecting data: {0} briefs so far. The first scores follow after about a week.', records.length)
+        : t('Collecting data: {0} briefs so far. The first scores follow after about three days.', records.length)
   body.append(status)
 
   const isFollowed = (handle: string) => followed(accounts).some(name => name.toLowerCase() === handle.toLowerCase())
-  // Accounts that stopped working are dropped between the weekly reviews, too.
+  // Accounts that stopped working are dropped between the reviews, too.
   const recent = reviews.filter(review => review.at >= Date.now() - 7.5 * 86400000 || review === latest)
-  section(t('New this week'), recent.flatMap(review => review.added).filter(({ handle }) => isFollowed(handle)).map(({ handle, reason, by }) =>
+  section(t('New this past week'), recent.flatMap(review => review.added).filter(({ handle }) => isFollowed(handle)).map(({ handle, reason, by }) =>
     row(handle, [reason, t('recommended by {0}', names(by))].filter(Boolean).join(' · '), { label: t('Remove'), done: t('Removed'), run: () => x.drop(handle) })))
-  section(t('Removed this week'), recent.flatMap(review => review.removed).filter(({ handle }) => !isFollowed(handle)).map(({ handle, why, score }) =>
+  section(t('Removed this past week'), recent.flatMap(review => review.removed).filter(({ handle }) => !isFollowed(handle)).map(({ handle, why, score }) =>
     row(handle, whys[why], { label: t('Keep it'), done: t('Kept'), run: () => x.keep(handle) }, score ?? null)))
   if (latest) {
     const scores = latest.scores.filter(({ handle }) => isFollowed(handle))

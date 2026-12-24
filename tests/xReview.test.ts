@@ -38,13 +38,13 @@ it('records what each account gave to a brief, and whom it pointed to', () => {
     accounts: { alice: { posts: 1, latest: now - 1000, offered: 1, chosen: 1, lead: 1 }, bob: { failed: true } }, leads: { newbie: ['alice'], other: ['alice'] } })
 })
 
-it('waits for a week of briefs before each review', () => {
+it('waits for three days of briefs before each review', () => {
+  expect(reviewDue(weeks({}, 5), [], now + 9 * day)).toBe(false)
   expect(reviewDue(weeks({}, 9), [], now)).toBe(false)
-  expect(reviewDue(weeks({}, 21), [], now + day / 3)).toBe(true)
-  expect(reviewDue(weeks({}, 12), [], now)).toBe(false)
-  expect(reviewDue(weeks({}, 40), [review({ a: 1 }, now - 3 * day)], now)).toBe(false)
+  expect(reviewDue(weeks({}, 10), [], now)).toBe(true)
+  expect(reviewDue(weeks({}, 40), [review({ a: 1 }, now - 2 * day)], now)).toBe(false)
   // Dropping a broken account in between does not put the review off.
-  expect(reviewDue(weeks({}, 40), [{ ...review({}), at: now - day }, review({ a: 1 }, now - 7 * day)], now)).toBe(true)
+  expect(reviewDue(weeks({}, 40), [{ ...review({}), at: now - day }, review({ a: 1 }, now - 3 * day)], now)).toBe(true)
 })
 
 it('scores results, quality and ratings, and stays careful with little evidence', () => {
@@ -86,10 +86,11 @@ it('finds new accounts that two followed ones point to, and leaves removed ones 
   records[0].leads = { fresh: ['a'], lonely: ['a'], refused: ['a', 'b'], failed: ['a', 'b'], b: ['a', 'c'], best: ['a', 'b', 'c'] }
   records[1].leads = { fresh: ['b'], lonely: ['a'] }
   expect(findLeads(records, rows, [], now)).toEqual([{ handle: 'best', by: ['a', 'b', 'c'] }, { handle: 'fresh', by: ['a', 'b'] }])
-  expect(freshPlaces([], 0)).toBe(3)
-  expect(freshPlaces([], 8)).toBe(8)
+  expect(freshPlaces([], 0)).toBe(2)
+  expect(freshPlaces([], 4)).toBe(4)
+  expect(freshPlaces([], 8)).toBe(5)
   // Accounts added by hand do not take the places of managed ones.
-  expect(freshPlaces([{ handle: 'mine', following: true, by: 'manual', updated: 1 }], 5)).toBe(5)
+  expect(freshPlaces([{ handle: 'mine', following: true, by: 'manual', updated: 1 }], 4)).toBe(4)
   expect(freshPlaces(Array.from({ length: 10 }, (_, i) => ({ handle: 'n' + i, following: true, by: 'ai' as const, updated: 1 })), 0)).toBe(0)
 })
 
@@ -147,7 +148,7 @@ it('reviews the accounts after a brief, reports it and lets the reader take chan
   showAccountReview(x, vi.fn())
   const dialog = document.querySelector<HTMLDialogElement>('dialog.x-review')!
   const sections = Object.fromEntries([...dialog.querySelectorAll('h3')].map(title => [title.textContent, [...title.nextElementSibling!.querySelectorAll('a')].map(link => link.textContent)]))
-  expect(sections).toEqual({ 本周新增: ['@newbie'], 本周淘汰: ['@weak', '@dead'], 你添加的账号里得分偏低的: ['@mine'], 全部账号: ['@strong', '@mine'] })
+  expect(sections).toEqual({ '最近 7 天新增': ['@newbie'], '最近 7 天淘汰': ['@weak', '@dead'], 你添加的账号里得分偏低的: ['@mine'], 全部账号: ['@strong', '@mine'] })
   const button = (handle: string) => [...dialog.querySelectorAll('li')].find(line => line.querySelector('a')?.textContent === handle)!.querySelector('button')!
   button('@weak').click()
   button('@newbie').click()
