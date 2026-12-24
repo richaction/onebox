@@ -1,0 +1,36 @@
+dialog.update-history {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  font-size: 13px;
+}
+.update-history header span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ob-text-secondary);
+}
+.update-history select, .update-history p { margin: 4px 12px 12px; }
+.update-history pre {
+  overflow: auto;
+  height: min(45dvh, 420px);
+  margin: 0 12px 12px;
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.7 var(--ob-font-sans);
+  background: var(--ob-bg-sidebar);
+  border-radius: 8px;
+}
+.update-history [role=alert] { color: light-dark(#a52b27, #ff9c94); }
+.update-history button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--ob-border);
+  border-radius: 6px;
+  background: var(--ob-bg);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.update-history button:disabled { opacity: .5; }
+.update-history button:enabled:hover { background: var(--ob-bg-hover); }

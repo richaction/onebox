@@ -82,6 +82,11 @@ export default function WorkspaceSidebar(props: {
   rootDrop?: 'available' | 'active'
   importTarget?: string
   onOpen: (entry: WorkspaceEntry) => void
+  updates?: {
+    checking: (path: string) => boolean
+    check: (entry: WorkspaceEntry) => void
+    history: (entry: WorkspaceEntry) => void
+  }
   onOpenFile: (folder?: string) => Promise<string | undefined>
   onUpdateFolder?: (removePath?: string) => Promise<void>
   /** Renames a root folder on disk; resolves to its new path. */
@@ -744,6 +749,13 @@ export default function WorkspaceSidebar(props: {
     } else if (available && entry.markdown && items.length === 1 && parent && props.assetCheck) {
       // The same as on the folder that holds the document.
       actions.push({ label: t('Check assets…'), run: () => setAssetFolder(parent) })
+    }
+    if (available && !entry.directory && entry.markdown && items.length === 1 && props.updates) {
+      const updates = props.updates
+      actions.push(
+        { label: updates.checking(entry.path) ? t('Cancel update check') : t('Check for updates'), separator: true, run: () => updates.check(entry) },
+        { label: t('Update history'), run: () => updates.history(entry) },
+      )
     }
     if (available && !isRoot(entry.path)) {
       const noun = items.length > 1 ? t('{0} selected files', items.length) : entry.directory ? t('Folder') : t('File')

@@ -3,7 +3,7 @@ import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { t } from '../i18n'
 
-type Heading = { pos: number; level: number; from: number; to: number }
+type Heading = { pos: number; level: number; from: number; to: number; update: boolean }
 type Sections = { headings: Heading[]; closed: Set<number>; decorations: DecorationSet }
 const key = new PluginKey<Sections>('onebox-heading-sections')
 
@@ -18,11 +18,14 @@ function outline(doc: Node) {
     if (node.type.name === 'heading') {
       const level = node.attrs.level
       while (stack.length && stack[stack.length - 1].level >= level) stack.pop()!.to = end
-      const heading = { pos, level, from: pos + node.nodeSize, to: doc.content.size }
+      const update = level === 2 && /^\d{4}-\d{2}-\d{2} · (学习更新|Learning updates)$/.test(node.textContent)
+      const heading = { pos, level, from: pos + node.nodeSize, to: doc.content.size, update }
       headings.push(heading)
       stack.push(heading)
     }
     end = pos + node.nodeSize
+    // The note below the update may start with plain paragraphs and have no heading of its own.
+    if (node.type.name === 'horizontalRule' && stack.at(-1)?.update) stack.pop()!.to = end
     return false
   })
   for (const heading of stack) heading.to = end

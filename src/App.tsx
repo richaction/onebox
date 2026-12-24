@@ -13,6 +13,9 @@ import { dragAi, dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, sa
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
+import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
+import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
+import { documentUpdates } from './io/documentUpdates'
 import ResearchPanels, { createResearchNavigation } from './ui/ResearchPanels'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
@@ -1095,6 +1098,32 @@ export default function App() {
   }
 
   const refreshWorkspace = () => setWorkspaceRevision((version) => version + 1)
+
+  // Leave the editor available during web research. Serialize only the final disk change with
+  // navigation and autosave, and never apply research to a different version of the note.
+  const updates = createDocumentUpdateActions(async target => {
+    if (busy || loading() || pendingOpen() || !folderFor(target)) throw new UpdateConflict()
+    if (path() === target && (readonly() || loadedPath !== target || !await flush())) throw new UpdateConflict()
+  }, async (target, expected, change) => {
+    const ok = await runFileAction(async current => {
+      if (disposed || pendingOpen() || loading() || !folderFor(target) || aiWorking().includes(target)) return false
+      const active = path() === target
+      if (active && (readonly() || loadedPath !== target || !await flush() || knownVersion(target) !== expected)) return false
+      try {
+        await documentUpdates.write(target, expected, change)
+      } catch (error) {
+        if (error === 'changed on disk') return false
+        throw error
+      }
+      if (active && !disposed) {
+        if (!await readDocument(current, target, false)) return false
+        const scroller = current.editor.view.dom.closest('.editor-scroll')
+        if (scroller) scroller.scrollTop = 0
+      }
+      return true
+    }, 'Could not save')
+    if (!ok) throw new UpdateConflict()
+  })
 
   // Open the daily note in the normal editor. All clips, manual edits, undo
   // and conflict detection go through the same document and save queue.
@@ -2384,6 +2413,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
+      updates={updates}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={(target) => {
         const root = folderFor(target)
@@ -2590,10 +2620,14 @@ export default function App() {
           <button type="button" aria-label={t('Dismiss notification')} onClick={() => setNoticeVisible(false)}>×</button>
         </div>
       </Show>
+      <Show when={updates.dialog()} keyed>{current => (
+        <UpdateHistoryDialog name={current.entry.name} path={current.entry.path} history={current.history}
+          restore={updates.restore} close={updates.close} />
+      )}</Show>
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>
         <span>{loadingStatus() && (openingEntry() || loading()) ? t('Loading') : saving() ? t('Saving') : workspaceMoving() ? t('Moving') : workspaceImporting() ? t('Importing') : activeFile() && (preview() || readonly()) ? t('Read-only') : ''}</span>
-        <span>{mediaCopyMessage() ?? failure() ?? importMessage() ?? exportStatus()}</span>
+        <span>{mediaCopyMessage() ?? failure() ?? (updates.message() || (importMessage() ?? exportStatus()))}</span>
         <Show when={!panelOpen() && (!desktop || path()) && !selectionPreview() && !preview() && !openingEntry() && !loading() && !emptyAfterDeletion()}>
           <span class="document-word-count" title={t('Counts individual Chinese characters and English words')}>{wordCount().read().toLocaleString(locale)} {t('words')}</span>
         </Show>

@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, type WorkspaceWatchEvent } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
+import { documentUpdates } from '../src/io/documentUpdates'
 
 vi.mock('@tauri-apps/plugin-dialog', { spy: true })
 vi.mock('@tauri-apps/api/path', { spy: true })
@@ -719,6 +720,69 @@ function sidebarAction(element: HTMLElement, label: string) {
   return [...element.querySelectorAll<HTMLButtonElement>('.workspace-context-menu [role="menuitem"]')]
     .find(item => item.textContent === label)
 }
+
+function noteAction(element: HTMLElement, label: string) {
+  afterUiEvent(() => element.querySelector(`[data-workspace-entry="${doc.path}"] .workspace-row-button`)!
+    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  afterUiEvent(() => sidebarAction(element, label)!.click())
+}
+
+it('updates the selected note from its context menu and previews and restores a saved version', async () => {
+  const { disk } = setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  vi.spyOn(documentUpdates, 'read').mockResolvedValue({ text: '第一版', version: '第一版' })
+  vi.spyOn(documentUpdates, 'check').mockResolvedValue({ count: 1, section: '## 新内容', missed: false })
+  const write = vi.spyOn(documentUpdates, 'write').mockImplementation(async (_path, expected, change) => {
+    expect(expected).toBe(disk.text)
+    disk.text = change.action === 'update' ? '更新和第一版' : '第一版'
+    return disk.text
+  })
+  noteAction(element, '检查更新')
+  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('更新和第一版'))
+  expect(write).toHaveBeenCalledWith(doc.path, '第一版', { action: 'update', section: '## 新内容' })
+  vi.spyOn(documentUpdates, 'history').mockResolvedValue({ version: disk.text, rows: [{ id: 1, created: Date.now(), restoring: false }] })
+  vi.spyOn(documentUpdates, 'preview').mockResolvedValue('第一版')
+  noteAction(element, '更新历史')
+  await vi.waitFor(() => expect(element.querySelector('.update-history pre')?.textContent).toBe('第一版'))
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.update-history footer button:last-child')!.click())
+  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版'))
+  expect(write).toHaveBeenLastCalledWith(doc.path, '更新和第一版', { action: 'restore', id: 1 })
+})
+
+it('allows cancelling a background note check without writing a late result', async () => {
+  setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  vi.spyOn(documentUpdates, 'read').mockResolvedValue({ text: '第一版', version: '第一版' })
+  const delayed = Promise.withResolvers<Awaited<ReturnType<typeof documentUpdates.check>>>()
+  const check = vi.spyOn(documentUpdates, 'check').mockReturnValue(delayed.promise)
+  const write = vi.spyOn(documentUpdates, 'write')
+  noteAction(element, '检查更新')
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1))
+  noteAction(element, '取消检查更新')
+  expect(check.mock.calls[0][2].aborted).toBe(true)
+  delayed.resolve({ count: 1, section: '## 新内容', missed: false })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('rejects a delayed update after manual edits and keeps the edited note', async () => {
+  const { disk } = setup('第一版')
+  const element = mount()
+  const editor = await openDocument(element)
+  vi.spyOn(documentUpdates, 'read').mockResolvedValue({ text: '第一版', version: '第一版' })
+  const delayed = Promise.withResolvers<Awaited<ReturnType<typeof documentUpdates.check>>>()
+  const check = vi.spyOn(documentUpdates, 'check').mockReturnValue(delayed.promise)
+  const write = vi.spyOn(documentUpdates, 'write')
+  noteAction(element, '检查更新')
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1))
+  afterUiEvent(() => editor.commands.insertContent('我的补充'))
+  delayed.resolve({ count: 1, section: '## 新内容', missed: false })
+  await vi.waitFor(() => expect(element.querySelector('.statusbar')?.textContent).toContain('文档已变动'))
+  expect(write).not.toHaveBeenCalled()
+  expect(disk.text).toContain('我的补充')
+})
 
 it('adds the first and subsequent folders from empty sidebar space', async () => {
   setup('第一版')

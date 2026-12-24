@@ -6,6 +6,7 @@ mod browser;
 mod clipboard;
 mod convert;
 mod development;
+mod document_updates;
 mod fs;
 mod export;
 mod markdown;
@@ -205,6 +206,7 @@ pub fn run() {
             export::copy_wechat_article,
             fs::read_text,
             fs::write_text,
+            document_updates::document_updates,
             fs::write_document,
             fs::document_version,
             markdown::open_document,

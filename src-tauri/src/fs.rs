@@ -105,6 +105,15 @@ pub(crate) fn write_file(path: &Path, content: &str) -> io::Result<()> {
 }
 
 pub(crate) fn write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
+    stage_bytes(path, content, None)
+}
+
+/// Recheck immediately before replacement, even if a synced file disappeared during staging.
+pub(crate) fn write_existing(path: &Path, content: &[u8], expected: &str) -> io::Result<()> {
+    stage_bytes(path, content, Some(expected))
+}
+
+fn stage_bytes(path: &Path, content: &[u8], expected: Option<&str>) -> io::Result<()> {
     let (target, permissions) = match fs::symlink_metadata(path) {
         Ok(_) => {
             let target = path.canonicalize()?;
@@ -131,6 +140,11 @@ pub(crate) fn write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
         staged.as_file().set_permissions(permissions)?;
     }
     staged.as_file().sync_all()?;
+    if let Some(expected) = expected {
+        if target != path || content_version(&fs::read(&target)?) != expected {
+            return Err(io::Error::other(CHANGED_ON_DISK));
+        }
+    }
     staged.persist(target)?;
     Ok(())
 }

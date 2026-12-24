@@ -50,6 +50,17 @@ it('finds literal text across marks, wraps between matches and leaves the docume
   expect(onUpdate).not.toHaveBeenCalled()
 })
 
+it('folds dated updates without hiding an untitled original note', () => {
+  const { handle, element } = mount()
+  handle.loadMarkdown('## 2026-06-01 · 学习更新\n\n- 更新 [文档](https://example.org "Source text")\n\n---\n\n手写原文')
+  const original = handle.toMarkdown()
+  element.querySelector<HTMLButtonElement>('h2 .md-fold')!.click()
+  expect(element.querySelectorAll('.md-heading-hidden').length).toBe(2)
+  expect(element.querySelector('.ProseMirror')?.lastElementChild?.classList.contains('md-heading-hidden')).toBe(false)
+  expect(handle.toMarkdown()).toBe(original)
+  expect(original).toContain('Source text')
+})
+
 it('folds heading hierarchies, keeps inner folds and reveals search matches without editing Markdown', () => {
   const { handle, element, onUpdate } = mount()
   handle.loadMarkdown('# Topic\n\n## 来源：[@u](https://x.com/u/status/5)\n\n第一篇\n\n### Details\n\n![图片](assets/demo.jpg)\n\n第二段\n\n## Next\n\n下一篇\n\n# Notes\n\n我的笔记')
