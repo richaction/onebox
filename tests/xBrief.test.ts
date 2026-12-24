@@ -64,7 +64,7 @@ it('stores only changes to the built-in accounts', () => {
   const { handles, invalid } = parseAccounts('@one\nhttps://x.com/two/\nONE, not-a-handle')
   expect([handles, invalid]).toEqual([['one', 'two'], ['not-a-handle']])
   const edited = editAccounts([], [...defaultAccounts.slice(1), 'one'], 5)
-  expect(edited).toEqual([{ handle: 'one', following: true, updated: 5 }, { handle: defaultAccounts[0], following: false, updated: 5 }])
+  expect(edited).toEqual([{ handle: 'one', following: true, by: 'manual', trial: 0, updated: 5 }, { handle: defaultAccounts[0], following: false, by: 'manual', trial: 0, updated: 5 }])
   expect(followed(edited)).toEqual([...defaultAccounts.slice(1), 'one'])
   // Another copy of the list: the newer change of each account wins, and keeps what it does not mention.
   const merged = mergeAccounts([...edited, { handle: 'two', following: true, name: 'Two', updated: 9 }],

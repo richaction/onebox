@@ -42,6 +42,14 @@ pub enum Request {
     XSearch {
         query: String,
     },
+    /// What each account gave to one brief.
+    XRecord {
+        record: Value,
+    },
+    /// A weekly review of the accounts.
+    XReview {
+        review: Value,
+    },
 }
 
 /// An account the reader added, removed or rated. Unset fields are left to the built-in list.
@@ -57,6 +65,15 @@ pub struct Account {
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     followers: Option<i64>,
+    /// `ai` for a change the app made by itself, `manual` for the reader's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    /// The app's own share of the weight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auto: Option<f64>,
+    /// When the trial of a new account ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trial: Option<i64>,
     updated: i64,
 }
 
@@ -99,7 +116,27 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS x_accounts(
             handle TEXT PRIMARY KEY COLLATE NOCASE, following INTEGER, weight REAL,
             name TEXT, followers INTEGER, updated INTEGER NOT NULL
-        );")
+        );
+        CREATE TABLE IF NOT EXISTS x_records(slot INTEGER PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS x_reviews(at INTEGER PRIMARY KEY, data TEXT NOT NULL);")?;
+    let known = db.prepare("SELECT name FROM pragma_table_info('x_accounts')")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>>>()?;
+    for (name, kind) in [("by", "TEXT"), ("auto", "REAL"), ("trial", "INTEGER")] {
+        if !known.iter().any(|column| column == name) {
+            db.execute_batch(&format!("ALTER TABLE x_accounts ADD COLUMN \"{name}\" {kind}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The newest documents of one table, each under its time.
+pub(crate) fn documents(db: &Connection, table: &str, since: i64) -> Result<Vec<Value>> {
+    let key = if table == "x_records" { "slot" } else { "at" };
+    db.prepare(&format!("SELECT data FROM {table} WHERE {key}>=? ORDER BY {key} DESC"))?
+        .query_map([since], |r| r.get::<_, String>(0))?
+        .map(|row| row.and_then(decode))
+        .collect()
 }
 
 pub(crate) fn invalid() -> rusqlite::Error {
@@ -256,7 +293,7 @@ pub(crate) fn load(db: &Connection, slot: i64) -> Result<Value> {
 }
 
 pub(crate) fn accounts(db: &Connection) -> Result<Vec<Account>> {
-    db.prepare("SELECT handle,following,weight,name,followers,updated FROM x_accounts ORDER BY updated,rowid")?
+    db.prepare("SELECT handle,following,weight,name,followers,updated,\"by\",auto,trial FROM x_accounts ORDER BY updated,rowid")?
         .query_map([], |r| {
             Ok(Account {
                 handle: r.get(0)?,
@@ -265,6 +302,9 @@ pub(crate) fn accounts(db: &Connection) -> Result<Vec<Account>> {
                 name: r.get(3)?,
                 followers: r.get(4)?,
                 updated: r.get(5)?,
+                by: r.get(6)?,
+                auto: r.get(7)?,
+                trial: r.get(8)?,
             })
         })?
         .collect()
@@ -282,12 +322,13 @@ pub(crate) fn save_accounts(tx: &Transaction, accounts: Vec<Account>) -> Result<
         // An older copy never overwrites a newer change.
         changed += tx
             .prepare_cached(
-                "INSERT INTO x_accounts VALUES(?,?,?,?,?,?) ON CONFLICT(handle) DO UPDATE SET
+                "INSERT INTO x_accounts(handle,following,weight,name,followers,updated,\"by\",auto,trial) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(handle) DO UPDATE SET
                 handle=excluded.handle,following=excluded.following,weight=excluded.weight,
-                name=excluded.name,followers=excluded.followers,updated=excluded.updated
+                name=excluded.name,followers=excluded.followers,updated=excluded.updated,
+                \"by\"=excluded.\"by\",auto=excluded.auto,trial=excluded.trial
                 WHERE excluded.updated>=x_accounts.updated",
             )?
-            .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated])?;
+            .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated, row.by, row.auto, row.trial])?;
     }
     Ok(changed)
 }
@@ -396,12 +437,25 @@ pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 .map(|slot| load_x(db, *slot))
                 .collect::<Result<Vec<_>>>()?;
             let accounts = accounts(db)?;
-            return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts}));
+            // Five weeks of records cover a review and the one before it.
+            let newest = db.query_row("SELECT max(slot) FROM x_records", [], |r| r.get::<_, Option<i64>>(0))?.unwrap_or(0);
+            let records = documents(db, "x_records", newest - 35 * 86_400_000)?;
+            let mut reviews = documents(db, "x_reviews", 0)?;
+            reviews.truncate(20);
+            return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts,"records":records,"reviews":reviews}));
         }
         Request::XAccounts { accounts } => {
             let tx = db.transaction()?;
             save_accounts(&tx, accounts)?;
             tx.commit()?;
+        }
+        Request::XRecord { record } => {
+            let slot = record["slot"].as_i64().filter(|_| record["accounts"].is_object()).ok_or_else(invalid)?;
+            db.execute("INSERT OR REPLACE INTO x_records VALUES(?,?)", params![slot, record.to_string()])?;
+        }
+        Request::XReview { review } => {
+            let at = review["at"].as_i64().filter(|_| review["scores"].is_array()).ok_or_else(invalid)?;
+            db.execute("INSERT OR REPLACE INTO x_reviews VALUES(?,?)", params![at, review.to_string()])?;
         }
         Request::XSearch { query } => {
             // Search what is shown, not the field names, links and counts around it.
@@ -465,6 +519,29 @@ mod tests {
         ]}],"extra":[{"heat":1,"update":true,"listings":[
             {"feed":"zhihu","externalId":"88","url":"https://www.zhihu.com/question/88","title":"热度","summary":"另一个事件","rank":88}
         ]}]})
+    }
+
+    #[test]
+    fn upgrades_older_accounts_and_keeps_records_and_reviews() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE x_accounts(handle TEXT PRIMARY KEY COLLATE NOCASE, following INTEGER, weight REAL,
+            name TEXT, followers INTEGER, updated INTEGER NOT NULL);
+            INSERT INTO x_accounts VALUES('old',1,2.0,NULL,NULL,1);").unwrap();
+        initialize(&db).unwrap();
+        initialize(&db).unwrap();
+        let mut send = |request: Value| execute(&mut db, serde_json::from_value(request).unwrap());
+        send(json!({"action":"xAccounts","accounts":[{"handle":"fresh","following":true,"by":"ai","auto":1.0,"trial":9,"updated":2}]})).unwrap();
+        let day = 86_400_000_i64;
+        for slot in [1, 40 * day, 41 * day] {
+            send(json!({"action":"xRecord","record":{"slot":slot,"accounts":{}}})).unwrap();
+        }
+        send(json!({"action":"xReview","review":{"at":5,"scores":[]}})).unwrap();
+        assert!(send(json!({"action":"xRecord","record":{"slot":1}})).is_err());
+        let open = send(json!({"action":"xOpen"})).unwrap();
+        assert_eq!(open["accounts"], json!([{"handle":"old","following":true,"weight":2.0,"updated":1},
+            {"handle":"fresh","following":true,"by":"ai","auto":1.0,"trial":9,"updated":2}]));
+        assert_eq!(open["records"].as_array().unwrap().len(), 2);
+        assert_eq!(open["reviews"][0]["at"], 5);
     }
 
     #[test]

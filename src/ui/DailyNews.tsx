@@ -4,6 +4,7 @@ import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBriefs } from '../io/xBrief'
+import { showAccountReview } from './XAccountReview'
 import { addXAccounts } from './AddXAccounts'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
@@ -165,6 +166,7 @@ export default function DailyNewsPanel(props: {
         scroller.scrollTop = 0
         queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
       } })
+      items.push({ label: t('Account scores'), run: () => showAccountReview(x, props.open) })
       items.push({ label: t('Add X accounts'), run: () => addXAccounts(x) })
       items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
       return items

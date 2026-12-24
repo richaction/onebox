@@ -5,6 +5,7 @@ import { locale, t } from '../i18n'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBriefs, XFound } from '../io/xBrief'
 import { addXAccounts } from './AddXAccounts'
+import { showAccountReview } from './XAccountReview'
 import { createDialog, dialogButton } from './dialogKit'
 import { Rich } from './RichText'
 
@@ -172,6 +173,7 @@ export function XBriefView(props: { x: XBriefs; news: DailyNews; visible: boolea
         </select>
       </nav>
       <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}
+        <button type="button" class="x-score-button" onClick={() => showAccountReview(x, props.open)}>{t('Account scores')}</button>
         <button type="button" class="x-add-button" onClick={() => addXAccounts(x)}>＋ {t('Add X accounts')}</button>
         <Show when={x.latest()!.slot > brief().slot && x.unread()}>
           <button type="button" class="source-updates" onClick={() => void choose(x.latest()!.slot)}>{t('Latest brief')} ↑</button>

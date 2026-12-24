@@ -1,6 +1,6 @@
 //! One portable file with every saved brief, the X accounts and their ratings.
 //! Restoring merges: it adds what is missing and never drops what is already here.
-use crate::news_store::{accounts, connect, decode, invalid, load, load_x, save_accounts, store, Account};
+use crate::news_store::{accounts, connect, decode, documents, invalid, load, load_x, save_accounts, store, Account};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde_json::{json, Value};
@@ -27,7 +27,8 @@ fn collect(db: &mut Connection) -> Result<Value> {
         .into_iter()
         .map(|slot| load_x(&tx, slot))
         .collect::<Result<Vec<_>>>()?;
-    Ok(json!({"format":FORMAT,"version":1,"editions":editions,"xBriefs":briefs,"accounts":accounts(&tx)?}))
+    Ok(json!({"format":FORMAT,"version":1,"editions":editions,"xBriefs":briefs,"accounts":accounts(&tx)?,
+        "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?}))
 }
 
 fn stories(edition: &Value) -> impl Iterator<Item = &Value> {
@@ -118,6 +119,13 @@ fn merge(db: &mut Connection, backup: &Value) -> Result<Value> {
         }
         tx.execute("INSERT OR REPLACE INTO x_briefs VALUES(?,?)", params![slot, brief.to_string()])?;
         x += 1;
+    }
+    // Backups from before the reviews have neither of these.
+    for (key, table, time, body) in [("xRecords", "x_records", "slot", "accounts"), ("xReviews", "x_reviews", "at", "scores")] {
+        for row in backup[key].as_array().into_iter().flatten() {
+            let at = row[time].as_i64().filter(|_| row[body].is_object() || row[body].is_array()).ok_or_else(invalid)?;
+            tx.execute(&format!("INSERT OR IGNORE INTO {table} VALUES(?,?)"), params![at, row.to_string()])?;
+        }
     }
     let changed = save_accounts(&tx, people)?;
     tx.commit()?;
@@ -218,10 +226,14 @@ mod tests {
             vec![brief(1, &["a", "b"]), brief(2, &["c"])],
             json!([{"handle":"dotey","following":true,"updated":9},{"handle":"theo","following":false,"updated":3}]),
         );
+        execute(&mut old, serde_json::from_value(json!({"action":"xRecord","record":{"slot":3,"accounts":{"a":{"posts":1}}}})).unwrap()).unwrap();
+        execute(&mut old, serde_json::from_value(json!({"action":"xReview","review":{"at":4,"scores":[]}})).unwrap()).unwrap();
         assert_eq!(write(&mut old, &path).unwrap(), json!({"zhihu":2,"x":2,"accounts":2}));
         // An empty computer receives an exact copy.
         let mut empty = database(vec![], vec![], json!([]));
         assert_eq!(merge(&mut empty, &read(&path).unwrap()).unwrap(), json!({"zhihu":2,"x":2,"accounts":2}));
+        let moved = execute(&mut empty, Request::XOpen).unwrap();
+        assert_eq!((&moved["records"][0]["accounts"]["a"]["posts"], &moved["reviews"][0]["at"]), (&json!(1), &json!(4)));
         assert_eq!(collect(&mut empty).unwrap(), collect(&mut old).unwrap());
         // One in use keeps its own newer or fuller data.
         let mut used = database(

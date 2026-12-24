@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { accountWeights, candidates, editAccounts, fitTexts, followed, mergeAccounts, readItems, readSince, type Account, type FoundAccount, type Timeline, type XBrief, type XItem } from '../core/xBrief'
 import { newsSlot } from '../core/dailyNews'
+import { activeLead, adjustWeights, brokenAccounts, findLeads, freshPlaces, judgeInput, pickFresh, readJudgements, record, recordsKept, reviewDue, scoreAccounts, trialPeriod, weakAccounts, type XRecord, type XReview } from '../core/xReview'
 import { ai } from './ai'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
@@ -16,7 +17,7 @@ const parallel = 5
 const remembered = 6
 
 export type XFound = { slot: number; items: XItem[] }
-type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[] }
+type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[]; records?: XRecord[]; reviews?: XReview[] }
 export type Profile = { handle: string; name?: string; followers?: number; description?: string }
 // Only the public service. A daily routine in the reader's own X session could get the account restricted.
 export const xSource = {
@@ -29,6 +30,8 @@ export const xStore = {
   load: (slot: number) => invoke<XBrief>('news_store', { request: { action: 'xLoad', slot } }),
   search: (query: string) => invoke<XFound[]>('news_store', { request: { action: 'xSearch', query } }),
   accounts: (accounts: Account[]) => invoke<void>('news_store', { request: { action: 'xAccounts', accounts } }),
+  record: (record: XRecord) => invoke<void>('news_store', { request: { action: 'xRecord', record } }),
+  review: (review: XReview) => invoke<void>('news_store', { request: { action: 'xReview', review } }),
   save: (brief: XBrief) => invoke<void>('news_store', { request: { action: 'xSave', brief } }),
 }
 
@@ -59,6 +62,9 @@ export function createXBriefs() {
   const [status, setStatus] = createSignal<Status>('idle')
   const [storageError, setStorageError] = createSignal(false)
   const [accounts, setAccounts] = createSignal(localAccounts())
+  const [records, setRecords] = createSignal<XRecord[]>([])
+  const [reviews, setReviews] = createSignal<XReview[]>([])
+  const [reviewing, setReviewing] = createSignal(false)
   let seen = 0
   try { seen = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
   const [read, setRead] = createSignal(seen)
@@ -76,6 +82,8 @@ export function createXBriefs() {
       const saved = await xStore.open()
       setIndex(saved.slots)
       setRecent(saved.recent)
+      setRecords(saved.records ?? [])
+      setReviews(saved.reviews ?? [])
       setStorageError(false)
       ready = true
       // Accounts used to live in the web view's storage. Move them over once.
@@ -124,6 +132,67 @@ export function createXBriefs() {
     return { timelines, accounts: handles.length, read: timelines.length }
   }
 
+  // Kept for the review that may follow, which judges the same posts.
+  let gathered: Timeline[] = []
+
+  async function saveReview(review: XReview) {
+    setReviews(rows => [review, ...rows])
+    if (xStore.enabled()) await xStore.review(review).catch(() => { setStorageError(true) })
+  }
+
+  /** Drops what stopped working after every brief, and once a week rates all accounts and tries new ones. */
+  async function maintain() {
+    const now = Date.now()
+    const rows = untrack(accounts)
+    const broken = brokenAccounts(untrack(records), rows, now)
+    if (broken.length) {
+      change(broken.map(({ handle }) => ({ handle, following: false, by: 'ai', trial: 0, updated: now })))
+      await saveReview({ at: now, scores: [], removed: broken, added: [], raised: [], lowered: [] })
+    }
+    flush()
+    if (!reviewDue(untrack(records), untrack(reviews), now)) return
+    setReviewing(true)
+    try { await review(now) } finally { setReviewing(false) }
+  }
+
+  async function review(now: number) {
+    const rows = untrack(accounts)
+    const previous = untrack(reviews).find(row => row.scores.length)
+    const span = untrack(records).filter(row => now - row.fetched < 7.5 * 86400000)
+    const timelines = gathered.filter(row => followed(rows).some(handle => handle.toLowerCase() === row.handle.toLowerCase()))
+    const leads: (ReturnType<typeof findLeads>[number] & { timeline: Timeline })[] = []
+    for (const lead of findLeads(untrack(records).filter(row => now - row.fetched < 14 * 86400000), rows, previous?.scores ?? [], now)) {
+      if (disposed) return
+      try {
+        const timeline: Timeline = JSON.parse(await xSource.timeline(lead.handle))
+        if (activeLead(timeline, now)) leads.push({ ...lead, handle: timeline.handle, timeline })
+      } catch { /* Not available this week. */ }
+    }
+    const asked = judgeInput([...timelines, ...leads.map(row => row.timeline)], now)
+    // Only public posts are sent. Neither the ratings nor who is followed by hand are.
+    const judged = readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map((row, i) => ({ id: i + 1, ...row, handle: '@' + row.handle })) }),
+      await preferredModel(), AbortSignal.timeout(240000)), asked)
+    // Without a judgement of most accounts the week is reviewed after the next brief instead.
+    if (disposed || judged.size < asked.length / 2) return
+    const scores = scoreAccounts(span, rows, judged, previous)
+    const removed = weakAccounts(scores, rows, previous, now)
+    const gone = new Set(removed.map(row => row.handle.toLowerCase()))
+    const added = pickFresh(leads, judged, freshPlaces(rows, removed.length))
+    const moved = adjustWeights(scores, rows).filter(row => !gone.has(row.handle.toLowerCase()))
+    const passed = rows.filter(row => row.following !== false && row.trial && row.trial <= now && !gone.has(row.handle.toLowerCase()))
+    const changes = new Map<string, Account>()
+    const set = (row: Account) => changes.set(row.handle.toLowerCase(), { ...changes.get(row.handle.toLowerCase()), ...row })
+    for (const { handle, auto } of moved) set({ handle, auto, updated: now })
+    for (const { handle } of passed) set({ handle, trial: 0, updated: now })
+    for (const { handle } of removed) set({ handle, following: false, by: 'ai', trial: 0, auto: 0, updated: now })
+    for (const { handle, timeline } of added) {
+      set({ handle, following: true, by: 'ai', trial: now + trialPeriod, updated: now, ...(timeline.name && { name: timeline.name }), ...(timeline.followers && { followers: timeline.followers }) })
+    }
+    change([...changes.values()])
+    await saveReview({ at: now, scores, removed, added: added.map(({ handle, timeline, reason, by }) => ({ handle, name: timeline.name, reason, by })),
+      raised: moved.filter(row => row.step > 0).map(row => row.handle), lowered: moved.filter(row => row.step < 0).map(row => row.handle) })
+  }
+
   async function make(slot: number) {
     if (!await ai.account()) return 'signedOut'
     const now = Date.now()
@@ -149,6 +218,11 @@ export function createXBriefs() {
     setRecent(rows => [brief, ...rows.filter(row => row.slot !== slot)].slice(0, remembered))
     setIndex(slots => slots.includes(slot) ? slots : [slot, ...slots])
     if (xStore.enabled()) await xStore.save(brief).catch(() => { setStorageError(true) })
+    gathered = timelines
+    const gave = record(slot, now, since, followed(untrack(accounts)), timelines, posts, items)
+    setRecords(rows => [gave, ...rows.filter(row => row.slot !== slot && now - row.fetched < recordsKept)])
+    if (xStore.enabled()) await xStore.record(gave).catch(() => { setStorageError(true) })
+    flush()
     return 'idle'
   }
 
@@ -168,6 +242,9 @@ export function createXBriefs() {
       setStatus(result)
       // Signing in is noticed at the next tick. Anything else waits a while.
       if (result !== 'signedOut') tries = { slot, count: tries.count + 1, at: Date.now() }
+      // A review that fails is tried again after the next brief.
+      if (result === 'idle') await maintain().catch(() => {})
+      gathered = []
     } finally { running = false }
   }
 
@@ -188,7 +265,10 @@ export function createXBriefs() {
   })
   onCleanup(() => { disposed = true })
 
-  return { briefs, latest, slots: index, status, storageError, accounts,
+  return { briefs, latest, slots: index, status, storageError, accounts, records, reviews, reviewing,
+    /** Keeps an account from now on, as one the reader chose. */
+    keep: (handle: string) => change([{ handle, following: true, by: 'manual', trial: 0, updated: Date.now() }]),
+    drop: (handle: string) => change([{ handle, following: false, by: 'manual', trial: 0, updated: Date.now() }]),
     unread: () => (latest()?.fetched ?? 0) > read() && !!latest()?.items.length,
     markRead(fetched: number) {
       if (fetched <= untrack(read)) return
@@ -210,12 +290,12 @@ export function createXBriefs() {
       const before = followed(untrack(accounts)).map(handle => handle.toLowerCase())
       const fresh = profiles.filter(({ handle }, i) => !before.includes(handle.toLowerCase())
         && profiles.findIndex(other => other.handle.toLowerCase() === handle.toLowerCase()) === i)
-      change(fresh.map(({ handle, name, followers }) => ({ handle, following: true, updated: Date.now(), ...(name && { name }), ...(followers && { followers }) })))
+      change(fresh.map(({ handle, name, followers }) => ({ handle, following: true, by: 'manual' as const, trial: 0, updated: Date.now(), ...(name && { name }), ...(followers && { followers }) })))
       return fresh.length
     },
     /** Shifts how often an account's posts are chosen, from the next brief on. */
     rate(item: XItem, step: 1 | -1) {
-      const weights = accountWeights(untrack(accounts))
+      const weights = Object.fromEntries(untrack(accounts).map(row => [row.handle.toLowerCase(), row.weight ?? 0]))
       change([...new Set(item.posts.map(post => post.handle.toLowerCase()))].map(handle => ({ handle: item.posts.find(post => post.handle.toLowerCase() === handle)!.handle,
         weight: Math.max(-3, Math.min(3, (weights[handle] ?? 0) + step)), updated: Date.now() })))
     },

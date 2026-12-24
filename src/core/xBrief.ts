@@ -15,6 +15,8 @@ export type Timeline = {
   followers?: number
   posts: { id: string; text: string; at: number; likes?: number; reposts?: number; replies?: number
     sensitive?: boolean; parent?: string | null; quote?: { handle?: string; text: string } | null }[]
+  // Whom it reposted.
+  shared?: string[]
 }
 export type XPost = { id: string; url: string; handle: string; name: string; text: string; at: number
   likes: number; reposts: number; followers?: number
@@ -34,7 +36,9 @@ export function readSince(now: number, previous?: XBrief) {
 
 // One row for every account the reader added, removed or rated. A removal stays as a row, and the
 // newer row wins, so that two copies of the list can later be merged.
-export type Account = { handle: string; following?: boolean; weight?: number; name?: string; followers?: number; updated: number }
+// `by` tells the reader's changes from the app's own. `auto` is the app's share of the weight, `trial` when a new account has to have proved itself.
+export type Account = { handle: string; following?: boolean; weight?: number; name?: string; followers?: number; updated: number
+  by?: 'manual' | 'ai'; auto?: number; trial?: number }
 export const defaultAccounts: readonly string[] = Object.values(accountGroups).flat()
 const same = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -53,7 +57,11 @@ export function mergeAccounts(rows: readonly Account[], changes: readonly Accoun
 }
 
 export const accountWeights = (rows: readonly Account[]) =>
-  Object.fromEntries(rows.flatMap(row => row.weight ? [[row.handle.toLowerCase(), row.weight]] : []))
+  Object.fromEntries(rows.flatMap(row => {
+    // A new account gets a better chance to show what it is worth.
+    const weight = Math.max(-3, Math.min(3, (row.weight ?? 0) + (row.auto ?? 0) + (row.trial ? 1 : 0)))
+    return weight ? [[row.handle.toLowerCase(), weight]] : []
+  }))
 
 const reserved = new Set(['i', 'home', 'explore', 'search', 'notifications', 'messages', 'settings', 'intent', 'share', 'hashtag',
   'login', 'signup', 'compose', 'tos', 'privacy', 'about', 'jobs', 'download', 'account', 'logout'])
@@ -102,8 +110,10 @@ export function parseAccounts(text: string) {
 /** The rows that change when the reader edits the whole list. */
 export function editAccounts(rows: readonly Account[], handles: readonly string[], updated: number): Account[] {
   const before = followed(rows)
-  return [...handles.filter(handle => !before.some(same(handle))).map(handle => ({ handle, following: true, updated })),
-    ...before.filter(handle => !handles.some(same(handle))).map(handle => ({ handle, following: false, updated }))]
+  return [...handles.filter(handle => !before.some(same(handle))).map(handle => ({ handle, following: true, trial: 0, updated,
+    // Taking a built-in account back does not make it one of the reader's own.
+    by: defaultAccounts.some(same(handle)) ? 'ai' as const : 'manual' as const })),
+    ...before.filter(handle => !handles.some(same(handle))).map(handle => ({ handle, following: false, trial: 0, updated, by: 'manual' as const }))]
 }
 
 const ad = /\b(?:giveaway|promo code|discount code|use code|sponsored|presale|whitelist|airdrop|dm me|link in bio)\b|#ad\b|抽奖|优惠码|返佣|空投|带单|私信领取|限时优惠|加微信/i

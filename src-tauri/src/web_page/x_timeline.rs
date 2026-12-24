@@ -40,6 +40,18 @@ fn own_posts(handle: &str, results: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Whom this account reposted. That is how new accounts are found.
+fn shared(handle: &str, results: &Value) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for post in results.as_array().into_iter().flatten().filter(|post| !post["reposted_by"].is_null()) {
+        let Some(author) = post["author"]["screen_name"].as_str().filter(|name| valid(name)) else { continue };
+        if !author.eq_ignore_ascii_case(handle) && !found.iter().any(|name| name == author) {
+            found.push(author.to_owned());
+        }
+    }
+    found
+}
+
 fn read(url: &str) -> Option<Value> {
     let (_, bytes) = download(url, "Accept: application/json").ok()?;
     serde_json::from_slice(&bytes).ok()
@@ -116,7 +128,7 @@ pub(super) fn fetch(handle: &str) -> Result<String, String> {
         };
         return Ok(json!({
             "handle": author["screen_name"], "name": author["name"], "followers": author["followers"],
-            "posts": own_posts(handle, &page["results"]),
+            "posts": own_posts(handle, &page["results"]), "shared": shared(handle, &page["results"]),
         })
         .to_string());
     }
@@ -145,6 +157,13 @@ mod tests {
         assert_eq!(rows[1]["parent"], "1");
         assert_eq!(rows[0]["at"], 1797883760000i64);
         assert_eq!(rows[0]["quote"]["handle"], "other");
+        let reposts = json!([
+            post("1", "simonw", Value::Null, json!({"screen_name":"simonw"})),
+            post("2", "someone", Value::Null, json!({"screen_name":"simonw"})),
+            post("3", "someone", Value::Null, json!({"screen_name":"simonw"})),
+            post("4", "bystander", Value::Null, Value::Null),
+        ]);
+        assert_eq!(shared("simonw", &reposts), ["someone"]);
     }
 
     #[test]
