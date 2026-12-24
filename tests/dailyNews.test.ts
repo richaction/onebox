@@ -9,7 +9,7 @@ import { createArchive, newsArchive, newsKey } from '../src/io/newsArchive'
 import { siteSearch } from '../src/io/siteSearch'
 import { sourceStore } from '../src/io/sourceStore'
 import { t } from '../src/i18n'
-import { afterUiEvent } from './uiEvents'
+import { afterUiEvent, layStoriesOut, scrollStories } from './uiEvents'
 
 const at = (h: number, m = 0, d = 2) => new Date(2026, 11, d, h, m).getTime()
 const link = 'https://www.zhihu.com/question/123'
@@ -30,6 +30,7 @@ afterEach(() => {
   localStorage.removeItem('onebox.sourceSearch.recent')
   localStorage.removeItem('onebox.daily-news.v3')
   localStorage.removeItem('onebox.daily-news.v3.read')
+  localStorage.removeItem('onebox.daily-news.places.zhihu')
   document.body.replaceChildren()
 })
 
@@ -530,4 +531,57 @@ it('joins linked headlines across languages, and remembers the event in the next
   const evening = compose([{ ...second, rank: 2 }], [next], at(18))
   expect(evening.stories).toEqual([])
   expect(evening.ongoing[0]).toMatchObject({ digest, trend: { state: 'hot', editions: 2 } })
+})
+
+it('reopens each brief where it was left, and a newer one at its top', async () => {
+  vi.spyOn(ai, 'account').mockResolvedValue(null)
+  const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
+  layStoriesOut()
+  const host = document.body.appendChild(document.createElement('div'))
+  const navigation = createResearchNavigation()
+  let news!: DailyNews
+  const mount = () => render(() => {
+    news = createDailyNews()
+    return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
+  }, host)
+  const reopen = () => { afterUiEvent(() => navigation.close()); afterUiEvent(() => navigation.news()) }
+  const top = () => host.querySelector('.daily-scroll')!.scrollTop
+  const pressed = () => [...host.querySelectorAll('.daily-body nav button')].findIndex(node => node.getAttribute('aria-pressed') === 'true')
+  let dispose = mount()
+  try {
+    await vi.waitFor(() => expect(news.editions()[0]?.stories).toHaveLength(2))
+    afterUiEvent(() => navigation.news())
+    expect(top()).toBe(0)
+    afterUiEvent(() => host.querySelectorAll<HTMLElement>('.daily-toggle')[1].click())
+    scrollStories(host, 230)
+    reopen()
+    expect(top()).toBe(230)
+    expect([...host.querySelectorAll('.daily-toggle')].map(node => node.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+    // The same after a restart.
+    afterUiEvent(() => navigation.close())
+    dispose()
+    dispose = mount()
+    afterUiEvent(() => navigation.news())
+    expect(top()).toBe(230)
+    // A newer brief is what the reader comes for next.
+    load.mockImplementation(async feed => feed === 'zhihu' ? zhihu.replaceAll('123', '456').replace('世界新闻有哪些最新进展', '城市运动会今天开幕了吗') : searches('台风路径'))
+    now.mockReturnValue(at(12))
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(news.editions()).toHaveLength(2))
+    expect(news.editions()[0].stories.length).toBeGreaterThan(0)
+    reopen()
+    expect(pressed()).toBe(1)
+    expect(top()).toBe(0)
+    // The earlier one keeps its place, and stays open when it was left last.
+    afterUiEvent(() => host.querySelector<HTMLElement>('.daily-body nav button')!.click())
+    await vi.waitFor(() => expect(pressed()).toBe(0))
+    expect(top()).toBe(230)
+    reopen()
+    expect(pressed()).toBe(0)
+    expect(top()).toBe(230)
+    scrollStories(host, 0)
+    reopen()
+    expect(top()).toBe(0)
+  } finally { dispose() }
 })

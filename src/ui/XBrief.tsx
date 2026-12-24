@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { hours } from '../core/dailyNews'
 import { followed, parseAccounts, defaultAccounts, type Kind, type XBrief, type XItem } from '../core/xBrief'
 import { locale, t } from '../i18n'
@@ -6,6 +6,7 @@ import type { XBriefs, XFound } from '../io/xBrief'
 import { addXAccounts } from './AddXAccounts'
 import { showAccountReview } from './XAccountReview'
 import { createDialog, dialogButton } from './dialogKit'
+import { createReadingPlaces } from './readingPlaces'
 import { Rich } from './RichText'
 
 const kindLabels: Record<Kind, string> = { ai: t('AI first-hand'), tool: t('Open source and tools'), money: t('Ways to earn'),
@@ -50,8 +51,7 @@ export function editXAccounts(x: XBriefs) {
   dialog.showModal()
 }
 
-function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: string) => void }) {
-  const [expanded, setExpanded] = createSignal(false)
+function Story(props: { item: XItem; rank: number; x: XBriefs; expanded: boolean; toggle: () => void; open: (url: string) => void }) {
   const [rated, setRated] = createSignal<1 | -1>()
   const link = (url: string) => (event: MouseEvent) => { event.preventDefault(); props.open(url) }
   const rate = (step: 1 | -1) => { setRated(step); props.x.rate(props.item, step) }
@@ -61,13 +61,13 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
     <div class="daily-story">
       <h3><a href={lead().url} onClick={link(lead().url)}>{props.item.title}</a></h3>
       <Show when={props.item.overview}><p>{props.item.original ? props.item.overview : <Rich text={props.item.overview} />}</p></Show>
-      <button type="button" class="daily-toggle" aria-expanded={expanded() ? 'true' : 'false'} onClick={() => setExpanded(!expanded())}>
+      <button type="button" class="daily-toggle" aria-expanded={props.expanded ? 'true' : 'false'} onClick={() => props.toggle()}>
         {props.item.original ? t('Original post') : kindLabels[props.item.kind]} · @{lead().handle}
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m4 6 4 4 4-4" />
         </svg>
       </button>
-      <Show when={expanded()}>
+      <Show when={props.expanded}>
         <div class="daily-discussion">
           <Show when={props.item.points.length}>
             <h4>{t('Key facts')}</h4>
@@ -101,9 +101,15 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; open: (url: strin
   </article>
 }
 
-export function XBriefView(props: { x: XBriefs; reading?: XBrief; release: () => void; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
+export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; reading?: XBrief; release: () => void; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
   const x = untrack(() => props.x)
-  const [chosen, setChosen] = createSignal<number>()
+  const places = createReadingPlaces('x')
+  // Reopening returns to the brief that was being read, unless a newer one is waiting.
+  let left = untrack(() => {
+    const slot = x.unread() || x.status() === 'working' ? undefined : places.last(x.latest()?.slot)
+    return slot && [...x.slots(), ...x.briefs().map(brief => brief.slot)].includes(slot) ? slot : undefined
+  })
+  const [chosen, setChosen] = createSignal<number | undefined>(left)
   const [loadFailed, setLoadFailed] = createSignal(false)
   const current = createMemo(() => {
     if (props.reading && props.reading.slot === chosen()) return props.reading
@@ -120,9 +126,29 @@ export function XBriefView(props: { x: XBriefs; reading?: XBrief; release: () =>
       await x.select(slot)
       props.release()
       setChosen(slot)
+      return true
     } catch { setLoadFailed(true) }
   }
   const [found, setFound] = createSignal<XFound[]>()
+  createEffect(() => [current()?.slot, !!found()] as const, ([slot, searching]) => {
+    if (!slot && left) {
+      const missing = left
+      left = undefined
+      void choose(missing).then(done => { if (!done) setChosen(value => value === missing ? undefined : value) })
+    }
+    if (!slot || searching) return
+    places.visit(slot, untrack(x.latest)?.slot)
+    return places.restore(slot, untrack(props.scroller))
+  })
+  onSettled(() => {
+    const scroller = props.scroller()
+    const leave = () => {
+      const slot = current()?.slot
+      if (slot && !found() && !props.finding) places.leave(slot, scroller)
+    }
+    scroller.addEventListener('scroll', leave)
+    return () => scroller.removeEventListener('scroll', leave)
+  })
   let searches = 0
   async function find(value: string) {
     const query = value.trim()
@@ -159,7 +185,7 @@ export function XBriefView(props: { x: XBriefs; reading?: XBrief; release: () =>
       <p class="x-brief-heading" role="status">{total() ? t('Found {0} items', total()) : t('No matching news.')}</p>
       <For each={groups()}>{group => <>
         <h2 class="x-found-brief">{calendar.format(group.slot)} · {briefLabel(new Date(group.slot).getHours())}</h2>
-        <For each={group.items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>
+        <For each={group.items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} expanded={places.isOpen(group.slot, item.posts[0].id)} toggle={() => places.toggle(group.slot, item.posts[0].id)} open={props.open} />}</For>
       </>}</For>
     </>}</Show>
   </>
@@ -190,7 +216,7 @@ export function XBriefView(props: { x: XBriefs; reading?: XBrief; release: () =>
     </Show>
     <Show when={current()}>{brief => <>
       <Show when={!brief().items.length}><p>{t('Nothing new worth your time this round.')}</p></Show>
-      <For each={brief().items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} open={props.open} />}</For>
+      <For each={brief().items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} expanded={places.isOpen(brief().slot, item.posts[0].id)} toggle={() => places.toggle(brief().slot, item.posts[0].id)} open={props.open} />}</For>
     </>}</Show>
   </> }
 }

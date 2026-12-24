@@ -65,6 +65,7 @@ afterEach(() => {
   dispose()
   dispose = () => {}
   vi.restoreAllMocks()
+  localStorage.removeItem('onebox.daily-news.places.zhihu')
   localStorage.removeItem(newsKey)
   localStorage.removeItem(newsKey + '.read')
   document.body.replaceChildren()

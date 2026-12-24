@@ -10,6 +10,7 @@ import { addXAccounts } from './AddXAccounts'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
 import { editXAccounts, XBriefView } from './XBrief'
+import { createReadingPlaces, holdCard } from './readingPlaces'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import './dailyNews.css'
 
@@ -101,16 +102,18 @@ export default function DailyNewsPanel(props: {
     setReadingX(undefined)
     setTab(next)
     try { localStorage.setItem(tabKey, next) } catch { /* Session only. */ }
-    scroller.scrollTop = 0
   }
   const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
-  const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
+  const places = createReadingPlaces('zhihu')
+  // Reopening returns to the brief that was being read, unless a newer one is waiting.
+  let left = untrack(() => {
+    const slot = resume || news.unread() ? undefined : places.last((news.editions().find(news.ready) ?? news.editions()[0])?.slot)
+    return slot && news.slots().includes(slot) ? slot : undefined
+  })
+  const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot ?? left)
   const [keyword, setKeyword] = createSignal(resume?.keyword ?? '')
   const [matching, setMatching] = createSignal<number[] | undefined>(resume?.matchingSlots)
   const [finding, setFinding] = createSignal(!!resume?.keyword)
-  // Kept by topic, so an update to the list does not close what is being read.
-  const [expanded, setExpanded] = createSignal<readonly string[]>(resume ? [headlineKey(resume.row)] : [])
-  const toggle = (key: string) => setExpanded(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key])
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
   // Let a completed issue stay on screen while the next one is being enriched.
@@ -139,7 +142,11 @@ export default function DailyNewsPanel(props: {
     setLoading(true)
     setLoadFailed(false)
     try {
-      if (await news.select(slot) && generation === task) { setReading(undefined); setChosen(slot) }
+      if (await news.select(slot) && generation === task) {
+        setReading(undefined)
+        setChosen(slot)
+        return true
+      }
     } catch {
       if (generation === task) setLoadFailed(true)
     } finally { if (generation === task) setLoading(false) }
@@ -197,32 +204,37 @@ export default function DailyNewsPanel(props: {
     if (value) setChosen(value)
   })
   const slot = createMemo(() => current()?.slot)
-  createEffect(() => [slot(), keyword()] as const, ([slot]) => {
+  // Kept by topic, so an update to the list does not close what is being read.
+  const expanded = (key: string) => places.isOpen(slot(), key)
+  createEffect(() => [slot(), keyword(), tab()] as const, ([slot, keyword, tab]) => {
     if (!slot && resume && news.slots().includes(resume.slot)) {
       void choose(resume.slot)
       return
     }
+    if (!slot && left) {
+      const missing = left
+      left = undefined
+      void choose(missing).then(done => { if (!done) setChosen(value => value === missing ? undefined : value) })
+      return
+    }
     if (!slot) return
     news.pin(slot)
+    if (tab !== 'zhihu') return
+    if (!keyword) places.visit(slot, untrack(published)?.slot)
     const origin = resume?.slot === slot ? resume : undefined
     resume = undefined
+    if (!origin && !keyword) return places.restore(slot, scroller)
     scroller.scrollTop = origin?.scroll ?? 0
     if (!origin) return
     // Rank and row height may change while the user is in Research.
     const card = Array.from(scroller.querySelectorAll<HTMLElement>('article[data-story]'))
       .find(node => node.dataset.story === headlineKey(origin.row))
     if (!card) return
-    const restore = () => {
-      if (!card.isConnected) return
-      const offset = card.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      scroller.scrollTop += offset - (origin.offset ?? 0)
-    }
-    if (origin.offset !== undefined) restore()
+    const release = holdCard(scroller, card, origin.offset ?? 0)
     card.querySelector<HTMLButtonElement>('.daily-explore')?.focus({ preventScroll: true })
     card.classList.add('daily-returned')
-    const frame = requestAnimationFrame(restore)
     const timer = setTimeout(() => card.classList.remove('daily-returned'), 1800)
-    return () => { cancelAnimationFrame(frame); clearTimeout(timer) }
+    return () => { release(); clearTimeout(timer) }
   })
   // Looking at a brief that is still being summarized does not use up its alert.
   createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.ready(current()!) && current()!.fetched, fetched => {
@@ -265,7 +277,10 @@ export default function DailyNewsPanel(props: {
           if (restore) at.toggle.focus({ preventScroll: true })
         }} />
     }</Show>
-    <div class="daily-scroll" ref={scroller} onScroll={() => { if (scroller.scrollTop > 0) pinReading() }}
+    <div class="daily-scroll" ref={scroller} onScroll={() => {
+      if (scroller.scrollTop > 0) pinReading()
+      if (tab() === 'zhihu' && slot() && !finding() && !keyword()) places.leave(slot()!, scroller)
+    }}
       onClick={event => { if (event.target instanceof Element && event.target.closest('article .daily-toggle')) pinReading() }}>
       <div class="daily-body">
         <Show when={x}>{briefs =>
@@ -278,7 +293,7 @@ export default function DailyNewsPanel(props: {
             </button>
           </div>
         }</Show>
-        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} reading={readingX()} release={() => setReadingX(undefined)} visible={props.visible} finding={findingX()} closeFind={() => setFindingX(false)} open={props.open} />}</Show>
+        <Show when={tab() === 'x' && x}>{briefs => <XBriefView x={briefs()} scroller={() => scroller} reading={readingX()} release={() => setReadingX(undefined)} visible={props.visible} finding={findingX()} closeFind={() => setFindingX(false)} open={props.open} />}</Show>
         <Show when={tab() === 'zhihu'}>
         <Show when={finding()}>
           <form class="daily-history" onSubmit={e => { e.preventDefault(); void find(String(new FormData(e.currentTarget).get('q') ?? '')) }}>
@@ -340,14 +355,14 @@ export default function DailyNewsPanel(props: {
                   {t('{0} excerpt', siteName(quoteSite(quote().url)!))} ↗
                 </a> {quote().text}
               </p>}</Show>
-              <button type="button" class="daily-toggle" aria-expanded={expanded().includes(headlineKey(row)) ? 'true' : 'false'}
-                onClick={() => toggle(headlineKey(row))}>
-                {expanded().includes(headlineKey(row)) ? t('Collapse') : story.analysis?.views.length ? t('{0} viewpoints', story.analysis.views.length) : t('Details')}
+              <button type="button" class="daily-toggle" aria-expanded={expanded(headlineKey(row)) ? 'true' : 'false'}
+                onClick={() => places.toggle(slot()!, headlineKey(row))}>
+                {expanded(headlineKey(row)) ? t('Collapse') : story.analysis?.views.length ? t('{0} viewpoints', story.analysis.views.length) : t('Details')}
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="m4 6 4 4 4-4" />
                 </svg>
               </button>
-              <Show when={expanded().includes(headlineKey(row))}>
+              <Show when={expanded(headlineKey(row))}>
                 <Show when={story.analysis}>{analysis => <Discussion analysis={analysis()} open={props.open} />}</Show>
                 <div class="daily-meta">
                   <For each={story.listings}>{listing =>

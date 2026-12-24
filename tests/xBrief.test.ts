@@ -8,7 +8,7 @@ import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
 import { announceRestore } from '../src/io/newsBackup'
 import { addXAccounts } from '../src/ui/AddXAccounts'
 import DailyNewsPanel from '../src/ui/DailyNews'
-import { afterUiEvent } from './uiEvents'
+import { afterUiEvent, layStoriesOut, scrollStories } from './uiEvents'
 
 const now = new Date(2026, 11, 23, 9).getTime()
 const hour = 3600000
@@ -279,4 +279,18 @@ it('reads the database again after a backup is restored', async () => {
   announceRestore()
   await vi.waitFor(() => expect(followed(x.accounts())).toContain('restored'))
   expect(x.slots()).toEqual([5])
+})
+
+it('returns to the same post after a look at the other tab', async () => {
+  timelines('alice')
+  layStoriesOut()
+  const { host } = mount()
+  await vi.waitFor(() => expect(host.querySelector('article[data-x-post]')).toBeTruthy())
+  const tab = (i: number) => afterUiEvent(() => host.querySelectorAll<HTMLElement>('[role=tab]')[i].click())
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
+  scrollStories(host, 70)
+  tab(0)
+  tab(1)
+  expect(host.querySelector('.daily-scroll')!.scrollTop).toBe(70)
+  expect(host.querySelector('.x-original')).toBeTruthy()
 })
