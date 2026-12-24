@@ -848,7 +848,9 @@ describe('while the answer is being written', () => {
     handle.loadBlocks(paragraphs.map(block))
     const history: AiConversationHistory = { active: 0, next: 0, conversations: [] }
     const [active, setActive] = createSignal(true)
-    const onWorking = vi.fn()
+    // Match App's callback, which returns the updated list of working documents.
+    const [, setWorkingDocs] = createSignal<string[]>([])
+    const onWorking = vi.fn((working: boolean) => setWorkingDocs(working ? ['文.md'] : []))
     const mount = () => render(() => createComponent(AiSidebar, {
       get active() { return active() }, get open() { return active() }, onWorking, loading: false, title: '文.md', history,
       editor: () => active() ? handle.editor : undefined, quote: undefined, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},

@@ -753,7 +753,8 @@ export default function AiSidebar(props: {
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
   })
-  createEffect(working, (working) => props.onWorking?.(working))
+  // A parent signal setter can return its new value. Solid treats effect returns as cleanup.
+  createEffect(working, (working) => { props.onWorking?.(working) })
   // The work goes on while another document is open. Its places are kept, and found again when this one is back.
   createEffect(() => props.editor(), (editor) => {
     if (!editor) return
