@@ -31,8 +31,12 @@ const nextFrame = () => new Promise<void>(resolve => {
 
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
-/** Makes the window as wide as its columns. Full-screen and maximized windows keep their size. */
-export function createWindowGrowth() {
+// A frame that took long counts as this much, so that the movement slows down instead of skipping to its end.
+const longestStep = 34
+
+/** Makes the window as wide as its columns. Full-screen and maximized windows keep their size.
+ *  `place` moves and resizes the window in one step, where the system can. */
+export function createWindowGrowth(place?: (x: number, width: number) => Promise<unknown>) {
   const window = getCurrentWindow()
   // How far the window slid left to make room. It goes back when it gets narrower again.
   let shift = 0
@@ -58,19 +62,29 @@ export function createWindowGrowth() {
     return { from, to, width: to.width / factor }
   }
 
-  /** Moves the window between frames, easing the width over `duration`. Moving sideways jumps: both edges at once look jittery. */
+  /** Moves the window between frames, easing over `duration`. Without `place`, moving sideways jumps: two separate steps look jittery. */
   async function animate(from: Frame, to: Frame, duration = 200) {
-    if (to.x !== from.x || !duration) {
-      await Promise.all([to.x !== from.x && window.setPosition(new PhysicalPosition(to.x, to.y)), window.setSize(new PhysicalSize(to.width, to.height))])
+    const slides = to.x !== from.x
+    if (!duration || (slides && !place)) {
+      await Promise.all([slides && window.setPosition(new PhysicalPosition(to.x, to.y)), window.setSize(new PhysicalSize(to.width, to.height))])
       return
     }
-    if (to.width === from.width) return
-    const begin = performance.now()
+    if (to.width === from.width && !slides) return
+    // The first time a panel opens, building it takes longer than the whole movement. Start after it is on screen.
+    await nextFrame()
+    await nextFrame()
+    let last = performance.now()
+    let elapsed = 0
     for (;;) {
-      const t = Math.min(1, (performance.now() - begin) / duration)
-      const width = Math.round(from.width + (to.width - from.width) * easeOut(t))
+      const now = performance.now()
+      elapsed += Math.min(longestStep, now - last)
+      last = now
+      const t = Math.min(1, elapsed / duration)
+      const done = easeOut(t)
+      const width = from.width + Math.round((to.width - from.width) * done)
       // Awaiting each resize keeps requests from piling up behind a slow frame.
-      await window.setSize(new PhysicalSize(width, to.height))
+      if (slides) await place!(from.x - Math.round((from.x - to.x) * done), width)
+      else await window.setSize(new PhysicalSize(width, to.height))
       if (t === 1) return
       await nextFrame()
     }

@@ -84,3 +84,31 @@ it('moves only the column left of a divider while the window has room', () => {
   expect(dragDocument(start, 700, fixed)).toEqual({ document: 700, window: 1406, content: 1154 })
   expect(dragFirst({ first: 252, document: 500, side: 0 }, 460, { most: 752, fixed: true }, 180, 460).first).toBe(352)
 })
+
+it('shows the whole movement, also after a slow first frame and while sliding left', async () => {
+  let clock = 0
+  let slow = true
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  // Building the panel for the first time holds up a frame for longer than the movement takes.
+  vi.stubGlobal('requestAnimationFrame', (done: () => void) => { clock += slow ? 400 : 16; slow = false; queueMicrotask(done); return 0 })
+  try {
+    const at = (x: number, width: number) => ({ x, y: 0, width, height: 1000 })
+    const growth = createWindowGrowth(async (x, width) => { placed.push([x, width]); if (placed.length === 3) clock += 500 })
+    const placed: number[][] = []
+    sizes.length = 0
+    await growth.animate(at(0, 2000), at(0, 2600))
+    expect(sizes.length).toBeGreaterThan(10)
+    expect(sizes[0]).toBe(1000)
+    expect(sizes.at(-1)).toBe(1300)
+    slow = true
+    await growth.animate(at(500, 2000), at(200, 2600))
+    expect(placed.length).toBeGreaterThan(10)
+    expect(placed.at(-1)).toEqual([200, 2600])
+    // Neither edge ever goes back, and no step takes more than half of the way.
+    placed.slice(1).forEach(([x, width], i) => {
+      expect(x).toBeLessThanOrEqual(placed[i][0])
+      expect(x + width).toBeGreaterThanOrEqual(placed[i][0] + placed[i][1])
+      expect(width - placed[i][1]).toBeLessThan(300)
+    })
+  } finally { vi.restoreAllMocks(); vi.unstubAllGlobals() }
+})

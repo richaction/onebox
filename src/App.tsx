@@ -291,7 +291,7 @@ export default function App() {
   }
 
   // The columns and who gives way when there is no room: see core/columns.ts.
-  const windowGrowth = desktop ? createWindowGrowth() : undefined
+  const windowGrowth = desktop ? createWindowGrowth(mac ? (x, width) => invoke('place_window', { x, width }) : undefined) : undefined
   // With a panel open the document has a fixed width and the panel takes the rest. Otherwise the document does.
   const [sidePin, setSidePin] = createSignal<number>()
   // Holds document and panel at their width while the window follows a divider or the workspace slides.

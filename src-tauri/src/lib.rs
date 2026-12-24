@@ -79,6 +79,29 @@ async fn title_bar_button_center(window: tauri::WebviewWindow) -> Option<f64> {
     }
 }
 
+/// Moves the window's left edge and changes its width in one step, in physical pixels.
+/// As two steps, the right edge trembles while a side panel slides open.
+#[tauri::command]
+fn place_window(window: tauri::WebviewWindow, x: i32, width: u32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let scale = window.scale_factor().map_err(|e| e.to_string())?;
+        let native = window.ns_window().map_err(|e| e.to_string())?.cast::<objc2_app_kit::NSWindow>();
+        // Commands that are not async run on the main thread, where AppKit has to be called.
+        let native = unsafe { native.as_ref() }.ok_or("No window")?;
+        let mut frame = native.frame();
+        frame.origin.x = f64::from(x) / scale;
+        frame.size.width = f64::from(width) / scale;
+        native.setFrame_display(frame, true);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, x, width);
+        Err("Not supported".into())
+    }
+}
+
 #[tauri::command]
 fn set_menu_locale(app: tauri::AppHandle, locale: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -156,6 +179,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             title_bar_button_center,
+            place_window,
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,
