@@ -172,6 +172,27 @@ fn workspace_root(app: &AppHandle, roots: &[PathBuf]) -> Result<Option<Workspace
     }))
 }
 
+/// Deletes the view settings and thumbnails that Finder and Explorer scatter over the folders.
+/// The systems make them again as needed, so there is nothing to keep in the Trash.
+fn sweep(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        let name = entry.file_name();
+        if kind.is_dir() {
+            // Not into repositories and the like, which are none of the notes.
+            if !name.as_encoded_bytes().starts_with(b".") && name != "node_modules" {
+                sweep(&entry.path());
+            }
+        } else if kind.is_file() && (name == ".DS_Store" || name == "Thumbs.db") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn sweep_in_background(roots: Vec<PathBuf>) {
+    std::thread::spawn(move || roots.iter().for_each(|root| sweep(root)));
+}
+
 #[tauri::command]
 pub(crate) async fn update_workspace_folder(
     app: AppHandle,
@@ -201,6 +222,9 @@ pub(crate) async fn update_workspace_folder(
         }
         let workspace = workspace_root(&app, &roots)?;
         save_roots(&settings, &roots)?;
+        if !remove {
+            sweep_in_background(roots);
+        }
         Ok(workspace)
     })
     .await
@@ -323,6 +347,7 @@ pub(crate) async fn select_workspace_root(
         add_root(&mut roots, root)?;
         let workspace = workspace_root(&app, &roots)?.ok_or("无法读取工作区")?;
         save_roots(&settings, &roots)?;
+        sweep_in_background(roots);
         Ok(workspace)
     })
     .await
@@ -337,7 +362,9 @@ pub(crate) async fn restore_workspace_root(
     tokio::task::spawn_blocking(move || {
         let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
         let roots = active_roots(&settings)?;
-        workspace_root(&app, &roots)
+        let workspace = workspace_root(&app, &roots)?;
+        sweep_in_background(roots);
+        Ok(workspace)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -1799,6 +1826,26 @@ pub(crate) async fn rename_workspace_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweeps_system_leftovers_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let make = |path: &str| {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "x").unwrap();
+            path
+        };
+        let gone = [make(".DS_Store"), make("a/b/.DS_Store"), make("a/Thumbs.db")];
+        let kept = [make("a/note.md"), make("a/.hidden"), make(".git/.DS_Store"), make("a/my.DS_Store")];
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.path().join(".git"), tmp.path().join("a/link")).unwrap();
+        fs::create_dir(tmp.path().join("empty")).unwrap();
+        sweep(tmp.path());
+        assert!(gone.iter().all(|path| !path.exists()));
+        assert!(kept.iter().all(|path| path.exists()));
+        assert!(tmp.path().join("empty").exists());
+    }
 
     #[test]
     fn renames_a_root_folder_in_place_among_the_roots() {
