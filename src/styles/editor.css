@@ -1622,7 +1622,9 @@ body {
   padding: var(--ob-block-padding) 0;
 }
 
-:root:lang(zh) { --slash-hint: '按 / 插入区块'; }
+:root { --text-hint: 'Text'; }
+:root:lang(zh) { --slash-hint: '按 / 插入区块'; --text-hint: '正文'; }
+.ProseMirror [data-slash-hint='text'] { --slash-hint: var(--text-hint); }
 
 .editor-shell .ProseMirror-focused[contenteditable='true'] :is(p[data-slash-hint], [data-slash-hint] > p) {
   position: relative;

@@ -1,6 +1,6 @@
 import { locale, t } from '../i18n'
 import { Extension, InputRule, isNodeActive, type Editor, type JSONContent, type ChainedCommands } from '@tiptap/core'
-import { NodeSelection, Plugin, type EditorState, type Selection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { markedVideo } from './video'
@@ -21,7 +21,7 @@ export interface CommandItem extends MenuItem {
 }
 
 export const paragraphCommand: CommandItem = {
-  label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T',
+  label: t('Paragraph'), search: 'text plain paragraph 文本', icon: 'T', shortcut: /Mac/.test(navigator.platform) ? '⌘T' : 'Ctrl+T',
   run: (chain) => chain.setParagraph(),
 }
 
@@ -208,14 +208,20 @@ export function slashTrigger(state: EditorState, activeFrom?: number) {
   return { from, to: $from.pos, query }
 }
 
+const textHint = new PluginKey<boolean>('onebox-text-hint')
+
 export function slashHintPlugin() {
-  return new Plugin({
+  return new Plugin<boolean>({
+    key: textHint,
+    // Turned into text on purpose, an empty line says so until something else happens.
+    state: { init: () => false, apply: (tr, shown) => tr.getMeta(textHint) === true || (shown && !tr.docChanged && !tr.selectionSet) },
     props: {
-      decorations({ doc, selection }) {
+      decorations(state) {
+        const { doc, selection } = state
         const { $from, empty } = selection
         if (!empty || $from.parent.type.name !== 'paragraph' || $from.parent.content.size) return null
         return DecorationSet.create(doc, [
-          Decoration.node($from.before(), $from.after(), { 'data-slash-hint': '' }),
+          Decoration.node($from.before(), $from.after(), { 'data-slash-hint': this.getState(state) ? 'text' : '' }),
         ])
       },
     },
@@ -242,8 +248,15 @@ export const MarkdownTaskInput = Extension.create({
   },
 })
 
+const makeText = (editor: Editor) => {
+  editor.commands.setParagraph()
+  const { $from, empty } = editor.state.selection
+  if (empty && $from.parent.type.name === 'paragraph' && !$from.parent.content.size) editor.view.dispatch(editor.state.tr.setMeta(textHint, true))
+  return true
+}
+
 /**
- * ⌘1–⌘6 turn the current block into a heading of that level (again: back to text); ⌘0 makes it
+ * ⌘1–⌘6 turn the current block into a heading of that level (again: back to text); ⌘T and ⌘0 make it
  * text. Tiptap's ⌘⌥1–⌘⌥6 and ⌘⌥0 (Notion's) keep working too.
  */
 export const HeadingShortcuts = Extension.create({
@@ -252,7 +265,8 @@ export const HeadingShortcuts = Extension.create({
     const levels = [1, 2, 3, 4, 5, 6] as const
     return {
       ...Object.fromEntries(levels.map((level) => [`Mod-${level}`, () => this.editor.commands.toggleHeading({ level })])),
-      'Mod-0': () => this.editor.commands.setParagraph(),
+      'Mod-0': () => makeText(this.editor),
+      'Mod-t': () => makeText(this.editor),
     }
   },
 })

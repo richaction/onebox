@@ -2997,3 +2997,33 @@ it('fills the address when the selected text is one', async () => {
     dialog.close()
   } finally { handle.destroy(); mount.remove() }
 })
+
+it('turns a heading into text with ⌘T, and says so on an empty line until something happens', () => {
+  const { handle } = mount()
+  const { editor } = handle
+  const press = (key: string) => {
+    const event = new KeyboardEvent('keydown', { key, metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })
+    editor.view.someProp('handleKeyDown', handler => handler(editor.view, event))
+  }
+  const hint = () => editor.view.dom.querySelector('[data-slash-hint]')?.getAttribute('data-slash-hint')
+  handle.loadMarkdown('# 标题')
+  editor.commands.setTextSelection(2)
+  press('t')
+  expect(handle.toMarkdown().trim()).toBe('标题')
+  expect(hint()).toBeUndefined()
+  editor.commands.undo()
+  expect(handle.toMarkdown().trim()).toBe('# 标题')
+
+  handle.loadMarkdown('')
+  expect(hint()).toBe('')
+  press('1')
+  expect(editor.state.doc.firstChild!.type.name).toBe('heading')
+  press('t')
+  expect(editor.state.doc.firstChild!.type.name).toBe('paragraph')
+  expect(hint()).toBe('text')
+  // Only a hint: nothing is written into the document.
+  expect(handle.toMarkdown().trim()).toBe('')
+  editor.view.dispatch(editor.state.tr.insertText('a'))
+  editor.view.dispatch(editor.state.tr.delete(1, 2))
+  expect(hint()).toBe('')
+})
