@@ -1148,6 +1148,46 @@ it('pastes a video with merged captions as a file of its own, keeping its size',
   rememberMedia()
 })
 
+it('keeps the reading width when the AI sidebar is narrowed repeatedly', async () => {
+  setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  const toggle = () => afterUiEvent(() => element.querySelector<HTMLButtonElement>('.ai-toggle')!.click())
+  const pane = element.querySelector<HTMLElement>('.editor-document')!
+  const main = pane.querySelector('.editor-document-main')!
+  const sidebar = pane.querySelector('#onebox-ai-sidebar')!
+  const original = localStorage.getItem('onebox:document-width')
+  const previous = localStorage.getItem('onebox:ai-sidebar-width')
+  try {
+    toggle()
+    await vi.waitFor(() => expect(sidebar.querySelector('.panel-divider')).toBeTruthy(), 2000)
+    const divider = sidebar.querySelector<HTMLElement>('.panel-divider')!
+    vi.spyOn(pane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 600))
+    const body = vi.spyOn(main, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 700, 600))
+    const panel = vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue(new DOMRect(700, 0, 400, 600))
+    divider.setPointerCapture = () => {}
+    divider.hasPointerCapture = () => false
+    const pointer = (type: string, clientX: number) => afterUiEvent(() => divider.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, button: 0, buttons: 1, clientX, bubbles: true, cancelable: true })))
+    pointer('pointerdown', 700)
+    pointer('pointermove', 760)
+    pointer('pointerup', 760)
+    expect(pane.style.getPropertyValue('--ai-document-limit')).toBe('700px')
+    expect(localStorage.getItem('onebox:ai-sidebar-width')).toBe('340')
+    body.mockReturnValue(new DOMRect(0, 0, 760, 600))
+    panel.mockReturnValue(new DOMRect(760, 0, 340, 600))
+    afterUiEvent(() => divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    expect(pane.style.getPropertyValue('--ai-document-limit')).toBe('700px')
+    expect(localStorage.getItem('onebox:ai-sidebar-width')).toBe('324')
+    expect(localStorage.getItem('onebox:document-width')).toBe(original)
+    toggle()
+    await vi.waitFor(() => expect(pane.style.getPropertyValue('--ai-document-limit')).toBe(''))
+  } finally {
+    if (previous === null) localStorage.removeItem('onebox:ai-sidebar-width')
+    else localStorage.setItem('onebox:ai-sidebar-width', previous)
+  }
+})
+
 it('opens and closes the AI sidebar of an empty document even if the window never answers', async () => {
   setup('')
   vi.mocked(desktopDocuments.open).mockResolvedValue({ id: 1, total: 1, readonly: false, version: '', blocks: [{ type: 'paragraph' }] })

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { dragDocument, dragFirst, share } from '../src/core/columns'
+import { dragAi, dragDocument, dragFirst, share } from '../src/core/columns'
 
 const frame = { x: 0, width: 0, full: false }
 const sizes: number[] = []
@@ -16,6 +16,15 @@ vi.mock('@tauri-apps/api/window', () => ({
 }))
 const { createWindowGrowth, fitSpan } = await import('../src/core/windowGrowth')
 const screen = { start: 0, size: 1440 }
+
+it('resizes AI within the available pane and leaves an overlaid document alone', () => {
+  expect(dragAi(1100, 340)).toEqual({ side: 340, document: 760 })
+  expect(dragAi(1100, 180)).toEqual({ side: 260, document: 840 })
+  expect(dragAi(1100, 900)).toEqual({ side: 700, document: 400 })
+  expect(dragAi(660, 340)).toEqual({ side: 260, document: 400 })
+  expect(dragAi(600, 340)).toEqual({ side: 340, document: undefined })
+  expect(dragAi(600, 700)).toEqual({ side: 600, document: undefined })
+})
 
 it('grows to the right, slides left at the edge and never past the screen', () => {
   expect(fitSpan({ start: 100, size: 900 }, screen, 1200)).toEqual({ start: 100, size: 1200 })

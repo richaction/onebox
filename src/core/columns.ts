@@ -1,6 +1,6 @@
 // The window holds up to three columns: the workspace, the document and a side panel. Each has a width of
-// its own, and the window is as wide as those that are open. A divider changes the column to its left, and
-// the window's right edge the last one. Only when the screen has no room left does the document give way.
+// its own. The workspace and browser dividers resize their left column. The AI divider resizes the
+// sidebar within the existing window.
 
 export const narrowestDocument = 400
 export const narrowestSide = 260
@@ -52,7 +52,14 @@ export function dragFirst(start: Columns, width: number, room: Room, least: numb
   return { first, window, content: window - first, document: share(window, first, start.document, start.side).document }
 }
 
-/** The divider right of the document. The panel keeps its width as long as the window can grow. */
+/** Below the two-column minimum the AI sidebar overlays the document. */
+export function dragAi(room: number, width: number) {
+  const overlay = room < narrowestDocument + narrowestSide
+  const side = clamp(width, Math.min(room, narrowestSide), overlay ? room : room - narrowestDocument)
+  return { side, document: overlay ? undefined : room - side }
+}
+
+/** The browser divider. The panel keeps its width as long as the window can grow. */
 export function dragDocument(start: Columns, width: number, room: Room) {
   const document = clamp(width, narrowestDocument, Math.max(narrowestDocument, room.most - start.first - narrowestSide))
   const window = room.fixed ? room.most : Math.min(start.first + document + start.side, room.most)

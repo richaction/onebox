@@ -1370,6 +1370,8 @@ body {
   min-width: 0;
   overflow: auto;
   padding: calc(var(--ob-page-padding-block) / 2) var(--ob-page-padding-inline) 48px;
+  --ai-gutter: max(0px, 100% - var(--ai-document-limit, 100%));
+  padding-inline-end: calc(var(--ob-page-padding-inline) + var(--ai-gutter));
   scrollbar-width: thin;
   scrollbar-color: var(--ob-scrollbar) transparent;
 }
@@ -1381,7 +1383,7 @@ body {
 }
 
 .editor-shell:has(> .document-outline) > .editor-scroll {
-  padding-inline-end: max(32px, var(--ob-page-padding-inline));
+  padding-inline-end: calc(max(32px, var(--ob-page-padding-inline)) + var(--ai-gutter));
 }
 
 .document-outline {

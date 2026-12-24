@@ -9,7 +9,7 @@ import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth, within } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
-import { dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, wechatWidth, type Columns, type Side } from './core/columns'
+import { dragAi, dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, wechatWidth, type Columns, type Side } from './core/columns'
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
@@ -411,7 +411,7 @@ export default function App() {
     }
     drag.last()
   }
-  // The panels report how far their edge moved left. That is what the document loses.
+  // The browser reports how far its edge moved left. That is what the document loses.
   const resizeSideBy = (delta: number) => {
     const drag = divider
     if (!drag) return
@@ -425,6 +425,35 @@ export default function App() {
     }
     drag.last()
   }
+  // Keep the reading width across successive drags. Space released by AI becomes right margin.
+  const [aiDocumentLimit, setAiDocumentLimit] = createSignal<number>()
+  const [aiWidth, setAiWidth] = createSignal(savedSideWidth('ai'))
+  let aiDrag: { room: number; side: number; main: number; width?: number } | undefined
+  createEffect(aiOpen, open => {
+    if (!open) {
+      aiDrag = undefined
+      setAiDocumentLimit(undefined)
+    }
+  })
+  const holdAiDivider = (taken: boolean) => {
+    if (taken) {
+      const { document: main, side } = columns()
+      aiDrag = { room: widthOf('.editor-document'), side, main: Math.min(main, aiDocumentLimit() ?? main) }
+    } else {
+      if (aiDrag?.width !== undefined) saveSideWidth('ai', aiDrag.width)
+      aiDrag = undefined
+    }
+  }
+  const resizeAiBy = (delta: number) => {
+    if (!aiDrag?.room) return
+    const next = dragAi(aiDrag.room, aiDrag.side + delta)
+    if (next.document !== undefined) {
+      setAiDocumentLimit(aiDrag.main)
+      setSidePin(next.document)
+    }
+    setAiWidth(next.side)
+    aiDrag.width = next.side
+  }
   if (desktop) {
     // The window opens as wide as the columns were left.
     onSettled(() => { if (!aiOpen()) void arrange(undefined, () => {}, undefined, false) })
@@ -436,8 +465,10 @@ export default function App() {
         if (fixed || disposed || arranging) return
         const { document: main, side: last } = columns()
         const side = currentSide()
-        if (side && side !== 'wechat') saveSideWidth(side, last)
-        else if (main) { documentWidth = main; saveDocumentWidth(main) }
+        if (side && side !== 'wechat') {
+          saveSideWidth(side, last)
+          if (side === 'ai') setAiWidth(last)
+        } else if (main) { documentWidth = main; saveDocumentWidth(main) }
       }), 300)
     }
     window.addEventListener('resize', resized)
@@ -2393,7 +2424,10 @@ export default function App() {
           <div ref={notePane} id="research-note" style={{ '--note-share': `${noteShare() * 100}%` }}
             inert={(panelOpen() && !splitSearch()) || !!selectionPreview()}
             class={['editor-current-content', { 'editor-current-content-covered': (panelOpen() && !splitSearch()) || !!selectionPreview() }]}>
-            <div class="editor-document" style={{ '--wechat-width': `${wechatWidth}px` }} inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
+            <div class="editor-document" style={{
+              '--wechat-width': `${wechatWidth}px`, '--ai-width': `${aiWidth()}px`,
+              '--ai-document-limit': aiDocumentLimit() ? `${aiDocumentLimit()}px` : undefined,
+            }} inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
               <div class="editor-document-main">
                 <Show when={path()}>
@@ -2475,7 +2509,7 @@ export default function App() {
                   editor={() => loading() || document !== path() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}
-                  onResizing={holdDivider} onResizeBy={resizeSideBy} />}
+                  onResizing={holdAiDivider} onResizeBy={resizeAiBy} />}
               </For>
             </div>
             <Show when={!openingEntry() && preview()}>

@@ -7,6 +7,7 @@
 }
 
 .editor-document {
+  --ai-width: 306px;
   container-name: editor-document;
   overflow: clip;
   --file-toolbar-inset: 12px;
@@ -58,7 +59,6 @@
 
 .ai-sidebar {
   --ai-accent: light-dark(#315588, #acc7f5);
-  --ai-width: 306px;
 
   position: relative;
   box-sizing: border-box;
@@ -89,6 +89,8 @@
 .wechat-panel { position: relative; flex: none; box-sizing: border-box; width: min(100%, var(--wechat-width)); }
 
 @container editor-document (width < 660px) {
+  .side-pinned .editor-document-main:has(~ .ai-sidebar:not([inert])) { flex: 1; }
+  .side-pinned .ai-sidebar:not([inert]) { min-width: 0; }
   .wechat-panel { position: absolute; z-index: 4; inset: 0 0 0 auto; }
   .ai-sidebar {
     --ai-overlay-width: min(100%, var(--ai-width));
