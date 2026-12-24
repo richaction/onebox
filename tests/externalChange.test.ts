@@ -646,31 +646,16 @@ it('previews the current Markdown in the WeChat sidebar and applies a theme acro
   const separator = element.querySelector('.markdown-export-menu > [role="separator"]')
   expect(separator?.previousElementSibling).toBe(button('PDF'))
   expect(separator?.nextElementSibling).toBe(button('公众号'))
-  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return new DOMRect(0, 0, this.classList.contains('editor-document-main') ? 772 : this.classList.contains('wechat-panel') ? 576 : 1348, 400)
-  })
-  const windowWidth = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1600)
+  localStorage.setItem('onebox:wechat-width', '576')
   afterUiEvent(() => button('公众号').click())
   const paper = () => element.querySelector('.wechat-page')?.shadowRoot?.firstElementChild
   await vi.waitFor(() => expect(paper()?.textContent).toContain('第一版'))
-  // The document keeps its width beside the panel.
   const app = element.querySelector<HTMLElement>('.app')!
-  await vi.waitFor(() => expect(app.classList.contains('side-pinned')).toBe(true))
-  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('772px')
-  // The divider changes the document. The panel, as the last column, takes what the window has left.
-  const divider = element.querySelector<HTMLElement>('.wechat-panel .panel-divider')!
-  Object.assign(divider, { setPointerCapture() {}, hasPointerCapture: () => true, releasePointerCapture() {} })
-  const pointer = (type: string, clientX: number, buttons = 1) => afterUiEvent(() => divider.dispatchEvent(
-    new PointerEvent(type, { pointerId: 1, button: 0, buttons, clientX, bubbles: true, cancelable: true })))
-  pointer('pointerdown', 600)
-  pointer('pointermove', 540)
-  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('712px')
-  // The panel keeps at least 260px.
-  pointer('pointermove', 1000)
-  expect(app.style.getPropertyValue('--side-pinned-main')).toBe('1088px')
-  pointer('pointerup', 1000, 0)
-  rect.mockRestore()
-  windowWidth.mockRestore()
+  const documentPane = element.querySelector<HTMLElement>('.editor-document')!
+  expect(documentPane.style.getPropertyValue('--wechat-width')).toBe('400px')
+  expect(app.classList.contains('side-pinned')).toBe(false)
+  expect(element.querySelector('.wechat-panel .panel-divider')).toBeNull()
+  localStorage.removeItem('onebox:wechat-width')
   const original = paper()!.innerHTML
   const trigger = element.querySelector<HTMLButtonElement>('.theme-picker-trigger')!
   expect(trigger.textContent).toBe('摸鱼绿')

@@ -9,7 +9,7 @@ import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth, within } from './core/windowGrowth'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
-import { dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, type Columns, type Side } from './core/columns'
+import { dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, wechatWidth, type Columns, type Side } from './core/columns'
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
@@ -294,7 +294,7 @@ export default function App() {
 
   // The columns and who gives way when there is no room: see core/columns.ts.
   const windowGrowth = desktop ? createWindowGrowth(mac ? (x, width) => invoke('place_window', { x, width }) : undefined) : undefined
-  // With a panel open the document has a fixed width and the panel takes the rest. Otherwise the document does.
+  // Only resizable panels take the extra width. Beside the fixed WeChat preview the document grows.
   const [sidePin, setSidePin] = createSignal<number>()
   // Holds document and panel at their width while the window follows a divider or the workspace slides.
   const [contentHold, setContentHold] = createSignal<number>()
@@ -433,7 +433,7 @@ export default function App() {
         if (fixed || disposed || arranging) return
         const { document: main, side: last } = columns()
         const side = currentSide()
-        if (side) saveSideWidth(side, last)
+        if (side && side !== 'wechat') saveSideWidth(side, last)
         else if (main) { documentWidth = main; saveDocumentWidth(main) }
       }), 300)
     }
@@ -2308,7 +2308,7 @@ export default function App() {
   )
 
   return (
-    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined, 'side-instant': sideInstant(), 'content-held': contentHold() !== undefined, 'first-sliding': firstSliding() }]}
+    <main class={['app', { 'workspace-open': desktop && sidebarVisible(), 'workspace-resizing': resizingSidebar(), 'side-pinned': sidePin() !== undefined && !wechat(), 'side-instant': sideInstant(), 'content-held': contentHold() !== undefined, 'first-sliding': firstSliding() }]}
       style={{ '--workspace-preferred-width': `${sidebarWidth()}px`, '--side-pinned-main': `${sidePin() ?? 0}px`, '--held-content': `${contentHold() ?? 0}px`, '--traffic-light-center': titleBarButtonCenter() }}>
       <Show when={desktop}>
         <header class={['window-bar', { 'window-bar-mac': mac }]} inert={selectionFilePreviewOpen()}>
@@ -2368,7 +2368,7 @@ export default function App() {
           <div ref={notePane} id="research-note" style={{ '--note-share': `${noteShare() * 100}%` }}
             inert={(panelOpen() && !splitSearch()) || !!selectionPreview()}
             class={['editor-current-content', { 'editor-current-content-covered': (panelOpen() && !splitSearch()) || !!selectionPreview() }]}>
-            <div class="editor-document" inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
+            <div class="editor-document" style={{ '--wechat-width': `${wechatWidth}px` }} inert={!!preview() || !!openingEntry() || emptyAfterDeletion()}
               hidden={!!preview() || !!openingEntry() || emptyAfterDeletion()}>
               <div class="editor-document-main">
                 <Show when={path()}>
@@ -2439,7 +2439,7 @@ export default function App() {
                 />
               </div>
               <Show when={wechat()}>{current => <Loading fallback={<aside class="wechat-panel">{t('Loading WeChat layout…')}</aside>}><WechatPreview path={current().path} doc={current().doc}
-                close={closeWechat} onResizing={holdDivider} onResizeBy={resizeSideBy} /></Loading>}</Show>
+                close={closeWechat} /></Loading>}</Show>
               <Show when={browser()}>{(current) => <BrowserPanel request={current().request} source={current().source}
                 onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}

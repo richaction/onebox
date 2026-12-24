@@ -1025,7 +1025,6 @@ export const zhCN = {
   'Article copied. Paste it into a WeChat draft.': '已复制正文，可粘贴到公众号草稿箱',
   'Copy failed · ': '复制失败 · ',
   'WeChat preview': '公众号预览',
-  'Resize WeChat preview': '调整正文与公众号预览的分界',
   'Copy article': '复制正文',
   'Local images': '本地配图',
   'Copy or save images separately': '单独复制或保存配图',

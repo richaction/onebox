@@ -81,11 +81,15 @@
 /* While the window resizes for a side panel the document keeps its width and the panel takes the rest. */
 .side-pinned .editor-document-main { flex: 0 1 var(--side-pinned-main); }
 /* The panel absorbs window resizing; the document only gives way once the panel is at its minimum. */
-.side-pinned :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { flex: 1 1 0; min-width: 260px; }
+.side-pinned :is(.ai-sidebar:not([inert]), .browser-panel) { flex: 1 1 0; min-width: 260px; }
 /* While the window opens or closes a panel, the panel may shrink to nothing. */
-.side-pinned.side-instant :is(.ai-sidebar:not([inert]), .wechat-panel, .browser-panel) { min-width: 0; }
+.side-pinned.side-instant :is(.ai-sidebar:not([inert]), .browser-panel) { min-width: 0; }
+
+/* Reserve the same phone preview width while the WeChat layout loads. */
+.wechat-panel { position: relative; flex: none; box-sizing: border-box; width: min(100%, var(--wechat-width)); }
 
 @container editor-document (width < 660px) {
+  .wechat-panel { position: absolute; z-index: 4; inset: 0 0 0 auto; }
   .ai-sidebar {
     --ai-overlay-width: min(100%, var(--ai-width));
     position: absolute;

@@ -7,7 +7,7 @@ import { layoutInput } from '../src/export/gzhLayout'
 
 function fixture() {
   const body = document.createElement('article')
-  body.innerHTML = '<h2>章节<strong>标题</strong></h2><p>++重点++与==高亮==</p><p><img alt="配图" src="data:image/png;base64,AQ=="></p><pre><code>字面量 ++code++</code></pre>'
+  body.innerHTML = '<h2>章节<strong>标题</strong></h2><p>++重点++与==高亮==</p><p><img alt="配图" src="data:image/png;base64,AQ=="></p><pre><code><span style="color:#773ba3">字面量</span> ++code++</code></pre>'
   return body
 }
 
@@ -22,6 +22,10 @@ describe('公众号排版', () => {
     expect(result.textContent).toContain('重点与高亮')
     expect(result.textContent).not.toMatch(/\{\{|CHAPTER ONE/)
     expect(result.querySelector('code')?.textContent).toBe('字面量 ++code++')
+    const block = result.querySelector('pre')!
+    expect(block.style.backgroundColor).toBe('#f6f8fa')
+    expect(block.style.color).toBe('#24292f')
+    expect(block.querySelector<HTMLElement>('code > span')?.style.color).toBe('#773ba3')
     expect(result.querySelector('img')?.alt).toBe('配图')
     expect(body.textContent).toContain('++重点++')
   })

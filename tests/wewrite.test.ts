@@ -16,6 +16,23 @@ async function preview(md: string, theme = 'moyu-green') {
 }
 
 describe('WeWrite article layout', () => {
+  it('keeps wide tables scrollable independently of the WeChat article after copying', async () => {
+    const article = await preview([
+      '前文', '', '| 项目名称 | 本季度实际销售收入 | 上季度实际销售收入 | 同比增长率 |',
+      '| --- | --- | --- | --- |', '| 订阅 | 120 万元 | 100 万元 | 20% |', '', '下文',
+    ].join('\n'))
+    const table = article.querySelector('table')!
+    const wrap = table.parentElement!
+    expect(wrap.tagName).toBe('SECTION')
+    expect(wrap.style.overflowX).toBe('auto')
+    expect(wrap.style.maxWidth).toBe('100%')
+    expect(wrap.previousElementSibling?.textContent).toBe('前文')
+    expect(wrap.nextElementSibling?.textContent).toBe('下文')
+    expect(table.style.width).toBe('max-content')
+    expect(table.style.minWidth).toBe('100%')
+    expect(table.style.tableLayout).toBe('auto')
+    expect(table.rows[1].cells[3].textContent).toBe('20%')
+  })
   it('exports circled list numbers, with independent nested and continued numbering', async () => {
     const article = await preview([
       '1. 第一步', '2. 第二步', '   1. 嵌套步骤', '   2. 下一步骤', '3. 第三步',

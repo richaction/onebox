@@ -7,9 +7,9 @@ export const narrowestSide = 260
 export type Side = 'ai' | 'wechat' | 'browser'
 
 // The WeChat preview fits a 375px phone page, the browser a page's desktop layout.
-const sides: Record<Side, { key: string; initial: number; least: number }> = {
+export const wechatWidth = 400
+const sides: Record<Exclude<Side, 'wechat'>, { key: string; initial: number; least: number }> = {
   ai: { key: 'onebox:ai-sidebar-width', initial: 306, least: narrowestSide },
-  wechat: { key: 'onebox:wechat-width', initial: 400, least: 320 },
   browser: { key: 'onebox:browser-width', initial: 720, least: 360 },
 }
 const documentKey = 'onebox:document-width'
@@ -23,8 +23,8 @@ function saved(key: string, least: number) {
 function save(key: string, width: number) {
   try { localStorage.setItem(key, String(Math.round(width))) } catch { /* Keep the session width. */ }
 }
-export const savedSideWidth = (side: Side) => saved(sides[side].key, sides[side].least) ?? sides[side].initial
-export const saveSideWidth = (side: Side, width: number) => save(sides[side].key, Math.max(sides[side].least, width))
+export const savedSideWidth = (side: Side) => side === 'wechat' ? wechatWidth : saved(sides[side].key, sides[side].least) ?? sides[side].initial
+export const saveSideWidth = (side: keyof typeof sides, width: number) => save(sides[side].key, Math.max(sides[side].least, width))
 export const savedDocumentWidth = () => saved(documentKey, narrowestDocument)
 export const saveDocumentWidth = (width: number) => save(documentKey, Math.max(narrowestDocument, width))
 

@@ -162,8 +162,18 @@ export function applyGzh(article: HTMLElement, theme: WechatTheme, library: stri
   renderMarks(article, underline, theme.paper)
   for (const mark of article.querySelectorAll<HTMLElement>('u')) mark.style.cssText = underline + ';text-decoration:none'
   for (const mark of article.querySelectorAll<HTMLElement>('mark,s,del')) mark.style.cssText = 'background:' + theme.paper + ';text-decoration:none;color:inherit'
-  for (const code of article.querySelectorAll('pre')) code.style.cssText = 'background:#20242a;color:#f4f4f5;padding:14px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px'
-  for (const table of article.querySelectorAll('table')) table.style.cssText = 'width:100%;border-collapse:collapse;table-layout:fixed;overflow-wrap:anywhere'
-  for (const cell of article.querySelectorAll<HTMLElement>('td,th')) cell.style.cssText = 'padding:6px;border:1px solid #d4d4d4'
+  for (const code of article.querySelectorAll('pre')) code.style.cssText = 'background:#f6f8fa;color:#24292f;border:1px solid #e1e5ea;padding:13px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px'
+  // Keep horizontal scrolling local to each table, including after copying the article.
+  for (const table of article.querySelectorAll('table')) {
+    let wrap = table.parentElement!
+    if (!wrap.classList.contains('table-wrap')) {
+      wrap = doc.createElement('section')
+      table.replaceWith(wrap)
+      wrap.append(table)
+    }
+    wrap.style.cssText = 'max-width:100%;overflow-x:auto'
+    table.style.cssText = 'width:max-content;min-width:100%;max-width:none;border-collapse:collapse;table-layout:auto'
+  }
+  for (const cell of article.querySelectorAll<HTMLElement>('td,th')) cell.style.cssText = 'padding:6px;border:1px solid #d4d4d4;max-width:18em;overflow-wrap:break-word'
   for (const p of article.querySelectorAll<HTMLElement>('td p,th p,li p')) p.style.cssText += ';padding:0;margin:0'
 }

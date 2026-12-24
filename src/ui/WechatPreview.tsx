@@ -10,7 +10,6 @@ import { prepareWechat, renderWechat, wechatImagePng, wechatThemes, type WechatT
 import { skillFile, themeLibrary } from '../export/gzh'
 import WechatPaper from './WechatPaper'
 import WechatThemePicker from './WechatThemePicker'
-import PanelDivider from './PanelDivider'
 import './wechatPreview.css'
 
 const themeKey = 'onebox.wechat.theme'
@@ -23,8 +22,6 @@ export default function WechatPreview(props: {
   doc: DocNode
   path: string
   close: () => void
-  onResizing?: (resizing: boolean) => void
-  onResizeBy?: (delta: number) => void
 }) {
   const [theme, setTheme] = createSignal<WechatTheme>(lastTheme())
   const [prepared, setPrepared] = createSignal<{ doc: DocNode; path: string; body: HTMLElement }>()
@@ -112,10 +109,6 @@ export default function WechatPreview(props: {
   }
   return <aside class="wechat-panel" aria-label={t('WeChat preview')} data-activate-on-release
     onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); props.close() } }}>
-    <Show when={props.onResizing && props.onResizeBy}>
-      <PanelDivider label={t('Resize WeChat preview')} onResizing={(resizing) => props.onResizing?.(resizing)}
-        onResizeBy={(delta) => props.onResizeBy?.(delta)} />
-    </Show>
     <header>
       <h2>{t('WeChat preview')}</h2>
       <WechatThemePicker theme={theme()} choose={choose} />
