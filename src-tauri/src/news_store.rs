@@ -50,6 +50,10 @@ pub enum Request {
     XReview {
         review: Value,
     },
+    /// Whom the reader follows on X, with the last scores. One document, replaced as a whole.
+    XFollowing {
+        following: Value,
+    },
 }
 
 /// An account the reader added, removed or rated. Unset fields are left to the built-in list.
@@ -118,7 +122,8 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             name TEXT, followers INTEGER, updated INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS x_records(slot INTEGER PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS x_reviews(at INTEGER PRIMARY KEY, data TEXT NOT NULL);")?;
+        CREATE TABLE IF NOT EXISTS x_reviews(at INTEGER PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS x_following(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);")?;
     let known = db.prepare("SELECT name FROM pragma_table_info('x_accounts')")?
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>>>()?;
@@ -346,6 +351,18 @@ pub(crate) fn load_x(db: &Connection, slot: i64) -> Result<Value> {
     })?)
 }
 
+pub(crate) fn following(db: &Connection) -> Result<Value> {
+    db.query_row("SELECT data FROM x_following", [], |r| r.get::<_, String>(0)).optional()?.map_or(Ok(Value::Null), decode)
+}
+
+pub(crate) fn save_following(db: &Connection, following: &Value) -> Result<()> {
+    if !following["at"].is_i64() || !following["accounts"].is_array() {
+        return Err(invalid());
+    }
+    db.execute("INSERT OR REPLACE INTO x_following VALUES(1,?)", [following.to_string()])?;
+    Ok(())
+}
+
 pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
     match request {
         Request::Open { legacy, since } => {
@@ -442,7 +459,7 @@ pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             let records = documents(db, "x_records", newest - 35 * 86_400_000)?;
             let mut reviews = documents(db, "x_reviews", 0)?;
             reviews.truncate(20);
-            return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts,"records":records,"reviews":reviews}));
+            return Ok(json!({"slots":slots,"recent":recent,"accounts":accounts,"records":records,"reviews":reviews,"following":following(db)?}));
         }
         Request::XAccounts { accounts } => {
             let tx = db.transaction()?;
@@ -457,25 +474,32 @@ pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             let at = review["at"].as_i64().filter(|_| review["scores"].is_array()).ok_or_else(invalid)?;
             db.execute("INSERT OR REPLACE INTO x_reviews VALUES(?,?)", params![at, review.to_string()])?;
         }
+        Request::XFollowing { following } => save_following(db, &following)?,
         Request::XSearch { query } => {
             // Search what is shown, not the field names, links and counts around it.
             let mut statement = db.prepare(
-                "SELECT b.slot, i.value FROM x_briefs b, json_each(b.data,'$.items') i
+                "SELECT slot, value, part FROM (
+                SELECT b.slot, i.value, 0 part, i.key FROM x_briefs b, json_each(b.data,'$.items') i
                 WHERE instr(lower(concat_ws(char(10), i.value->>'title', i.value->>'overview', i.value->>'points',
                     i.value->>'reason', i.value->>'action')), lower(?1))
                   OR EXISTS(SELECT 1 FROM json_each(i.value,'$.posts') p WHERE instr(lower(concat_ws(char(10),
                     p.value->>'name', '@' || (p.value->>'handle'), p.value->>'text')), lower(?1)))
-                ORDER BY b.slot DESC, i.key LIMIT 200",
+                UNION ALL
+                SELECT b.slot, i.value, 1, i.key FROM x_briefs b, json_each(b.data,'$.mine.items') i
+                WHERE instr(lower(concat_ws(char(10), i.value->>'summary', i.value->>'points', i.value->>'$.post.name',
+                    '@' || (i.value->>'$.post.handle'), i.value->>'$.post.text')), lower(?1)))
+                ORDER BY slot DESC, part, key LIMIT 200",
             )?;
             let mut found: Vec<Value> = Vec::new();
             let mut rows = statement.query([query])?;
             while let Some(row) = rows.next()? {
                 let slot: i64 = row.get(0)?;
                 if found.last().is_none_or(|group| group["slot"] != slot) {
-                    found.push(json!({"slot":slot,"items":[]}));
+                    found.push(json!({"slot":slot,"items":[],"mine":[]}));
                 }
                 let item = decode(row.get(1)?)?;
-                found.last_mut().and_then(|group| group["items"].as_array_mut()).ok_or_else(invalid)?.push(item);
+                let part = if row.get::<_, i64>(2)? == 1 { "mine" } else { "items" };
+                found.last_mut().and_then(|group| group[part].as_array_mut()).ok_or_else(invalid)?.push(item);
             }
             return Ok(json!(found));
         }
@@ -580,6 +604,28 @@ mod tests {
         assert_eq!(find("要点一"), [(2, 1), (1, 2)]);
         assert_eq!(find("likes"), []);
         assert_eq!(find("%"), []);
+    }
+
+    #[test]
+    fn keeps_the_following_list_and_finds_its_posts() {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        let mut send = |request: Value| execute(&mut db, serde_json::from_value(request).unwrap());
+        assert_eq!(send(json!({"action":"xOpen"})).unwrap()["following"], Value::Null);
+        assert!(send(json!({"action":"xFollowing","following":{"accounts":[]}})).is_err());
+        for at in 1..=2 {
+            send(json!({"action":"xFollowing","following":{"at":at,"me":"me","accounts":[{"handle":"dotey"}]}})).unwrap();
+        }
+        assert_eq!(send(json!({"action":"xOpen"})).unwrap()["following"]["at"], 2);
+        send(json!({"action":"xSave","brief":{"slot":5,"items":[{"title":"编译器","posts":[]}],
+            "mine":{"items":[{"summary":"讲编译器的长文","post":{"name":"宝玉","handle":"dotey","text":"original words"}}]}}})).unwrap();
+        let found = send(json!({"action":"xSearch","query":"编译器"})).unwrap();
+        assert_eq!((found[0]["items"].as_array().unwrap().len(), found[0]["mine"].as_array().unwrap().len()), (1, 1));
+        for query in ["ORIGINAL", "@dotey", "宝玉"] {
+            let found = send(json!({"action":"xSearch","query":query})).unwrap();
+            assert_eq!(found[0]["items"], json!([]));
+            assert_eq!(found[0]["mine"][0]["summary"], "讲编译器的长文");
+        }
     }
 
     #[test]

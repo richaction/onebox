@@ -6,10 +6,10 @@ import type { DailyNews } from '../io/dailyNews'
 import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
 import { showAccountReview } from './XAccountReview'
-import { addXAccounts } from './AddXAccounts'
+import { showFollowingReview } from './FollowingReview'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
-import { editXAccounts, XBriefView } from './XBrief'
+import { XBriefView } from './XBrief'
 import { createReadingPlaces, holdCard } from './readingPlaces'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import './dailyNews.css'
@@ -188,8 +188,7 @@ export default function DailyNewsPanel(props: {
         queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
       } })
       items.push({ label: t('Account scores'), run: () => showAccountReview(x, props.open) })
-      items.push({ label: t('Add X accounts'), run: () => addXAccounts(x) })
-      items.push({ label: t('Manage X accounts'), run: () => editXAccounts(x) })
+      if (x.mine.list()) items.push({ label: t('Accounts I follow on X'), run: () => showFollowingReview(x, props.open) })
       return items
     }
     if (!news.busy() && current()?.slot === news.editions()[0]?.slot) items.push({ label: t('Refresh trends'), run: () => { setReading(undefined); news.refresh() } })

@@ -1,7 +1,7 @@
 //! One portable file with every saved brief, the X accounts and their ratings, what searches found,
 //! and what the window itself keeps: research reports and settings.
 //! Restoring merges: it adds what is missing and never drops what is already here.
-use crate::news_store::{accounts, connect, decode, documents, invalid, load, load_x, save_accounts, store, Account};
+use crate::news_store::{accounts, connect, decode, documents, following, invalid, load, load_x, save_accounts, save_following, store, Account};
 use crate::source_store::{self, Library};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension, Result};
@@ -31,7 +31,7 @@ fn collect(db: &mut Connection) -> Result<Value> {
         .map(|slot| load_x(&tx, slot))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"format":FORMAT,"version":1,"editions":editions,"xBriefs":briefs,"accounts":accounts(&tx)?,
-        "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?}))
+        "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?,"xFollowing":following(&tx)?}))
 }
 
 fn stories(edition: &Value) -> impl Iterator<Item = &Value> {
@@ -85,6 +85,18 @@ fn valid_brief(brief: &Value) -> bool {
                     && item["posts"].as_array().is_some_and(|posts| !posts.is_empty() && posts.iter().all(post))
             })
         })
+        // Briefs from before the reader's own accounts do not have this part.
+        && (brief["mine"].is_null() || brief["mine"]["items"].as_array().is_some_and(|items| {
+            items.iter().all(|item| post(&item["post"])
+                && item["post"]["media"].as_array().into_iter().flatten()
+                    .all(|media| media["image"].as_str().is_some_and(|url| url.starts_with("https://pbs.twimg.com/"))))
+        }))
+}
+
+fn valid_following(list: &Value) -> bool {
+    list["at"].is_i64() && list["accounts"].as_array().is_some_and(|rows| rows.iter().all(|row| {
+        row["handle"].as_str().is_some_and(|name| !name.is_empty() && name.len() <= 15 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    }))
 }
 
 fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Result<Value> {
@@ -138,6 +150,11 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
             let at = row[time].as_i64().filter(|_| row[body].is_object() || row[body].is_array()).ok_or_else(invalid)?;
             tx.execute(&format!("INSERT OR IGNORE INTO {table} VALUES(?,?)"), params![at, row.to_string()])?;
         }
+    }
+    if let Some(list) = backup.get("xFollowing").filter(|list| !list.is_null()) {
+        if !valid_following(list) { return Err(invalid()) }
+        // A list is a snapshot of the X account. The newer one is right.
+        if following(&tx)?["at"].as_i64().is_none_or(|at| at < list["at"].as_i64().unwrap_or(0)) { save_following(&tx, list)?; }
     }
     let changed = save_accounts(&tx, people)?;
     let added = source_store::import(&found, library)?;

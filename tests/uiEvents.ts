@@ -1,5 +1,6 @@
 import { flush } from 'solid-js'
 import { vi } from 'vitest'
+import { defaultAccounts } from '../src/core/xBrief'
 
 // Synthetic test input runs in a single task. Commit Solid's staged DOM changes
 // before inspecting the result or sending the next user event.
@@ -22,3 +23,7 @@ export function scrollStories(host: Element, top: number) {
   scroller.scrollTop = top
   afterUiEvent(() => scroller.dispatchEvent(new Event('scroll')))
 }
+
+/** An account list with these and none of the built-in ones. */
+export const onlyAccounts = (handles: string[]) => [...handles.map(handle => ({ handle, following: true, updated: 1 })),
+  ...defaultAccounts.map(handle => ({ handle, following: false, updated: 1 }))]

@@ -91,6 +91,7 @@ mod platform {
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_POST: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_FOLLOWING: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -440,6 +441,57 @@ mod platform {
         Ok(Some(state["post"].take()))
     }
 
+    /// Runs one of our scripts in a view and returns the text it answers with.
+    async fn run(app: &AppHandle, slot: Slot, source: String) -> Result<Option<String>, String> {
+        let (send, receive) = oneshot::channel();
+        on_main(app, move |_| slot.with(|slot| {
+            let view = slot.borrow();
+            let Some(view) = view.as_ref() else { return };
+            let send = RefCell::new(Some(send));
+            let handler = block2::RcBlock::new(move |value: *mut objc2::runtime::AnyObject, _: *mut objc2_foundation::NSError| {
+                let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string());
+                if let Some(send) = send.borrow_mut().take() { let _ = send.send(text); }
+            });
+            unsafe { view.web.evaluateJavaScript_completionHandler(&NSString::from_str(&source), Some(&handler)) };
+        })).await?;
+        Ok(tokio::time::timeout(std::time::Duration::from_secs(5), receive).await.ok().and_then(Result::ok).flatten())
+    }
+
+    // The reader's own account pages: whom they follow, and leaving one of them. One at a time,
+    // in a view of its own, and only when the reader asks for it.
+    async fn x_account<T>(app: &AppHandle, page: &str, source: String, every: u64, patience: u64,
+        mut read: impl FnMut(serde_json::Value) -> Option<Result<T, String>>) -> Result<T, String> {
+        static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _lock = BUSY.lock().await;
+        load_with(app.clone(), Url::parse(page).map_err(|e| e.to_string())?, None, &X_FOLLOWING, None).await?;
+        let mut last = std::time::Instant::now();
+        let result = loop {
+            tokio::time::sleep(std::time::Duration::from_millis(every)).await;
+            if let Some(state) = run(app, &X_FOLLOWING, source.clone()).await.unwrap_or(None).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) {
+                if state["login"] == true { break Err("site-login:x".into()) }
+                last = std::time::Instant::now();
+                if let Some(result) = read(state) { break result }
+            }
+            if last.elapsed().as_secs() >= patience { break Err("X 页面没有响应，请稍后再试".into()) }
+        };
+        on_main(app, |_| clear_search(&X_FOLLOWING)).await?;
+        result
+    }
+
+    pub async fn x_following(app: &AppHandle, progress: impl Fn(u64)) -> Result<serde_json::Value, String> {
+        let started = std::time::Instant::now();
+        x_account(app, "https://x.com/home", include_str!("x-following.js").into(), 600, 30, |state| {
+            progress(state["count"].as_u64().unwrap_or(0));
+            if state["done"] == true { return Some(Ok(state)) }
+            (started.elapsed().as_secs() > 600).then(|| Err("读取关注列表超时，请稍后再试".into()))
+        }).await
+    }
+
+    pub async fn x_unfollow(app: &AppHandle, handle: &str) -> Result<serde_json::Value, String> {
+        let source = format!("window.__oneboxUnfollow = '{handle}';\n{}", include_str!("x-unfollow.js"));
+        x_account(app, &format!("https://x.com/{handle}"), source, 300, 25, |state| Some(Ok(state))).await
+    }
+
     // Read a question or search page for the daily brief. It has a view of its
     // own, so a background brief never takes over the user's search.
     pub async fn topic(app: AppHandle, url: Url) -> Result<Option<String>, String> {
@@ -724,6 +776,30 @@ pub(crate) async fn x_post(app: &AppHandle, page: &str, article: bool, stop: &st
     { let _ = (app, page, article, stop); Ok(None) }
 }
 
+/// Whom the signed-in reader follows on X, read from their own Following page.
+#[tauri::command]
+pub async fn x_following(app: AppHandle, updates: tauri::ipc::Channel<u64>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    return platform::x_following(&app, move |count| { let _ = updates.send(count); }).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, updates); Err("当前平台不支持读取关注列表".into()) }
+}
+
+fn x_handle(handle: &str) -> bool {
+    !handle.is_empty() && handle.len() <= 15 && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Unfollows one account the reader chose, in their own X session.
+#[tauri::command]
+pub async fn x_unfollow(app: AppHandle, handle: String) -> Result<serde_json::Value, String> {
+    // The handle becomes part of an address and of a script.
+    if !x_handle(&handle) { return Err("Invalid account".into()) }
+    #[cfg(target_os = "macos")]
+    return platform::x_unfollow(&app, &handle).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Err("当前平台不支持取消关注".into()) }
+}
+
 fn topic_url(href: &str) -> Result<Url, String> {
     let url = parse(href)?;
     let query: Vec<_> = url.query_pairs().collect();
@@ -793,6 +869,12 @@ mod tests {
             "https://user@x.com/a/status/3", "https://x.com/a/status/3?token=a", "https://www.zhihu.com/question/2"] {
             assert!(source_url(denied).is_err());
         }
+    }
+
+    #[test]
+    fn unfollows_only_plain_handles() {
+        for handle in ["dotey", "alexalbert__", "a"] { assert!(x_handle(handle)) }
+        for handle in ["", "a/b", "a'b", "a\\", "名字", "sixteen_letters_"] { assert!(!x_handle(handle), "{handle}") }
     }
 
     #[test]

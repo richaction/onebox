@@ -1,14 +1,13 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { accountWeights, candidates, defaultAccounts, editAccounts, findAccounts, fitTexts, followed, mergeAccounts, parseAccounts, readItems, readSince, type Timeline } from '../src/core/xBrief'
+import { accountWeights, candidates, defaultAccounts, fitTexts, followed, mergeAccounts, readItems, readSince, type Timeline } from '../src/core/xBrief'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
 import { announceRestore } from '../src/io/newsBackup'
-import { addXAccounts } from '../src/ui/AddXAccounts'
 import DailyNewsPanel from '../src/ui/DailyNews'
-import { afterUiEvent, layStoriesOut, scrollStories } from './uiEvents'
+import { afterUiEvent, layStoriesOut, onlyAccounts, scrollStories } from './uiEvents'
 
 const now = new Date(2026, 11, 23, 9).getTime()
 const hour = 3600000
@@ -61,10 +60,7 @@ it('lets short posts leave their share of the request to long ones', () => {
 it('stores only changes to the built-in accounts', () => {
   expect(defaultAccounts).toHaveLength(100)
   expect(new Set(defaultAccounts.map(name => name.toLowerCase())).size).toBe(100)
-  const { handles, invalid } = parseAccounts('@one\nhttps://x.com/two/\nONE, not-a-handle')
-  expect([handles, invalid]).toEqual([['one', 'two'], ['not-a-handle']])
-  const edited = editAccounts([], [...defaultAccounts.slice(1), 'one'], 5)
-  expect(edited).toEqual([{ handle: 'one', following: true, by: 'manual', trial: 0, updated: 5 }, { handle: defaultAccounts[0], following: false, by: 'manual', trial: 0, updated: 5 }])
+  const edited = [{ handle: 'one', following: true, updated: 5 }, { handle: defaultAccounts[0], following: false, updated: 5 }]
   expect(followed(edited)).toEqual([...defaultAccounts.slice(1), 'one'])
   // Another copy of the list: the newer change of each account wins, and keeps what it does not mention.
   const merged = mergeAccounts([...edited, { handle: 'two', following: true, name: 'Two', updated: 9 }],
@@ -102,7 +98,7 @@ function mount(signedIn = true) {
   let x!: XBriefs
   let news!: DailyNews
   localStorage.setItem('onebox.daily-news.tab', 'x')
-  localStorage.setItem('onebox.x-accounts', JSON.stringify(editAccounts([], ['alice', 'bob', 'carol'], 1)))
+  localStorage.setItem('onebox.x-accounts', JSON.stringify(onlyAccounts(['alice', 'bob', 'carol'])))
   dispose = render(() => {
     news = createDailyNews()
     x = createXBriefs(news.session)
@@ -189,61 +185,16 @@ it('makes three briefs a day without repeating posts, and tells GPT what was cov
   expect(host.querySelectorAll<HTMLButtonElement>('nav button')[2].disabled).toBe(true)
 })
 
-it('finds accounts in whatever is pasted, and nothing that only looks like one', () => {
-  const names = (text: string) => findAccounts(text).map(item => item.handle ?? 'post ' + item.post)
-  expect(names('https://x.com/dotey?s=21&t=abc')).toEqual(['dotey'])
-  expect(names('看看这个 x.com/simonw/status/2135105357316071447/photo/1，还有twitter.com/karpathy。')).toEqual(['simonw', 'karpathy'])
-  expect(names('https://x.com/i/status/2135105357316071447')).toEqual(['post 2135105357316071447'])
-  expect(names('https://x.com/intent/follow?screen_name=levelsio')).toEqual(['levelsio'])
-  expect(names('宝玉\n@dotey\nPrompt Engineer, ex-＠Microsoft\n@DOTEY')).toEqual(['dotey', 'Microsoft'])
-  expect(names('me@example.org https://medium.com/@someone netflix.com/title https://x.com/home @user.bsky.social')).toEqual([])
-  expect(names('dotey, op7418\nvista8')).toEqual(['dotey', 'op7418', 'vista8'])
-  expect(names('这是一段没有账号的话 with words')).toEqual([])
-  expect(findAccounts('@dotey https://x.com/dotey')).toEqual([{ handle: 'dotey', sure: true, post: undefined }])
-})
-
-it('shows who the pasted accounts are, adds the chosen ones and saves them to the database', async () => {
+it('moves accounts kept by an earlier version into the database', async () => {
   vi.spyOn(xStore, 'enabled').mockReturnValue(true)
   localStorage.setItem('onebox.x-accounts', JSON.stringify({ added: ['kept'], removed: [], weights: { theo: -1 } }))
   const saved = vi.spyOn(xStore, 'accounts').mockResolvedValue()
   vi.spyOn(xStore, 'open').mockResolvedValue({ slots: [], recent: [], accounts: [] })
   vi.spyOn(ai, 'account').mockResolvedValue(null as never)
-  const profile = vi.spyOn(xSource, 'profile').mockImplementation(async ({ handle, post }) => {
-    if (handle === 'missing') throw new Error('X account unavailable')
-    return JSON.stringify({ handle: post ? 'author' : handle, name: 'Name of ' + (handle ?? 'author'), followers: 1234, description: 'Bio' })
-  })
-  let x!: XBriefs
-  dispose = render(() => { x = createXBriefs(); return undefined as never }, document.body.appendChild(document.createElement('div')))
-  // Accounts kept by an earlier version move into the database first.
+  dispose = render(() => { createXBriefs(); return undefined as never }, document.body.appendChild(document.createElement('div')))
   await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
   expect(saved.mock.calls[0][0].map(row => row.handle)).toEqual(['kept', 'theo'])
   await vi.waitFor(() => expect(localStorage.getItem('onebox.x-accounts')).toBeNull())
-
-  addXAccounts(x)
-  const dialog = document.querySelector<HTMLDialogElement>('dialog.x-add')!
-  const input = dialog.querySelector('textarea')!
-  const rows = () => [...dialog.querySelectorAll<HTMLLabelElement>('.x-found label')]
-  const add = dialog.querySelector<HTMLButtonElement>('.ob-button-primary')!
-  input.value = '@fresh @missing https://x.com/i/status/77 @OpenAI'
-  input.dispatchEvent(new Event('paste'))
-  await vi.waitFor(() => expect(rows()).toHaveLength(4))
-  await vi.waitFor(() => expect(dialog.textContent).not.toContain('正在查询'))
-  expect(rows()[1].textContent).toContain('Name of fresh@fresh · 1,234 粉丝')
-  expect(rows().map(row => { const box = row.querySelector('input')!; return [box.checked, box.disabled] }))
-    .toEqual([[true, false], [true, false], [false, false], [true, true]])
-  expect(add.textContent).toBe('添加 2 个账号')
-  add.click()
-  expect(followed(x.accounts()).slice(-3).sort()).toEqual(['author', 'fresh', 'kept'])
-  await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(2))
-  expect(saved.mock.calls[1][0].find(row => row.handle === 'fresh')).toMatchObject({ following: true, name: 'Name of fresh', followers: 1234 })
-  expect(dialog.textContent).toContain('已添加 2 个账号')
-  expect(profile).toHaveBeenCalledTimes(4)
-
-  input.value = 'https://x.com/missing'
-  input.dispatchEvent(new Event('paste'))
-  await vi.waitFor(() => expect(rows()[0]?.textContent).toContain('仍可添加'))
-  expect(add.disabled).toBe(false)
-  dialog.close()
 })
 
 it('searches saved briefs, groups what it finds, and returns to the open brief', async () => {

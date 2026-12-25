@@ -15,7 +15,7 @@ const weak = 35
 /** Shows how the X accounts did, and what the last reviews changed. Every change can be taken back here. */
 export function showAccountReview(x: XBriefs, open: (url: string) => void) {
   const { dialog, body, footer } = createDialog({ className: 'x-accounts x-review', title: t('Account scores'),
-    description: t('AI scores all accounts every three days. It replaces only those it manages, never the ones you added.'), onClose: () => dialog.close() })
+    description: t('AI scores the accounts behind the picks every three days, drops weak ones and tries new ones. Whom you follow on X does not change.'), onClose: () => dialog.close() })
 
   const element = <K extends keyof HTMLElementTagNameMap>(name: K, className = '', text = '') => {
     const made = document.createElement(name)
@@ -79,7 +79,7 @@ export function showAccountReview(x: XBriefs, open: (url: string) => void) {
       .map(({ handle, score, reason }) => row(handle, reason ?? '', { label: t('Remove'), done: t('Removed'), run: () => x.drop(handle) }, score)))
     section(t('All accounts'), scores.map(({ handle, score, chosen, offered, reason }) => {
       const trend = latest.raised.includes(handle) ? ' ↑' : latest.lowered.includes(handle) ? ' ↓' : ''
-      return row(handle, [sources[accountSource(accounts, handle)] + trend, t('{0} of {1} posts chosen', chosen, offered), reason].filter(Boolean).join(' · '), undefined, score)
+      return row(handle, [sources[accountSource(accounts, handle)] + trend, t('{0} of {1} posts chosen', chosen, offered), reason].filter(Boolean).join(' · '), { label: t('Remove'), done: t('Removed'), run: () => x.drop(handle) }, score)
     }))
   }
   footer.append(dialogButton(t('Close'), () => dialog.close()))

@@ -1,6 +1,6 @@
 import { render } from '@solidjs/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { accountWeights, defaultAccounts, editAccounts, followed, type Account, type Timeline } from '../src/core/xBrief'
+import { accountWeights, defaultAccounts, followed, type Account, type Timeline } from '../src/core/xBrief'
 import { accountSource, adjustWeights, brokenAccounts, findLeads, freshPlaces, isManual, record, reviewDue, scoreAccounts, weakAccounts, type XRecord, type XReview, type Yield } from '../src/core/xReview'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
@@ -14,7 +14,7 @@ afterEach(() => { dispose(); dispose = () => {}; vi.restoreAllMocks(); localStor
 
 /** A list with only these accounts: `mine` by hand, `managed` by the app. */
 const only = (managed: string[], mine: string[] = []): Account[] => [
-  ...editAccounts([], ['x'], 1).filter(row => !row.following && !managed.includes(row.handle)),
+  ...defaultAccounts.filter(handle => !managed.includes(handle)).map(handle => ({ handle, following: false, by: 'manual' as const, updated: 1 })),
   ...managed.filter(handle => !defaultAccounts.includes(handle)).map(handle => ({ handle, following: true, by: 'ai' as const, updated: 1 })),
   ...mine.map(handle => ({ handle, following: true, by: 'manual' as const, updated: 1 }))]
 const weeks = (accounts: Record<string, Yield>, count = 21, end = now): XRecord[] => Array.from({ length: count }, (_, i) =>
@@ -25,9 +25,6 @@ const review = (scores: Record<string, number>, at = now - 7 * day): XReview => 
 it('tells the reader\'s accounts from the ones the app manages', () => {
   const rows: Account[] = [{ handle: 'legacy', following: true, updated: 1 }, { handle: 'found', following: true, by: 'ai', trial: 5, updated: 1 }, { handle: first, weight: 1, updated: 1 }]
   expect(['legacy', 'found', first, second].map(handle => accountSource(rows, handle))).toEqual(['manual', 'trial', 'builtin', 'builtin'])
-  // Restoring the built-in list does not claim it for the reader.
-  const restored = editAccounts([{ handle: first, following: false, by: 'manual', updated: 1 }], [...defaultAccounts], 2)
-  expect(isManual(restored, first)).toBe(false)
 })
 
 it('records what each account gave to a brief, and whom it pointed to', () => {

@@ -244,21 +244,11 @@ pub async fn daily_news_feed(webview: tauri::Webview, feed: String) -> Result<St
 }
 
 #[tauri::command]
-pub async fn x_profile(webview: tauri::Webview, handle: Option<String>, post: Option<String>) -> Result<String, String> {
+pub async fn x_timeline(webview: tauri::Webview, handle: String, days: Option<u32>) -> Result<String, String> {
     if webview.label() != "main" {
         return Err("Invalid window".into());
     }
-    tauri::async_runtime::spawn_blocking(move || x_timeline::profile(handle.as_deref(), post.as_deref()))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn x_timeline(webview: tauri::Webview, handle: String) -> Result<String, String> {
-    if webview.label() != "main" {
-        return Err("Invalid window".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || x_timeline::fetch(&handle))
+    tauri::async_runtime::spawn_blocking(move || x_timeline::fetch(&handle, days))
         .await
         .map_err(|e| e.to_string())?
 }

@@ -1,5 +1,5 @@
 // Scores the followed X accounts by what they contributed, every three days, and renews the ones the app manages.
-// Accounts the reader added are scored like the others, but never removed.
+// Accounts the reader once added by hand are scored like the others, but never removed.
 import { defaultAccounts, followed, type Account, type Timeline, type XItem, type XPost } from './xBrief'
 
 const day = 86400000
@@ -173,9 +173,9 @@ export function adjustWeights(scores: readonly Score[], rows: readonly Account[]
 }
 
 /** A few recent posts of each account for GPT to judge. */
-export function judgeInput(timelines: readonly Timeline[], now: number) {
+export function judgeInput(timelines: readonly Timeline[], now: number, days = 30) {
   return timelines.flatMap(({ handle, name, followers, posts }) => {
-    const recent = posts.filter(post => !post.parent && now - post.at < 30 * day && post.text.trim())
+    const recent = posts.filter(post => !post.parent && now - post.at < days * day && post.text.trim())
       .sort((a, b) => (b.likes ?? 0) - (a.likes ?? 0)).slice(0, 3)
     return recent.length ? [{ handle, name, followers, posts: recent.map(post => post.text.replace(/\s+/g, ' ').slice(0, 150)) }] : []
   })

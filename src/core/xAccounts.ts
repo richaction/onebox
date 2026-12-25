@@ -1,6 +1,6 @@
 // The accounts behind the X brief, checked against X in December 2026: each exists and, apart from
 // a few labs and people who post rarely but matter, had posted within the week.
-// Readers add and remove accounts in the app; see editAccounts.
+// The app renews this pool by itself; see xReview.
 const list = (names: string) => names.trim().split(/\s+/)
 
 export const accountGroups = {
