@@ -10,7 +10,9 @@ export type Followed = { handle: string; name?: string; description?: string; fo
 /** What an account did in seven days. Without a score it was quiet, or could not be read. `tried` is a later look that failed. */
 export type WeekScore = { handle: string; at: number; state: 'scored' | 'quiet' | 'unreadable'; score?: number
   posts?: number; typical?: number; ads?: number; latest?: number; quality?: number; reason?: string; tried?: number
-  best?: { url: string; likes: number } }
+  best?: { url: string; likes: number }
+  /** While GPT was not available: the measured part, and what it needs to judge the rest later. */
+  open?: { measured: number; name?: string; followers?: number; posts: string[] } }
 export type Following = { me: string; at: number; total?: number; accounts: Followed[]; scores: WeekScore[] }
 export type Advice = 'keep' | 'consider' | 'remove' | 'quiet' | 'unknown'
 export type MineItem = { post: XPost; summary?: string; points?: string[] }
@@ -38,9 +40,9 @@ export function updateFollowing(old: Following | undefined, fresh: { me: string;
 /**
  * 45 for quality as GPT sees it, 25 for the response compared with what is usual at that size,
  * 20 for posting regularly, 10 for substance rather than ads and one-liners.
- * Without GPT the other three count alone.
+ * Without GPT the other three count alone. `sample` keeps the posts for it to judge later.
  */
-export function scoreWeek(timeline: Timeline, now: number, judged?: { quality: number; reason: string }): WeekScore {
+export function scoreWeek(timeline: Timeline, now: number, judged?: Judged, sample?: string[]): WeekScore {
   const { handle, followers } = timeline
   const own = timeline.posts.filter(post => !post.parent && post.at <= now)
   const latest = Math.max(timeline.active ?? 0, ...timeline.posts.map(post => post.at))
@@ -53,11 +55,22 @@ export function scoreWeek(timeline: Timeline, now: number, judged?: { quality: n
   const ads = recent.filter(post => isAd(post.text)).length
   const solid = recent.filter(post => !isAd(post.text) && words(post.text + (post.quote?.text ?? '')).length >= 20).length / recent.length
   const rest = 25 * response + 20 * limit(recent.length / 5) + 10 * solid
-  const score = Math.round(judged ? 45 * judged.quality / 100 + rest : rest / 55 * 100)
+  const score = judged ? withQuality(rest, judged) : Math.round(rest / 55 * 100)
   const best = recent.reduce((a, b) => engagement(b) > engagement(a) ? b : a)
   return { handle, at: now, state: 'scored', score, posts: recent.length, typical: Math.round(typical), latest,
     best: { url: `https://x.com/${handle}/status/${best.id}`, likes: best.likes ?? 0 },
+    ...(!judged && sample?.length && { open: { measured: rest, name: timeline.name, followers, posts: sample } }),
     ...(ads && { ads }), ...(judged && { quality: judged.quality, ...(judged.reason && { reason: judged.reason }) }) }
+}
+
+type Judged = { quality: number; reason: string }
+const withQuality = (measured: number, judged: Judged) => Math.round(45 * judged.quality / 100 + measured)
+
+/** Adds GPT's part to a score made without it. An account GPT passed over keeps the measured score. */
+export function judgeLater(row: WeekScore, judged?: Judged): WeekScore {
+  const { open, ...rest } = row
+  if (!open || !judged) return rest
+  return { ...rest, score: withQuality(open.measured, judged), quality: judged.quality, ...(judged.reason && { reason: judged.reason }) }
 }
 
 /** One failed look does not erase the week before. After two weeks the old score says nothing any more. */
@@ -69,8 +82,8 @@ export function advise(account: Followed, score: WeekScore | undefined, now: num
   if (account.keep) return 'keep'
   if (!score || score.state === 'unreadable') return 'unknown'
   if (score.state === 'quiet') return score.latest && now - score.latest > inactive ? 'remove' : 'quiet'
-  // One or two posts are too few to condemn an account.
-  return score.score! >= 60 ? 'keep' : score.score! >= 40 || (score.posts ?? 0) < 3 ? 'consider' : 'remove'
+  // One or two posts are too few to condemn an account, and numbers alone say nothing about its content.
+  return score.score! >= 60 ? 'keep' : score.score! >= 40 || (score.posts ?? 0) < 3 || score.quality === undefined ? 'consider' : 'remove'
 }
 
 /** Accounts whose score is missing, a week old, or that could not be read last time. */

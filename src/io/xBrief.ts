@@ -372,6 +372,8 @@ export function createXBriefs(session = createAiSession()) {
   const drop = (handle: string) => change([{ handle, following: false, by: 'manual', trial: 0, updated: Date.now() }])
 
   return { briefs, latest, slots: index, status, storageError, accounts, records, reviews, reviewing,
+    /** Whether GPT can be asked. Everything else works without it. */
+    gpt: session.state,
     mine: { ...mine, reading: readingMine,
       /** Reads the list, then its posts for the current brief. */
       connect: async () => {

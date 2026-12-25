@@ -2,7 +2,7 @@ import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { candidates, whole, type Timeline } from '../src/core/xBrief'
-import { advise, nextToRead, readDigest, scoresDue, scoreWeek, unread, updateFollowing, type Following } from '../src/core/xFollowing'
+import { advise, nextToRead, readDigest, judgeLater, scoresDue, scoreWeek, unread, updateFollowing, type Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createDailyNews, newsFeed } from '../src/io/dailyNews'
 import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
@@ -39,10 +39,21 @@ it('scores a week by quality, response for the size, regularity and substance', 
   expect(scoreWeek(line('old', [{ at: now - 8 * day }, { at: now - hour, parent: 'x' }]), now)).toEqual({ handle: 'old', at: now, state: 'quiet', posts: 0, latest: now - hour })
 })
 
+it('completes a score made without GPT to exactly what it would have been', () => {
+  const posts = line('a', Array.from({ length: 4 }, (_, i) => ({ at: now - (i + 1) * day + hour, likes: 15 })))
+  const judged = { quality: 30, reason: '理由' }
+  const alone = scoreWeek(posts, now, undefined, ['text'])
+  expect(alone.open?.posts).toEqual(['text'])
+  expect(judgeLater(alone, judged)).toEqual(scoreWeek(posts, now, judged))
+  expect(judgeLater(alone)).toEqual(scoreWeek(posts, now))
+})
+
 it('suggests, but the reader\'s word stands', () => {
-  const score = (score: number, posts = 5) => ({ handle: 'a', at: now, state: 'scored' as const, score, posts })
+  const score = (score: number, posts = 5) => ({ handle: 'a', at: now, state: 'scored' as const, score, posts, quality: 50 })
   expect([80, 50, 20].map(value => advise({ handle: 'a' }, score(value), now))).toEqual(['keep', 'consider', 'remove'])
   expect(advise({ handle: 'a' }, score(5, 2), now)).toBe('consider')
+  // Numbers alone never condemn anyone.
+  expect(advise({ handle: 'a' }, { ...score(5), quality: undefined }, now)).toBe('consider')
   expect(advise({ handle: 'a', keep: true }, score(5), now)).toBe('keep')
   // Answering others without posting is not silence.
   expect(scoreWeek({ ...line('talker', [{ at: now - 90 * day }]), active: now - day }, now)).toMatchObject({ state: 'quiet', latest: now - day })
@@ -138,7 +149,7 @@ function mount(saved?: Following, signedIn = true) {
     expect(button, label).toBeTruthy()
     afterUiEvent(() => button!.click())
   }
-  return { host, open, start, stored, timeline, following, unfollow, press, x: () => x }
+  return { host, open, start, stored, timeline, following, unfollow, press, x: () => x, notify: (event: AiEvent) => emit(event) }
 }
 
 it('reads the list only when asked, then shows whole posts with summaries beside the picks', async () => {
@@ -168,7 +179,7 @@ it('reads the list only when asked, then shows whole posts with summaries beside
 })
 
 it('keeps the originals readable without ChatGPT, and says when X needs a sign-in', async () => {
-  const { host, start, following, press, x } = mount(undefined, false)
+  const { host, start, following, press, x, timeline, notify } = mount(undefined, false)
   await vi.waitFor(() => expect(x().latest()).toBeTruthy())
   following.mockRejectedValueOnce(new Error('site-login:x'))
   press('我关注的')
@@ -179,6 +190,23 @@ it('keeps the originals readable without ChatGPT, and says when X needs a sign-i
   expect(host.querySelector('.x-post-summary')).toBeNull()
   expect(start).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(x().mine.list()?.scores.find(row => row.handle === 'strong')?.score).toBeGreaterThan(80))
+  await vi.waitFor(() => expect(x().mine.work()).toBeUndefined())
+  expect(host.textContent).toContain('GPT 暂时不可用')
+  showFollowingReview(x(), vi.fn())
+  const dialog = document.querySelector('dialog.follow-review')!
+  expect(dialog.textContent).toContain('有 2 个账号只按数据打分')
+  expect([...dialog.querySelectorAll('.follow-list a')].map(link => link.textContent)).not.toContain('Name weak @weak')
+
+  // Signing in completes the summaries and the scores, without reading any account again.
+  const reads = timeline.mock.calls.length
+  vi.mocked(ai.account).mockResolvedValue({ email: 'user@example.org', plan: 'plus' } as never)
+  notify({ method: 'account/login/completed', params: { success: true, loginId: 'id' } } as never)
+  await vi.waitFor(() => expect(host.querySelector('.x-post-summary')).toBeTruthy())
+  await vi.waitFor(() => expect(x().mine.list()?.scores.find(row => row.handle === 'weak')).toMatchObject({ quality: 5, reason: '理由' }))
+  expect(x().mine.list()?.scores.some(row => row.open)).toBe(false)
+  expect(timeline.mock.calls.length).toBe(reads)
+  expect(host.textContent).not.toContain('GPT 暂时不可用')
+  expect(dialog.textContent).not.toContain('只按数据打分')
 })
 
 it('sorts the accounts by their week, and unfollows only what was picked and confirmed', async () => {

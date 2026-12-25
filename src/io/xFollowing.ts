@@ -1,7 +1,7 @@
 import { Channel } from '@tauri-apps/api/core'
 import { createSignal, flush, onCleanup, untrack } from 'solid-js'
 import type { Timeline } from '../core/xBrief'
-import { scoresDue, scoreWeek, unread, updateFollowing, type Followed, type Following } from '../core/xFollowing'
+import { judgeLater, scoresDue, scoreWeek, unread, updateFollowing, type Followed, type Following } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
@@ -103,18 +103,33 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     return found
   }
 
-  async function judge(timelines: Timeline[]) {
-    const asked = judgeInput(timelines, Date.now(), 7)
-    if (!asked.length || !await session.check() || disposed) return new Map<string, { quality: number; reason: string }>()
+  /** What GPT makes of the posts, or nothing when it is not available. */
+  async function judge(asked: ReturnType<typeof judgeInput>) {
+    if (!asked.length) return new Map<string, { quality: number; reason: string }>()
+    if (!await session.check() || disposed) return
     try {
       // Public posts only. Not which account follows them, nor any decision about them.
       return readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map((row, i) => ({ id: i + 1, ...row, handle: '@' + row.handle })) }),
         await preferredModel(), AbortSignal.timeout(240000)), asked)
-    } catch (error) {
-      session.report(error)
-      // The other parts of the score stand on their own.
-      return new Map<string, { quality: number; reason: string }>()
-    }
+    } catch (error) { session.report(error) }
+  }
+
+  const unjudged = (list: Following) => list.scores.filter(row => row.open)
+  let judgedAt = 0
+  /** Lets GPT complete scores that were made without it, from the posts kept with them. */
+  function complete() {
+    const rows = unjudged(untrack(list)!)
+    judgedAt = Date.now()
+    return run('scores', rows.length, async step => {
+      for (let start = 0; start < rows.length && !disposed && !stopped; start += batch) {
+        const part = rows.slice(start, start + batch)
+        const judged = await judge(part.map(({ handle, open }) => ({ handle, name: open!.name, followers: open!.followers, posts: open!.posts })))
+        if (disposed || !judged) return
+        const done = new Set(part.map(row => key(row.handle)))
+        await change(list => ({ ...list, scores: list.scores.map(row => done.has(key(row.handle)) ? judgeLater(row, judged.get(key(row.handle))) : row) }))
+        step(start + part.length)
+      }
+    })
   }
 
   /** Scores the past week of all accounts, or of those that are due. */
@@ -130,7 +145,9 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
         const handles = due.slice(start, start + batch)
         const found = await read(handles, () => step(++done))
         if (disposed || stopped) return
-        const judged = await judge([...found.values()])
+        const asked = judgeInput([...found.values()], now, 7)
+        const judged = await judge(asked)
+        const samples = judged ? undefined : new Map(asked.map(row => [key(row.handle), row.posts]))
         if (disposed) return
         done = start + handles.length
         step(done)
@@ -138,7 +155,7 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
           const rows = new Map(list.scores.map(row => [key(row.handle), row]))
           for (const handle of handles) {
             const timeline = found.get(key(handle))
-            rows.set(key(handle), { ...timeline ? scoreWeek(timeline, now, judged.get(key(timeline.handle))) : unread(handle, now, rows.get(key(handle))), handle })
+            rows.set(key(handle), { ...timeline ? scoreWeek(timeline, now, judged?.get(key(timeline.handle)), samples?.get(key(timeline.handle))) : unread(handle, now, rows.get(key(handle))), handle })
           }
           return { ...list, scores: [...rows.values()].filter(row => list.accounts.some(account => key(account.handle) === key(row.handle))),
             accounts: list.accounts.map(account => {
@@ -150,10 +167,11 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     })
   }
 
-  /** Called with every tick: the weekly scores, and another try for accounts that could not be read. */
+  /** Called with every tick: what GPT still has to judge, the weekly scores, and another try for accounts that could not be read. */
   function tend() {
     const current = untrack(list)
     if (!current || untrack(work)) return
+    if (session.state() === 'ready' && unjudged(current).length && Date.now() - judgedAt >= retryAfter) return void complete()
     const due = scoresDue(current, Date.now(), retryAfter)
     if (!due.length) return
     const known = new Map(current.scores.map(row => [key(row.handle), row]))

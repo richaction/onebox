@@ -38,6 +38,7 @@ function details(account: Followed, row?: WeekScore) {
   const parts = []
   if (row?.state === 'scored') {
     parts.push(t('{0} posts in 7 days', number(row.posts ?? 0)), t('typical engagement {0}', number(row.typical ?? 0)))
+    if (row.quality === undefined) parts.push(t('numbers only, not judged by GPT'))
     if (row.ads) parts.push(t('{0} ads', row.ads))
   } else if (row?.latest) parts.push(t('Last post on {0}', date.format(row.latest)))
   if (account.followers) parts.push(t('{0} followers', number(account.followers)))
@@ -73,6 +74,7 @@ function Review(props: { x: XBriefs; open: (url: string) => void; close: () => v
   })
   const measured = () => mine.list()?.scores.filter(row => row.state !== 'unreadable').length ?? 0
   const busy = () => !!mine.work()
+  const open = () => mine.list()?.scores.filter(row => row.open).length ?? 0
   const link = (handle: string) => (event: MouseEvent) => { event.preventDefault(); props.close(); props.open('https://x.com/' + handle) }
   const leave = () => {
     const now = names().slice(0, unfollowLimit)
@@ -100,6 +102,7 @@ function Review(props: { x: XBriefs; open: (url: string) => void; close: () => v
       </Show>
     </div>
     <FollowingNotice x={props.x} />
+    <Show when={open()}>{count => <p class="daily-info" role="status">{t('{0} accounts are scored by numbers alone, because GPT was not available. None of them is suggested for removal. GPT adds its part once ChatGPT is signed in.', number(count()))}</p>}</Show>
     <nav class="follow-groups">
       <For each={groups}>{group =>
         <button type="button" aria-pressed={shown().advice === group.advice ? 'true' : 'false'} disabled={!sorted().get(group.advice)?.length}

@@ -218,6 +218,9 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
       <FollowingNotice x={x} />
       <Show when={mine.reading() && current() === x.latest() && !current()?.mine?.done}><p class="daily-info" role="status">
         {current()?.mine ? t('GPT is writing the summaries. The originals are ready.') : t('Reading the posts of your accounts: {0} of {1}', mine.reading()!.done, mine.reading()!.total)}</p></Show>
+      <Show when={current()?.mine?.items.length && !current()!.mine!.done && !['ready', 'unknown'].includes(x.gpt())}><p class="daily-info" role="status">
+        {x.gpt() === 'limited' ? t('The GPT limit is used up, so the summaries follow later. The originals are complete.')
+          : t('GPT is not available, so there are no summaries yet. The originals are complete. Sign in to ChatGPT in the AI sidebar to add them.')}</p></Show>
       <Show when={current()?.mine} fallback={<Show when={!mine.reading()}><p>{t('This brief has no posts of your accounts.')}</p></Show>}>{part => <>
         <Show when={!part().items.length}><p>{t('Nothing new from your accounts this round.')}</p></Show>
         <For each={part().items} keyed={item => item.post.id}>{item => <Post item={item()} x={x} expanded={places.isOpen(current()!.slot, item().post.id)}
