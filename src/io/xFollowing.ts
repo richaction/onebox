@@ -81,7 +81,8 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     changes = changes.then(() => connect.store(next))
     await changes
   }).then(done => {
-    if (done) { retried = 0; void rate() }
+    // The posts for the current brief come first. The scores follow with the next tick.
+    if (done) retried = 0
     return done
   })
 

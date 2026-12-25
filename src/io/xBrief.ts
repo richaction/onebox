@@ -67,7 +67,7 @@ export function createXBriefs(session = createAiSession()) {
   const [records, setRecords] = createSignal<XRecord[]>([])
   const [reviews, setReviews] = createSignal<XReview[]>([])
   const [reviewing, setReviewing] = createSignal(false)
-  const [readingMine, setReadingMine] = createSignal(false)
+  const [readingMine, setReadingMine] = createSignal<{ done: number; total: number }>()
   let seen = 0
   try { seen = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
   const [read, setRead] = createSignal(seen)
@@ -221,9 +221,12 @@ export function createXBriefs(session = createAiSession()) {
       const waiting = nextToRead(list, now, mineReads)
       const count = waiting.length
       const timelines: Timeline[] = []
+      let done = 0
+      setReadingMine({ done, total: count })
       await Promise.all(Array.from({ length: parallel }, async () => {
         for (let handle; !disposed && (handle = waiting.shift());) {
           try { timelines.push(known.get(handle.toLowerCase()) ?? JSON.parse(await xSource.timeline(handle))) } catch { /* Counted as unread. */ }
+          if (!disposed) { setReadingMine({ done: ++done, total: count }); flush() }
         }
       }))
       if (disposed || timelines.length < count / 3) return
@@ -337,9 +340,9 @@ export function createXBriefs(session = createAiSession()) {
     if (mineTries.slot !== slot) mineTries = { slot, count: 0, at: 0 }
     if (force || !part?.done && mineTries.count < maximumTries && Date.now() - mineTries.at >= retryDelay) {
       mineTries = { slot, count: mineTries.count + 1, at: Date.now() }
-      setReadingMine(true)
+      setReadingMine({ done: 0, total: 0 })
       flush()
-      try { await makeMine(slot, force) } finally { if (!disposed) { setReadingMine(false); flush() } }
+      try { await makeMine(slot, force) } finally { if (!disposed) { setReadingMine(undefined); flush() } }
     }
     mine.tend()
   }

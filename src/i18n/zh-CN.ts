@@ -713,7 +713,7 @@ export const zhCN = {
   'Scoring {0}/{1}': '评分中 {0}/{1}',
   'Weekly scores': '一周评分',
   'GPT is writing the summaries. The originals are ready.': 'GPT 正在写摘要，原文已经可以看了。',
-  'Reading the posts of your accounts…': '正在读取你关注的账号…',
+  'Reading the posts of your accounts: {0} of {1}': '正在读取你关注的账号的帖子：{0} / {1}',
   'This brief has no posts of your accounts.': '这一期没有你关注的账号的内容。',
   'Nothing new from your accounts this round.': '你关注的账号这一轮没有新内容。',
   'Suggested to remove': '建议移除',

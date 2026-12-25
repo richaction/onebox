@@ -25,7 +25,7 @@
         // A rounded number such as 1.2K cannot.
         const count = link.textContent.match(/\d[\d.,\s]*(?![\d.,\s]*[KM万千億亿])/)?.[0].replace(/\D/g, '')
         if (count && !/[KM万千億亿]/.test(link.textContent.slice(0, 12))) state.total = Number(count)
-        if (count || ++state.waits > 6) link.click()
+        if (count || ++state.waits > 20) link.click()
       }
     }
     return '{"count":0}'
