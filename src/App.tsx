@@ -13,6 +13,9 @@ import { dragAi, dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, sa
 import type { ResearchActivity } from './ui/Research'
 import './ui/research.css'
 import DocumentFind from './ui/DocumentFind'
+import WorkspaceSearch from './ui/WorkspaceSearch'
+import { knowledge, type FoundNote } from './io/knowledge'
+import { locate, type NotePlace } from './core/noteSearch'
 import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
 import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
 import { documentUpdates } from './io/documentUpdates'
@@ -1427,6 +1430,7 @@ export default function App() {
         openingTask = undefined
         openingPath = undefined
         if (pendingOpen() === pending) setPendingOpen(undefined)
+        revealPlace()
         queueMicrotask(openPendingEntry)
       })
     } else {
@@ -1439,6 +1443,32 @@ export default function App() {
       setFailure(undefined)
     }
   }
+
+  // Search over all notes. A result opens like a click in the sidebar, then continues in the find bar.
+  const [noteSearch, setNoteSearch] = createSignal<{ folder?: string }>()
+  let searchedPlace: { path: string; place: NotePlace } | undefined
+  const openNoteSearch = (folder?: string) => {
+    if (desktop && workspace() && !document.querySelector('dialog[open]')) setNoteSearch({ folder })
+  }
+  const openFoundNote = (note: FoundNote, place?: NotePlace) => {
+    setNoteSearch(undefined)
+    searchedPlace = place && { path: note.path, place }
+    setWorkspaceReveal(note.path)
+    openWorkspaceEntry(fileEntry(note.path))
+  }
+  function revealPlace() {
+    const target = searchedPlace
+    searchedPlace = undefined
+    if (!target || disposed || !handle || path() !== target.path || loadedPath !== target.path) return
+    flushSolid()
+    if (canFind() && target.place.term) setFinding({ query: target.place.term, from: locate(handle.editor.state.doc, target.place) })
+  }
+  // Keep the index close to the files, so that the first search has little left to read.
+  createEffect(workspace, (current) => {
+    if (!desktop || !current) return
+    const timer = setTimeout(() => void knowledge.scan().catch(console.warn), 1500)
+    return () => clearTimeout(timer)
+  })
 
   /** After a rename on disk: every open path under `source` now lives under `destination`. */
   const relocateOpenPaths = (source: string, destination: string, directory: boolean, activeDocument: string | null) => {
@@ -2074,7 +2104,7 @@ export default function App() {
     }
   }
 
-  const [finding, setFinding] = createSignal(false)
+  const [finding, setFinding] = createSignal<{ query: string; from: number } | boolean>(false)
   const canFind = () => !preview() && !loading() && !openingEntry() && !selectionPreview() &&
     !emptyAfterDeletion() && !gallery()?.layout() && (!panelOpen() || splitSearch())
   createEffect(() => canFind() ? path() : undefined, () => { setFinding(false) })
@@ -2087,6 +2117,11 @@ export default function App() {
   }
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      openNoteSearch()
+      return
+    }
     if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && !event.isComposing &&
         event.key.toLowerCase() === 'f' && canFind() && !document.querySelector('dialog[open]')) {
       event.preventDefault()
@@ -2413,6 +2448,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
+      onSearch={desktop ? openNoteSearch : undefined}
       updates={updates}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={(target) => {
@@ -2530,8 +2566,8 @@ export default function App() {
                     </div>
                   </div>
                 )}</Show>
-                <Show when={finding() && canFind() && handle?.editor}>
-                  {editor => <DocumentFind editor={editor()} close={() => setFinding(false)} />}
+                <Show when={canFind() && handle?.editor && finding()} keyed>
+                  {start => <DocumentFind editor={handle!.editor} start={start === true ? undefined : start} close={() => setFinding(false)} />}
                 </Show>
                 <EditorShell
                   markdown=""
@@ -2623,6 +2659,10 @@ export default function App() {
       <Show when={updates.dialog()} keyed>{current => (
         <UpdateHistoryDialog name={current.entry.name} path={current.entry.path} history={current.history}
           restore={updates.restore} close={updates.close} />
+      )}</Show>
+      <Show when={noteSearch()} keyed>{scope => (
+        <WorkspaceSearch folder={scope.folder} close={() => setNoteSearch(undefined)} onOpen={openFoundNote}
+          prepare={() => runFileAction(flush, 'Could not save')} />
       )}</Show>
       <footer class="statusbar" role="status">
         <span title={openingEntry()?.path ?? activeFile() ?? undefined}>{openingEntry()?.name ?? (activeFile() ? nameOf(activeFile()!) : '')}</span>

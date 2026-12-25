@@ -50,11 +50,11 @@ export function documentFindPlugin() {
   })
 }
 
-export function findInDocument(view: EditorView, query: string, step = 0) {
+export function findInDocument(view: EditorView, query: string, step = 0, from?: number) {
   if (view.isDestroyed) return
   const previous = findResults(view)
   const { tr } = view.state
-  const result = previous.query === query ? previous : scan(tr.doc, query)
+  const result = previous.query === query && from === undefined ? previous : scan(tr.doc, query, from)
   const count = result.hits.length
   const index = count ? (result.index + count + step) % count : -1
   const hit = result.hits[index]

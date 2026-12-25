@@ -92,6 +92,7 @@ export default function WorkspaceSidebar(props: {
   /** Renames a root folder on disk; resolves to its new path. */
   onRenameRoot?: (folder: string, name: string) => Promise<string | undefined>
   onOpenWorkspace: () => void
+  onSearch?: (folder?: string) => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   assetCheck?: AssetCheckActions
@@ -736,6 +737,7 @@ export default function WorkspaceSidebar(props: {
       )
     }
     if (available && entry.directory) {
+      if (props.onSearch) actions.push({ label: t('Search in this folder…'), run: () => props.onSearch!(entry.path) })
       actions.push(
         { label: t('Import files here…'), run: async () => {
           const path = await props.onOpenFile(entry.path)
@@ -1278,6 +1280,15 @@ export default function WorkspaceSidebar(props: {
           <RootDropZone />
         </div>
       }>
+        <Show when={props.onSearch}>
+          <button type="button" class="workspace-search" data-activate-on-release onClick={() => props.onSearch!()}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+            </svg>
+            <span>{t('Search notes')}</span>
+            <kbd>{navigator.platform.startsWith('Mac') ? '⇧⌘F' : 'Ctrl+Shift+F'}</kbd>
+          </button>
+        </Show>
         <nav class="workspace-tree" aria-label={t('File tree')} tabindex={0} onClick={(event) => {
           if (!(event.target as HTMLElement).closest('[data-workspace-entry], button, input')) {
             event.currentTarget.focus({ preventScroll: true })

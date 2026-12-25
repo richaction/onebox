@@ -1,12 +1,18 @@
 import type { Editor } from '@tiptap/core'
-import { createSignal, onCleanup, onSettled } from 'solid-js'
+import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import { findInDocument, findResults } from '../core/documentFind'
 import { t } from '../i18n'
 
-export default function DocumentFind(props: { editor: Editor; close: () => void }) {
+export default function DocumentFind(props: {
+  editor: Editor
+  /** Opened from a search over all notes: what to look for, and from where. */
+  start?: { query: string; from: number }
+  close: () => void
+}) {
   let field!: HTMLInputElement
-  const [count, setCount] = createSignal('')
-  const editor = props.editor
+  // Closing the app tears the editor down while it still reports transactions.
+  const [count, setCount] = createSignal('', { ownedWrite: true })
+  const { editor, start } = untrack(() => ({ editor: props.editor, start: props.start }))
   const refresh = () => {
     const { hits, index, query } = findResults(editor.view)
     setCount(query ? (hits.length ? (index + 1) + ' / ' + hits.length : t('No matches')) : '')
@@ -15,6 +21,10 @@ export default function DocumentFind(props: { editor: Editor; close: () => void 
   onSettled(() => {
     editor.on('transaction', refresh)
     field.focus()
+    if (start) {
+      field.value = start.query
+      findInDocument(editor.view, start.query, 0, start.from)
+    }
   })
   onCleanup(() => {
     editor.off('transaction', refresh)

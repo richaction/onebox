@@ -9,6 +9,7 @@ mod development;
 mod document_updates;
 mod fs;
 mod export;
+mod knowledge;
 mod markdown;
 mod md_images;
 mod news_backup;
@@ -263,6 +264,8 @@ pub fn run() {
             browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,
+            knowledge::knowledge_scan,
+            knowledge::knowledge_search,
             workspace::select_workspace_root,
             workspace::rename_workspace_root,
             workspace::update_workspace_folder,

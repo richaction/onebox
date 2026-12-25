@@ -127,6 +127,11 @@ fn active_roots(settings: &Path) -> Result<Vec<PathBuf>, String> {
     }
 }
 
+/// The folders of the workspace, including any on a disk that is not connected.
+pub(crate) fn roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    active_roots(&workspace_preference(app)?)
+}
+
 fn save_roots(settings: &Path, roots: &[PathBuf]) -> Result<(), String> {
     fs::create_dir_all(settings.parent().unwrap()).map_err(|e| e.to_string())?;
     write_file(

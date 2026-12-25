@@ -1,0 +1,137 @@
+.workspace-search {
+  display: flex;
+  flex: none;
+  gap: 7px;
+  align-items: center;
+  margin: 6px var(--workspace-inset) 0;
+  padding: 5px var(--workspace-label-padding);
+  font-size: 13px;
+  color: var(--ob-text-secondary);
+}
+.workspace-search span { flex: 1; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-search kbd { font: 11px var(--ob-font-sans); opacity: .75; }
+
+dialog.note-search {
+  box-sizing: border-box;
+  flex-direction: column;
+  width: min(880px, calc(100vw - 48px));
+  height: min(560px, calc(100dvh - 96px));
+  margin-block-start: min(12vh, 96px);
+  padding: 0;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--ob-text);
+  background: var(--ob-bg-overlay);
+  border: 1px solid var(--ob-border);
+  border-radius: 12px;
+  box-shadow: var(--ob-shadow-menu);
+}
+dialog.note-search[open] { display: flex; }
+dialog.note-search::backdrop { background: var(--ob-dialog-scrim); }
+.note-search-bar {
+  display: flex;
+  flex: none;
+  gap: 9px;
+  align-items: center;
+  padding: 0 16px;
+  color: var(--ob-text-secondary);
+  border-block-end: 1px solid var(--ob-border);
+}
+.note-search-bar svg { flex: none; }
+.note-search-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 15px 0;
+  font: 16px var(--ob-font-sans);
+  color: var(--ob-text);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.note-search-scope {
+  flex: none;
+  max-width: 180px;
+  padding: 3px 8px;
+  overflow: hidden;
+  font: inherit;
+  color: var(--ob-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: var(--ob-bg-active);
+  border: 0;
+  border-radius: 6px;
+}
+.note-search-state { flex: none; font-size: 12px; }
+.note-search-body { display: flex; flex: 1; min-height: 0; }
+.note-search-results { flex: 1 1 54%; min-width: 0; padding: 8px; overflow-y: auto; scrollbar-width: thin; }
+.note-search-label, .note-search-empty { margin: 4px 8px 6px; font-size: 12px; color: var(--ob-text-secondary); }
+.note-search-empty { padding-block: 28px; font-size: 13px; text-align: center; }
+.note-search-note, .note-search-row-name {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 8px 4px;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.note-search-note strong, .note-search-row-name strong { flex: 0 1 auto; overflow: hidden; font-weight: 600; text-overflow: ellipsis; }
+.note-search-note span, .note-search-row-name span {
+  flex: 1 1 0;
+  min-width: 40px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--ob-text-secondary);
+  text-overflow: ellipsis;
+}
+.note-search-note small { flex: none; font-size: 11px; color: var(--ob-text-secondary); }
+.note-search-row {
+  box-sizing: border-box;
+  padding: 6px 8px 6px 31px;
+  line-height: 1.5;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.note-search-row-name { padding: 7px 8px; }
+.note-search-row[aria-selected=true] { background: var(--ob-bg-active); }
+.note-search-row:not(.note-search-row-name) b { display: block; font-weight: 550; }
+.note-search-row:not(.note-search-row-name) span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--ob-text-secondary);
+  overflow-wrap: anywhere;
+}
+.note-search mark { color: inherit; background: light-dark(#ffec9d, #67521e); border-radius: 2px; }
+.note-search-preview {
+  flex: 1 1 46%;
+  min-width: 0;
+  padding: 16px 18px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--ob-bg-sidebar);
+  border-inline-start: 1px solid var(--ob-border);
+}
+.note-search-preview header { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.note-search-preview header span, .note-search-preview time { font-size: 12px; color: var(--ob-text-secondary); }
+.note-search-preview p { margin: 14px 0 0; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-search-help {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  padding: 8px 16px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--ob-text-secondary);
+  white-space: nowrap;
+  border-block-start: 1px solid var(--ob-border);
+}
+.note-search-help :is(kbd, code) { padding: 1px 5px; margin-inline-end: 2px; font: 11px var(--ob-font-sans); background: var(--ob-bg-hover); border-radius: 4px; }
+@media (max-width: 720px) { .note-search-preview { display: none; } }

@@ -1,0 +1,26 @@
+import { invoke } from './invoke'
+import type { NoteQuery } from '../core/noteSearch'
+
+export interface NoteHit {
+  id: number
+  heading: string
+  /** Which of the headings with this same title it is, counted from zero. */
+  nth: number
+  trail: string
+  text: string
+}
+
+export interface FoundNote {
+  path: string
+  root: string
+  name: string
+  modified: number
+  matches: number
+  hits: NoteHit[]
+}
+
+export const knowledge = {
+  /** Reads what changed on disk since the last time; resolves to whether the index changed. */
+  scan: () => invoke<boolean>('knowledge_scan'),
+  search: (query: NoteQuery & { folder?: string }) => invoke<FoundNote[]>('knowledge_search', { query }),
+}
