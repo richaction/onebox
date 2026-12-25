@@ -95,7 +95,8 @@ it('answers a question on Enter, opens its source, and shows the answer again on
   vi.spyOn(knowledge, 'scan').mockResolvedValue(false)
   vi.spyOn(knowledge, 'search').mockResolvedValue([])
   vi.spyOn(knowledge, 'passages').mockResolvedValue([passage('plan.md', '先内测\n北极星定于三月上线', '计划')])
-  turn.mockResolvedValueOnce({ terms: ['上线'] }).mockResolvedValueOnce({ paragraphs: [{ text: '**三月**上线。', citations: [{ id: 1, quote: '定于三月上线' }] }], missing: '没有具体日期。', more: [] })
+  let reply!: (output: unknown) => void
+  turn.mockResolvedValueOnce({ terms: ['上线'] }).mockReturnValueOnce(new Promise(resolve => { reply = resolve }))
   const onOpen = vi.fn()
   const close = vi.fn()
   const host = document.body.appendChild(document.createElement('div'))
@@ -110,7 +111,13 @@ it('answers a question on Enter, opens its source, and shows the answer again on
   try {
     const field = type('什么时候上线？')
     await vi.waitFor(() => expect(host.querySelector('.note-search-ask')?.getAttribute('aria-selected')).toBe('true'))
+    expect(host.querySelector('.note-search-empty')).toBeNull()
     afterUiEvent(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    // The list on the left shows what the AI reads. Progress and the answer appear on the right.
+    expect(host.querySelector('.note-search-preview')?.textContent).toContain('正在')
+    expect(host.querySelector('.note-search-asked')?.textContent).toBe('什么时候上线？')
+    await vi.waitFor(() => expect(host.querySelector('.note-sent')?.textContent).toContain('plan.md'))
+    reply({ paragraphs: [{ text: '**三月**上线。', citations: [{ id: 1, quote: '定于三月上线' }] }], missing: '没有具体日期。', more: [] })
     const ref = await vi.waitFor(() => {
       const button = host.querySelector<HTMLButtonElement>('.note-answer-ref')
       expect(button).toBeTruthy()
@@ -118,7 +125,10 @@ it('answers a question on Enter, opens its source, and shows the answer again on
     })
     expect(host.querySelector('.note-answer strong')?.textContent).toBe('三月')
     expect(host.querySelector('.note-answer')?.textContent).toContain('没有具体日期。')
-    expect(host.querySelector('.note-search-preview mark')?.textContent).toBe('定于三月上线')
+    const quoted = host.querySelector<HTMLButtonElement>('.note-search-results .note-source')!
+    expect(quoted.querySelector('q')?.textContent).toBe('定于三月上线')
+    afterUiEvent(() => ref.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true })))
+    expect(quoted.getAttribute('aria-pressed')).toBe('true')
     afterUiEvent(() => ref.click())
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ path: '/w/notes/plan.md' }), { heading: '计划', nth: 0, term: '定于三月上线', context: '定于三月上线' })
     dispose()

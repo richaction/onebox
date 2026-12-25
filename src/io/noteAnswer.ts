@@ -51,14 +51,14 @@ export function verify(output: Output, sent: FoundPassage[]) {
 
 /** Answers a question from the notes: search words, local search, then an answer from the best passages only. */
 export async function askNotes(question: string, scope: NoteQuery & { folder?: string }, signal: AbortSignal,
-  onStage: (stage: AskStage, passages: number) => void): Promise<NoteAnswer | 'signedOut'> {
+  onStage: (stage: AskStage, sent: FoundPassage[]) => void): Promise<NoteAnswer | 'signedOut'> {
   if (!await ai.account()) return 'signedOut'
   signal.throwIfAborted()
   const limit = AbortSignal.any([signal, AbortSignal.timeout(180_000)])
   const model = await preferredModel()
   const now = new Date()
   const today = now.toLocaleDateString('sv')
-  onStage('terms', 0)
+  onStage('terms', [])
   const plan = await structuredTurn<{ terms: string[] }>('notequeries', JSON.stringify({ question, today }), model, limit)
   const searched = [...new Set([...scope.terms.map(term => term.text), ...cleanTerms(plan?.terms, 20)])]
 
@@ -87,7 +87,7 @@ export async function askNotes(question: string, scope: NoteQuery & { folder?: s
   }), model, limit)
 
   if (!await collect(searched)) return { paragraphs: [], missing: '', sent, withheld: withheld.size, dropped: 0 }
-  onStage('reading', sent.length)
+  onStage('reading', [...sent])
   let output = await answer(false)
   // The passages may use other words for the subject. Search once more with those.
   const more = cleanTerms(output?.more, 8).filter(term => !searched.includes(term))
@@ -95,7 +95,7 @@ export async function askNotes(question: string, scope: NoteQuery & { folder?: s
     room += 10_000
     searched.push(...more)
     if (await collect(more)) {
-      onStage('again', sent.length)
+      onStage('again', [...sent])
       output = await answer(true)
     }
   }

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { quotePlace } from '../core/noteQuote'
 import { excerpt, markTerms, parseNoteQuery, placeOf, questionOf, type NotePlace, type SearchTerm } from '../core/noteSearch'
 import { locale, t } from '../i18n'
-import { knowledge, type FoundNote, type NoteHit } from '../io/knowledge'
+import { knowledge, type FoundNote, type FoundPassage, type NoteHit } from '../io/knowledge'
 import { askNotes, type AskStage, type NoteAnswer, type NoteSource } from '../io/noteAnswer'
 import { needsSearchPlan } from '../io/searchQueries'
 import { Rich } from './RichText'
@@ -11,7 +11,7 @@ import './workspaceSearch.css'
 
 type Row = { ask: string } | { ask?: undefined; note: FoundNote; hit?: NoteHit; first: boolean }
 /** A question to the AI, while it works and once it has answered. */
-type Asked = { question: string; folder?: string; stage?: AskStage; passages?: number; answer?: NoteAnswer; error?: string }
+type Asked = { question: string; folder?: string; stage?: AskStage; sent?: FoundPassage[]; answer?: NoteAnswer; error?: string }
 
 const nameOf = (path: string) => path.split(/[/\\]/u).filter(Boolean).at(-1) ?? path
 
@@ -31,6 +31,27 @@ const AskMark = () => (
 
 function Marked(props: { text: string; terms: SearchTerm[] }) {
   return <For each={markTerms(props.text, props.terms)}>{part => part.hit ? <mark>{part.text}</mark> : part.text}</For>
+}
+
+const AskHint = () => <>
+  <header><strong>{t('Answers only from your notes')}</strong></header>
+  <p class="note-ask-hint">{t('Onebox finds related passages on this Mac, then sends only those to GPT. Every part of the answer links to the original text.')}</p>
+</>
+
+/** The notes behind an answer, with how many of their passages GPT reads. */
+function SentNotes(props: { sent: FoundPassage[] }) {
+  const notes = () => {
+    const groups = new Map<string, FoundPassage[]>()
+    for (const passage of props.sent) groups.set(passage.path, [...groups.get(passage.path) ?? [], passage])
+    return [...groups.values()]
+  }
+  return <ul class="note-sent"><For each={notes()}>{passages => (
+    <li>
+      <WorkspaceEntryIcon name={passages[0].name} directory={false} />
+      <span><strong>{passages[0].name}</strong><small>{folderOf(passages[0])}</small></span>
+      <small>{t('{0} passages', passages.length)}</small>
+    </li>
+  )}</For></ul>
 }
 
 // Reopening continues where the last search stopped, with the text selected for typing over.
@@ -117,16 +138,18 @@ export default function WorkspaceSearch(props: {
     setSource(undefined)
     show({ stage: 'terms' })
     try {
-      const answer = await askNotes(question, scope, task.signal, (stage, passages) => show({ stage, passages }))
+      const answer = await askNotes(question, scope, task.signal, (stage, sent) => show({ stage, sent }))
       if (answer === 'signedOut') return show({ error: t('Sign in with ChatGPT in the AI sidebar first') })
       show({ answer })
-      if (!disposed && asking === task) {
-        lastAnswer = { ...state, answer }
-        setSource(answer.paragraphs[0]?.sources[0])
-      }
+      if (!disposed && asking === task) lastAnswer = { ...state, answer }
     } catch (error) {
       if (!task.signal.aborted) show({ error: t('Could not answer: {0}', error instanceof Error ? error.message : String(error)) })
     }
+  }
+  /** Points out in the list where a statement comes from. */
+  const showSource = (item: NoteSource) => {
+    setSource(item)
+    list.querySelector(`[data-source="${sources().indexOf(item)}"]`)?.scrollIntoView?.({ block: 'nearest' })
   }
   const openSource = (chosen: NoteSource) => props.onOpen(chosen.passage, quotePlace(chosen.passage.hit, chosen))
 
@@ -157,7 +180,6 @@ export default function WorkspaceSearch(props: {
     field.select()
     if (lastAnswer && lastAnswer.question === questionOf(lastInput) && lastAnswer.folder === folder()) {
       setAsked(lastAnswer)
-      setSource(lastAnswer.answer?.paragraphs[0]?.sources[0])
     }
     void search(folder())
     void refresh()
@@ -200,56 +222,30 @@ export default function WorkspaceSearch(props: {
           onInput={event => { if (!event.isComposing) typed() }} onCompositionEnd={typed} />
         <span class="note-search-state" role="status">{scanning() ? t('Updating index…') : ''}</span>
       </div>
-      <Show when={asked()}>{state => (
-        <div class="note-search-body">
-          <article class="note-answer" aria-live="polite">
-            <h2>{state().question}</h2>
-            <Show when={state().stage && !state().answer && !state().error}>
-              <p class="note-answer-stage" role="status">
-                {state().stage === 'terms' ? t('Finding search words…') : state().stage === 'reading'
-                  ? t('Reading {0} passages…', state().passages) : t('Searched again. Reading {0} passages…', state().passages)}
-                <button type="button" onClick={leaveAnswer}>{t('Stop')}</button>
-              </p>
-            </Show>
-            <Show when={state().error}><p role="alert">{state().error}</p></Show>
-            <Show when={state().answer}>{answer => <>
-              <Show when={!answer().paragraphs.length}><p>{t('Your notes do not answer this.')}</p></Show>
-              <For each={answer().paragraphs}>{paragraph => (
-                <p><Rich text={paragraph.text} /><For each={paragraph.sources}>{item => (
-                  <button type="button" class="note-answer-ref" aria-pressed={source() === item ? 'true' : 'false'}
-                    title={t('Open in {0}', item.passage.name)} aria-label={t('Open in {0}', item.passage.name)}
-                    onMouseEnter={() => setSource(item)} onFocus={() => setSource(item)} onClick={() => openSource(item)}>{sources().indexOf(item) + 1}</button>
-                )}</For></p>
-              )}</For>
-              <Show when={answer().missing}><p class="note-answer-aside">{answer().missing}</p></Show>
-              <Show when={answer().dropped}><p class="note-answer-aside">{t('{0} statements were hidden because their quotes are not in your notes.', answer().dropped)}</p></Show>
-              <details>
-                <summary>{t('{0} passages from {1} notes were sent to GPT', answer().sent.length, new Set(answer().sent.map(passage => passage.path)).size)}</summary>
-                <ul><For each={[...new Map(answer().sent.map(passage => [passage.path, passage])).values()]}>{passage => <li>{passage.name} <span>{folderOf(passage)}</span></li>}</For></ul>
-              </details>
-              <Show when={answer().withheld}><p class="note-answer-aside">{t('{0} matching notes were not sent, because they are kept from the AI.', answer().withheld)}</p></Show>
-            </>}</Show>
-            <button type="button" class="note-answer-back" onClick={() => { leaveAnswer(); field.focus() }}>← {t('Back to search results')}</button>
-          </article>
-          <Show when={source()}>{item => (
-            <section class="note-search-preview" aria-label={t('Preview')}>
-              <header>
-                <strong>{item().passage.name}</strong>
-                <span>{item().passage.hit.trail || folderOf(item().passage)}</span>
-                <time>{edited(item().passage.modified)}</time>
-              </header>
-              <p>{item().passage.hit.text.slice(0, item().from)}<mark>{item().passage.hit.text.slice(item().from, item().to)}</mark>{item().passage.hit.text.slice(item().to)}</p>
-            </section>
-          )}</Show>
-        </div>
-      )}</Show>
-      <div class="note-search-body" hidden={!!asked()}>
+      {/* The list stays on the left and the answer appears on the right, where previews are. */}
+      <div class={['note-search-body', { 'note-search-answering': !!asked() }]}>
         <div class="note-search-results" id="note-search-results" role="listbox" aria-label={t('Search notes')} ref={list}>
+          <Show when={!asked()} fallback={<Show when={asked()}>{state => <>
+            <div class="note-search-row note-search-row-name note-search-ask note-search-asked"><AskMark /><strong>{state().question}</strong></div>
+            <Show when={sources().length}>
+              <p class="note-search-label">{t('Quoted in the answer')}</p>
+              <For each={sources()}>{(item, index) => (
+                <button type="button" class="note-search-row note-source" data-source={index()} aria-pressed={source() === item ? 'true' : 'false'}
+                  title={t('Open in {0}', item.passage.name)} onMouseEnter={() => setSource(item)} onMouseLeave={() => setSource(undefined)}
+                  onFocus={() => setSource(item)} onBlur={() => setSource(undefined)} onClick={() => openSource(item)}>
+                  <i>{index() + 1}</i>
+                  <span><strong>{item.passage.name}</strong><small>{item.passage.hit.heading}</small><q>{item.passage.hit.text.slice(item.from, item.to).replace(/\s+/g, ' ')}</q></span>
+                </button>
+              )}</For>
+            </Show>
+            <Show when={(state().answer?.sent ?? state().sent)?.length}>
+              <p class="note-search-label">{state().answer ? t('Sent to GPT') : t('Reading these notes')}</p>
+              <SentNotes sent={state().answer?.sent ?? state().sent ?? []} />
+            </Show>
+            <Show when={state().answer?.withheld}>{count => <p class="note-search-label">{t('{0} matching notes were not sent, because they are kept from the AI.', count())}</p>}</Show>
+          </>}</Show>}>
           <Show when={issue()}><p class="note-search-empty" role="alert">{issue()}</p></Show>
           <Show when={found() && !terms().length && found()!.notes.length}><p class="note-search-label">{t('Recently edited')}</p></Show>
-          <Show when={found() && !found()!.notes.length && !scanning() && !issue()}>
-            <p class="note-search-empty">{terms().length ? t('No notes contain this. Try fewer or shorter words.') : t('No notes here yet')}</p>
-          </Show>
           <For each={rows()}>{(row, index) => row.ask !== undefined ? (
             <div role="option" id={`note-search-${index()}`} data-row={index()} aria-selected={active() === index() ? 'true' : 'false'}
               class="note-search-row note-search-row-name note-search-ask"
@@ -278,17 +274,54 @@ export default function WorkspaceSearch(props: {
               </>}</Show>
             </div>
           </>}</For>
+          {/* Below the offer to ask, which keeps its place once chosen. A question needs no word matches. */}
+          <Show when={found() && !found()!.notes.length && !scanning() && !issue() && !needsSearchPlan(found()!.question)}>
+            <p class="note-search-empty">{terms().length ? t('No notes contain this. Try fewer or shorter words.') : t('No notes here yet')}</p>
+          </Show>
+          </Show>
         </div>
-        <Show when={currentNote()}>{row => (
-          <section class="note-search-preview" aria-label={t('Preview')}>
-            <header>
-              <strong>{row().note.name}</strong>
-              <span>{row().hit?.trail || folderOf(row().note)}</span>
-              <time>{edited(row().note.modified)}</time>
-            </header>
-            <p><Marked text={row().hit?.text ?? ''} terms={terms()} /></p>
-          </section>
-        )}</Show>
+        <section class="note-search-preview" aria-label={asked() ? t('Answer') : t('Preview')}>
+          <Show when={asked()} fallback={
+            <Show when={currentNote()} fallback={<Show when={current()?.ask}><AskHint /></Show>}>{row => <>
+              <header>
+                <strong>{row().note.name}</strong>
+                <span>{row().hit?.trail || folderOf(row().note)}</span>
+                <time>{edited(row().note.modified)}</time>
+              </header>
+              <p><Marked text={row().hit?.text ?? ''} terms={terms()} /></p>
+            </>}</Show>
+          }>{state => (
+            <article class="note-answer" aria-live="polite">
+              <Show when={!state().answer && !state().error}>
+                <div class="note-answer-wait">
+                  <p class="note-answer-stage" role="status">
+                    {state().stage === 'reading' ? t('Reading {0} passages…', state().sent?.length)
+                      : state().stage === 'again' ? t('Searched again. Reading {0} passages…', state().sent?.length) : t('Finding search words…')}
+                    <button type="button" onClick={() => { leaveAnswer(); field.focus() }}>{t('Stop')}</button>
+                  </p>
+                  <div class="note-answer-lines" aria-hidden="true"><i /><i /><i /></div>
+                </div>
+              </Show>
+              <Show when={state().error}><p role="alert">{state().error}</p></Show>
+              <Show when={state().answer}>{answer => <div class="note-answer-text">
+                <Show when={!answer().paragraphs.length}><p>{t('Your notes do not answer this.')}</p></Show>
+                <For each={answer().paragraphs}>{paragraph => (
+                  <p><Rich text={paragraph.text} /><For each={paragraph.sources}>{item => (
+                    <button type="button" class="note-answer-ref" aria-pressed={source() === item ? 'true' : 'false'}
+                      title={t('Open in {0}', item.passage.name)} aria-label={t('Open in {0}', item.passage.name)}
+                      onMouseEnter={() => showSource(item)} onMouseLeave={() => setSource(undefined)}
+                      onFocus={() => showSource(item)} onBlur={() => setSource(undefined)} onClick={() => openSource(item)}>{sources().indexOf(item) + 1}</button>
+                  )}</For></p>
+                )}</For>
+                <Show when={answer().missing}><p class="note-answer-aside">{answer().missing}</p></Show>
+                <Show when={answer().dropped}><p class="note-answer-aside">{t('{0} statements were hidden because their quotes are not in your notes.', answer().dropped)}</p></Show>
+              </div>}</Show>
+              <Show when={state().answer || state().error}>
+                <button type="button" class="note-answer-back" onClick={() => { leaveAnswer(); field.focus() }}>← {t('Back to search results')}</button>
+              </Show>
+            </article>
+          )}</Show>
+        </section>
       </div>
       <footer class="note-search-help">
         <span><kbd>↑</kbd><kbd>↓</kbd> {t('Select')}</span><span><kbd>↵</kbd> {t('Open')}</span>
