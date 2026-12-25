@@ -1,4 +1,4 @@
-import { createEffect, createSignal, flush, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, flush, For, onCleanup, Show, untrack } from 'solid-js'
 import { onRestore } from '../io/newsBackup'
 import { siteName } from '../io/researchSites'
 import { researchResults } from '../io/researchResults'
@@ -478,7 +478,8 @@ export default function SourceSearch(props: {
   }
   createEffect(() => props.entry, entry => {
     if (!entry) return
-    if (entry === 'home') return showForm()
+    // Only a new entry fills the form, not what the reader changes in it afterwards.
+    if (entry === 'home') return untrack(showForm)
     if (entry === 'results') {
       setDraft(false)
       setQuery(submitted)
@@ -488,7 +489,7 @@ export default function SourceSearch(props: {
     setTopic(entry)
     setQuery(entry.row.feed === 'x' ? storyTitle(entry.story, entry.row) : entry.row.title)
     setDraft(true)
-    if (!sites().length) choose([...SITES])
+    if (!untrack(sites).length) choose([...SITES])
     queueMicrotask(() => { if (!disposed) { input.focus(); input.select() } })
   })
   const newSearch = () => {
@@ -743,7 +744,7 @@ export default function SourceSearch(props: {
   createEffect(() => [active(), !localOnly(), viewingResults()] as const, ([item, online, visible]) => {
     if (!visible) return
     setShowMedia(online)
-    void read(item, online)
+    untrack(() => void read(item, online))
   })
   createEffect(() => [active(), result(), filter(), viewingResults(), localOnly(), original()] as const,
     ([item, snapshot, site, visible, local, page]) => {

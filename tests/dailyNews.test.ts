@@ -4,7 +4,8 @@ import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { allStories, boardExtras, brief, compose, featured, feeds, foreign, newsSlot, regroup, storyTitle, readFeed, topicQuote, topicSummary, type Headline } from '../src/core/dailyNews'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
-import ResearchPanels, { createResearchNavigation } from '../src/ui/ResearchPanels'
+import ResearchPanels from '../src/ui/ResearchPanels'
+import { createResearchNavigation } from '../src/ui/researchNavigation'
 import { createArchive, newsArchive, newsKey } from '../src/io/newsArchive'
 import { siteSearch } from '../src/io/siteSearch'
 import { sourceStore } from '../src/io/sourceStore'
@@ -78,9 +79,9 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
   const navigation = createResearchNavigation()
   let news!: DailyNews
   const open = vi.fn()
+  navigation.search()
   const mount = () => render(() => {
     news = createDailyNews()
-    navigation.search()
     return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false, onExternal: open })
   }, host)
   let dispose = mount()
@@ -209,9 +210,9 @@ it('offers a related search and brings an attributed matching excerpt back to th
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()
   let news!: DailyNews
+  navigation.search()
   const dispose = render(() => {
     news = createDailyNews()
-    navigation.search()
     return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
   }, host)
   try {
@@ -325,9 +326,9 @@ it('migrates only after commit, searches old issues locally and restores the exa
   const network = vi.spyOn(newsFeed, 'load').mockRejectedValue('unexpected network')
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()
+  navigation.news()
   const dispose = render(() => {
     const news = createDailyNews()
-    navigation.news()
     return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
   }, host)
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())
@@ -450,9 +451,9 @@ it('drops X posts from the current brief on refresh, and keeps them readable in 
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()
   let news!: DailyNews
+  navigation.news()
   const dispose = render(() => {
     news = createDailyNews()
-    navigation.news()
     return createComponent(ResearchPanels, { navigation, news, siteSearch: true, onInsert: () => false })
   }, host)
   const click = (selector: string) => afterUiEvent(() => host.querySelector<HTMLElement>(selector)!.click())

@@ -19,7 +19,7 @@ import { locate, type NotePlace } from './core/noteSearch'
 import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
 import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
 import { documentUpdates } from './io/documentUpdates'
-import ResearchPanels, { createResearchNavigation } from './ui/ResearchPanels'
+import { createResearchNavigation } from './ui/researchNavigation'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
@@ -103,6 +103,8 @@ function setEditable(handle: EditorHandle, editable: boolean) {
 }
 
 const WechatPreview = lazy(() => import('./ui/WechatPreview'))
+const loadResearch = () => import('./ui/ResearchPanels')
+const ResearchPanels = lazy(loadResearch)
 
 export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
@@ -319,7 +321,7 @@ export default function App() {
   const [firstSliding, setFirstSliding] = createSignal(false)
   const [sideInstant, setSideInstant] = createSignal(false)
   // The width the reader gave the document, also while the screen has no room for it.
-  let documentWidth = savedDocumentWidth() ?? Math.max(1, window.innerWidth - (sidebarVisible() ? sidebarWidth() : 0))
+  let documentWidth = untrack(() => savedDocumentWidth() ?? Math.max(1, window.innerWidth - (sidebarVisible() ? sidebarWidth() : 0)))
   let sideSwitching: Promise<void> | undefined
   const widthOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().width ?? 0
   const firstWidth = () => desktop && sidebarVisible() ? sidebarWidth() : 0
@@ -328,7 +330,7 @@ export default function App() {
   createEffect(() => aiOpen() || !!wechat() || !!browser(), (open) => {
     // Panels also close outside switchSide (another document, a removed root).
     if (!open && !sideSwitching) {
-      if (sidePin() !== undefined) void arrange(undefined, () => {})
+      if (untrack(sidePin) !== undefined) void arrange(undefined, () => {})
       setSidePin(undefined)
     }
   })
@@ -2221,6 +2223,8 @@ export default function App() {
         if (!disposed) setRestoringWorkspace(false)
       })
     }
+    // Opening Research or the daily news does not have to wait for its code then.
+    const preload = desktop ? setTimeout(() => void loadResearch().catch(() => {}), 3000) : undefined
     const settingsMenu = mac ? listen('onebox-settings', openSettings).catch(() => undefined) : undefined
     window.addEventListener('keydown', onKeydown)
     const onWindowFocus = () => {
@@ -2268,6 +2272,7 @@ export default function App() {
       setFailure(t('Could not save'))
     })
     return () => {
+      clearTimeout(preload)
       void settingsMenu?.then(unlisten => unlisten?.())
       window.removeEventListener('keydown', onKeydown)
       window.removeEventListener('focus', onWindowFocus)
@@ -2360,11 +2365,10 @@ export default function App() {
   function restorePosition(position: EditorPosition) {
     if (!position.path || position.path !== path() || !handle) return
     const editor = handle.editor
-    const end = editor.state.doc.content.size
-    editor.commands.setTextSelection({
-      from: Math.min(end, Math.max(0, position.from)),
-      to: Math.min(end, Math.max(0, position.to)),
-    })
+    const { doc, tr } = editor.state
+    const place = (at: number) => doc.resolve(Math.min(doc.content.size, Math.max(0, at)))
+    // The remembered position may be between blocks, where there is no text to select.
+    editor.view.dispatch(tr.setSelection(TextSelection.between(place(position.from), place(position.to))))
     const scroller = editor.view.dom.closest('.editor-scroll')
     requestAnimationFrame(() => { if (scroller) scroller.scrollTop = position.scrollTop })
   }
@@ -2508,9 +2512,11 @@ export default function App() {
         </Show>
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
-            <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs}
-              onActivity={searchActivity} onInsert={insertClip}
-              onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
+            <Loading>
+              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs}
+                onActivity={searchActivity} onInsert={insertClip}
+                onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
+            </Loading>
           </Show>
           <Show when={splitSearch()}>
             <div class="research-divider">

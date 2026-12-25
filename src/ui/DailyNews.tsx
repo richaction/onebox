@@ -60,7 +60,7 @@ function Discussion(props: { analysis: Analysis; open: (url: string) => void }) 
             <blockquote>“{quote().text}”
               <footer>
                 <Show when={quote().votes}>{votes => <span>{t('{0} upvotes', votes().toLocaleString(locale))} · </span>}</Show>
-                <a class="daily-source" href={quote().url} onClick={link(quote().url)}>{t('Original answer')} ↗</a>
+                <a class="daily-source" href={quote().url} onClick={event => link(quote().url)(event)}>{t('Original answer')} ↗</a>
               </footer>
             </blockquote>
           }</Show>

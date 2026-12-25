@@ -89,9 +89,9 @@ function Review(props: { x: XBriefs; open: (url: string) => void; close: () => v
     <div class="follow-status">
       <span role="status">
         <Show when={mine.work()} fallback={t('{0} accounts, {1} with a result for the past week', number(mine.list()?.accounts.length ?? 0), number(measured()))}>
-          {work => work().kind === 'list' ? t('Reading your following list: {0}', number(work().done))
+          {work => <>{work().kind === 'list' ? t('Reading your following list: {0}', number(work().done))
             : work().kind === 'scores' ? t('Scoring {0} of {1}. You can close this window.', number(work().done), number(work().total ?? 0))
-              : t('Unfollowing {0} of {1}. Keep Onebox open.', number(work().done), number(work().total ?? 0))}
+              : t('Unfollowing {0} of {1}. Keep Onebox open.', number(work().done), number(work().total ?? 0))}</>}
         </Show>
       </span>
       <Show when={busy()} fallback={<>
@@ -131,7 +131,7 @@ function Review(props: { x: XBriefs; open: (url: string) => void; close: () => v
             onChange={event => pick(handle(), event.currentTarget.checked)} />
           <b class="x-score" data-level={row().row?.score === undefined ? '' : row().row!.score! >= 60 ? 'high' : row().row!.score! < 40 ? 'low' : ''}>{row().row?.score ?? '–'}</b>
           <div>
-            <a href={'https://x.com/' + handle()} onClick={link(handle())}><strong>{row().account.name || handle()}</strong> @{handle()}</a>
+            <a href={'https://x.com/' + handle()} onClick={event => link(handle())(event)}><strong>{row().account.name || handle()}</strong> @{handle()}</a>
             <Show when={row().row?.reason || row().account.description}>{text => <p>{text()}</p>}</Show>
             <span>{details(row().account, row().row)}</span>
           </div>

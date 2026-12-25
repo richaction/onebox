@@ -476,7 +476,10 @@ it('adds an external folder, edits its original document and removes only the re
   expect(research).toBeTruthy()
   click(research)
   expect(research.getAttribute('aria-expanded')).toBe('true')
-  expect(document.activeElement).toBe(element.querySelector('.source-field input'))
+  await vi.waitFor(() => {
+    expect(element.querySelector('.source-field input')).toBeTruthy()
+    expect(document.activeElement).toBe(element.querySelector('.source-field input'))
+  })
   click(research)
   expect(research.getAttribute('aria-expanded')).toBe('false')
   expect(element.querySelector('.editor-current-content-covered')).toBeNull()

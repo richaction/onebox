@@ -494,7 +494,7 @@ mod tests {
         let result = clean(roots.to_vec(), vec![removed], |path| {
             fs::rename(path, bin.path().join(path.file_name().unwrap())).map_err(|e| e.to_string())
         }).unwrap();
-        assert_eq!(result.removed, [last.clone()]);
+        assert_eq!(result.removed, std::slice::from_ref(&last));
         assert!(!assets.exists() && root.join("notes").exists());
         // It goes to the Trash as a whole, captions included.
         assert!(bin.path().join("assets").join(captions.file_name().unwrap()).exists());

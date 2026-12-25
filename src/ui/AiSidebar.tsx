@@ -66,6 +66,9 @@ type Job = {
 
 const RESUME = `The connection broke while you were writing your last answer. Nobody cancelled it, and this is not a new request. "written" holds the part of revision.text that has arrived and is kept. Return the same answer, blocks, placement and reference as before, and put in revision.text ONLY what comes after the end of "written", starting exactly where it stops, in the same language, structure, numbering and style. Never repeat, summarize or rewrite any of it. Do not search or open pages again unless a fact you still need is missing. If nothing is missing, return an empty text.`
 
+/** The answer so far, with what an earlier connection delivered. Only joined when it is needed. */
+const written = ({ kept, latest = '' }: Job) => kept ? continueAiAnswer(kept, latest) : latest
+
 /** Adds a step, or brings one that was announced before up to date. */
 function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) {
   const known = steps.find(({ id }) => id === step.id)
@@ -342,8 +345,8 @@ export default function AiSidebar(props: {
     clearAiRevisionPreview(current.editor, previewOwner)
     if (current.resumed) setNotice('')
     const { answer, revision } = status === 'done'
-      ? decodeAiAnswer(current.final ?? current.latest ?? '', references.length)
-      : { answer: partialAiAnswer(current.final ?? current.latest ?? '') }
+      ? decodeAiAnswer(current.final ?? written(current), references.length)
+      : { answer: partialAiAnswer(current.final ?? written(current)) }
     const editor = current.editor
     const ready = editor === props.editor() && !editor.isDestroyed
     const unwritten = revision && !ready && places ? markRaw(places) : undefined
@@ -373,7 +376,7 @@ export default function AiSidebar(props: {
   function draw(current: Job) {
     const { editor } = current
     if (current.stopping || editor !== props.editor() || performance.now() - (current.drawn ?? -Infinity) < 80) return
-    const revision = partialAiRevision(current.latest ?? '')
+    const revision = partialAiRevision(written(current))
     if (!revision) return
     const { request } = messages[current.index]
     if (current.target === undefined) {
@@ -428,11 +431,11 @@ export default function AiSidebar(props: {
         const { itemId, delta } = event.params
         const raw = (current.items.get(itemId) ?? '') + delta
         current.items.set(itemId, raw)
-        current.latest = current.kept ? continueAiAnswer(current.kept, raw) : raw
+        current.latest = raw
         if (!streamFrame) streamFrame = requestAnimationFrame(() => {
           streamFrame = 0
           if (job !== current) return
-          const next = partialAiAnswer(current.latest ?? '')
+          const next = partialAiAnswer(written(current))
           if (next) updateMessage(current.index, { text: next })
           draw(current)
           scrollLatest()
@@ -463,14 +466,13 @@ export default function AiSidebar(props: {
 
   /** The connection broke. Codex would write the whole answer again, so ask only for the rest of it. */
   async function resume(current: Job) {
-    const kept = (current.resumed ?? 0) < 3 ? keepAiAnswer(current.latest ?? '') : undefined
+    const kept = (current.resumed ?? 0) < 3 ? keepAiAnswer(written(current)) : undefined
     setNotice(kept ? t('Connection dropped. Going on from where it stopped…') : t('Connection dropped. Reconnecting…'))
     current.resumed = (current.resumed ?? 0) + 1
     if (!kept || !current.thread || !current.turn || !current.start || new Blob([kept.text]).size > 100_000) return
     current.resuming = true
     try {
       await ai.stop(current.thread, current.turn)
-      if (job === current) current.kept = kept
     } catch {
       // Codex goes on by itself, from the beginning.
       current.resuming = false
@@ -478,14 +480,14 @@ export default function AiSidebar(props: {
   }
 
   async function goOn(current: Job) {
-    const kept = current.kept ?? keepAiAnswer(current.latest ?? '')
+    const kept = keepAiAnswer(written(current)) ?? current.kept
     if (!kept || !current.start) return complete(current, 'failed', t('Generation failed. Try again.'))
     current.kept = kept
     current.resuming = false
     current.turn = undefined
     current.final = undefined
     current.items.clear()
-    current.latest = continueAiAnswer(kept, '')
+    current.latest = ''
     try {
       const turn = await current.start(JSON.stringify({ request: RESUME, written: kept.text }))
       if (job !== current) {

@@ -3,7 +3,7 @@ import { t } from '../i18n'
 // transaction on the same editor, so undo, autosave and conflict detection apply.
 import type { Node } from '@tiptap/pm/model'
 import type { EditorView } from '@tiptap/pm/view'
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { bindGalleryPaste } from './galleryPaste'
 import { bindGalleryDrag } from './galleryDrag'
 import { fitRows } from './galleryRows'
@@ -275,19 +275,19 @@ export default function GalleryView(props: {
   function ImageTile(tile: { item: () => ImageItem; width?: number }) {
     const image = tile.item
     const url = useImage(() => image().animation?.poster ?? image().src, props.context,
-      image().animation && !image().animation?.poster ? undefined : props.watchImage)
+      untrack(() => image().animation && !image().animation?.poster ? undefined : props.watchImage))
     function Motion() {
-      const media = animationElement(document, image().alt)
+      const media = animationElement(document, untrack(() => image().alt))
       media.preload = 'metadata'
       media.onloadedmetadata = () => {
         if (media.videoHeight) setRatios(r => ({ ...r, [image().key]: media.videoWidth / media.videoHeight }))
       }
       createEffect(() => url(), poster => {
-        if (poster && image().animation?.poster) media.poster = poster
+        if (poster && untrack(image).animation?.poster) media.poster = poster
       })
       createEffect(() => [image().src, props.context()] as const, ([src]) => {
         let alive = true
-        void props.resolveVideo?.(src).then(value => {
+        void untrack(() => props.resolveVideo)?.(src).then(value => {
           if (alive) media.src = value
         }).catch(() => { if (alive) media.title = t('Video missing or unsupported on this system') })
         return () => {

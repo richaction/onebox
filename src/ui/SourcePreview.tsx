@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { t } from '../i18n'
 import { isAnimation, postLink, sourcePlayback, videoWatchPage, type SearchItem, type SourceMedia } from '../io/siteSearch'
 import { searchEngine, translateWithEngine } from '../io/translation'
@@ -193,9 +193,9 @@ function MotionPlayer(props: { url: string; visible: boolean; poster?: string; o
   const player = animationElement(document, '')
   player.autoplay = false
   player.preload = 'none'
-  if (props.poster) player.poster = props.poster
-  player.onerror = props.onError
-  player.src = props.url
+  createEffect(() => props.poster, poster => { if (poster) player.poster = poster })
+  player.onerror = () => props.onError()
+  player.src = untrack(() => props.url)
   const toggle = motionToggle(player)
   let pausedByUser = false
   toggle.addEventListener('click', () => { pausedByUser = player.paused })

@@ -1,10 +1,11 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show, untrack } from 'solid-js'
 import { groupName, reportMedia, reportText, sectionName, type Report, type ReportVisual } from '../core/research'
 import { siteName } from '../io/researchSites'
 import { locale, t } from '../i18n'
 
 function Visual(props: { visual: ReportVisual; reveal: (id: number) => void }) {
-  const { kind, title, rows, unit } = props.visual
+  // A report never changes once it is shown.
+  const { kind, title, rows, unit } = untrack(() => props.visual)
   const maximum = kind === 'bars' ? Math.max(...rows.map(row => Number(row.value))) : 0
   return <figure class="research-visual" data-kind={kind}>
     <figcaption>{title}</figcaption>
