@@ -19,8 +19,12 @@ export interface FoundNote {
   hits: NoteHit[]
 }
 
+export interface FoundPassage { path: string; root: string; name: string; modified: number; hit: NoteHit }
+
 export const knowledge = {
   /** Reads what changed on disk since the last time; resolves to whether the index changed. */
   scan: () => invoke<boolean>('knowledge_scan'),
   search: (query: NoteQuery & { folder?: string }) => invoke<FoundNote[]>('knowledge_search', { query }),
+  /** The passages closest to any of the terms, for a question instead of a lookup. */
+  passages: (query: NoteQuery & { folder?: string }) => invoke<FoundPassage[]>('knowledge_passages', { query }),
 }

@@ -135,3 +135,29 @@ dialog.note-search::backdrop { background: var(--ob-dialog-scrim); }
 }
 .note-search-help :is(kbd, code) { padding: 1px 5px; margin-inline-end: 2px; font: 11px var(--ob-font-sans); background: var(--ob-bg-hover); border-radius: 4px; }
 @media (max-width: 720px) { .note-search-preview { display: none; } }
+.note-search-body[hidden] { display: none; }
+.note-search-ask svg { flex: none; color: var(--ob-accent); }
+.note-search-ask span { text-align: end; }
+.note-answer { flex: 1 1 58%; min-width: 0; padding: 18px 22px; overflow-y: auto; scrollbar-width: thin; font-size: 14px; line-height: 1.75; }
+.note-answer h2 { margin: 0 0 12px; font-size: 16px; line-height: 1.5; }
+.note-answer p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.note-answer button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; }
+.note-answer .note-answer-ref {
+  min-width: 18px;
+  padding: 1px 5px;
+  margin-inline-start: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  vertical-align: .15em;
+  background: var(--ob-bg-active);
+  border-radius: 5px;
+}
+.note-answer .note-answer-ref[aria-pressed=true] { color: #fff; background: var(--ob-accent); }
+.note-answer-stage, .note-answer-aside, .note-answer details { font-size: 12.5px; color: var(--ob-text-secondary); }
+.note-answer-stage button { margin-inline-start: 8px; text-decoration: underline; }
+.note-answer details { margin-block: 16px 10px; }
+.note-answer summary { cursor: pointer; }
+.note-answer ul { padding-inline-start: 18px; margin: 6px 0; }
+.note-answer li span { opacity: .75; }
+.note-answer .note-answer-back { padding: 4px 0; margin-block-start: 6px; font-size: 12.5px; color: var(--ob-text-secondary); }

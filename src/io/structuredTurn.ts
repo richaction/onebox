@@ -46,11 +46,11 @@ export async function structuredTurn<T>(purpose: Exclude<Purpose, 'layout'>, tex
           event.params.item.phase !== 'commentary') output = event.params.item.text
       if (event.method === 'turn/completed') {
         if (event.params.turn.status === 'completed') result.resolve(output)
-        else result.reject(new Error(event.params.turn.error?.message ?? t(purpose === 'translation' || purpose === 'subtitles' ? 'Translation interrupted' : 'Research interrupted')))
+        else result.reject(new Error(event.params.turn.error?.message ?? t(purpose === 'translation' || purpose === 'subtitles' ? 'Translation interrupted' : purpose === 'noteanswer' || purpose === 'notequeries' ? 'The answer was interrupted' : 'Research interrupted')))
       }
     })
     signal.throwIfAborted()
-    const effort = purpose === 'translation' || purpose === 'queries' || purpose === 'briefing' || purpose === 'match' || purpose === 'topic' || purpose === 'posts' || purpose === 'digest' || purpose === 'senses' || purpose === 'accounts'
+    const effort = purpose === 'translation' || purpose === 'queries' || purpose === 'briefing' || purpose === 'match' || purpose === 'topic' || purpose === 'posts' || purpose === 'digest' || purpose === 'senses' || purpose === 'accounts' || purpose === 'notequeries'
       ? ['none', 'minimal', 'low'].find(level => model.supportedReasoningEfforts?.some(option => option.reasoningEffort === level))
       : undefined
     turn = await ai.start(thread, text, model.model, effort ?? model.defaultReasoningEffort, { purpose })

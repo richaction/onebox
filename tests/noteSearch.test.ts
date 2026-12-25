@@ -66,7 +66,7 @@ it('searches while typing, follows the keyboard and opens the chosen place', asy
     const field = host.querySelector('input')!
     field.value = '定价'
     afterUiEvent(() => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
-    await vi.waitFor(() => expect(host.querySelectorAll('[role=option]')).toHaveLength(2))
+    await vi.waitFor(() => expect(host.querySelectorAll('[role=option]:not(.note-search-ask)')).toHaveLength(2))
     expect(search.mock.lastCall![0]).toMatchObject({ folder: '/w/notes/work', terms: [word('定价')] })
     expect(host.querySelector('.note-search-note')?.textContent).toContain('notes / work')
     expect(host.querySelector('.note-search-preview mark')?.textContent).toBe('定价')

@@ -1,19 +1,33 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { excerpt, markTerms, parseNoteQuery, placeOf, type NotePlace, type SearchTerm } from '../core/noteSearch'
+import { quotePlace } from '../core/noteQuote'
+import { excerpt, markTerms, parseNoteQuery, placeOf, questionOf, type NotePlace, type SearchTerm } from '../core/noteSearch'
 import { locale, t } from '../i18n'
 import { knowledge, type FoundNote, type NoteHit } from '../io/knowledge'
+import { askNotes, type AskStage, type NoteAnswer, type NoteSource } from '../io/noteAnswer'
+import { needsSearchPlan } from '../io/searchQueries'
+import { Rich } from './RichText'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import './workspaceSearch.css'
 
-interface Row { note: FoundNote; hit?: NoteHit; first: boolean }
+type Row = { ask: string } | { ask?: undefined; note: FoundNote; hit?: NoteHit; first: boolean }
+/** A question to the AI, while it works and once it has answered. */
+type Asked = { question: string; folder?: string; stage?: AskStage; passages?: number; answer?: NoteAnswer; error?: string }
 
 const nameOf = (path: string) => path.split(/[/\\]/u).filter(Boolean).at(-1) ?? path
 
 /** The folders between the workspace and the note, starting with the workspace folder's name. */
-function folderOf(note: FoundNote) {
+function folderOf(note: Pick<FoundNote, 'path' | 'root'>) {
   const inside = note.path.slice(note.root.length).split(/[/\\]/u).filter(Boolean).slice(0, -1)
   return [nameOf(note.root), ...inside].join(' / ')
 }
+
+const edited = (time: number) => t('Edited {0}', new Date(time).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }))
+
+const AskMark = () => (
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+    <path d="M7 2.2 8.5 6 12.3 7.5 8.5 9 7 12.8 5.5 9 1.7 7.5 5.5 6zM12.6 10.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" />
+  </svg>
+)
 
 function Marked(props: { text: string; terms: SearchTerm[] }) {
   return <For each={markTerms(props.text, props.terms)}>{part => part.hit ? <mark>{part.text}</mark> : part.text}</For>
@@ -21,25 +35,37 @@ function Marked(props: { text: string; terms: SearchTerm[] }) {
 
 // Reopening continues where the last search stopped, with the text selected for typing over.
 let lastInput = ''
+let lastAnswer: Asked | undefined
 
 export default function WorkspaceSearch(props: {
   folder?: string
   /** Saves the open note, so that its latest text can be found. */
   prepare: () => Promise<unknown>
-  onOpen: (note: FoundNote, place?: NotePlace) => void
+  onOpen: (note: Pick<FoundNote, 'path'>, place?: NotePlace) => void
   close: () => void
 }) {
   let dialog!: HTMLDialogElement
   let field!: HTMLInputElement
   let list!: HTMLDivElement
   const [folder, setFolder] = createSignal(untrack(() => props.folder))
-  const [found, setFound] = createSignal<{ notes: FoundNote[]; terms: SearchTerm[] }>()
+  const [found, setFound] = createSignal<{ notes: FoundNote[]; terms: SearchTerm[]; question: string }>()
   const [active, setActive] = createSignal(0)
   const [scanning, setScanning] = createSignal(true)
   const [issue, setIssue] = createSignal('')
-  const rows = createMemo(() => (found()?.notes ?? []).flatMap((note): Row[] => note.hits.length
-    ? note.hits.map((hit, index) => ({ note, hit, first: !index })) : [{ note, first: true }]))
+  const [asked, setAsked] = createSignal<Asked | undefined>(undefined)
+  const [source, setSource] = createSignal<NoteSource>()
+  const rows = createMemo((): Row[] => {
+    const notes = (found()?.notes ?? []).flatMap((note): Row[] => note.hits.length
+      ? note.hits.map((hit, index) => ({ note, hit, first: !index })) : [{ note, first: true }])
+    const question = found()?.question
+    if (!question) return notes
+    // Enter answers a question, and opens the best note for a word.
+    return needsSearchPlan(question) ? [{ ask: question }, ...notes] : [...notes, { ask: question }]
+  })
   const current = () => rows()[active()]
+  const currentNote = () => { const row = current(); return row?.ask === undefined ? row : undefined }
+  /** The cited passages, numbered in the order the answer uses them. */
+  const sources = createMemo(() => [...new Set((asked()?.answer?.paragraphs ?? []).flatMap(paragraph => paragraph.sources))])
   const terms = () => found()?.terms ?? []
   let disposed = false
   let latest = 0
@@ -47,10 +73,11 @@ export default function WorkspaceSearch(props: {
   async function search(scope: string | undefined, keep = false) {
     const id = ++latest
     const query = parseNoteQuery(field.value)
+    const question = query.terms.length ? questionOf(field.value) : ''
     try {
       const notes = await knowledge.search({ ...query, folder: scope })
       if (disposed || id !== latest) return
-      setFound({ notes, terms: query.terms })
+      setFound({ notes, terms: query.terms, question })
       if (!keep) setActive(0)
       setIssue('')
     } catch (error) {
@@ -72,17 +99,51 @@ export default function WorkspaceSearch(props: {
     }
   }
 
+  let asking: AbortController | undefined
+  const leaveAnswer = () => {
+    asking?.abort()
+    lastAnswer = undefined
+    setAsked(undefined)
+    setSource(undefined)
+  }
+  async function ask(question: string) {
+    asking?.abort()
+    const task = asking = new AbortController()
+    const scope = { ...parseNoteQuery(field.value), folder: folder() }
+    const state: Asked = { question, folder: scope.folder }
+    // The whole question is not a search term, and neither are its single words when it is a sentence.
+    if (needsSearchPlan(question)) scope.terms = scope.terms.filter(term => term.exact)
+    const show = (next: Partial<Asked>) => { if (!disposed && asking === task) setAsked({ ...state, ...next }) }
+    setSource(undefined)
+    show({ stage: 'terms' })
+    try {
+      const answer = await askNotes(question, scope, task.signal, (stage, passages) => show({ stage, passages }))
+      if (answer === 'signedOut') return show({ error: t('Sign in with ChatGPT in the AI sidebar first') })
+      show({ answer })
+      if (!disposed && asking === task) {
+        lastAnswer = { ...state, answer }
+        setSource(answer.paragraphs[0]?.sources[0])
+      }
+    } catch (error) {
+      if (!task.signal.aborted) show({ error: t('Could not answer: {0}', error instanceof Error ? error.message : String(error)) })
+    }
+  }
+  const openSource = (chosen: NoteSource) => props.onOpen(chosen.passage, quotePlace(chosen.passage.hit, chosen))
+
   const typed = () => {
+    if (asked()) leaveAnswer()
     lastInput = field.value
     void search(folder())
   }
   const everywhere = () => {
+    leaveAnswer()
     setFolder(undefined)
     field.focus()
     void search(undefined)
   }
   const open = (row: Row | undefined) => {
-    if (row) props.onOpen(row.note, row.hit && placeOf(row.hit, terms()))
+    if (row?.ask) void ask(row.ask)
+    else if (row?.ask === undefined && row) props.onOpen(row.note, row.hit && placeOf(row.hit, terms()))
   }
   const move = (step: number) => {
     const count = rows().length
@@ -94,23 +155,28 @@ export default function WorkspaceSearch(props: {
     field.value = lastInput
     field.focus()
     field.select()
+    if (lastAnswer && lastAnswer.question === questionOf(lastInput) && lastAnswer.folder === folder()) {
+      setAsked(lastAnswer)
+      setSource(lastAnswer.answer?.paragraphs[0]?.sources[0])
+    }
     void search(folder())
     void refresh()
     const focused = () => void refresh()
     window.addEventListener('focus', focused)
     return () => window.removeEventListener('focus', focused)
   })
-  onCleanup(() => { disposed = true })
+  onCleanup(() => { disposed = true; asking?.abort() })
   createEffect(() => [active(), rows()] as const, ([index]) => {
     list.querySelector(`[data-row="${index}"]`)?.scrollIntoView?.({ block: 'nearest' })
   })
 
   return (
     <dialog ref={dialog} class="note-search" aria-label={t('Search notes')}
-      onCancel={event => { event.preventDefault(); props.close() }}
+      onCancel={event => { event.preventDefault(); if (asked()) leaveAnswer(); else props.close() }}
       onClick={event => { if (event.target === dialog) props.close() }}
       onKeyDown={event => {
         if (event.isComposing || event.keyCode === 229) return
+        if (asked()) return
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
           move(event.key === 'ArrowDown' ? 1 : -1)
@@ -129,19 +195,68 @@ export default function WorkspaceSearch(props: {
           </button>
         )}</Show>
         <input ref={field} type="text" role="combobox" aria-expanded="true" aria-controls="note-search-results" spellcheck={false} autocomplete="off"
-          aria-activedescendant={current() ? `note-search-${active()}` : undefined}
-          aria-label={t('Search notes')} placeholder={t('Search names, headings and text')}
+          aria-activedescendant={current() && !asked() ? `note-search-${active()}` : undefined}
+          aria-label={t('Search notes')} placeholder={t('Search notes, or ask a question')}
           onInput={event => { if (!event.isComposing) typed() }} onCompositionEnd={typed} />
         <span class="note-search-state" role="status">{scanning() ? t('Updating index…') : ''}</span>
       </div>
-      <div class="note-search-body">
+      <Show when={asked()}>{state => (
+        <div class="note-search-body">
+          <article class="note-answer" aria-live="polite">
+            <h2>{state().question}</h2>
+            <Show when={state().stage && !state().answer && !state().error}>
+              <p class="note-answer-stage" role="status">
+                {state().stage === 'terms' ? t('Finding search words…') : state().stage === 'reading'
+                  ? t('Reading {0} passages…', state().passages) : t('Searched again. Reading {0} passages…', state().passages)}
+                <button type="button" onClick={leaveAnswer}>{t('Stop')}</button>
+              </p>
+            </Show>
+            <Show when={state().error}><p role="alert">{state().error}</p></Show>
+            <Show when={state().answer}>{answer => <>
+              <Show when={!answer().paragraphs.length}><p>{t('Your notes do not answer this.')}</p></Show>
+              <For each={answer().paragraphs}>{paragraph => (
+                <p><Rich text={paragraph.text} /><For each={paragraph.sources}>{item => (
+                  <button type="button" class="note-answer-ref" aria-pressed={source() === item ? 'true' : 'false'}
+                    title={t('Open in {0}', item.passage.name)} aria-label={t('Open in {0}', item.passage.name)}
+                    onMouseEnter={() => setSource(item)} onFocus={() => setSource(item)} onClick={() => openSource(item)}>{sources().indexOf(item) + 1}</button>
+                )}</For></p>
+              )}</For>
+              <Show when={answer().missing}><p class="note-answer-aside">{answer().missing}</p></Show>
+              <Show when={answer().dropped}><p class="note-answer-aside">{t('{0} statements were hidden because their quotes are not in your notes.', answer().dropped)}</p></Show>
+              <details>
+                <summary>{t('{0} passages from {1} notes were sent to GPT', answer().sent.length, new Set(answer().sent.map(passage => passage.path)).size)}</summary>
+                <ul><For each={[...new Map(answer().sent.map(passage => [passage.path, passage])).values()]}>{passage => <li>{passage.name} <span>{folderOf(passage)}</span></li>}</For></ul>
+              </details>
+              <Show when={answer().withheld}><p class="note-answer-aside">{t('{0} matching notes were not sent, because they are kept from the AI.', answer().withheld)}</p></Show>
+            </>}</Show>
+            <button type="button" class="note-answer-back" onClick={() => { leaveAnswer(); field.focus() }}>← {t('Back to search results')}</button>
+          </article>
+          <Show when={source()}>{item => (
+            <section class="note-search-preview" aria-label={t('Preview')}>
+              <header>
+                <strong>{item().passage.name}</strong>
+                <span>{item().passage.hit.trail || folderOf(item().passage)}</span>
+                <time>{edited(item().passage.modified)}</time>
+              </header>
+              <p>{item().passage.hit.text.slice(0, item().from)}<mark>{item().passage.hit.text.slice(item().from, item().to)}</mark>{item().passage.hit.text.slice(item().to)}</p>
+            </section>
+          )}</Show>
+        </div>
+      )}</Show>
+      <div class="note-search-body" hidden={!!asked()}>
         <div class="note-search-results" id="note-search-results" role="listbox" aria-label={t('Search notes')} ref={list}>
           <Show when={issue()}><p class="note-search-empty" role="alert">{issue()}</p></Show>
-          <Show when={found() && !terms().length && rows().length}><p class="note-search-label">{t('Recently edited')}</p></Show>
-          <Show when={found() && !rows().length && !scanning() && !issue()}>
+          <Show when={found() && !terms().length && found()!.notes.length}><p class="note-search-label">{t('Recently edited')}</p></Show>
+          <Show when={found() && !found()!.notes.length && !scanning() && !issue()}>
             <p class="note-search-empty">{terms().length ? t('No notes contain this. Try fewer or shorter words.') : t('No notes here yet')}</p>
           </Show>
-          <For each={rows()}>{(row, index) => <>
+          <For each={rows()}>{(row, index) => row.ask !== undefined ? (
+            <div role="option" id={`note-search-${index()}`} data-row={index()} aria-selected={active() === index() ? 'true' : 'false'}
+              class="note-search-row note-search-row-name note-search-ask"
+              onMouseMove={() => { if (active() !== index()) setActive(index()) }} onClick={() => open(row)}>
+              <AskMark /><strong>{t('Ask AI: {0}', row.ask)}</strong><span>{t('Sends matching passages to GPT')}</span>
+            </div>
+          ) : <>
             <Show when={row.first && row.hit}>
               <button type="button" tabindex={-1} class="note-search-note" title={row.note.path} onClick={() => props.onOpen(row.note)}>
                 <WorkspaceEntryIcon name={row.note.name} directory={false} />
@@ -164,12 +279,12 @@ export default function WorkspaceSearch(props: {
             </div>
           </>}</For>
         </div>
-        <Show when={current()}>{row => (
+        <Show when={currentNote()}>{row => (
           <section class="note-search-preview" aria-label={t('Preview')}>
             <header>
               <strong>{row().note.name}</strong>
               <span>{row().hit?.trail || folderOf(row().note)}</span>
-              <time>{t('Edited {0}', new Date(row().note.modified).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }))}</time>
+              <time>{edited(row().note.modified)}</time>
             </header>
             <p><Marked text={row().hit?.text ?? ''} terms={terms()} /></p>
           </section>

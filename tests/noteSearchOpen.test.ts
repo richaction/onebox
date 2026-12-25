@@ -29,13 +29,13 @@ it('opens a result of the search over all notes at its place, again in the same 
   const choose = async (row: number) => {
     afterUiEvent(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', metaKey: true, shiftKey: true, bubbles: true, cancelable: true })))
     const field = await vi.waitFor(() => {
-      expect(host.querySelectorAll('.note-search [role=option]')).toHaveLength(2)
+      expect(host.querySelectorAll('.note-search [role=option]:not(.note-search-ask)')).toHaveLength(2)
       return host.querySelector<HTMLInputElement>('.note-search input')!
     })
     field.value = '定价'
     afterUiEvent(() => field.dispatchEvent(new InputEvent('input', { bubbles: true })))
     await vi.waitFor(() => expect(host.querySelector('.note-search mark')).toBeTruthy())
-    afterUiEvent(() => host.querySelectorAll<HTMLElement>('.note-search [role=option]')[row].click())
+    afterUiEvent(() => host.querySelectorAll<HTMLElement>('.note-search [role=option]:not(.note-search-ask)')[row].click())
     expect(host.querySelector('.note-search')).toBeNull()
   }
   try {

@@ -266,6 +266,7 @@ pub fn run() {
             attachments::transfer_document,
             knowledge::knowledge_scan,
             knowledge::knowledge_search,
+            knowledge::knowledge_passages,
             workspace::select_workspace_root,
             workspace::rename_workspace_root,
             workspace::update_workspace_folder,

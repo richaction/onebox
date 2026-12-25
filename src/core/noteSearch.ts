@@ -17,6 +17,11 @@ function day(text: string, next: boolean) {
   return time.getTime()
 }
 
+const field = /(folder|after|before)[:：](?:"([^"]*)"?|(\S*))/giu
+
+/** The input without its filters, as a question for the AI. */
+export const questionOf = (input: string) => input.replace(/[“”„]/g, '"').replace(field, ' ').replace(/\s+/g, ' ').trim()
+
 export function parseNoteQuery(input: string): NoteQuery {
   const query: NoteQuery = { terms: [], path: [] }
   const text = input.replace(/[“”„]/g, '"')
@@ -77,7 +82,7 @@ export function placeOf(hit: { heading: string; nth: number; text: string }, ter
   const { heading, nth, text } = hit
   const match = findTerms(text, terms)[0]
   if (match) {
-    return { heading, nth, term: text.slice(match.from, match.to), context: text.slice(match.from, Math.max(match.to, match.from + 32)).split('\n')[0].trimEnd() }
+    return { heading, nth, term: text.slice(match.from, match.to), context: text.slice(match.from, Math.max(match.to, match.from + 32)).split(/[\n\t]/)[0].trimEnd() }
   }
   const title = findTerms(heading, terms)[0]
   return { heading, nth, term: title ? heading.slice(title.from, title.to) : '', context: '' }

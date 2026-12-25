@@ -1450,7 +1450,7 @@ export default function App() {
   const openNoteSearch = (folder?: string) => {
     if (desktop && workspace() && !document.querySelector('dialog[open]')) setNoteSearch({ folder })
   }
-  const openFoundNote = (note: FoundNote, place?: NotePlace) => {
+  const openFoundNote = (note: Pick<FoundNote, 'path'>, place?: NotePlace) => {
     setNoteSearch(undefined)
     searchedPlace = place && { path: note.path, place }
     setWorkspaceReveal(note.path)
@@ -1472,6 +1472,7 @@ export default function App() {
 
   /** After a rename on disk: every open path under `source` now lives under `destination`. */
   const relocateOpenPaths = (source: string, destination: string, directory: boolean, activeDocument: string | null) => {
+    moveWorkspaceMemory(source, destination)
     const relocate = (path: string) => (path === source || (directory && inWorkspace(path, source)))
       ? destination + path.slice(source.length) : path
     setLinkHistory((history) => history.map((link) => ({
@@ -1519,7 +1520,6 @@ export default function App() {
       const { destination, activeDocument } = result
       if (destination === folder) return true
       relocateOpenPaths(folder, destination, true, activeDocument)
-      moveWorkspaceMemory(folder, destination)
       setWorkspace(result.workspace ?? undefined)
       refreshWorkspace()
       if (activeDocument) setWorkspaceReveal(activeDocument)
@@ -1666,6 +1666,7 @@ export default function App() {
     try {
       if (!await flush()) throw new Error(t('Could not save the current document'))
       const result = await desktopWorkspace.move(root, entry.path, target, path())
+      moveWorkspaceMemory(entry.path, result.destination)
       setPreview((current) => {
         if (!current || (current.path !== entry.path && !(entry.directory && inWorkspace(current.path, entry.path)))) return current
         const destination = result.destination + current.path.slice(entry.path.length)

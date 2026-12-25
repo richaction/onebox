@@ -15,7 +15,7 @@ use std::{
 use tauri::{AppHandle, Manager};
 
 /// Raise this when the tables or the way notes are split change. The index is then rebuilt.
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const PASSAGE_CHARS: usize = 1200;
 const LARGEST_FILE: u64 = 5 * 1024 * 1024;
 const RESULT_FILES: usize = 50;
@@ -179,7 +179,8 @@ fn split(source: &str) -> Vec<Passage> {
                     chars = 0;
                 }
             }
-            Event::End(TagEnd::TableCell) => text.push(' '),
+            // Not a space: a reader has to tell cells apart to find the text again.
+            Event::End(TagEnd::TableCell) => text.push('\t'),
             _ => {}
         }
     }
@@ -398,7 +399,8 @@ fn fuzzy(name: &str, typed: &[char]) -> Option<i32> {
     (score >= typed.len() as i32).then_some(score)
 }
 
-fn search(db: &Connection, query: &Query, roots: &[PathBuf]) -> Result<Vec<Note>> {
+/// The conditions of a query on `files f`, and the values they refer to.
+fn conditions(query: &Query, roots: &[PathBuf]) -> (String, Vec<Value>) {
     let mut values: Vec<Value> = Vec::new();
     let mut filter = String::from("1");
     let mut bind = |value: Value| {
@@ -420,6 +422,11 @@ fn search(db: &Connection, query: &Query, roots: &[PathBuf]) -> Result<Vec<Note>
     if let Some(before) = query.before {
         filter += &format!(" AND f.modified<{}", bind(before.into()));
     }
+    (filter, values)
+}
+
+fn search(db: &Connection, query: &Query, roots: &[PathBuf]) -> Result<Vec<Note>> {
+    let (mut filter, mut values) = conditions(query, roots);
     let phrases: Vec<String> = query.terms.iter().filter_map(phrase).take(8).collect();
     let note = |row: &rusqlite::Row| {
         Ok(Note { path: row.get(0)?, root: row.get(1)?, name: row.get(2)?, modified: row.get(3)?, matches: 0, hits: vec![] })
@@ -505,6 +512,44 @@ fn search(db: &Connection, query: &Query, roots: &[PathBuf]) -> Result<Vec<Note>
     Ok(notes)
 }
 
+#[derive(Serialize, Debug)]
+pub(crate) struct Passages {
+    path: String,
+    root: String,
+    name: String,
+    modified: i64,
+    hit: Hit,
+}
+
+/// The passages closest to any of the terms, best first, for a question instead of a lookup.
+/// A note named after a term also offers its beginning, which rarely repeats the name.
+fn passages(db: &Connection, query: &Query, roots: &[PathBuf], limit: usize) -> Result<Vec<Passages>> {
+    let phrases: Vec<String> = query.terms.iter().filter_map(phrase).take(40).collect();
+    if phrases.is_empty() {
+        return Ok(vec![]);
+    }
+    let (filter, mut values) = conditions(query, roots);
+    values.push(phrases.join(" OR ").into());
+    let sql = format!(
+        "WITH hits AS MATERIALIZED (
+             SELECT rowid AS id, bm25(passages_fts,8,3,1) AS score FROM passages_fts WHERE passages_fts MATCH ?{}
+         ), named AS MATERIALIZED (
+             SELECT p.file, h.score FROM hits h JOIN passages p ON p.id=h.id WHERE p.seq=0
+         ), found AS (
+             SELECT id FROM hits UNION SELECT p.id FROM named n JOIN passages p ON p.file=n.file WHERE p.seq<=3
+         )
+         SELECT f.path, f.root, f.name, f.modified, p.id, p.heading, p.nth, p.trail, p.text
+         FROM found JOIN passages p USING(id) JOIN files f ON f.id=p.file
+         LEFT JOIN hits h ON h.id=p.id LEFT JOIN named n ON n.file=p.file
+         WHERE p.seq>0 AND p.text<>'' AND {filter}
+         ORDER BY coalesce(h.score,0) + 0.5*coalesce(n.score,0), f.modified DESC, p.seq LIMIT {limit}", values.len()
+    );
+    db.prepare(&sql)?.query_map(params_from_iter(values), |row| Ok(Passages {
+        path: row.get(0)?, root: row.get(1)?, name: row.get(2)?, modified: row.get(3)?,
+        hit: Hit { id: row.get(4)?, heading: row.get(5)?, nth: row.get(6)?, trail: row.get(7)?, text: row.get(8)? },
+    }))?.collect()
+}
+
 /// Reads what changed in the workspace since the last time. Returns whether the index changed.
 #[tauri::command]
 pub(crate) async fn knowledge_scan(app: AppHandle) -> std::result::Result<bool, String> {
@@ -525,6 +570,18 @@ pub(crate) async fn knowledge_search(app: AppHandle, query: Query) -> std::resul
         // Notes on a disk that is not connected stay in the index but cannot be opened.
         let roots: Vec<_> = workspace::roots(&app)?.into_iter().filter(|root| root.is_dir()).collect();
         search(&connect(&dir)?, &query, &roots).map_err(text_error)
+    })
+    .await
+    .map_err(text_error)?
+}
+
+#[tauri::command]
+pub(crate) async fn knowledge_passages(app: AppHandle, query: Query) -> std::result::Result<Vec<Passages>, String> {
+    let dir = app.path().app_data_dir().map_err(text_error)?;
+    tokio::task::spawn_blocking(move || {
+        let roots: Vec<_> = workspace::roots(&app)?.into_iter().filter(|root| root.is_dir()).collect();
+        // More than one question uses, because the caller still leaves out private notes.
+        passages(&connect(&dir)?, &query, &roots, 200).map_err(text_error)
     })
     .await
     .map_err(text_error)?
@@ -648,6 +705,21 @@ mod tests {
         assert!(names(Query { before: Some(1), ..ask("topic") }).is_empty());
         assert_eq!(names(Query { after: Some(1), ..ask("") }).len(), 3);
         assert!(search(&vault.db, &ask("topic"), &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn collects_passages_for_any_term_and_the_beginning_of_notes_named_after_one() {
+        let vault = Vault::new(&[
+            ("NSH.md", "# 介绍\n一个界面框架\n# 安装\n下载即可"), ("a.md", "# 收费\n一次性买断\n# 其他\n天气"), ("work/b.md", "讨论定价和收费"),
+        ]);
+        let texts = |query| passages(&vault.db, &query, &[vault.root()], 10).unwrap().into_iter().map(|p| p.hit.text).collect::<Vec<_>>();
+        let mut money = texts(ask("定价 收费"));
+        assert_eq!(money[0], "讨论定价和收费");
+        money.sort();
+        assert_eq!(money, ["一次性买断", "讨论定价和收费"]);
+        assert_eq!(texts(ask("nsh")), ["一个界面框架", "下载即可"]);
+        assert_eq!(texts(Query { path: vec!["work".into()], ..ask("定价 收费") }), ["讨论定价和收费"]);
+        assert!(texts(ask("?")).is_empty());
     }
 
     #[test]

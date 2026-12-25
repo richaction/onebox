@@ -5,6 +5,7 @@ import AssetCheckDialog, { type AssetCheckActions } from './AssetCheckDialog'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
+import { isPrivate, setPrivate } from '../core/aiPrivacy'
 import { desktopWorkspace, workspaceFolderFor, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
 
 interface Directory {
@@ -758,6 +759,13 @@ export default function WorkspaceSidebar(props: {
         { label: updates.checking(entry.path) ? t('Cancel AI update check') : t('Check for updates with AI'), separator: true, run: () => updates.check(entry) },
         { label: t('Update history'), run: () => updates.history(entry) },
       )
+    }
+    if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path)) {
+      const kept = isPrivate(entry.path, owner(entry.path)!)
+      actions.push({ label: kept ? t('Allow for Ask AI') : t('Keep from Ask AI'), separator: true, run: () => {
+        setPrivate(entry.path, !kept)
+        showClipboardHint(new Set([entry.path]), kept ? t('Ask AI may use this') : t('Ask AI will not use this'))
+      } })
     }
     if (available && !isRoot(entry.path)) {
       const noun = items.length > 1 ? t('{0} selected files', items.length) : entry.directory ? t('Folder') : t('File')
