@@ -40,9 +40,12 @@ it('scores a week by quality, response for the size, regularity and substance', 
 })
 
 it('suggests, but the reader\'s word stands', () => {
-  const score = (score: number) => ({ handle: 'a', at: now, state: 'scored' as const, score })
+  const score = (score: number, posts = 5) => ({ handle: 'a', at: now, state: 'scored' as const, score, posts })
   expect([80, 50, 20].map(value => advise({ handle: 'a' }, score(value), now))).toEqual(['keep', 'consider', 'remove'])
+  expect(advise({ handle: 'a' }, score(5, 2), now)).toBe('consider')
   expect(advise({ handle: 'a', keep: true }, score(5), now)).toBe('keep')
+  // Answering others without posting is not silence.
+  expect(scoreWeek({ ...line('talker', [{ at: now - 90 * day }]), active: now - day }, now)).toMatchObject({ state: 'quiet', latest: now - day })
   const quiet = (latest: number) => advise({ handle: 'a' }, { handle: 'a', at: now, state: 'quiet', latest }, now)
   expect([quiet(now - 20 * day), quiet(now - 60 * day)]).toEqual(['quiet', 'remove'])
   // Not being able to read an account is never held against it.
@@ -113,7 +116,7 @@ function mount(saved?: Following, signedIn = true) {
   })
   const timeline = vi.spyOn(xSource, 'timeline').mockImplementation(async handle => {
     if (handle === 'private') throw new Error('X account unavailable')
-    return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: now - 60 * day }] : handle === 'weak' ? [{ likes: 0, text: 'gm' }] : Array.from({ length: 6 }, (_, i) => ({ at: now - (i + 1) * day + 2 * hour, likes: 90 }))))
+    return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: now - 60 * day }] : handle === 'weak' ? [0, 1, 2].map(() => ({ likes: 0, text: 'gm' })) : Array.from({ length: 6 }, (_, i) => ({ at: now - (i + 1) * day + 2 * hour, likes: 90 }))))
   })
   const following = vi.spyOn(xAccount, 'following').mockImplementation(async progress => {
     progress(2)

@@ -77,6 +77,13 @@ fn reaches(results: &Value, since: i64) -> bool {
     results.as_array().and_then(|posts| posts.iter().rev().find_map(|post| post["created_timestamp"].as_i64())).is_some_and(|at| at < since)
 }
 
+/// The latest sign of life, answers to other people included. A repost carries the date of the original.
+fn active(handle: &str, results: &Value) -> Option<i64> {
+    results.as_array()?.iter().filter(|post| {
+        post["reposted_by"].is_null() && post["author"]["screen_name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(handle))
+    }).filter_map(|post| post["created_timestamp"].as_i64()).max().map(|at| at * 1000)
+}
+
 /// `days` asks for everything of so many days, on several pages where one is not enough.
 pub(super) fn fetch(handle: &str, days: Option<u32>) -> Result<String, String> {
     if !valid(handle) {
@@ -86,7 +93,9 @@ pub(super) fn fetch(handle: &str, days: Option<u32>) -> Result<String, String> {
     // The plain timeline often fails upstream. The one with replies uses another route, and
     // posts with pictures or video a third. Any of them, even a 404, may work a moment later.
     let replies = "statuses?with_replies=1&count=40";
-    for (attempt, list) in [replies, "media?count=20", replies].into_iter().enumerate() {
+    // A whole week must come from the full timeline: with pictures alone, someone who writes looks silent.
+    let other = if days.is_some() { replies } else { "media?count=20" };
+    for (attempt, list) in [replies, other, replies].into_iter().enumerate() {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(1200));
         }
@@ -103,6 +112,7 @@ pub(super) fn fetch(handle: &str, days: Option<u32>) -> Result<String, String> {
         };
         let mut posts = own_posts(handle, &page["results"]);
         let shared = shared(handle, &page["results"]);
+        let active = active(handle, &page["results"]);
         if let Some(days) = days {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs() as i64);
             let since = now - i64::from(days) * 86_400;
@@ -122,7 +132,7 @@ pub(super) fn fetch(handle: &str, days: Option<u32>) -> Result<String, String> {
         }
         return Ok(json!({
             "handle": author["screen_name"], "name": author["name"], "followers": author["followers"],
-            "posts": posts, "shared": shared,
+            "posts": posts, "shared": shared, "active": active,
         })
         .to_string());
     }
@@ -179,6 +189,10 @@ mod tests {
         assert!(!reaches(&json!([{"created_timestamp":5},{"created_timestamp":900},{"created_timestamp":800}]), 700));
         assert!(reaches(&json!([{"created_timestamp":900},{"created_timestamp":600}]), 700));
         assert!(!reaches(&json!([]), 700));
+        // An answer to someone else is a sign of life, a repost of an old post is not a date.
+        let by = |name: &str, at: i64, reposted: Value| json!({"author":{"screen_name":name},"created_timestamp":at,"reposted_by":reposted,"replying_to":{"screen_name":"other"}});
+        assert_eq!(active("me", &json!([by("Me", 5, Value::Null), by("other", 9, Value::Null), by("me", 8, json!({}))])), Some(5000));
+        assert_eq!(active("me", &json!([])), None);
     }
 
     #[test]

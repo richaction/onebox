@@ -43,7 +43,7 @@ export function updateFollowing(old: Following | undefined, fresh: { me: string;
 export function scoreWeek(timeline: Timeline, now: number, judged?: { quality: number; reason: string }): WeekScore {
   const { handle, followers } = timeline
   const own = timeline.posts.filter(post => !post.parent && post.at <= now)
-  const latest = Math.max(0, ...timeline.posts.map(post => post.at))
+  const latest = Math.max(timeline.active ?? 0, ...timeline.posts.map(post => post.at))
   const recent = own.filter(post => post.at > now - week)
   if (!recent.length) return { handle, at: now, state: 'quiet', posts: 0, ...(latest && { latest }) }
   const typical = median(recent.map(engagement))
@@ -69,7 +69,8 @@ export function advise(account: Followed, score: WeekScore | undefined, now: num
   if (account.keep) return 'keep'
   if (!score || score.state === 'unreadable') return 'unknown'
   if (score.state === 'quiet') return score.latest && now - score.latest > inactive ? 'remove' : 'quiet'
-  return score.score! >= 60 ? 'keep' : score.score! >= 40 ? 'consider' : 'remove'
+  // One or two posts are too few to condemn an account.
+  return score.score! >= 60 ? 'keep' : score.score! >= 40 || (score.posts ?? 0) < 3 ? 'consider' : 'remove'
 }
 
 /** Accounts whose score is missing, a week old, or that could not be read last time. */

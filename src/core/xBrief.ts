@@ -18,6 +18,8 @@ export type Timeline = {
     sensitive?: boolean; parent?: string | null; quote?: { handle?: string; text: string } | null; media?: XMedia[] }[]
   // Whom it reposted.
   shared?: string[]
+  // Its latest post, answers to other people included.
+  active?: number | null
 }
 /** A picture, or the still of a video. */
 export type XMedia = { image: string; video?: true }
