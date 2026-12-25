@@ -44,14 +44,50 @@ export function decodeAiAnswer(raw: string, citations = 0): { answer: string; re
 
 /** The text for the document so far, once it is known where it goes. */
 export function partialAiRevision(raw: string): AiRevision & { placement: AiRevisionMethod } | undefined {
+  const parts = splitText(raw)
+  if (!parts) return
+  const { revision } = decodeAiAnswer(joinText(parts.head, parts.text))
+  return revision?.markdown.trim() ? revision : undefined
+}
+
+const joinText = (head: string, text: string) => head + ',"text":' + JSON.stringify(text) + '}}'
+
+/** Separates an unfinished answer into the fields before the text, and the text so far. */
+function splitText(raw: string) {
   // Quotes inside of a string are escaped, so this is the field itself.
-  const field = /,\s*"text"\s*:\s*(?=")/u.exec(raw)
+  const field = /[,{]\s*"text"\s*:\s*(?=")/u.exec(raw)
   if (!field) return
   const text = /^"(?:[^"\\]|\\(?:u[\da-f]{4}|[^u]))*/iu.exec(raw.slice(field.index + field[0].length))
-  try {
-    const { revision } = decodeAiAnswer(raw.slice(0, field.index) + ',"text":' + text![0] + '"}}')
-    return revision?.markdown.trim() ? revision : undefined
-  } catch { return }
+  try { return { head: raw.slice(0, field.index), text: JSON.parse(text![0] + '"') as string } }
+  catch { return }
+}
+
+/** What is kept of an answer whose connection broke: the fields before the text, and the text up to a clean end. */
+export interface AiKept { head: string; text: string }
+
+/** Undefined when so little was written that starting again costs no more than going on. */
+export function keepAiAnswer(raw: string): AiKept | undefined {
+  const parts = splitText(raw)
+  if (!parts || !partialAiRevision(raw)) return
+  const { head, text } = parts
+  // The last line may stop inside a word, a link or a table row. Drop it, or its last sentence when it is long.
+  const line = text.lastIndexOf('\n') + 1
+  const sentence = Math.max(...['。', '！', '？', '. ', '! ', '? '].map(end => text.lastIndexOf(end) + end.length * +text.includes(end)))
+  const kept = text.slice(0, text.length - line > 200 ? Math.max(line, sentence) : line)
+  return kept.trim().length >= 400 ? { head, text: kept } : undefined
+}
+
+/** The whole answer so far, made of what was kept and the raw answer that goes on from there. */
+export function continueAiAnswer(kept: AiKept, raw: string) {
+  let rest = splitText(raw)?.text ?? ''
+  // It began again after all.
+  if (rest.trimStart().startsWith(kept.text.trimStart().slice(0, 80))) return joinText(kept.head, rest)
+  // It repeats the last words before going on.
+  for (let size = Math.min(rest.length, kept.text.length, 600); size >= 8; size--) {
+    if (kept.text.endsWith(rest.slice(0, size))) { rest = rest.slice(size); break }
+  }
+  if (kept.text.endsWith('\n')) rest = rest.replace(/^\n+/u, '')
+  return joinText(kept.head, kept.text + rest)
 }
 
 export function partialAiAnswer(raw: string) {

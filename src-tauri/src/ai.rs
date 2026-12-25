@@ -151,6 +151,8 @@ fn receive(
                     | "account/rateLimits/updated"
                     | "turn/started"
                     | "turn/completed"
+                    // The stream broke. With willRetry, Codex is about to write the answer again from the start.
+                    | "error"
                     | "item/agentMessage/delta"
                     | "item/completed"
                     | "item/started"

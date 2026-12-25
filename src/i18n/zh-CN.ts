@@ -1153,6 +1153,8 @@ export const zhCN = {
   'Drop here to add a root folder': '拖到此处添加根目录',
   'Workspace files': '工作区文件',
   'Workspace': '工作区',
+  'Connection dropped. Going on from where it stopped…': '连接断开，正在从断开的地方接着写…',
+  'Connection dropped. Reconnecting…': '连接断开，正在重新连接…',
   'Search notes': '搜索笔记',
   'Search in this folder…': '在此文件夹中搜索…',
   'Search the whole workspace': '搜索整个工作区',

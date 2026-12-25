@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureAiReference, keepAiSelection, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
-import { partialAiRevision } from '../src/core/aiAnswer'
+import { partialAiRevision, continueAiAnswer, keepAiAnswer } from '../src/core/aiAnswer'
 import { ai, type AiEvent } from '../src/io/ai'
 import AiSidebar, { type AiConversationHistory } from '../src/ui/AiSidebar'
 import AiSidebarToggle from '../src/ui/AiSidebarToggle'
@@ -885,6 +885,89 @@ describe('while the answer is being written', () => {
     complete(whole)
     expect(page.querySelector('.editor-ai-live')).toBeNull()
     expect(text()).toBe('第一段\n\n## 小标题\n\n很**重要**\n\n第二段')
+  })
+
+  describe('when the connection breaks', () => {
+    const intro = '# 报告\n\n' + '已经写好的内容。'.repeat(60) + '\n\n'
+    const rest = '## 第二节\n\n后面的内容。'
+    const head = { blocks: { from: 1, to: 1 }, placement: 'below', reference: null }
+    const send = (method: 'error' | 'delta' | 'end', turn: string, value = '') => {
+      const params = { threadId: 'thread', turnId: turn }
+      if (method === 'error') receive({ method, params: { ...params, willRetry: true, error: { message: 'Reconnecting... 1/5' } } })
+      else if (method === 'delta') receive({ method: 'item/agentMessage/delta', params: { ...params, itemId: turn + value.length, delta: value } })
+      else {
+        if (value) receive({ method: 'item/completed', params: { ...params, item: { id: 'm', type: 'agentMessage', text: value } } })
+        receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: turn, status: value ? 'completed' : 'interrupted' } } })
+      }
+    }
+
+    it('keeps what is written and asks only for the rest', async () => {
+      const { host, page, stop, write, text } = await begin(['第一段'])
+      const start = vi.mocked(ai.start).mockResolvedValue('turn2')
+      write(answer({ ...head, text: intro + '## 第二' }).slice(0, -3))
+      await vi.waitFor(() => expect(page.querySelector('.editor-ai-live h1')).toBeTruthy())
+      send('error', 'turn')
+      expect(stop).toHaveBeenCalledWith('thread', 'turn')
+      expect(host.textContent).toContain('接着写')
+      // Codex already writes everything again. None of it may show.
+      send('delta', 'turn', '{"answer":"重来","revision":{')
+      send('end', 'turn')
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+      const input = JSON.parse(start.mock.calls[1]![1])
+      expect(input.written).toBe(intro)
+      expect(input.document).toBeUndefined()
+      expect(start.mock.calls[1]!.slice(2)).toEqual(start.mock.calls[0]!.slice(2))
+      const whole = answer({ ...head, blocks: null, text: rest })
+      // The document is redrawn at most every 80 ms.
+      await new Promise(resolve => setTimeout(resolve, 90))
+      send('delta', 'turn2', whole.slice(0, -5))
+      await vi.waitFor(() => expect(page.querySelector('.editor-ai-live h2')?.textContent).toBe('第二节'))
+      expect(page.querySelector('.editor-ai-live h1')).toBeTruthy()
+      send('end', 'turn2', whole)
+      expect(text()).toBe('第一段\n\n' + intro + rest)
+      expect(host.textContent).not.toContain('接着写')
+    })
+
+    it('lets Codex start again when hardly anything was written, or it cannot be stopped', async () => {
+      const { stop, write, text } = await begin(['第一段'])
+      write(answer({ ...head, text: '开头' }).slice(0, -4))
+      send('error', 'turn')
+      expect(stop).not.toHaveBeenCalled()
+      stop.mockRejectedValue(new Error('gone'))
+      send('delta', 'turn', answer({ ...head, text: intro + '尾' }).slice(0, -3))
+      send('error', 'turn')
+      await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce())
+      await Promise.resolve()
+      send('end', 'turn', answer({ ...head, text: '重新写好' }))
+      expect(text()).toBe('第一段\n\n重新写好')
+      expect(ai.start).toHaveBeenCalledOnce()
+    })
+
+    it('stops for good when the user stops it meanwhile', async () => {
+      const { host, write, text } = await begin(['第一段'])
+      write(answer({ ...head, text: intro + '尾' }).slice(0, -3))
+      send('error', 'turn')
+      afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-send-stop')!.click())
+      send('end', 'turn')
+      expect(ai.start).toHaveBeenCalledOnce()
+      expect(text()).toBe('第一段')
+      expect(host.textContent).toContain('已停止')
+    })
+
+    it('joins the parts cleanly', () => {
+      const kept = keepAiAnswer(answer({ ...head, text: intro + '| a | b' }).slice(0, -3))!
+      expect(kept.text).toBe(intro)
+      const joined = (value: string) => JSON.parse(continueAiAnswer(kept, answer({ ...head, text: value }))).revision.text
+      expect(joined(rest)).toBe(intro + rest)
+      expect(joined('\n\n' + rest)).toBe(intro + rest)
+      expect(joined('已经写好的内容。\n\n' + rest)).toBe(intro + rest)
+      expect(joined(intro + '全新的版本')).toBe(intro + '全新的版本')
+      expect(joined('')).toBe(intro)
+      const long = keepAiAnswer(answer({ ...head, text: '完整的一句话。'.repeat(80) + '半句' }).slice(0, -3))!
+      expect(long.text).toBe('完整的一句话。'.repeat(80))
+      expect(keepAiAnswer(answer({ ...head, text: '太短。' }))).toBeUndefined()
+      expect(keepAiAnswer('{"answer":"还没')).toBeUndefined()
+    })
   })
 
   it('leaves nothing behind when it is stopped halfway', async () => {

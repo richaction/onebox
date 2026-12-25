@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection, type Transaction } from '@tiptap/pm/state'
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, createStore, markRaw, untrack } from 'solid-js'
-import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer, partialAiRevision } from '../core/aiAnswer'
+import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer, partialAiRevision, continueAiAnswer, keepAiAnswer, type AiKept } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
@@ -55,7 +55,16 @@ type Job = {
   /** The passage the text being written is about, or null when it cannot be found. */
   target?: AiReference | null
   drawn?: number
+  /** Sends a further request with the same model and settings. */
+  start?: (input: string) => Promise<string>
+  /** What was written before the connection broke. The turn being written goes on from there. */
+  kept?: AiKept
+  /** Waits for Codex to give up its own attempt, which would write everything again. */
+  resuming?: boolean
+  resumed?: number
 }
+
+const RESUME = `The connection broke while you were writing your last answer. Nobody cancelled it, and this is not a new request. "written" holds the part of revision.text that has arrived and is kept. Return the same answer, blocks, placement and reference as before, and put in revision.text ONLY what comes after the end of "written", starting exactly where it stops, in the same language, structure, numbering and style. Never repeat, summarize or rewrite any of it. Do not search or open pages again unless a fact you still need is missing. If nothing is missing, return an empty text.`
 
 /** Adds a step, or brings one that was announced before up to date. */
 function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) {
@@ -331,6 +340,7 @@ export default function AiSidebar(props: {
     if (!message) return
     const { references } = message.request
     clearAiRevisionPreview(current.editor, previewOwner)
+    if (current.resumed) setNotice('')
     const { answer, revision } = status === 'done'
       ? decodeAiAnswer(current.final ?? current.latest ?? '', references.length)
       : { answer: partialAiAnswer(current.final ?? current.latest ?? '') }
@@ -409,11 +419,16 @@ export default function AiSidebar(props: {
         current.turn = event.params.turn.id
         if (current.stopping) void interrupt(current)
         return
+      case 'error':
+        if (event.params.willRetry && !current.stopping && !current.resuming) void resume(current)
+        return
       case 'item/agentMessage/delta': {
+        // Codex may already have begun to write again.
+        if (current.resuming) return
         const { itemId, delta } = event.params
         const raw = (current.items.get(itemId) ?? '') + delta
         current.items.set(itemId, raw)
-        current.latest = raw
+        current.latest = current.kept ? continueAiAnswer(current.kept, raw) : raw
         if (!streamFrame) streamFrame = requestAnimationFrame(() => {
           streamFrame = 0
           if (job !== current) return
@@ -432,15 +447,56 @@ export default function AiSidebar(props: {
       }
       case 'item/completed':
         if (event.params.item.phase === 'final_answer' || !event.params.item.phase) {
-          current.final = event.params.item.text
+          const { text } = event.params.item
+          current.final = current.kept && !current.resuming ? continueAiAnswer(current.kept, text) : text
         }
         return
       case 'turn/completed': {
         const { status, error } = event.params.turn
+        if (current.resuming && status === 'interrupted' && !current.stopping) { void goOn(current); return }
         if (status === 'completed' && !current.stopping) complete(current, 'done')
         else if (status === 'interrupted' || current.stopping) complete(current, 'stopped')
         else complete(current, 'failed', accountFailure(error?.message || t('Generation failed. Try again.')))
       }
+    }
+  }
+
+  /** The connection broke. Codex would write the whole answer again, so ask only for the rest of it. */
+  async function resume(current: Job) {
+    const kept = (current.resumed ?? 0) < 3 ? keepAiAnswer(current.latest ?? '') : undefined
+    setNotice(kept ? t('Connection dropped. Going on from where it stopped…') : t('Connection dropped. Reconnecting…'))
+    current.resumed = (current.resumed ?? 0) + 1
+    if (!kept || !current.thread || !current.turn || !current.start || new Blob([kept.text]).size > 100_000) return
+    current.resuming = true
+    try {
+      await ai.stop(current.thread, current.turn)
+      if (job === current) current.kept = kept
+    } catch {
+      // Codex goes on by itself, from the beginning.
+      current.resuming = false
+    }
+  }
+
+  async function goOn(current: Job) {
+    const kept = current.kept ?? keepAiAnswer(current.latest ?? '')
+    if (!kept || !current.start) return complete(current, 'failed', t('Generation failed. Try again.'))
+    current.kept = kept
+    current.resuming = false
+    current.turn = undefined
+    current.final = undefined
+    current.items.clear()
+    current.latest = continueAiAnswer(kept, '')
+    try {
+      const turn = await current.start(JSON.stringify({ request: RESUME, written: kept.text }))
+      if (job !== current) {
+        if (disposed) void ai.stop(current.thread!, turn).catch(() => {})
+        return
+      }
+      const hasStarted = !!current.turn
+      current.turn = turn
+      if (current.stopping && !hasStarted) void interrupt(current)
+    } catch (error) {
+      if (job === current) complete(current, current.stopping ? 'stopped' : 'failed', accountFailure(errorText(error)))
     }
   }
 
@@ -528,7 +584,10 @@ export default function AiSidebar(props: {
         })),
         document: documentInput(request.document, thread),
       })
-      const turn = await ai.start(current.thread, input, model.model, effort, { serviceTier: serviceTier(model, fast()) })
+      const id = thread
+      const options = { serviceTier: serviceTier(model, fast()) }
+      current.start = text => ai.start(id, text, model.model, effort, options)
+      const turn = await current.start(input)
       if (request.document) known = { thread: current.thread, text: documentText(request.document) }
       if (disposed || job !== current) {
         if (disposed) void ai.stop(current.thread, turn).catch(() => {})

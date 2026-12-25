@@ -20,6 +20,7 @@ export type AiEvent =
   | { method: 'account/login/completed'; params: { loginId: string | null; success: boolean; error?: string } }
   | { method: 'account/rateLimits/updated'; params: { rateLimits: AiUsage } }
   | { method: 'turn/started' | 'turn/completed'; params: { threadId: string; turn: { id: string; status: string; error?: { message: string } } } }
+  | { method: 'error'; params: { threadId: string; turnId: string; willRetry: boolean; error: { message: string } } }
   | { method: 'item/agentMessage/delta'; params: { threadId: string; turnId: string; itemId: string; delta: string } }
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
   | { method: 'item/step'; params: { threadId: string; turnId: string; step: AiStep | { id: string; delta: string } } }
