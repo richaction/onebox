@@ -51,6 +51,12 @@ export function createReadingPlaces(platform: 'zhihu' | 'x') {
       const card = scroller.scrollTop > 0 ? cards.find(node => node.getBoundingClientRect().bottom > top) : undefined
       change(slot, { story: card && storyOf(card), offset: card && Math.round(card.getBoundingClientRect().top - top) })
     },
+    /** Keeps the story at the top of the window in place after others above it have grown. */
+    hold(slot: number, scroller: HTMLElement) {
+      const { story, offset = 0 } = saved.briefs[slot] ?? {}
+      const card = story && scroller.scrollTop > 0 && articles(scroller).find(node => storyOf(node) === story)
+      return card ? holdCard(scroller, card, offset) : undefined
+    },
     /** Scrolls to where the brief was left, or to its top. Returns a function that stops it. */
     restore(slot: number, scroller: HTMLElement) {
       const { story, offset = 0 } = saved.briefs[slot] ?? {}

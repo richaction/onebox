@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { allStories, foreign, headlineKey, hours, newsSlot, quoteSite, shownStories, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { featured, allStories, foreign, headlineKey, hours, newsSlot, quoteSite, shownStories, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
@@ -74,6 +74,17 @@ function Discussion(props: { analysis: Analysis; open: (url: string) => void }) 
   </div>
 }
 
+/** Keeps the order the reader is in the middle of, but not from getting its summaries. */
+function withSummaries(edition: Edition, latest?: Edition): Edition {
+  if (!latest || latest === edition) return edition
+  const found = new Map(allStories(latest).flatMap(story => story.listings.map(row => [headlineKey(row), story] as const)))
+  const fill = (story: Topic['story']) => {
+    const analysis = found.get(headlineKey(story.listings[0]))?.analysis
+    return analysis && analysis !== story.analysis ? { ...story, analysis } : story
+  }
+  return { ...edition, stories: edition.stories.map(fill), extra: edition.extra?.map(fill) }
+}
+
 export default function DailyNewsPanel(props: {
   news: DailyNews
   x?: XBriefs
@@ -132,7 +143,7 @@ export default function DailyNewsPanel(props: {
   const days = createMemo(() => [...calendarSlots().keys()])
   const current = createMemo(() => {
     if (matching()?.length === 0) return undefined
-    if (reading() && reading()?.slot === chosen() && !keyword()) return reading()
+    if (reading() && reading()?.slot === chosen() && !keyword()) return withSummaries(reading()!, news.editions().find(e => e.slot === chosen()))
     return chosen() ? news.editions().find(e => e.slot === chosen()) : published()
   })
   const day = () => current() ? issueDate(current()!.slot) : ''
@@ -172,7 +183,10 @@ export default function DailyNewsPanel(props: {
       ...story.analysis?.points ?? [], ...(story.analysis?.views ?? []).flatMap(view => [view.stance, view.detail, view.quote?.text]),
       ...story.listings.flatMap(item => [item.title, item.summary])].some(value => value?.toLowerCase().includes(needle))
   }
-  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : shownStories(current())).map(story => {
+  const latest = () => !!current() && current()?.slot === news.editions()[0]?.slot
+  const progress = () => latest() ? news.analysis.progress() : undefined
+  // While summaries are coming in, every topic keeps its place and fills up there.
+  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : progress() ? featured(current()) : shownStories(current())).map(story => {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
@@ -239,6 +253,11 @@ export default function DailyNewsPanel(props: {
   createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.done(current()!) && current()!.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
+  // Summaries arrive one by one. What is being read stays where it is.
+  createEffect(() => [progress()?.done, slot(), tab()] as const, ([done, slot, tab]) => {
+    if (done === undefined || !slot || tab !== 'zhihu' || globalThis.CSS?.supports?.('overflow-anchor', 'auto')) return
+    return places.hold(slot, scroller)
+  }, { defer: true })
   const showLatest = () => {
     setMatching(undefined)
     setKeyword('')
@@ -328,43 +347,55 @@ export default function DailyNewsPanel(props: {
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
-        <Show when={current() && current() === news.editions()[0] && ['login', 'blocked'].includes(news.analysis.status())}>
+        <Show when={progress()}>{state =>
+          <div class="daily-progress" role="status">
+            <span>{t('Reading the discussions on Zhihu and writing summaries')} · {state().done}/{state().total}</span>
+            <small>{t('About {0} min left. One topic every 15 seconds, so that Zhihu does not ask for a check. You can read on or close this.', state().minutes)}</small>
+          </div>
+        }</Show>
+        <Show when={latest() && ['login', 'blocked'].includes(news.analysis.status())}>
           <div class="daily-reading">
-            <SignInPrompt site="zhihu" verify={news.analysis.status() === 'blocked' ? firstQuestion() : undefined} onDone={news.analysis.retry}
+            <SignInPrompt site="zhihu" verify={news.analysis.status() === 'blocked' ? firstQuestion() : undefined} onDone={() => { setReading(undefined); news.analysis.retry() }}
               reason={news.analysis.status() === 'login' ? t('Sign in to Zhihu to summarize the discussions.')
                 : t('Zhihu asks you to confirm that you are human. Reading has stopped.')}
               action={news.analysis.status() === 'login' ? undefined : t('Verify on Zhihu')} />
           </div>
         </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
-        <For each={stories()}>{({ row, story, summary }, i) =>
-          <article data-story={headlineKey(row)}>
+        <For each={stories()} keyed={item => headlineKey(item.row)}>{(item, i) => {
+          const row = () => item().row
+          const story = () => item().story
+          const summary = () => item().summary
+          return <article data-story={headlineKey(row())}>
             <span class="daily-rank" data-level={i() < 3 ? 3 : i() < 10 ? 2 : 1}>{String(i() + 1).padStart(2, '0')}</span>
             <div class="daily-story">
               <h3>
-                <a href={row.url} title={storyTitle(story, row) !== row.title ? row.title : undefined} onClick={event => { event.preventDefault(); props.open(row.url) }}>
-                  {story.update && t('Update · ')}{storyTitle(story, row)}
-                  <Show when={!summary && !story.quote}><small>{row.feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
+                <a href={row().url} title={storyTitle(story(), row()) !== row().title ? row().title : undefined} onClick={event => { event.preventDefault(); props.open(row().url) }}>
+                  {story().update && t('Update · ')}{storyTitle(story(), row())}
+                  <Show when={!summary() && !story().quote}><small>{row().feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
-              <Show when={summary && !story.quote && !story.analysis}><p>{summary}</p></Show>
-              <Show when={story.analysis}>{analysis => <p><Rich text={analysis().overview} /></p>}</Show>
-              <Show when={story.quote}>{quote => <p>
+              <Show when={summary() && !story().quote && !story().analysis}><p>{summary()}</p></Show>
+              <Show when={story().analysis}>{analysis => <p><Rich text={analysis().overview} /></p>}</Show>
+              <Show when={latest() && !story().analysis && news.analysis.expected(story())}>
+                <div class="daily-expected" aria-hidden="true"><i /><i /></div>
+              </Show>
+              <Show when={story().quote}>{quote => <p>
                 <a class="daily-quote" href={quote().url} onClick={event => { event.preventDefault(); props.open(quote().url) }}>
                   {t('{0} excerpt', siteName(quoteSite(quote().url)!))} ↗
                 </a> {quote().text}
               </p>}</Show>
-              <button type="button" class="daily-toggle" aria-expanded={expanded(headlineKey(row)) ? 'true' : 'false'}
-                onClick={() => places.toggle(slot()!, headlineKey(row))}>
-                {expanded(headlineKey(row)) ? t('Collapse') : story.analysis?.views.length ? t('{0} viewpoints', story.analysis.views.length) : t('Details')}
+              <button type="button" class="daily-toggle" aria-expanded={expanded(headlineKey(row())) ? 'true' : 'false'}
+                onClick={() => places.toggle(slot()!, headlineKey(row()))}>
+                {expanded(headlineKey(row())) ? t('Collapse') : story().analysis?.views.length ? t('{0} viewpoints', story().analysis!.views.length) : t('Details')}
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="m4 6 4 4 4-4" />
                 </svg>
               </button>
-              <Show when={expanded(headlineKey(row))}>
-                <Show when={story.analysis}>{analysis => <Discussion analysis={analysis()} open={props.open} />}</Show>
+              <Show when={expanded(headlineKey(row()))}>
+                <Show when={story().analysis}>{analysis => <Discussion analysis={analysis()} open={props.open} />}</Show>
                 <div class="daily-meta">
-                  <For each={story.listings}>{listing =>
+                  <For each={story().listings}>{listing =>
                     <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
                       {byline[listing.feed](listing)}
                       <Show when={listing.earlier}>{time => ' · ' + t('Rank at {0}', (issueDate(time()) === day() ? '' : date(time()) + ' ') + clock(time()))}</Show>
@@ -373,22 +404,22 @@ export default function DailyNewsPanel(props: {
                       <Show when={metric[listing.feed](listing)}>{value => <span> · {value()}</span>}</Show>
                     </a>
                   }</For>
-                  <Show when={story.analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
-                  <Show when={!story.analysis && row.feed !== 'x' && news.session.state() === 'ready' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
-                    <button type="button" class="daily-analyze" disabled={news.analysis.waiting(story)}
-                      onClick={() => { setReading(undefined); news.analysis.request(story) }}>{news.analysis.waiting(story) ? t('Summarizing…') : t('Summarize discussion')}</button>
+                  <Show when={story().analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
+                  <Show when={!story().analysis && row().feed !== 'x' && news.session.state() === 'ready' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
+                    <button type="button" class="daily-analyze" disabled={news.analysis.waiting(story())}
+                      onClick={() => { setReading(undefined); news.analysis.request(story()) }}>{news.analysis.waiting(story()) ? t('Summarizing…') : t('Summarize discussion')}</button>
                   </Show>
-                  <Show when={!story.analysis && story.digest}>{digest =>
+                  <Show when={!story().analysis && story().digest}>{digest =>
                     <span>{t('GPT summary')}
                       <Show when={digest().source}>{source =>
                         <> · <a href={source()} onClick={event => { event.preventDefault(); props.open(source()) }}>{t('View supporting source')} ↗</a></>
                       }</Show>
                     </span>
                   }</Show>
-                  <Show when={!story.digest && story.translation && foreign(row)}><span>{t('Translated by GPT')}</span></Show>
+                  <Show when={!story().digest && story().translation && foreign(row())}><span>{t('Translated by GPT')}</span></Show>
                   <button type="button" class="daily-explore" onClick={e => {
                     const card = e.currentTarget.closest('article')!
-                    props.explore({ slot: current()!.slot, row, story, scroll: scroller.scrollTop,
+                    props.explore({ slot: current()!.slot, row: row(), story: story(), scroll: scroller.scrollTop,
                       offset: card.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
                       keyword: keyword(), matchingSlots: matching() })
                   }}>
@@ -401,7 +432,7 @@ export default function DailyNewsPanel(props: {
               </Show>
             </div>
           </article>
-        }</For>
+        }        }</For>
         </Show>
       </div>
     </div>

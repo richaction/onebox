@@ -129,6 +129,45 @@ it('asks for a Zhihu sign-in once and continues afterwards', async () => {
   expect(news.analysis.status()).toBe('idle')
 })
 
+it('goes on after a sign-in anywhere, shows how far it is and fills topics in place while they are read', async () => {
+  const link = (id: number) => 'https://www.zhihu.com/question/' + id
+  const { mount, host, read } = fixture(readFeed('zhihu', JSON.stringify({ data: [1, 2, 3].map(id => ({ title: ['员工替公司贷款如何处理？', '新能源汽车冬天续航缩水怎么办？', '第一次去西藏旅行要准备什么？'][id - 1], link: link(id) })) })))
+  read.mockResolvedValue('{"status":"login"}')
+  mount()
+  await vi.waitFor(() => expect(host.querySelector('.sign-in-prompt')).toBeTruthy())
+  expect(host.querySelector('.daily-progress, .daily-expected')).toBeNull()
+  const cards = [...host.querySelectorAll('article')]
+  expect(cards).toHaveLength(3)
+  const replies: ((value: string) => void)[] = []
+  read.mockImplementation(() => new Promise(resolve => { replies.push(resolve) }))
+  // Signing in for something else, or to another site, does nothing here.
+  window.dispatchEvent(new CustomEvent('onebox:signed-in', { detail: 'x' }))
+  expect(news.analysis.status()).toBe('login')
+  window.dispatchEvent(new CustomEvent('onebox:signed-in', { detail: 'zhihu' }))
+  await vi.waitFor(() => expect(host.querySelector('.daily-progress')?.textContent).toContain('0/3'))
+  expect(host.querySelector('.sign-in-prompt')).toBeNull()
+  expect(host.querySelectorAll('.daily-expected')).toHaveLength(3)
+  // Scrolling pins the order of the list, but summaries still arrive in it.
+  const scroller = host.querySelector('.daily-scroll')!
+  scroller.scrollTop = 40
+  afterUiEvent(() => scroller.dispatchEvent(new Event('scroll')))
+  await vi.waitFor(() => expect(replies).toHaveLength(1))
+  replies[0]!(page(answers))
+  await vi.waitFor(() => expect(host.querySelector('.daily-progress')?.textContent).toContain('1/3'))
+  await vi.waitFor(() => expect(host.textContent).toContain(generated.overview))
+  expect(host.querySelectorAll('.daily-expected')).toHaveLength(2)
+  // The cards are the same ones, so what is open or selected in them stays.
+  expect([...host.querySelectorAll('article')]).toEqual(cards)
+  // One that cannot be read stops waiting.
+  await vi.waitFor(() => expect(replies).toHaveLength(2))
+  replies[1]!('{"status":"odd"}')
+  await vi.waitFor(() => expect(host.querySelectorAll('.daily-expected')).toHaveLength(1))
+  await vi.waitFor(() => expect(replies).toHaveLength(3))
+  replies[2]!(page(answers))
+  await vi.waitFor(() => expect(host.querySelector('.daily-progress')).toBeNull())
+  expect(host.querySelector('.daily-expected')).toBeNull()
+})
+
 it('fills the list with topics people discuss, and stops when pages keep failing or Zhihu asks for a check', async () => {
   const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) => ({ title: '话题' + String.fromCharCode(0x4e00 + i * 9), link: question + i })) }))
   const { mount, host, read, reply } = fixture(rows)

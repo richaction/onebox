@@ -7,6 +7,9 @@ export type SourceMedia = { title?: string; animated?: boolean } & ({ kind: 'ima
 export type Source = { metrics?: Record<string, number>; title: string; href: string; excerpt: string; publishedAt?: string; truncated?: boolean; media?: SourceMedia[]; missingMedia?: boolean; translation?: string; translationEngine?: 'hymt' | 'gpt' }
 export type SearchItem = Source & { site: Site | 'official'; keyword: string; matchedQuery?: string }
 
+/** Sent on the window with the site as its detail, once the reader has signed in to it. */
+export const signedInEvent = 'onebox:signed-in'
+
 export function sourceByline(item: SearchItem) {
   const account = item.site === 'x' ? /^https:\/\/x\.com\/(\w+)\/status\//.exec(item.href)?.[1] : undefined
   const name = account && account !== 'i' ? '@' + account : item.title

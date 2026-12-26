@@ -1,6 +1,7 @@
 import { createEffect, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, mostlySummarized, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
+import { signedInEvent } from './siteSearch'
 import { onRestore } from './newsBackup'
 import { createAiSession } from './aiSession'
 import { createNewsAnalysis } from './newsAnalysis'
@@ -180,12 +181,17 @@ export function createDailyNews() {
     window.addEventListener('focus', tick)
     const online = () => { retryAt = 0; tick() }
     window.addEventListener('online', online)
+    const signedIn = (event: Event) => {
+      if ((event as CustomEvent).detail === 'zhihu' && ['login', 'blocked'].includes(untrack(analysis.status))) analysis.retry()
+    }
+    window.addEventListener(signedInEvent, signedIn)
     const offRestore = onRestore(() => void archive.reload())
     return () => {
       offRestore()
       clearInterval(timer)
       window.removeEventListener('focus', tick)
       window.removeEventListener('online', online)
+      window.removeEventListener(signedInEvent, signedIn)
     }
   })
   onCleanup(() => { disposed = true })

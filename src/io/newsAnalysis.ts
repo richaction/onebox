@@ -114,6 +114,8 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
   let slot = 0
   let disposed = false
   const failed = new Set<string>()
+  // Counts changes of the set, for what the interface shows of it.
+  const [failures, setFailures] = createSignal(0)
   const key = (story: Story) => headlineKey(story.listings[0])
 
   const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
@@ -123,6 +125,21 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
    *  an account that does not answer for a while is no reason to call a brief finished. */
   function pending(edition: Edition) {
     return session.state() !== 'signedOut' && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+  }
+
+  /** Whether a topic is about to get its summary, or a newer one. */
+  function expected(story: Story) {
+    failures()
+    return status() === 'working' && readable(story) && outdated(story) && !failed.has(key(story))
+  }
+
+  /** How far the summaries of the latest brief are, while they are being written. */
+  function progress() {
+    const edition = latest()
+    if (status() !== 'working' || !edition) return
+    const topics = featured(edition).filter(readable)
+    const left = topics.filter(expected).length
+    return left ? { done: topics.length - left, total: topics.length, minutes: Math.max(1, Math.round(left * pace.pause * 1.3 / 60000)) } : undefined
   }
 
   function queue(edition: Edition) {
@@ -143,9 +160,14 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
       setStatus('idle')
     }
     if (controller || (!retry && status() !== 'idle')) return
-    if (retry) failed.clear()
+    if (retry) {
+      failed.clear()
+      setFailures(count => count + 1)
+    }
     // Merged topics should be read once, not once per headline.
     if (!asked().length && edition.stories.length > 1 && edition.matched !== edition.fetched) {
+      // The reader has done their part. The topics are merged first, and then the summaries begin.
+      if (retry) setStatus('idle')
       void session.check()
       return
     }
@@ -180,7 +202,11 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
           active.delete(id)
           if (task.signal.aborted) return
           setAsked(ids => ids.filter(value => value !== id))
-          if (analysis === undefined) { failed.add(id); return }
+          if (analysis === undefined) {
+            failed.add(id)
+            setFailures(count => count + 1)
+            return
+          }
           flush()
           const now = latest()
           if (now?.slot !== edition.slot) return
@@ -228,7 +254,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     disposed = true
     controller?.abort()
   })
-  return { status, start, pending, manual: () => asked().length > 0, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
+  return { status, start, pending, expected, progress, manual: () => asked().length > 0, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
     request(story: Story) {
       if (session.state() !== 'ready' || latest()?.slot !== newsSlot(Date.now())) return
       const current = allStories(latest()).find(item => item.listings.some(row => headlineKey(row) === key(story)))

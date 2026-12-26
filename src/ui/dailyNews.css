@@ -129,3 +129,12 @@
 .daily-history { display: flex; align-items: center; gap: 6px; padding-bottom: 12px; }
 .daily-history input { min-width: 0; flex: 1; padding: 7px 10px; background: var(--ob-bg); color: var(--ob-text); border: 1px solid var(--ob-border); border-radius: 8px; font: inherit; }
 .daily-body article.daily-returned { background: var(--ob-bg-hover); border-radius: 6px; }
+.daily-progress { display: grid; grid-template-columns: auto 1fr; column-gap: 9px; align-items: center; margin: 14px 0 2px; padding: 11px 14px; font-size: 13px; background: var(--ob-bg-sidebar); border-radius: 9px; }
+.daily-progress::before { content: ''; box-sizing: border-box; width: 13px; height: 13px; border: 2px solid var(--ob-border); border-top-color: var(--ob-accent); border-radius: 50%; animation: research-spin .9s linear infinite; }
+.daily-progress span { font-variant-numeric: tabular-nums; }
+.daily-progress small { grid-column: 2; margin-top: 2px; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); }
+.daily-expected { display: grid; gap: 9px; margin: 12px 0 10px; }
+.daily-expected i { height: 11px; background: var(--ob-bg-active); border-radius: 5px; animation: daily-expected 1.4s ease-in-out infinite alternate; }
+.daily-expected i + i { width: 62%; }
+@keyframes daily-expected { from { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .daily-progress::before, .daily-expected i { animation: none; } }

@@ -791,6 +791,8 @@ export const zhCN = {
   'Sign in to Zhihu to summarize the discussions.': '登录知乎后可以总结各条热点的讨论。',
   'Summarized by GPT from {0} answers': 'GPT 综合 {0} 条回答',
   'Summarize discussion': '总结讨论',
+  'Reading the discussions on Zhihu and writing summaries': '正在读取知乎讨论并写摘要',
+  'About {0} min left. One topic every 15 seconds, so that Zhihu does not ask for a check. You can read on or close this.': '大约还要 {0} 分钟。为避免触发知乎验证，每 15 秒读一个话题。可以先看标题，也可以关掉，写好会自动补上。',
   'Summarizing…': '正在总结…',
   'Translated by GPT': 'GPT 译文',
   'View supporting source': '查看依据',
