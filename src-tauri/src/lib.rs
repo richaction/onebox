@@ -20,6 +20,7 @@ mod source_relevance;
 mod source_store;
 mod staging;
 mod subtitle_plugins;
+mod thumbnail;
 mod subtitles;
 mod web_preview;
 mod web_page;
@@ -237,6 +238,7 @@ pub fn run() {
             attachments::import_inline_attachment,
             attachments::check_image_budget,
             attachments::read_image,
+            attachments::read_image_thumbnail,
             attachments::copy_image_to_clipboard,
             attachments::copy_media_to_clipboard,
             #[cfg(target_os = "macos")]

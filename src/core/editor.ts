@@ -51,6 +51,8 @@ export interface EditorHandle {
   toMarkdown(): string
   /** The editor's image cache, shared so other views of the document decode each image once. */
   watchImage?: WatchImage
+  /** The same images at the size of a gallery tile. */
+  watchThumbnail?: WatchImage
   destroy(): void
 }
 
@@ -108,6 +110,7 @@ export function createEditor(opts: {
   handlePaste?: EditorProps['handlePaste']
   resolveVideo?: (href: string) => Promise<string>
   readImage?: ImageReader
+  readThumbnail?: ImageReader
   imageVersion?: ImageVersion
   imageContext?: () => string | null
 } & LinkPreviewOptions): EditorHandle {
@@ -115,11 +118,14 @@ export function createEditor(opts: {
   const highlight = createCodeHighlight(opts.scrollRoot)
   const localImages = new Set<() => void>()
   const imageCache = opts.readImage && new ImageAssetCache(opts.readImage, opts.imageVersion)
-  const watchImage: WatchImage | undefined = imageCache && ((href, context, listener) => {
-    const { refresh, release } = imageCache.watch(href, context, listener)
+  const thumbnailCache = opts.readThumbnail && new ImageAssetCache(opts.readThumbnail, opts.imageVersion)
+  const watching = (cache?: ImageAssetCache): WatchImage | undefined => cache && ((href, context, listener) => {
+    const { refresh, release } = cache.watch(href, context, listener)
     localImages.add(refresh)
     return () => { localImages.delete(refresh); release() }
   })
+  const watchImage = watching(imageCache)
+  const watchThumbnail = watching(thumbnailCache)
   const presentation = createBlockPresentation(highlight, heights, opts.resolveVideo, opts.imageContext, watchImage)
   const viewportMetrics = import.meta.env.DEV
     ? { created: 0, destroyed: 0, transactions: 0, lastTransactionMs: 0, maxTransactionMs: 0 }
@@ -759,6 +765,7 @@ export function createEditor(opts: {
     },
     toMarkdown: () => serializeMarkdown(documentWithoutEmptyContinuation(editor.state)),
     watchImage,
+    watchThumbnail,
     destroy() {
       linkEvents.abort()
       scrollRoot.removeAttribute('data-follow-link')
@@ -778,6 +785,7 @@ export function createEditor(opts: {
       editor.destroy()
       presentation.clearPreviews()
       imageCache?.clear()
+      thumbnailCache?.clear()
       highlight?.destroy()
     },
   }

@@ -123,6 +123,7 @@ export default function EditorShell(props: {
   showSelectionToolbar?: boolean
   resolveVideo?: (href: string) => Promise<string>
   readImage?: Parameters<typeof createEditor>[0]['readImage']
+  readThumbnail?: Parameters<typeof createEditor>[0]['readThumbnail']
   imageVersion?: Parameters<typeof createEditor>[0]['imageVersion']
   imageContext?: () => string | null
   /** Receives live gallery-mode state and a toggle while the editor is mounted, then undefined. */
@@ -610,6 +611,7 @@ export default function EditorShell(props: {
       onEditableChange: setEditable,
       resolveVideo: props.resolveVideo,
       readImage: props.readImage,
+      readThumbnail: props.readThumbnail,
       imageVersion: props.imageVersion,
       imageContext: props.imageContext,
       openResource: props.openResource,
@@ -1019,7 +1021,7 @@ export default function EditorShell(props: {
         <div class="editor-mount" ref={element} hidden={!!gallery()} />
         <Show when={gallery()}>{(layout) => (
           <GalleryView doc={doc()!} layout={layout()} view={handle!.editor.view} editable={editable()}
-            context={() => props.imageContext?.()} watchImage={handle!.watchImage}
+            context={() => props.imageContext?.()} watchImage={handle!.watchImage} watchThumbnail={handle!.watchThumbnail}
             onPasteFiles={props.onInsertFiles ? files => props.onInsertFiles?.(files, 'end') : undefined}
             onPasteLink={text => pasteLink(text, 'end')}
             resolveVideo={props.resolveVideo}

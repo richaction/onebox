@@ -95,6 +95,8 @@ export default function GalleryView(props: {
   editable: boolean
   context: () => string | null | undefined
   watchImage?: WatchImage
+  /** Smaller versions for the tiles, so that scrolling does not decode whole photos. */
+  watchThumbnail?: WatchImage
   /** Opens the insert-image dialog at the end of the document. */
   onAddImage?: () => void
   onAddVideo?: () => void
@@ -177,8 +179,20 @@ export default function GalleryView(props: {
     input.select()
   }
 
+  const watchTile = untrack(() => props.watchThumbnail ?? props.watchImage)
   let closePreview: (() => void) | undefined
   onCleanup(() => closePreview?.())
+  /** The photo in full size. Undefined when it cannot be read, or takes too long. */
+  const original = (src: string, releases: (() => void)[]) => new Promise<string | undefined>(resolve => {
+    const watch = props.watchThumbnail && props.watchImage
+    if (!watch) return resolve(undefined)
+    const timer = setTimeout(resolve, 3000)
+    releases.push(watch(src, props.context(), asset => {
+      if (!asset) return
+      clearTimeout(timer)
+      resolve(asset.url)
+    }))
+  })
   const tileOf = (key: string) => [...document.querySelectorAll<HTMLElement>('.gallery-tile')].find(tile => tile.dataset.key === key)
   /** Opens the editor's image preview on `key`, with ←/→ stepping through the gallery. */
   const openPreview = (key: string) => {
@@ -187,8 +201,10 @@ export default function GalleryView(props: {
     const start = list.findIndex(item => item.key === key)
     if (!trigger || start < 0 || closePreview) return
     let current = start
+    const releases: (() => void)[] = []
     closePreview = showExpandedPreview(trigger, 'image', () => {}, () => {
       closePreview = undefined
+      for (const release of releases) release()
       // Return keyboard focus to the image the preview ended on; nothing stays selected.
       const last = list[current]?.key
       if (last) tileOf(last)?.focus({ preventScroll: false })
@@ -209,9 +225,16 @@ export default function GalleryView(props: {
         }
         const thumbnail = tileOf(item.key)?.querySelector('img')
         const image = new Image()
-        image.src = thumbnail?.getAttribute('src') || item.src
         image.alt = item.alt
         image.draggable = false
+        const shown = thumbnail?.getAttribute('src') || item.src
+        if (props.watchThumbnail && props.watchImage) {
+          return original(item.src, releases).then(url => {
+            image.src = url ?? shown
+            return image.decode().catch(() => {})
+          }).then(() => { target.append(image) })
+        }
+        image.src = shown
         if (thumbnail?.complete && thumbnail.naturalWidth) {
           image.width = thumbnail.naturalWidth
           image.height = thumbnail.naturalHeight
@@ -275,7 +298,7 @@ export default function GalleryView(props: {
   function ImageTile(tile: { item: () => ImageItem; width?: number }) {
     const image = tile.item
     const url = useImage(() => image().animation?.poster ?? image().src, props.context,
-      untrack(() => image().animation && !image().animation?.poster ? undefined : props.watchImage))
+      untrack(() => image().animation && !image().animation?.poster ? undefined : watchTile))
     function Motion() {
       const media = animationElement(document, untrack(() => image().alt))
       media.preload = 'metadata'
@@ -310,7 +333,8 @@ export default function GalleryView(props: {
         onContextMenu={event => { event.preventDefault(); setMenu({ key: image().key, x: event.clientX, y: event.clientY }) }}>
         <Show when={image().animation && props.resolveVideo}><Motion /></Show>
         <Show when={url() && !(image().animation && props.resolveVideo)}>
-          <img src={url()} alt={image().alt} decoding="async" loading="lazy" draggable={false}
+          {/* Thumbnails are in memory already. Loading them at once tells every shape before scrolling there. */}
+          <img src={url()} alt={image().alt} decoding="async" loading={props.watchThumbnail ? 'eager' : 'lazy'} draggable={false}
             onLoad={event => {
               const img = event.currentTarget
               if (img.naturalWidth && img.naturalHeight) {
@@ -400,7 +424,7 @@ export default function GalleryView(props: {
       }, () => { closePreview = undefined })
     }
     function Poster() {
-      const url = useImage(() => asset().poster!, props.context, props.watchImage)
+      const url = useImage(() => asset().poster!, props.context, watchTile)
       return <Show when={url()}><img src={url()} alt="" decoding="async" loading="lazy" draggable={false}
         onLoad={event => {
           const img = event.currentTarget

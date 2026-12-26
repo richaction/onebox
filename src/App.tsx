@@ -2594,6 +2594,8 @@ export default function App() {
                   readImage={desktop ? (href, document) => {
                     return document ? desktopAttachments.readImage(document, href) : Promise.resolve(undefined)
                   } : undefined}
+                  readThumbnail={desktop ? (href, document) => document
+                    ? desktopAttachments.readThumbnail(document, href) : Promise.resolve(undefined) : undefined}
                   imageVersion={desktop ? (href, document) => document
                     ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}

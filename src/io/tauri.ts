@@ -243,6 +243,15 @@ export const desktopAttachments = {
     const bytes = await invoke<ArrayBuffer>('read_image', { document, href })
     return new Blob([bytes], { type: mime })
   },
+  /** The image for a gallery tile. Large photos come back smaller, as a JPEG or PNG. */
+  async readThumbnail(document: string, href: string) {
+    const pathname = decodeURIComponent(href.split(/[?#]/u, 1)[0])
+    const mime = imageMimes[pathname.split('.').at(-1)?.toLowerCase() ?? '']
+    if (!mime) throw new Error('Unsupported image type')
+    const bytes = await invoke<ArrayBuffer>('read_image_thumbnail', { document, href })
+    const [first] = new Uint8Array(bytes, 0, Math.min(1, bytes.byteLength))
+    return new Blob([bytes], { type: first === 0xff ? 'image/jpeg' : first === 0x89 ? 'image/png' : mime })
+  },
   imageVersion: (document: string, href: string) => invoke<string>('image_version', { document, href }),
   open: (document: string, href: string) => invoke<string | null>('open_relative_attachment', { document, href }),
   previewTarget: (document: string, href: string) => invoke<string>('resolve_relative_preview', { document, href }),

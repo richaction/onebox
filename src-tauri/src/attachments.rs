@@ -403,6 +403,25 @@ pub(crate) async fn read_image(
     .map_err(|err| err.to_string())?
 }
 
+/// The image for a gallery tile: a smaller version of a large photo, or the file itself.
+#[tauri::command]
+pub(crate) async fn read_image_thumbnail(
+    app: AppHandle,
+    document: String,
+    href: String,
+) -> Result<Response, String> {
+    // Opening a gallery asks for all of its photos. A few at a time leave room for the rest of the app.
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _turn = TURNS.acquire().await.map_err(|err| err.to_string())?;
+    let document = selected_path(&app, document)?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = fs::read(image_path(&app, &document, &href)?).map_err(|err| err.to_string())?;
+        Ok(Response::new(crate::thumbnail::thumbnail(&bytes).unwrap_or(bytes)))
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum MediaKind {

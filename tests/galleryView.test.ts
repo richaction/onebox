@@ -290,6 +290,37 @@ it('browses in the shared image preview, paging with the arrow keys', async () =
   expect(document.activeElement).toBe(tiles()[1])
 })
 
+it('scrolls with small versions of the photos and opens the originals', async () => {
+  const names = new Map<string, string>()
+  const urls = vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => {
+    const url = 'blob:' + names.size + '-' + (blob as Blob).type
+    names.set(url, (blob as Blob).type)
+    return url
+  })
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined)
+  const read = (kind: string) => vi.fn(async (href: string) => href === 'c.png' && kind === 'original' ? undefined : new Blob([href], { type: kind + '/' + href }))
+  const readThumbnail = read('small')
+  const readImage = read('original')
+  const { tiles } = mount(album, undefined, { readThumbnail, readImage, imageContext: () => '/notes/a.md' })
+  const kind = (image?: HTMLImageElement | null) => names.get(image?.getAttribute('src') ?? '')
+  await vi.waitFor(() => expect(tiles().map(tile => kind(tile.querySelector('img')))).toEqual(['small/a.png', 'small/b.png', 'small/c.png']))
+  const preview = () => document.querySelector<HTMLDialogElement>('dialog.rich-preview-dialog')!
+  const shown = () => kind(preview().querySelector<HTMLImageElement>('.rich-preview-dialog-content img'))
+  afterUiEvent(() => tiles()[1].click())
+  await vi.waitFor(() => expect(shown()).toBe('original/b.png'))
+  expect(kind(tiles()[1].querySelector('img'))).toBe('small/b.png')
+  // A photo that cannot be read in full still shows what there is.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    afterUiEvent(() => preview().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    await vi.advanceTimersByTimeAsync(3100)
+  } finally { vi.useRealTimers() }
+  await vi.waitFor(() => expect(shown()).toBe('small/c.png'))
+  afterUiEvent(() => preview().querySelector<HTMLButtonElement>('.rich-preview-close')!.click())
+  expect(urls).toHaveBeenCalled()
+})
+
 it('deletes with the Delete key and reorders by dragging, both undoable edits', async () => {
   const { tiles, order, markdown, handle } = mount(album)
   await vi.waitFor(() => expect(tiles()).toHaveLength(3))
