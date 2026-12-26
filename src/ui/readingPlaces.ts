@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 
 /** Where a brief was left: the story at the top of the window, and the open ones. */
 interface Place { story?: string; offset?: number; open?: string[] }
-interface Saved { last?: number; newest?: number; briefs: Record<string, Place> }
+interface Saved { briefs: Record<string, Place> }
 
 const kept = 30
 
@@ -30,13 +30,6 @@ export function createReadingPlaces(platform: 'zhihu' | 'x') {
     write()
   }
   return {
-    /** The brief that was open last, unless a newer one has come out since. */
-    last: (newest?: number) => saved.newest === newest ? saved.last : undefined,
-    visit(slot: number, newest?: number) {
-      saved.last = slot
-      saved.newest = newest
-      write()
-    },
     isOpen: (slot: number | undefined, story: string) => !!slot && !!open()[slot]?.includes(story),
     toggle(slot: number, story: string) {
       const before = saved.briefs[slot]?.open ?? []

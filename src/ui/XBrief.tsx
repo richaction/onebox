@@ -107,12 +107,8 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; expanded: boolean
 export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; reading?: XBrief; release: () => void; visible: boolean; finding: boolean; closeFind: () => void; open: (url: string) => void }) {
   const x = untrack(() => props.x)
   const places = createReadingPlaces('x')
-  // Reopening returns to the brief that was being read, unless a newer one is waiting.
-  let left = untrack(() => {
-    const slot = x.unread() || x.status() === 'working' ? undefined : places.last(x.latest()?.slot)
-    return slot && [...x.slots(), ...x.briefs().map(brief => brief.slot)].includes(slot) ? slot : undefined
-  })
-  const [chosen, setChosen] = createSignal<number | undefined>(left)
+  // Opening always starts with the latest brief, at the place where that one was left.
+  const [chosen, setChosen] = createSignal<number>()
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [part, setPart] = createSignal<Part>(savedPart())
   function turn(next: Part) {
@@ -140,13 +136,7 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
   }
   const [found, setFound] = createSignal<XFound[]>()
   createEffect(() => [current()?.slot, !!found()] as const, ([slot, searching]) => {
-    if (!slot && left) {
-      const missing = left
-      left = undefined
-      void choose(missing).then(done => { if (!done) setChosen(value => value === missing ? undefined : value) })
-    }
     if (!slot || searching) return
-    places.visit(slot, untrack(x.latest)?.slot)
     return places.restore(slot, untrack(props.scroller))
   })
   onSettled(() => {

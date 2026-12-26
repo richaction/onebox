@@ -575,15 +575,17 @@ it('reopens each brief where it was left, and a newer one at its top', async () 
     reopen()
     expect(pressed()).toBe(1)
     expect(top()).toBe(0)
-    // The earlier one keeps its place, and stays open when it was left last.
+    // The earlier one keeps its place, but opening starts with the latest again.
     afterUiEvent(() => host.querySelector<HTMLElement>('.daily-body nav button')!.click())
     await vi.waitFor(() => expect(pressed()).toBe(0))
     expect(top()).toBe(230)
     reopen()
-    expect(pressed()).toBe(0)
-    expect(top()).toBe(230)
-    scrollStories(host, 0)
-    reopen()
+    expect(pressed()).toBe(1)
     expect(top()).toBe(0)
+    // The latest one goes on where it was left.
+    scrollStories(host, 130)
+    reopen()
+    expect(pressed()).toBe(1)
+    expect(top()).toBe(130)
   } finally { dispose() }
 })

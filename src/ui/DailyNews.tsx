@@ -111,17 +111,15 @@ export default function DailyNewsPanel(props: {
   const show = (next: 'zhihu' | 'x') => {
     setReading(undefined)
     setReadingX(undefined)
+    // Coming back from the other platform is opening it anew. A search keeps its results.
+    if (!keyword()) setChosen(undefined)
     setTab(next)
     try { localStorage.setItem(tabKey, next) } catch { /* Session only. */ }
   }
   const [menu, setMenu] = createSignal<{ x: number; y: number; toggle: HTMLButtonElement }>()
   const places = createReadingPlaces('zhihu')
-  // Reopening returns to the brief that was being read, unless a newer one is waiting.
-  let left = untrack(() => {
-    const slot = resume || news.unread() ? undefined : places.last((news.editions().find(news.ready) ?? news.editions()[0])?.slot)
-    return slot && news.slots().includes(slot) ? slot : undefined
-  })
-  const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot ?? left)
+  // Opening always starts with the latest brief. Only a topic taken to Research leads back to its own.
+  const [chosen, setChosen] = createSignal<number | undefined>(resume?.slot)
   const [keyword, setKeyword] = createSignal(resume?.keyword ?? '')
   const [matching, setMatching] = createSignal<number[] | undefined>(resume?.matchingSlots)
   const [finding, setFinding] = createSignal(!!resume?.keyword)
@@ -224,16 +222,9 @@ export default function DailyNewsPanel(props: {
       void choose(resume.slot)
       return
     }
-    if (!slot && left) {
-      const missing = left
-      left = undefined
-      void choose(missing).then(done => { if (!done) setChosen(value => value === missing ? undefined : value) })
-      return
-    }
     if (!slot) return
     news.pin(slot)
     if (tab !== 'zhihu') return
-    if (!keyword) places.visit(slot, untrack(published)?.slot)
     const origin = resume?.slot === slot ? resume : undefined
     resume = undefined
     if (!origin && !keyword) return places.restore(slot, scroller)

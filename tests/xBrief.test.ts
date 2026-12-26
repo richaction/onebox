@@ -245,3 +245,25 @@ it('returns to the same post after a look at the other tab', async () => {
   expect(host.querySelector('.daily-scroll')!.scrollTop).toBe(70)
   expect(host.querySelector('.x-original')).toBeTruthy()
 })
+
+it('shows the latest brief again on coming back, however old the one read before was', async () => {
+  const slot = (day: number, hours: number) => new Date(2026, 11, day, hours).getTime()
+  const posts = candidates([line('alice', [{ id: '1' }])], now)
+  const saved = [slot(23, 8), slot(22, 18)].map((at, i) => ({ slot: at, fetched: at + i, read: 1, accounts: 1, posts: 1,
+    items: readItems({ items: [{ ...item, title: ['今天的早报条目', '昨天的晚报条目'][i] }] }, posts)! }))
+  timelines('alice')
+  vi.spyOn(xStore, 'enabled').mockReturnValue(true)
+  vi.spyOn(xStore, 'accounts').mockResolvedValue()
+  vi.spyOn(xStore, 'open').mockResolvedValue({ slots: saved.map(brief => brief.slot), recent: saved as never, accounts: onlyAccounts(['alice']) })
+  const { host } = mount()
+  const title = () => host.querySelector('article[data-x-post] h3')?.textContent
+  const tab = (i: number) => afterUiEvent(() => host.querySelectorAll<HTMLElement>('[role=tab]')[i].click())
+  await vi.waitFor(() => expect(title()).toContain('今天的早报条目'))
+  const days = host.querySelector<HTMLSelectElement>('.source-tabs select')!
+  days.value = days.options[1].value
+  afterUiEvent(() => days.dispatchEvent(new Event('change', { bubbles: true })))
+  await vi.waitFor(() => expect(title()).toContain('昨天的晚报条目'))
+  tab(0)
+  tab(1)
+  expect(title()).toContain('今天的早报条目')
+})
