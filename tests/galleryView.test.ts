@@ -15,7 +15,7 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
 
 function mount(markdown: string, slot?: HTMLElement,
-  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia'> = {}) {
+  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia' | 'readImage' | 'readThumbnail' | 'imageContext'> = {}) {
   const host = document.body.appendChild(document.createElement('div'))
   let handle!: EditorHandle
   let control: GalleryControl | undefined

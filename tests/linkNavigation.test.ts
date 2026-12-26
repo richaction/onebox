@@ -144,7 +144,7 @@ it('keeps gallery thumbnails mounted while renaming the open Markdown file', asy
   })
   vi.spyOn(desktopDocuments, 'release').mockResolvedValue(undefined)
   const version = vi.spyOn(desktopAttachments, 'imageVersion').mockResolvedValue('v1')
-  const read = vi.spyOn(desktopAttachments, 'readImage').mockResolvedValue(new Blob(['thumbnail'], { type: 'image/jpeg' }))
+  const read = vi.spyOn(desktopAttachments, 'readThumbnail').mockResolvedValue(new Blob(['thumbnail'], { type: 'image/jpeg' }))
   const host = document.body.appendChild(document.createElement('div'))
   const dispose = render(() => createComponent(App, {}), host)
   try {
