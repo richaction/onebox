@@ -80,7 +80,7 @@ export default defineConfig({
     trimPreviewAssets(),
   ],
   clearScreen: false,
-  server: { port: 1420, strictPort: true, watch: { ignored: ['**/public/file-viewer/**'] } },
+  server: { port: 1420, strictPort: true, watch: { ignored: ['**/public/file-viewer/**', '**/src-tauri/**'] } },
   build: {
     target: 'esnext',
     license: true,

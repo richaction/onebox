@@ -344,7 +344,7 @@ export default function DailyNewsPanel(props: {
         <Show when={progress()}>{state =>
           <div class="daily-progress" role="status">
             <span>{t('Reading the discussions on Zhihu and writing summaries')} · {state().done}/{state().total}</span>
-            <small>{t('About {0} min left. One topic every 15 seconds, so that Zhihu does not ask for a check. You can read on or close this.', state().minutes)}</small>
+            <small>{t('About {0} min left. One topic every {1} seconds, so that Zhihu does not ask for a check. You can read on or close this.', state().minutes, state().seconds)}</small>
           </div>
         }</Show>
         <Show when={latest() && ['login', 'blocked'].includes(news.analysis.status())}>

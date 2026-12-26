@@ -360,6 +360,11 @@ mod platform {
         load_source(app, url, login, if login.is_some() { &LOGIN } else { source_slot(site)? }).await
     }
 
+    /// Shows a question in the sign-in window, where Zhihu asks a flagged visitor for its human check.
+    pub async fn verify(app: AppHandle, url: Url, bounds: Bounds) -> Result<(), String> {
+        load_with(app, url, Some(bounds), &LOGIN, Some(include_str!("site-verify.js"))).await
+    }
+
     pub async fn search_frame(app: &AppHandle, bounds: Option<Bounds>, site: Option<String>) -> Result<(), String> {
         let target = site.as_deref().map(source_slot).transpose()?;
         on_main(app, move |_| {
@@ -721,8 +726,8 @@ pub async fn site_search(app: AppHandle, site: String, query: String, login: Opt
                 return Err("无效的资料链接".into());
             }
             let url = parse(&format!("https://www.zhihu.com/question/{id}"))?;
-            // In the sign-in window, this page asks a flagged visitor for the human check.
-            return platform::search(app, &site, url, login).await;
+            if let Some(bounds) = login { return platform::verify(app, url, bounds).await }
+            return platform::search(app, &site, url, None).await;
         }
         let address = match (site.as_str(), login.is_some()) {
             ("x", true) => "https://x.com/i/flow/login",

@@ -20,17 +20,28 @@ const version = 3
 export const pace = { pause: 15000 }
 export const topicPages = { read: (url: string) => invoke<string | null>('zhihu_topic', { url }) }
 
-let lastRead = 0
+// Kept across restarts and reloads, which would otherwise each begin with a visit of their own.
+const visitKey = 'onebox.daily-news.zhihu-visit'
+function lastVisit() { try { return Number(localStorage.getItem(visitKey)) || 0 } catch { return 0 } }
+function visited() { try { localStorage.setItem(visitKey, String(Date.now())) } catch { /* Session only. */ } }
+// Once Zhihu has asked for a check, the rest of the session goes at half the speed.
+let caution = 1
+const pause = () => pace.pause * caution
+
 async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
-  const wait = lastRead + pace.pause - performance.now()
+  const wait = Math.min(pause(), lastVisit() + pause() - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
-  const raw = await topicPages.read(url).finally(() => { lastRead = performance.now() })
+  visited()
+  const raw = await topicPages.read(url).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
   if (page?.status === 'login') throw new Error('site-login')
   if (page?.status === 'empty') return []
   // Zhihu wants a person to confirm the visit. More requests would not help.
-  if (page?.status === 'blocked') throw new Error('site-blocked')
+  if (page?.status === 'blocked') {
+    caution = 2
+    throw new Error('site-blocked')
+  }
   if (page?.status !== 'ready' || !Array.isArray(page.items)) throw new Error('Topic page unavailable')
   return sources('zhihu', page.items)
 }
@@ -139,7 +150,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     if (status() !== 'working' || !edition) return
     const topics = featured(edition).filter(readable)
     const left = topics.filter(expected).length
-    return left ? { done: topics.length - left, total: topics.length, minutes: Math.max(1, Math.round(left * pace.pause * 1.3 / 60000)) } : undefined
+    return left ? { done: topics.length - left, total: topics.length, minutes: Math.max(1, Math.round(left * pause() * 1.3 / 60000)), seconds: pause() / 1000 } : undefined
   }
 
   function queue(edition: Edition) {

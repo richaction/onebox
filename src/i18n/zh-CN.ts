@@ -793,7 +793,7 @@ export const zhCN = {
   'Summarize discussion': '总结讨论',
   'Sorting the topics of this brief. Summaries follow.': '正在整理这一期的话题，摘要随后补上。',
   'Reading the discussions on Zhihu and writing summaries': '正在读取知乎讨论并写摘要',
-  'About {0} min left. One topic every 15 seconds, so that Zhihu does not ask for a check. You can read on or close this.': '大约还要 {0} 分钟。为避免触发知乎验证，每 15 秒读一个话题。可以先看标题，也可以关掉，写好会自动补上。',
+  'About {0} min left. One topic every {1} seconds, so that Zhihu does not ask for a check. You can read on or close this.': '大约还要 {0} 分钟。为避免触发知乎验证，每 {1} 秒读一个话题。可以先看标题，也可以关掉，写好会自动补上。',
   'Summarizing…': '正在总结…',
   'Translated by GPT': 'GPT 译文',
   'View supporting source': '查看依据',

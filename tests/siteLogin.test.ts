@@ -48,6 +48,42 @@ it('shows the page that asks for a human check at full size', async () => {
   expect(await result).toBe(false)
 })
 
+it('keeps the human check open until it is passed, whatever the address says before', async () => {
+  const code = readFileSync(new URL('../src-tauri/src/site-verify.js', import.meta.url), 'utf8')
+  vi.useFakeTimers()
+  const stored = new Map<string, string>()
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value), removeItem: (key: string) => stored.delete(key) }
+  // Every page the window goes through runs the script anew.
+  const visit = (path: string, html = '') => {
+    const page = { documentElement: document.createElement('html'), readyState: 'complete', body: document.createElement('div'), querySelector: (selector: string) => page.body.querySelector(selector) }
+    page.body.innerHTML = html
+    const location = new URL('https://www.zhihu.com' + path)
+    new Function('document', 'location', 'sessionStorage', code)(page, location, storage)
+    return { page, location, done: () => page.documentElement.hasAttribute('data-onebox-resume') }
+  }
+  try {
+    // The question's address is there for a moment before Zhihu sends the visitor on.
+    const first = visit('/question/42')
+    vi.advanceTimersByTime(5000)
+    expect(first.done()).toBe(false)
+    first.page.body.innerHTML = '<div class="AnswerItem"></div>'
+    vi.advanceTimersByTime(700)
+    first.location.pathname = '/account/unhuman'
+    vi.advanceTimersByTime(60000)
+    expect(first.done()).toBe(false)
+    vi.clearAllTimers()
+    const check = visit('/account/unhuman?type=S6E3V1', '<div class="AppHeader-profile"></div>')
+    vi.advanceTimersByTime(60000)
+    expect(check.done()).toBe(false)
+    vi.clearAllTimers()
+    const back = visit('/question/42', '<h1 class="QuestionHeader-title">问题</h1>')
+    expect(back.done()).toBe(false)
+    vi.advanceTimersByTime(2000)
+    expect(back.done()).toBe(true)
+    expect(stored.size).toBe(0)
+  } finally { vi.useRealTimers() }
+})
+
 it('takes only the media of the requested X post from the page data', async () => {
   const media = [{ type: 'video', media_url_https: 'https://pbs.twimg.com/a.jpg', secret: 1,
     video_info: { duration_millis: 9, variants: [{ content_type: 'video/mp4', bitrate: 5, url: 'https://video.twimg.com/a.mp4' }] } }]
