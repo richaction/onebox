@@ -344,7 +344,7 @@ it('keeps the model dropdown open while the pointer crosses the space above its 
 
 it('saves and closes the menu immediately on a reasoning or model choice', async () => {
   const model = {
-    model: 'test-three-tiers', defaultReasoningEffort: 'medium',
+    model: 'test-every-tier', defaultReasoningEffort: 'medium',
     supportedReasoningEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map((reasoningEffort) => ({ reasoningEffort })),
   }
   const alternative = { ...model, model: 'test-alternative' }
@@ -368,12 +368,16 @@ it('saves and closes the menu immediately on a reasoning or model choice', async
   }), host)
   try {
     const trigger = host.querySelector<HTMLButtonElement>('.ai-model-trigger')!
-    await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toContain('思考强度 高'))
+    await vi.waitFor(() => expect(trigger.getAttribute('aria-label')).toContain('思考强度 超高'))
     afterUiEvent(() => trigger.click())
     const tiers = [...host.querySelectorAll<HTMLButtonElement>('.ai-effort-options button')]
-    expect(tiers.map((button) => button.textContent)).toEqual(['低', '中', '高'])
-    expect(tiers[2].getAttribute('aria-pressed')).toBe('true')
-    afterUiEvent(() => tiers[0].click())
+    expect(tiers.map((button) => button.textContent)).toEqual(['低', '中', '高', '超高', '最高'])
+    expect(tiers.map(button => button.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'true', 'false'])
+    expect(host.querySelector('.ai-reasoning .ai-speed-hint')?.textContent).toContain('用量消耗更多')
+    afterUiEvent(() => tiers[4].click())
+    expect(localStorage.getItem(key)).toBe('max')
+    afterUiEvent(() => trigger.click())
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-effort-options button')!.click())
     expect(host.querySelector('.ai-model-popup')).toBeNull()
     expect(document.activeElement).toBe(host.querySelector('textarea'))
     expect(localStorage.getItem(key)).toBe('low')

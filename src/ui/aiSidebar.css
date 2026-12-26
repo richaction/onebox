@@ -639,6 +639,8 @@
 }
 .ai-quote-popup { --ai-popup-width: 185px; }
 .ai-model-popup { --ai-popup-width: 210px; }
+/* English names of the five reasoning efforts need more room. */
+:root:not(:lang(zh)) .ai-model-popup { --ai-popup-width: 244px; }
 .ai-composer-popup strong { display: block; padding: 5px 7px; }
 .ai-popup-option {
   display: flex;
@@ -666,9 +668,9 @@
 .ai-model-options { max-height: 150px; overflow: auto; overscroll-behavior: contain; }
 .ai-reasoning { margin-block-start: 5px; padding: 6px 2px 2px; border-block-start: 1px solid var(--ob-border); }
 .ai-reasoning-label { padding: 0 5px 3px; color: var(--ob-text-secondary); }
-.ai-effort-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+.ai-effort-options { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(min-content, 1fr); gap: 2px; }
 .ai-sidebar .ai-effort-options .ai-composer-trigger { min-block-size: 25px; min-inline-size: 26px; }
-.ai-speed-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ai-speed-options { grid-auto-columns: minmax(0, 1fr); }
 .ai-speed-options .ai-composer-trigger { gap: 3px; }
 .ai-speed-hint { margin: 4px 5px 0; color: var(--ob-text-secondary); font-size: 12px; }
 .ai-fast-icon { flex: none; }

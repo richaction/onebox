@@ -4,8 +4,11 @@ import type { AiModel } from '../io/ai'
 export const reasoningTiers = [
   { label: t('Low'), values: ['low', 'minimal'] },
   { label: t('Medium'), values: ['medium'] },
-  { label: t('High'), values: ['high', 'xhigh', 'max', 'ultra'] },
-] as const
+  { label: t('High'), values: ['high'] },
+  { label: t('X-high'), values: ['xhigh'], costly: true },
+  // Codex also lists "ultra" and "persistent". They delegate and go on by themselves, which suits no sidebar answer.
+  { label: t('Max'), values: ['max'], costly: true },
+] as readonly { label: string; values: readonly string[]; costly?: true }[]
 
 type ReasoningTier = (typeof reasoningTiers)[number]
 

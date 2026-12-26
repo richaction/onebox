@@ -161,7 +161,7 @@ export default function AiComposerControls(props: {
                 <div class="ai-reasoning">
                   <div class="ai-reasoning-label">{t('Reasoning effort')}</div>
                   <div class="ai-effort-options" role="group" aria-label={t('Reasoning effort')}>
-                    <For each={reasoningTiers}>{(tier) => {
+                    <For each={reasoningTiers.filter((tier) => supportedReasoningEffort(props.model, tier))}>{(tier) => {
                       const option = () => supportedReasoningEffort(props.model, tier)
                       return <button class="ai-composer-trigger" type="button" aria-pressed={!!option() && effort() === tier.label ? 'true' : 'false'}
                         disabled={props.working || !option()} title={option()?.description} onClick={() => {
@@ -170,6 +170,9 @@ export default function AiComposerControls(props: {
                         }}>{tier.label}</button>
                     }}</For>
                   </div>
+                  <Show when={reasoningTiers.find((tier) => tier.label === effort())?.costly}>
+                    <p class="ai-speed-hint">{t('Thinks longer: slower, and uses more of your quota')}</p>
+                  </Show>
                 </div>
               </Show>
               <Show when={fastOption()}>{(option) =>
