@@ -37,12 +37,9 @@ export function createDailyNews() {
   const [finished, setFinished] = createSignal(0)
   const complete = (e: Edition) => !analysis.pending(e)
     || (since().slot === e.slot && clock() - since().at >= longestWait && mostlySummarized(e))
-  // A brief is announced once its summaries are there, so that it can be read in one go.
+  // A brief can be read as soon as it is there. It is announced once its summaries are, so that the alert is worth following.
   // It stays finished when topics are added later: they appear with their own summaries.
   const done = (e: Edition) => e.slot !== latest()?.slot || finished() === e.slot || complete(e)
-  // Without an account that answers there is nothing to wait for: the headlines are there to read, but not announced.
-  const ready = (e: Edition) => done(e) || read() >= e.slot || !['unknown', 'ready'].includes(session.state())
-    || digest.status() === 'failed' || clock() - e.fetched >= longestWait
   // One alert per brief, and none for an earlier one that never got finished.
   const unread = () => {
     const e = latest()
@@ -196,6 +193,6 @@ export function createDailyNews() {
   })
   onCleanup(() => { disposed = true })
   const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, ready, done, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, done, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
     retry: () => update(failed()), refresh: () => update(true) }
 }

@@ -125,9 +125,9 @@ export default function DailyNewsPanel(props: {
   const [finding, setFinding] = createSignal(!!resume?.keyword)
   const [loadFailed, setLoadFailed] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
-  // Let a completed issue stay on screen while the next one is being enriched.
-  const published = createMemo(() => news.editions().find(news.ready) ?? news.editions()[0])
-  const slots = createMemo(() => matching() ?? news.slots().filter(slot => slot !== news.editions()[0]?.slot || slot === published()?.slot || slot === chosen()))
+  // A new brief opens with its headlines at once. Its summaries come in while it is being read.
+  const newest = () => news.editions()[0]
+  const slots = createMemo(() => matching() ?? news.slots())
   const calendarSlots = createMemo(() => {
     const groups = new Map<string, number[]>()
     for (const slot of slots()) {
@@ -142,7 +142,7 @@ export default function DailyNewsPanel(props: {
   const current = createMemo(() => {
     if (matching()?.length === 0) return undefined
     if (reading() && reading()?.slot === chosen() && !keyword()) return withSummaries(reading()!, news.editions().find(e => e.slot === chosen()))
-    return chosen() ? news.editions().find(e => e.slot === chosen()) : published()
+    return chosen() ? news.editions().find(e => e.slot === chosen()) : newest()
   })
   const day = () => current() ? issueDate(current()!.slot) : ''
   let generation = 0
@@ -170,7 +170,7 @@ export default function DailyNewsPanel(props: {
       if (task !== generation) return
       setKeyword(query)
       setMatching(matches)
-      const first = matches ? matches[0] : published()?.slot
+      const first = matches ? matches[0] : newest()?.slot
       if (first) await choose(first)
     } catch { if (task === generation) setLoadFailed(true) }
     finally { if (task === generation) setLoading(false) }
@@ -181,10 +181,12 @@ export default function DailyNewsPanel(props: {
       ...story.analysis?.points ?? [], ...(story.analysis?.views ?? []).flatMap(view => [view.stance, view.detail, view.quote?.text]),
       ...story.listings.flatMap(item => [item.title, item.summary])].some(value => value?.toLowerCase().includes(needle))
   }
-  const latest = () => !!current() && current()?.slot === news.editions()[0]?.slot
+  const latest = () => !!current() && current()?.slot === newest()?.slot
   const progress = () => latest() ? news.analysis.progress() : undefined
+  /** GPT first joins headlines about the same event. The summaries follow. */
+  const preparing = () => latest() && !progress() && news.digest.status() === 'working'
   // While summaries are coming in, every topic keeps its place and fills up there.
-  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : progress() ? featured(current()) : shownStories(current())).map(story => {
+  const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : progress() || preparing() ? featured(current()) : shownStories(current())).map(story => {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
@@ -241,7 +243,7 @@ export default function DailyNewsPanel(props: {
     return () => { release(); clearTimeout(timer) }
   })
   // Looking at a brief that is still being summarized does not use up its alert.
-  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === published()) && news.done(current()!) && current()!.fetched, fetched => {
+  createEffect(() => props.visible && tab() === 'zhihu' && !keyword() && current() && (!reading() || current() === newest()) && news.done(current()!) && current()!.fetched, fetched => {
     if (fetched) news.markRead(fetched)
   })
   // Summaries arrive one by one. What is being read stays where it is.
@@ -263,7 +265,7 @@ export default function DailyNewsPanel(props: {
         </svg>
       </button>
       <strong>{t('Daily news')}</strong>
-      <Show when={tab() === 'zhihu' && news.unread() && current() !== news.editions()[0] && published() === news.editions()[0]}>
+      <Show when={tab() === 'zhihu' && current() && !latest() && (news.unread() || !news.done(newest()))}>
         <button class="source-updates" onClick={showLatest}>{t('Latest brief')} ↑</button>
       </Show>
       <Show when={actions().length}>
@@ -338,6 +340,7 @@ export default function DailyNewsPanel(props: {
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
+        <Show when={preparing()}><div class="daily-progress" role="status"><span>{t('Sorting the topics of this brief. Summaries follow.')}</span></div></Show>
         <Show when={progress()}>{state =>
           <div class="daily-progress" role="status">
             <span>{t('Reading the discussions on Zhihu and writing summaries')} · {state().done}/{state().total}</span>
@@ -368,7 +371,7 @@ export default function DailyNewsPanel(props: {
               </h3>
               <Show when={summary() && !story().quote && !story().analysis}><p>{summary()}</p></Show>
               <Show when={story().analysis}>{analysis => <p><Rich text={analysis().overview} /></p>}</Show>
-              <Show when={latest() && !story().analysis && news.analysis.expected(story())}>
+              <Show when={latest() && !story().analysis && (preparing() ? story().analysis === undefined : news.analysis.expected(story()))}>
                 <div class="daily-expected" aria-hidden="true"><i /><i /></div>
               </Show>
               <Show when={story().quote}>{quote => <p>

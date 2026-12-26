@@ -168,6 +168,31 @@ it('goes on after a sign-in anywhere, shows how far it is and fills topics in pl
   expect(host.querySelector('.daily-expected')).toBeNull()
 })
 
+it('shows a new brief at once, and leaves the one being read alone', async () => {
+  const { mount, host, read } = fixture()
+  const waiting = Promise.withResolvers<string>()
+  const saved = JSON.parse(localStorage.getItem(newsKey)!)
+  const older = { ...saved[0], slot: new Date(2026, 11, 22, 12).getTime(), fetched: now - 6 * 3600000,
+    stories: [{ ...saved[0].stories[0], analysis: { ...generated, version: 3, views: [], answers: 3 }, listings: [{ ...saved[0].stories[0].listings[0], title: '中午的话题', url: question + '0' }] }] }
+  localStorage.setItem(newsKey, JSON.stringify([saved[0], older]))
+  read.mockReturnValue(waiting.promise)
+  mount()
+  const pressed = () => host.querySelector('.source-tabs [aria-pressed=true]')?.textContent
+  // Only headlines so far, but it is the one on screen, with its summaries on the way.
+  await vi.waitFor(() => expect(host.querySelector('.daily-expected')).toBeTruthy())
+  expect(pressed()).toContain('18:00')
+  expect(news.unread()).toBe(false)
+  const noon = [...host.querySelectorAll<HTMLButtonElement>('.source-tabs button')].find(button => button.textContent!.includes('12:00'))!
+  afterUiEvent(() => noon.click())
+  await vi.waitFor(() => expect(pressed()).toContain('12:00'))
+  expect(host.querySelector('.daily-progress')).toBeNull()
+  waiting.resolve(page(answers))
+  await vi.waitFor(() => expect(news.unread()).toBe(true))
+  expect(pressed()).toContain('12:00')
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.source-updates')!.click())
+  await vi.waitFor(() => expect(pressed()).toContain('18:00'))
+})
+
 it('fills the list with topics people discuss, and stops when pages keep failing or Zhihu asks for a check', async () => {
   const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) => ({ title: '话题' + String.fromCharCode(0x4e00 + i * 9), link: question + i })) }))
   const { mount, host, read, reply } = fixture(rows)
@@ -217,30 +242,27 @@ it('announces a brief once its summaries are there, even if it was opened before
   mount()
   await vi.waitFor(() => expect(read).toHaveBeenCalled())
   expect(news.unread()).toBe(false)
-  expect(news.ready(news.editions()[0])).toBe(false)
+  expect(news.done(news.editions()[0])).toBe(false)
   // The panel is open, but nothing has been marked as read yet.
   expect(localStorage.getItem(newsKey + '.read')).toBeNull()
   page1.resolve(page(answers))
-  await vi.waitFor(() => expect(news.ready(news.editions()[0])).toBe(true))
+  await vi.waitFor(() => expect(news.done(news.editions()[0])).toBe(true))
   // Now that it is complete and on screen, it counts as read.
   await vi.waitFor(() => expect(localStorage.getItem(newsKey + '.read')).toBe(String(now)))
 })
 
-it('does not hold a brief back when the reader has to act or a summary never comes', async () => {
-  const { mount, read } = fixture()
+it('does not announce a brief when the reader has to act or a summary never comes', async () => {
+  const { mount, host, read } = fixture()
   read.mockResolvedValue('{"status":"login"}')
   mount()
   await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
-  expect(news.ready(news.editions()[0])).toBe(true)
   dispose()
   localStorage.removeItem(newsKey + '.read')
   read.mockResolvedValue(null)
   mount()
   await vi.waitFor(() => expect(news.analysis.status()).toBe('failed'))
-  expect(news.ready(news.editions()[0])).toBe(false)
   vi.mocked(Date.now).mockReturnValue(now + 45 * 60000)
   afterUiEvent(() => window.dispatchEvent(new Event('focus')))
-  expect(news.ready(news.editions()[0])).toBe(true)
   // It can be read by now, but a brief without any summary is not worth an alert.
   expect(news.unread()).toBe(false)
   expect(localStorage.getItem(newsKey + '.read')).toBeNull()
@@ -248,7 +270,7 @@ it('does not hold a brief back when the reader has to act or a summary never com
   vi.mocked(Date.now).mockReturnValue(now)
   vi.mocked(ai.account).mockResolvedValue(null)
   mount()
-  await vi.waitFor(() => expect(news.ready(news.editions()[0])).toBe(true))
+  await vi.waitFor(() => expect(host.querySelector('article')).toBeTruthy())
 })
 
 it('does not announce a brief while the account does not answer', async () => {
@@ -257,7 +279,6 @@ it('does not announce a brief while the account does not answer', async () => {
   mount()
   await vi.waitFor(() => expect(news.session.state()).toBe('offline'))
   // It can be opened and read, but it is neither announced nor used up.
-  expect(news.ready(news.editions()[0])).toBe(true)
   expect(news.unread()).toBe(false)
   expect(localStorage.getItem(newsKey + '.read')).toBeNull()
   expect(read).not.toHaveBeenCalled()
