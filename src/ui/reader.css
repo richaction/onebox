@@ -101,8 +101,8 @@
 .reader-entry strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 14.5px; font-weight: 600; line-height: 1.42; }
 /* Read titles step back a little, The weight stays, so that no line breaks anew. */
 .reader-entry[data-read]:not([aria-current]) strong { color: color-mix(in srgb, var(--ob-text) 72%, transparent); }
-/* In its own proportions at one height. Only very wide or narrow ones are cut, so that the title keeps its room. */
-.reader-entry > img { flex: none; width: auto; min-width: 44px; max-width: min(104px, 35%); height: 56px; border-radius: 8px; object-fit: cover; background: var(--ob-bg-hover); }
+/* One height for all, and one shape for each source, see pictureShape.ts. */
+.reader-entry > img { flex: none; box-sizing: border-box; width: calc(56px * var(--shape, 1.333)); height: 56px; border-radius: 8px; object-fit: cover; background: var(--ob-bg-hover); }
 .reader-entry > img[hidden] { display: none; }
 .reader-empty { display: grid; place-content: center; height: 100%; margin: 0; font-size: 14px; color: var(--ob-text-secondary); }
 

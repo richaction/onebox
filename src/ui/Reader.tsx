@@ -7,6 +7,7 @@ import { articleBody, plainBody } from './articleBody'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { askText, confirmUnsubscribe } from './readerDialogs'
 import PanelDivider from './PanelDivider'
+import { pictureShape, sawPicture } from './pictureShape'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
@@ -155,7 +156,8 @@ function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose
       <small><Show when={props.source}>{source => <b>{source().name}</b>}</Show><i>{props.source ? '\u00a0· ' : ''}{ago(props.post.at)}</i></small>
       <strong>{titleOf(props.post)}</strong>
     </span>
-    <Show when={picture()}>{image => <img src={image()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={event => { event.currentTarget.hidden = true }} />}</Show>
+    <Show when={picture()}>{image => <img src={image()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" style={{ '--shape': pictureShape(props.post.source) }}
+      onLoad={event => sawPicture(props.post.source, image(), event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={event => { event.currentTarget.hidden = true }} />}</Show>
   </button>
 }
 
