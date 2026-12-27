@@ -1,7 +1,6 @@
 // Shows the text of an article. It comes from the web, so nothing of its HTML is taken over: every element is
 // made here from a short list, with only the attributes that are named here.
 import { codeLanguage } from '../core/codeLanguages'
-import { showExpandedPreview } from '../core/expandedPreview'
 import { byline } from '../core/reader'
 import { t } from '../i18n'
 
@@ -41,22 +40,6 @@ export function articleBody(html: string, title: string, open: (url: string) => 
     made.src = src
     return made
   }
-  /** Pictures open large, unless they are a link to somewhere else. */
-  function zoom(made: HTMLImageElement) {
-    if (made.closest('a')) return made
-    const button = make('button', 'reader-zoom', made)
-    button.type = 'button'
-    button.setAttribute('aria-label', made.alt || t('Image preview'))
-    button.onclick = () => showExpandedPreview(button, 'image', target => {
-      const large = make('img')
-      large.src = made.src
-      large.alt = made.alt
-      large.referrerPolicy = 'no-referrer'
-      target.append(large)
-    }, () => {})
-    return button
-  }
-
   function words(node: Node): Node[] {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ? [document.createTextNode(node.textContent.replace(/[\u200b\ufeff]/g, ''))] : []
     if (!(node instanceof Element)) return []
@@ -95,7 +78,7 @@ export function articleBody(html: string, title: string, open: (url: string) => 
       if (hasContent(run)) {
         const pictures = run.filter(node => node instanceof HTMLImageElement)
         // Pictures alone in a paragraph stand by themselves.
-        if (pictures.length && run.every(node => node instanceof HTMLImageElement || !flat(node.textContent))) out.push(...pictures.map(picture => make('figure', '', zoom(picture as HTMLImageElement))))
+        if (pictures.length && run.every(node => node instanceof HTMLImageElement || !flat(node.textContent))) out.push(...pictures.map(picture => make('figure', '', picture)))
         else out.push(make('p', '', ...run))
       }
       run = []
@@ -176,7 +159,7 @@ export function articleBody(html: string, title: string, open: (url: string) => 
       caption?.remove()
       const pictures = [...from.querySelectorAll('img')].flatMap(picture => image(picture) ?? [])
       if (!pictures.length || from.querySelector('pre, table, blockquote, video, iframe')) return [...parts(from), ...text ? [make('p', '', ...text.childNodes)] : []]
-      return [make('figure', '', ...pictures.map(zoom), ...text ? [text] : [])]
+      return [make('figure', '', ...pictures, ...text ? [text] : [])]
     }
     if (name === 'video') {
       const src = address(from.getAttribute('src') ?? from.querySelector('source')?.getAttribute('src') ?? null, /^https:$/)

@@ -48,7 +48,9 @@ it('sets pictures by themselves with their caption, without portraits and counti
   expect(host.querySelectorAll('figure')).toHaveLength(2)
   expect(host.querySelector('figcaption')!.textContent).toBe('Two')
   const first = host.querySelector('img')!
-  expect([first.referrerPolicy, first.closest('button')?.getAttribute('aria-label')]).toEqual(['no-referrer', 'One'])
+  expect([first.referrerPolicy, first.alt]).toEqual(['no-referrer', 'One'])
+  // They are part of the text, and nothing opens.
+  expect(host.querySelector('button')).toBeNull()
   first.dispatchEvent(new Event('error'))
   expect(host.querySelectorAll('figure')).toHaveLength(1)
 })
