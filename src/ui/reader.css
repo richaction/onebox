@@ -43,6 +43,13 @@
 .reader-add h3 { margin: 26px 0 6px; font-size: 14px; }
 .reader-add form { display: flex; gap: 8px; }
 .reader-add form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; }
+.reader-mentions { margin: 6px 0 0; padding: 4px; border: 1px solid var(--ob-border); border-radius: 9px; background: var(--ob-bg-overlay); list-style: none; }
+.reader-mentions li { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.reader-mentions li[aria-selected=true] { background: var(--ob-bg-active); }
+.reader-mentions li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-mentions strong { font-weight: 500; }
+.reader-mentions :is(small, em) { color: var(--ob-text-secondary); font-size: 12px; font-style: normal; }
+.reader-mentions .x-score { flex: none; min-width: 24px; font-size: 12px; text-align: center; }
 .reader-suggestions { margin: 0; padding: 0; list-style: none; }
 .reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
 /* Too narrow for two columns: first the accounts, then what the chosen one wrote. */

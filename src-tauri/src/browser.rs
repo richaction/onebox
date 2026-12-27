@@ -92,6 +92,7 @@ mod platform {
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_POST: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_FOLLOWING: RefCell<Option<View>> = const { RefCell::new(None) };
+        static X_ARTICLE: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -484,6 +485,24 @@ mod platform {
         result
     }
 
+    /// Who wrote the article at `/i/article/<id>`. Its address does not say, and X shows it only to people who are signed in.
+    pub async fn x_article_author(app: &AppHandle, id: u64) -> Result<String, String> {
+        static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _lock = BUSY.lock().await;
+        load_with(app.clone(), Url::parse(&format!("https://x.com/i/article/{id}")).map_err(|e| e.to_string())?, None, &X_ARTICLE, None).await?;
+        let started = std::time::Instant::now();
+        let result = loop {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            if let Some(state) = run(app, &X_ARTICLE, include_str!("x-article-author.js").into()).await.unwrap_or(None).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) {
+                if state["login"] == true { break Err("site-login:x".into()) }
+                if let Some(author) = state["author"].as_str() { break Ok(author.to_owned()) }
+            }
+            if started.elapsed().as_secs() >= 20 { break Err("x-author".into()) }
+        };
+        on_main(app, |_| clear_search(&X_ARTICLE)).await?;
+        result
+    }
+
     // Read a question or search page for the daily brief. It has a view of its
     // own, so a background brief never takes over the user's search.
     pub async fn topic(app: AppHandle, url: Url) -> Result<Option<String>, String> {
@@ -766,6 +785,13 @@ pub(crate) async fn x_post(app: &AppHandle, page: &str, article: bool, stop: &st
     return platform::x_post(app, page, article, stop).await;
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, page, article, stop); Ok(None) }
+}
+
+pub(crate) async fn x_article_author(app: &AppHandle, id: u64) -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    return platform::x_article_author(app, id).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = (app, id); Err("x-author".into()) }
 }
 
 /// Whom the signed-in reader follows on X, read from their own Following page.

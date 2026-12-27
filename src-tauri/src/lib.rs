@@ -224,6 +224,7 @@ pub fn run() {
             attachments::x_post_photos,
             attachments::video_cover,
             attachments::public_x_post,
+            attachments::x_author,
             attachments::x_playback,
             attachments::cancel_media_import,
             staging::stage_images,

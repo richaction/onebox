@@ -20,9 +20,46 @@ export type SourceRow = { id: string; url: string; title?: string | null; site?:
 export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
-/** The handle in `@name` or the address of an X profile. */
-export const xHandle = (text: string) => /^(?:@|(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/@?)(\w{1,15})\/?(?:[?#].*)?$/i.exec(text.trim())?.[1]
-export const feedUrl = (url: string) => {
+/** Names in the first place of an X address that are pages of X, not people. */
+const xPages = /^(?:i|home|explore|search|notifications|messages|settings|compose|jobs|login|signup|tos|privacy|about|hashtag|intent|share)$/i
+export type XAuthor = { handle?: string; post?: { id: string; article: boolean } }
+/** Whom `@name` or an X address is about: a profile, or a post or article, whose author still has to be looked up. */
+export function xAuthor(text: string): XAuthor | undefined {
+  const named = /^@(\w{1,15})$/.exec(text.trim())?.[1]
+  if (named) return { handle: named }
+  // What X shares can have words around the address.
+  const path = /(?:^|\s|\/\/)(?:(?:www|mobile)\.)?(?:x|twitter|fxtwitter|vxtwitter|fixupx)\.com\/([^\s?#]+)/i.exec(text)?.[1]
+  if (!path) return
+  const [first, second, third, fourth] = path.split('/')
+  const id = (value?: string) => /^\d{1,19}/.exec(value ?? '')?.[0]
+  if (first === 'i') {
+    const post = second === 'web' && third === 'status' ? id(fourth) : second === 'status' || second === 'article' ? id(third) : undefined
+    return post ? { post: { id: post, article: second === 'article' } } : undefined
+  }
+  const handle = /^@?(\w{1,15})$/.exec(first)?.[1]
+  if (!handle || xPages.test(handle)) return
+  // With a name in front, the number of an article is that of its post.
+  const post = second === 'status' || second === 'article' ? id(third) : undefined
+  return { handle, ...(post && { post: { id: post, article: false } }) }
+}
+
+/** Followed accounts for what is typed after `@`, or for a plain name: the closest first, then the best. */
+export function mentions(text: string, accounts: readonly Source[], most = 8) {
+  const typed = text.trim()
+  if (!/^@?[^\s@.:/]*$/u.test(typed) || !typed) return
+  const words = typed.replace(/^@/, '').toLowerCase()
+  const rank = (row: Source) => {
+    const handle = row.handle!.toLowerCase()
+    const name = row.name.toLowerCase()
+    return handle === words ? 0 : handle.startsWith(words) ? 1 : name.startsWith(words) ? 2 : handle.includes(words) || name.includes(words) ? 3 : 4
+  }
+  return accounts.map(row => ({ row, rank: rank(row) })).filter(item => item.rank < 4)
+    .sort((a, b) => a.rank - b.rank || (b.row.score?.score ?? -1) - (a.row.score?.score ?? -1) || a.row.name.localeCompare(b.row.name)).slice(0, most).map(item => item.row)
+}
+
+export const feedUrl = (text: string) => {
+  // An article is often shared with its title in front.
+  const url = /https?:\/\/\S+/i.exec(text)?.[0] ?? text
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim())
     return /^https?:$/.test(parsed.protocol) && parsed.hostname.includes('.') ? parsed.href : undefined

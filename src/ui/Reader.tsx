@@ -1,8 +1,9 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { arrange, needsSummary, suggestedFeeds, type Order, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, needsSummary, suggestedFeeds, type Order, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { Rich } from './RichText'
+import { SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
 import './dailyNews.css'
 import './reader.css'
@@ -52,27 +53,72 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
   let field!: HTMLInputElement
   const [busy, setBusy] = createSignal('')
   const [issue, setIssue] = createSignal('')
+  const [login, setLogin] = createSignal('')
+  const [typed, setTyped] = createSignal('')
+  const [active, setActive] = createSignal(0)
   const have = (url: string) => reader.sources().some(row => row.url === url)
+  /** Whom `@` offers, and the name as it was typed when it is nobody of them. */
+  const offers = createMemo((): { id: string; address: string; row?: Source }[] => {
+    if (busy()) return []
+    const rows = mentions(typed(), reader.followed()) ?? []
+    const handle = /^@(\w{1,15})$/.exec(typed().trim())?.[1]
+    return [...rows.map(row => ({ id: row.id, address: '@' + row.handle, row })),
+      ...(handle && !rows.some(row => row.handle!.toLowerCase() === handle.toLowerCase()) ? [{ id: 'typed', address: '@' + handle }] : [])]
+  })
+  const type = (text: string) => { setTyped(text); setActive(0); setIssue(''); setLogin('') }
   async function add(address: string) {
     if (busy() || !address.trim()) return
     setBusy(address)
     setIssue('')
+    setLogin('')
     try {
       const feed = await reader.subscribe(address)
       props.done(feed.id)
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error)
-      setIssue(text === 'no-feed' ? t('No feed found at this address. Try the address of the feed itself.') : t('Could not read this address: {0}', text))
+      if (signInSite(text)) setLogin(address)
+      else setIssue(text === 'x-author' ? t('Could not find out who wrote this. Paste the author\'s @name instead.')
+        : /\/\/mp\.weixin\.qq\.com\//i.test(address) ? t('WeChat articles do not lead to a feed, so their account cannot be subscribed to.')
+          : text === 'no-feed' ? t('No feed found at this address. Try the address of the feed itself.')
+            : text === 'X account unavailable' ? t('The posts of this account could not be read. It may be private, or the public service missed it. Try again.')
+              : t('Could not read this address: {0}', text))
     } finally { setBusy('') }
+  }
+  const keys = (event: KeyboardEvent) => {
+    const count = offers().length
+    // Enter and the arrows belong to the input method while it composes.
+    if (!count || event.isComposing || event.keyCode === 229) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') setActive((active() + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
+    else if (event.key === 'Enter') void add(offers()[Math.min(active(), count - 1)].address)
+    else return
+    event.preventDefault()
   }
   return <section class="reader-add">
     <h2>{t('Add a subscription')}</h2>
-    <p>{t('Paste the address of a blog or an RSS feed, or an X account such as @name.')}</p>
+    <p>{t('Paste an article you like to subscribe to its author, or type @ to choose from whom you follow on X. Blogs and RSS feeds work, too.')}</p>
     <form onSubmit={event => { event.preventDefault(); void add(field.value) }}>
-      <input ref={field} type="text" inputmode="url" spellcheck={false} autocomplete="off" placeholder={t('https:// or @name')} aria-label={t('Address')} />
-      <button type="submit" class="ob-button ob-button-primary" disabled={!!busy()}>{busy() ? t('Looking for the feed…') : t('Subscribe')}</button>
+      <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('Article address, @name, or RSS')} aria-label={t('Address or name')}
+        role="combobox" aria-expanded={offers().length ? 'true' : 'false'} aria-controls="reader-mentions" aria-autocomplete="list"
+        aria-activedescendant={offers().length ? `reader-mention-${active()}` : undefined}
+        onInput={event => type(event.currentTarget.value)} onKeyDown={keys} />
+      <button type="submit" class="ob-button ob-button-primary" disabled={!!busy()}>{busy() ? t('Looking it up…') : t('Subscribe')}</button>
       <button type="button" class="ob-button" onClick={() => props.done()}>{t('Cancel')}</button>
     </form>
+    <Show when={offers().length}><ul class="reader-mentions" id="reader-mentions" role="listbox" aria-label={t('From whom you follow on X')}>
+      <For each={offers()} keyed={offer => offer.id}>{(offer, index) =>
+        <li id={`reader-mention-${index()}`} role="option" aria-selected={active() === index() ? 'true' : 'false'}
+          onPointerMove={() => setActive(index())} onPointerDown={event => event.preventDefault()} onClick={() => void add(offer().address)}>
+          <Show when={offer().row} fallback={<span>{t('Subscribe to {0}', offer().address)}</span>}>{row => <>
+            <b class="x-score" data-level={level(row().score?.score)}>{row().score?.score ?? '–'}</b>
+            <span><strong>{row().name}</strong> <small>@{row().handle}</small></span>
+            <Show when={reader.sources().some(source => source.id === row().id)}><em>{t('Subscribed')}</em></Show>
+          </>}</Show>
+        </li>}</For>
+    </ul></Show>
+    <Show when={typed().trim().startsWith('@') && !reader.x.list() && !reader.x.work()}>
+      <p class="daily-info">{t('Read your following list below once, and @ finds the people in it.')}</p>
+    </Show>
+    <Show when={login()}><SignInPrompt site="x" reason={t('X shows the author of this address only after signing in.')} onDone={() => void add(login())} /></Show>
     <Show when={issue()}><p role="alert" class="daily-info">{issue()}</p></Show>
     <h3>{t('Suggestions')}</h3>
     <ul class="reader-suggestions"><For each={suggestedFeeds}>{feed => <li><span>{feed.title}</span>

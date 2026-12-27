@@ -21,6 +21,8 @@ type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[]; record
 // Only the public service. A daily routine in the reader's own X session could get the account restricted.
 export const xSource = {
   timeline: (handle: string, days?: number) => invoke<string>('x_timeline', { handle, days }),
+  /** Who wrote a post, from FxTwitter. `session` allows the reader's own X session where FxTwitter does not know. */
+  author: (post: { id: string; article: boolean; session: boolean }) => invoke<string>('x_author', post),
 }
 export const xStore = {
   enabled: isTauri,

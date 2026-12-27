@@ -1409,6 +1409,28 @@ pub(crate) async fn public_x_post(app: AppHandle, link: String) -> Result<serde_
         .await.map_err(|e| e.to_string())?
 }
 
+/// Who wrote a post on X. FxTwitter is asked first. Only with `session`, and only if FxTwitter
+/// does not know, the post is opened in the reader's own session.
+#[tauri::command]
+pub(crate) async fn x_author(app: AppHandle, id: String, article: bool, session: bool) -> Result<String, String> {
+    // The number becomes part of an address.
+    let number: u64 = id.parse().map_err(|_| "x-author")?;
+    if article {
+        return crate::browser::x_article_author(&app, number).await;
+    }
+    tokio::task::spawn_blocking(move || {
+        let id = number.to_string();
+        let post = if session {
+            let public = { let id = id.clone(); move |lookup: &Lookup| onebox_video::x_lookup(&id, lookup) };
+            find_x(&app, &format!("https://x.com/i/status/{id}"), &id, false, &MediaProbe::default(), public, Ok)?
+        } else {
+            onebox_video::x_lookup(&id, &MediaProbe::default())?
+        };
+        post["user"]["screen_name"].as_str().filter(|name| *name != "i" && !name.is_empty()).map(str::to_owned).ok_or_else(|| "x-author".into())
+    })
+        .await.map_err(|e| e.to_string())?
+}
+
 struct Lookup {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     probe: MediaProbe,

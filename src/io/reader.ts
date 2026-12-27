@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, dueSources, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, timelineOf, xHandle, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
+import { cleanup, cleanupEvery, dueSources, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
 import type { Timeline } from '../core/xBrief'
 import { scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
@@ -224,9 +224,12 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       await reload()
       changed()
     },
-    /** Subscribes to an X account, or to the feed behind an address. */
+    /** Subscribes to an X account, to the author of a post or article on X, or to the feed behind an address. */
     async subscribe(address: string) {
-      const handle = xHandle(address)
+      const author = xAuthor(address)
+      let handle = author?.handle
+      // The name in the address can be an old one, so the post itself is asked. It is good enough when nobody knows the post.
+      if (author?.post) handle = await xSource.author({ ...author.post, session: !handle }).catch(error => { if (handle) return handle; throw error })
       if (handle) {
         const known = untrack(followed).find(row => row.id === xId(handle))
         const timeline: Timeline | undefined = known ? undefined : JSON.parse(await xSource.timeline(handle))

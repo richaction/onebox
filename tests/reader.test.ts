@@ -1,7 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { arrange, dueSources, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, xHandle, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { arrange, dueSources, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -32,7 +32,27 @@ it('keeps whole posts with their thread, and reads addresses as people paste the
   const posts = postsOf(line('alice', [{ id: '1', text, media }, { id: '2', parent: '1', text: '续篇' }, { id: '3', sensitive: true }]))
   expect(posts).toEqual([{ key: '1', url: 'https://x.com/alice/status/1', title: '', text: text + '\n\n续篇', at: now - hour, data: { media, likes: 20 } }])
   expect([feedUrl('blog.example/feed'), feedUrl(' https://a.org '), feedUrl('file:///etc/passwd'), feedUrl('hello'), feedUrl('')]).toEqual(['https://blog.example/feed', 'https://a.org/', undefined, undefined, undefined])
-  expect(['@dotey', 'https://x.com/dotey?lang=en', 'x.com/dotey/', 'https://twitter.com/dotey', 'dotey', 'https://x.com/a/status/1', 'https://blog.example/@me'].map(xHandle)).toEqual(['dotey', 'dotey', 'dotey', 'dotey', undefined, undefined, undefined])
+  expect(feedUrl('好文章 https://blog.example/one 推荐')).toBe('https://blog.example/one')
+})
+
+it('finds the author in what X shares', () => {
+  for (const text of ['@dotey', 'https://x.com/dotey?lang=en', 'x.com/dotey/', 'https://twitter.com/dotey', 'https://mobile.twitter.com/dotey/with_replies']) expect(xAuthor(text), text).toEqual({ handle: 'dotey' })
+  for (const text of ['https://x.com/dotey/status/42?s=20', 'https://x.com/dotey/article/42', '好文 https://fxtwitter.com/dotey/status/42/photo/1 推荐']) expect(xAuthor(text), text).toEqual({ handle: 'dotey', post: { id: '42', article: false } })
+  expect(xAuthor('https://x.com/i/status/42')).toEqual({ post: { id: '42', article: false } })
+  expect(xAuthor('https://x.com/i/web/status/42')).toEqual({ post: { id: '42', article: false } })
+  expect(xAuthor('https://x.com/i/article/42')).toEqual({ post: { id: '42', article: true } })
+  for (const text of ['dotey', 'https://x.com/home', 'https://x.com/i/bookmarks', 'https://blog.example/@me', 'https://notx.com/dotey', 'https://x.com.evil.example/dotey', 'https://x.com/a.b']) expect(xAuthor(text), text).toBeUndefined()
+})
+
+it('offers followed accounts by handle and by name, the closest first', () => {
+  const rows = followedOf(list(['strong', 'ong', 'weak'], { accounts: [{ handle: 'strong', name: '宝玉' }, { handle: 'ong', name: 'Ong' }, { handle: 'weak', name: 'Weak' }], scores: [{ handle: 'weak', at: 1, state: 'scored', score: 90 }] }), now)
+  const found = (text: string) => mentions(text, rows)?.map(row => row.handle)
+  expect(found('@')).toEqual(['weak', 'ong', 'strong'])
+  expect(found('@ONG')).toEqual(['ong', 'strong'])
+  expect(found('@宝')).toEqual(['strong'])
+  expect(found('宝玉')).toEqual(['strong'])
+  expect(found('@nobody')).toEqual([])
+  for (const text of ['', 'blog.example', 'https://x.com/ong', '@a b']) expect(found(text), text).toBeUndefined()
 })
 
 it('advises by score and by whether the reader opens a subscription at all', () => {
@@ -130,6 +150,12 @@ function mount(saved?: Following, signedIn = true) {
   })
   const feed = vi.spyOn(readerSource, 'feed').mockImplementation(async () => ({ url: blog, title: '某博客', site: 'https://blog.example/',
     posts: [{ key: 'one', url: 'https://blog.example/one', title: '第一篇', text: '正文', at: now - hour, data: {} }] }))
+  const author = vi.spyOn(xSource, 'author').mockImplementation(async ({ id, session }) => {
+    if (id === '7') return 'Renamed'
+    if (id === '8') return 'strong'
+    if (id === '9' && session) throw 'site-login:x'
+    throw 'missing'
+  })
   const following = vi.spyOn(xAccount, 'following').mockImplementation(async progress => {
     progress(2)
     return { me: 'me', total: 4, accounts: ['strong', 'weak', 'quiet', 'private'].map(handle => ({ handle, name: 'Name ' + handle })) }
@@ -149,7 +175,7 @@ function mount(saved?: Following, signedIn = true) {
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
   const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, start, stored, timeline, feed, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, start, stored, timeline, feed, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
 }
 
 it('reads whom the reader follows only as a list to choose from, and posts only of the chosen', async () => {
@@ -221,6 +247,52 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   press('取消订阅', host.querySelector('.reader-tools')!)
   await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['某博客']))
   expect(store.posts.map(post => post.source)).toEqual([blog])
+})
+
+it('subscribes to the author of an article', async () => {
+  const { host, reader, author, feed } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  // The post knows the present name. Where nobody knows the post, the name in its address has to do.
+  expect(await reader().subscribe('https://x.com/oldname/status/7')).toMatchObject({ id: 'x:renamed', added: true })
+  expect(author).toHaveBeenLastCalledWith({ id: '7', article: false, session: false })
+  expect(await reader().subscribe('https://x.com/quiet/article/1')).toMatchObject({ id: 'x:quiet', added: true })
+  expect(await reader().subscribe('https://x.com/i/status/8')).toMatchObject({ id: 'x:strong', added: true })
+  expect(author).toHaveBeenLastCalledWith({ id: '8', article: false, session: true })
+  expect(await reader().subscribe('https://x.com/strong/status/8')).toMatchObject({ id: 'x:strong', added: false })
+  expect(feed).not.toHaveBeenCalled()
+  expect(reader().sources()).toHaveLength(3)
+})
+
+it('asks for a sign-in when only that can tell the author', async () => {
+  const { host, author } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  const form = host.querySelector<HTMLFormElement>('.reader-add form')!
+  form.querySelector('input')!.value = 'https://x.com/i/article/9'
+  afterUiEvent(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(host.querySelector('.reader-add .sign-in-prompt')).toBeTruthy())
+  expect(author).toHaveBeenCalledWith({ id: '9', article: true, session: true })
+})
+
+it('subscribes to someone chosen after @', async () => {
+  const { host, reader } = mount(list(['strong', 'weak'], { accounts: [{ handle: 'strong', name: '宝玉' }, { handle: 'weak', name: 'Weak' }] }))
+  await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
+  const input = () => host.querySelector<HTMLInputElement>('.reader-add form input')!
+  const type = (text: string) => afterUiEvent(() => { input().value = text; input().dispatchEvent(new Event('input', { bubbles: true })) })
+  const key = (name: string, more = {}) => afterUiEvent(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })))
+  const options = () => [...host.querySelectorAll('.reader-mentions li')].map(node => node.textContent)
+  type('@')
+  expect(options()).toHaveLength(2)
+  type('@we')
+  // Someone not followed can be named, too.
+  expect(options()).toEqual([expect.stringContaining('@weak'), '订阅 @we'])
+  type('https://blog.example/one')
+  expect(options()).toEqual([])
+  type('@宝')
+  key('Enter', { isComposing: true })
+  expect(reader().sources()).toEqual([])
+  key('Enter')
+  await vi.waitFor(() => expect(reader().sources()).toMatchObject([{ id: 'x:strong', name: '宝玉' }]))
+  await vi.waitFor(() => expect(host.querySelector('.reader-account h2')?.textContent).toContain('宝玉'))
 })
 
 it('says when X needs a sign-in, and works without ChatGPT', async () => {
