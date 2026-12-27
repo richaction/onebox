@@ -1,0 +1,52 @@
+.reader { container-type: inline-size; }
+.reader-heading-tools { display: flex; gap: 4px; margin-inline-start: auto; }
+.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }
+.reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
+.reader-tools button[aria-pressed=true] { font-weight: 600; }
+.reader-columns { display: flex; flex: 1; min-height: 0; }
+.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: 264px; padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
+.reader-list input { box-sizing: border-box; width: 100%; padding: 6px 9px; background: var(--ob-bg); color: var(--ob-text); border: 1px solid var(--ob-border); border-radius: 7px; font: inherit; font-size: 13px; }
+.reader-filter { display: flex; align-items: center; gap: 2px; margin: 8px 0 6px; }
+.reader-filter button { padding: 3px 10px; border: 0; border-radius: 6px; background: none; color: var(--ob-text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.reader-filter button[aria-pressed=true] { background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
+.reader-filter select { margin-inline-start: auto; border: 0; background: none; color: var(--ob-text-secondary); font: inherit; font-size: 12px; }
+.reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 5px 8px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 44px; }
+.reader-row:hover { background: var(--ob-bg-hover); }
+.reader-row[aria-current] { background: var(--ob-bg-active); }
+.reader-row > span { flex: 1; min-width: 0; }
+.reader-row :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-row strong { font-size: 13px; font-weight: 500; }
+.reader-row:is([data-unread], [aria-current]) strong, .reader-row:first-child strong { color: var(--ob-text); font-weight: 600; }
+.reader-row small { font-size: 11px; }
+.reader-row em { flex: none; min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--ob-bg-active); color: var(--ob-text); font-size: 11px; font-style: normal; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.reader-row .x-score { flex: none; min-width: 24px; font-size: 12px; text-align: center; }
+.reader-posts { flex: 1; min-width: 0; }
+.reader-account { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding-bottom: 6px; }
+.reader-account > :first-child { flex: 1; min-width: 220px; }
+.reader-account h2 { margin: 0; font-size: 20px; line-height: 1.4; }
+.reader-account h2 small { margin-inline-start: 8px; font-size: 13px; font-weight: 400; color: var(--ob-text-secondary); }
+.daily-body .reader-account p { margin: 3px 0 0; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
+.reader-tools { display: flex; flex-wrap: wrap; gap: 2px; }
+.reader-summaries { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 30px; font-size: 13px; color: var(--ob-text-secondary); }
+.reader-summaries label { display: inline-flex; align-items: center; gap: 6px; }
+.reader-summaries button { margin-inline-start: -9px; }
+.reader-new { display: inline-block; width: 7px; height: 7px; margin-inline-end: 7px; border-radius: 50%; background: var(--ob-accent); }
+.reader .reader-author { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.reader-author:hover { text-decoration: underline; }
+.reader-cleanup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; padding: 12px 14px; border-radius: 9px; background: var(--ob-bg-sidebar); font-size: 13px; line-height: 1.6; }
+.reader :is(.reader-cleanup, .reader-add) .ob-button { padding: 6px 12px; border: 1px solid var(--ob-border); border-radius: 7px; background: var(--ob-bg); font-size: 13px; }
+.reader :is(.reader-cleanup, .reader-add) .ob-button-primary { border-color: transparent; background: var(--ob-text); color: var(--ob-bg); }
+.reader-cleanup span { flex: 1; min-width: 220px; }
+.reader-add h2 { margin: 0; font-size: 20px; }
+.reader-add h3 { margin: 26px 0 6px; font-size: 14px; }
+.reader-add form { display: flex; gap: 8px; }
+.reader-add form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; }
+.reader-suggestions { margin: 0; padding: 0; list-style: none; }
+.reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
+/* Too narrow for two columns: first the accounts, then what the chosen one wrote. */
+@container (width < 640px) {
+  .reader:not([data-picked]) .reader-posts, .reader[data-picked] .reader-list { display: none; }
+  .reader-list { width: 100%; border: 0; }
+}

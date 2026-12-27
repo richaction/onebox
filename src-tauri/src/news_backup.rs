@@ -31,7 +31,8 @@ fn collect(db: &mut Connection) -> Result<Value> {
         .map(|slot| load_x(&tx, slot))
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"format":FORMAT,"version":1,"editions":editions,"xBriefs":briefs,"accounts":accounts(&tx)?,
-        "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?,"xFollowing":following(&tx)?}))
+        "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?,"xFollowing":following(&tx)?,
+        "feeds":crate::reader::feeds(&tx)?}))
 }
 
 fn stories(edition: &Value) -> impl Iterator<Item = &Value> {
@@ -155,6 +156,14 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
         if !valid_following(list) { return Err(invalid()) }
         // A list is a snapshot of the X account. The newer one is right.
         if following(&tx)?["at"].as_i64().is_none_or(|at| at < list["at"].as_i64().unwrap_or(0)) { save_following(&tx, list)?; }
+    }
+    // Subscriptions only. Their posts come back from the feeds themselves.
+    for feed in backup["feeds"].as_array().into_iter().flatten() {
+        let url = feed["url"].as_str().ok_or_else(invalid)?;
+        if crate::reader::subscribe(&tx, url, feed["title"].as_str().unwrap_or_default(), feed["site"].as_str(), feed["added"].as_i64().unwrap_or(0))?
+            && feed["keep"] == true {
+            crate::reader::keep(&tx, url, true)?;
+        }
     }
     let changed = save_accounts(&tx, people)?;
     let added = source_store::import(&found, library)?;

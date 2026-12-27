@@ -132,7 +132,7 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             db.execute_batch(&format!("ALTER TABLE x_accounts ADD COLUMN \"{name}\" {kind}"))?;
         }
     }
-    Ok(())
+    crate::reader::initialize(db)
 }
 
 /// The newest documents of one table, each under its time.
@@ -478,28 +478,23 @@ pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         Request::XSearch { query } => {
             // Search what is shown, not the field names, links and counts around it.
             let mut statement = db.prepare(
-                "SELECT slot, value, part FROM (
-                SELECT b.slot, i.value, 0 part, i.key FROM x_briefs b, json_each(b.data,'$.items') i
+                "SELECT slot, value FROM (
+                SELECT b.slot, i.value, i.key FROM x_briefs b, json_each(b.data,'$.items') i
                 WHERE instr(lower(concat_ws(char(10), i.value->>'title', i.value->>'overview', i.value->>'points',
                     i.value->>'reason', i.value->>'action')), lower(?1))
                   OR EXISTS(SELECT 1 FROM json_each(i.value,'$.posts') p WHERE instr(lower(concat_ws(char(10),
-                    p.value->>'name', '@' || (p.value->>'handle'), p.value->>'text')), lower(?1)))
-                UNION ALL
-                SELECT b.slot, i.value, 1, i.key FROM x_briefs b, json_each(b.data,'$.mine.items') i
-                WHERE instr(lower(concat_ws(char(10), i.value->>'summary', i.value->>'points', i.value->>'$.post.name',
-                    '@' || (i.value->>'$.post.handle'), i.value->>'$.post.text')), lower(?1)))
-                ORDER BY slot DESC, part, key LIMIT 200",
+                    p.value->>'name', '@' || (p.value->>'handle'), p.value->>'text')), lower(?1))))
+                ORDER BY slot DESC, key LIMIT 200",
             )?;
             let mut found: Vec<Value> = Vec::new();
             let mut rows = statement.query([query])?;
             while let Some(row) = rows.next()? {
                 let slot: i64 = row.get(0)?;
                 if found.last().is_none_or(|group| group["slot"] != slot) {
-                    found.push(json!({"slot":slot,"items":[],"mine":[]}));
+                    found.push(json!({"slot":slot,"items":[]}));
                 }
                 let item = decode(row.get(1)?)?;
-                let part = if row.get::<_, i64>(2)? == 1 { "mine" } else { "items" };
-                found.last_mut().and_then(|group| group[part].as_array_mut()).ok_or_else(invalid)?.push(item);
+                found.last_mut().and_then(|group| group["items"].as_array_mut()).ok_or_else(invalid)?.push(item);
             }
             return Ok(json!(found));
         }
@@ -607,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_following_list_and_finds_its_posts() {
+    fn keeps_the_following_list() {
         let mut db = Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
         let mut send = |request: Value| execute(&mut db, serde_json::from_value(request).unwrap());
@@ -617,15 +612,6 @@ mod tests {
             send(json!({"action":"xFollowing","following":{"at":at,"me":"me","accounts":[{"handle":"dotey"}]}})).unwrap();
         }
         assert_eq!(send(json!({"action":"xOpen"})).unwrap()["following"]["at"], 2);
-        send(json!({"action":"xSave","brief":{"slot":5,"items":[{"title":"编译器","posts":[]}],
-            "mine":{"items":[{"summary":"讲编译器的长文","post":{"name":"宝玉","handle":"dotey","text":"original words"}}]}}})).unwrap();
-        let found = send(json!({"action":"xSearch","query":"编译器"})).unwrap();
-        assert_eq!((found[0]["items"].as_array().unwrap().len(), found[0]["mine"].as_array().unwrap().len()), (1, 1));
-        for query in ["ORIGINAL", "@dotey", "宝玉"] {
-            let found = send(json!({"action":"xSearch","query":query})).unwrap();
-            assert_eq!(found[0]["items"], json!([]));
-            assert_eq!(found[0]["mine"][0]["summary"], "讲编译器的长文");
-        }
     }
 
     #[test]

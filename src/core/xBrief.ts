@@ -1,6 +1,5 @@
 // Chooses which posts of the followed X accounts are worth a summary.
 import { accountGroups } from './xAccounts'
-import type { MineBrief, MineItem } from './xFollowing'
 
 const hour = 3600000
 // Later posts and ones still gaining attention are seen again; shown ones are not.
@@ -27,14 +26,13 @@ export type XPost = { id: string; url: string; handle: string; name: string; tex
   likes: number; reposts: number; followers?: number
   // Engagement compared with the account's own usual post.
   boost?: number
-  quote?: { handle?: string; text: string }
-  media?: XMedia[] }
+  quote?: { handle?: string; text: string } }
 export const kinds = ['ai', 'tool', 'money', 'free', 'insight', 'news'] as const
 export type Kind = typeof kinds[number]
 export type XItem = { original?: boolean; kind: Kind; title: string; overview: string; points: string[]; reason: string; action: string; posts: XPost[] }
-// `hours` is how far back it looked. `read` of `accounts` answered. `mine` has the posts of the accounts the reader follows on X.
-export type XBrief = { slot: number; fetched: number; hours?: number; accounts: number; read: number; posts: number; items: XItem[]; mine?: MineBrief }
-export type XFound = { slot: number; items: XItem[]; mine?: MineItem[] }
+// `hours` is how far back it looked. `read` of `accounts` answered.
+export type XBrief = { slot: number; fetched: number; hours?: number; accounts: number; read: number; posts: number; items: XItem[] }
+export type XFound = { slot: number; items: XItem[] }
 
 /** Where a brief starts reading: a little before the previous one, and at most a day back. */
 export function readSince(now: number, previous?: XBrief) {
@@ -93,11 +91,9 @@ function repeats(a: Set<string>, b: Set<string>) {
   return shared / small.size > 0.8
 }
 
-// The picks keep a short passage for GPT to work from. The reader's own accounts keep the whole post.
-type Room = { text: number; each: number; most: number }
-const picks: Room = { text: 1200, each: perAccount, most: maximumCandidates }
-export const whole: Room = { text: 8000, each: 2, most: 30 }
-export function candidates(timelines: Timeline[], now: number, weights: Record<string, number> = {}, seen: ReadonlySet<string> = new Set(), since = now - longest, room = picks): XPost[] {
+// Enough of a post for GPT to work from.
+const passage = 1200
+export function candidates(timelines: Timeline[], now: number, weights: Record<string, number> = {}, seen: ReadonlySet<string> = new Set(), since = now - longest): XPost[] {
   const rows: { post: XPost; score: number }[] = []
   for (const { handle, name, followers, posts } of timelines) {
     const openings = posts.filter(post => !post.parent)
@@ -106,29 +102,28 @@ export function candidates(timelines: Timeline[], now: number, weights: Record<s
       let text = post.text
       let last = post.id
       // A thread often puts the substance in the posts that follow.
-      for (let next; text.length < room.text * 0.75 && (next = posts.find(item => item.parent === last)); last = next.id) text += '\n' + next.text
+      for (let next; text.length < 900 && (next = posts.find(item => item.parent === last)); last = next.id) text += '\n' + next.text
       const strength = engagement(post)
       const boost = typical && strength / typical
       const score = Math.log10(1 + strength) + (boost ? 0.5 * Math.log2(Math.min(16, Math.max(0.5, boost))) : 0)
         // A small account's breakout is easy to miss elsewhere.
         + (boost && boost >= 3 && (followers ?? Infinity) < 50000 ? 1 : 0)
         + 0.6 * Math.max(-3, Math.min(3, weights[handle.toLowerCase()] ?? 0))
-      const row: XPost = { id: post.id, url: `https://x.com/${handle}/status/${post.id}`, handle, name: name || handle, text: text.slice(0, room.text),
+      const row: XPost = { id: post.id, url: `https://x.com/${handle}/status/${post.id}`, handle, name: name || handle, text: text.slice(0, passage),
         at: post.at, likes: post.likes ?? 0, reposts: post.reposts ?? 0 }
       if (followers) row.followers = followers
       if (boost) row.boost = Math.round(boost * 10) / 10
-      if (post.quote) row.quote = { handle: post.quote.handle, text: post.quote.text.slice(0, room.text / 3) }
-      if (room !== picks && post.media?.length) row.media = post.media
+      if (post.quote) row.quote = { handle: post.quote.handle, text: post.quote.text.slice(0, 400) }
       return { post: row, score }
     }).filter(({ post }) => !ad.test(post.text) && words(post.text + (post.quote?.text ?? '')).length >= 20)
-    rows.push(...own.sort((a, b) => b.score - a.score).slice(0, room.each))
+    rows.push(...own.sort((a, b) => b.score - a.score).slice(0, perAccount))
   }
   const kept: { post: XPost; key: Set<string> }[] = []
   for (const { post } of rows.sort((a, b) => b.score - a.score)) {
     const key = pairs(post.text)
     if (kept.some(other => repeats(other.key, key))) continue
     kept.push({ post, key })
-    if (kept.length === room.most) break
+    if (kept.length === maximumCandidates) break
   }
   return kept.map(row => row.post)
 }

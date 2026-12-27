@@ -15,6 +15,7 @@ mod md_images;
 mod news_backup;
 mod news_store;
 mod pdf;
+mod reader;
 mod research;
 mod source_relevance;
 mod source_store;
@@ -188,6 +189,8 @@ pub fn run() {
             web_page::daily_news_feed,
             web_page::x_timeline,
             news_store::news_store,
+            reader::reader_store,
+            reader::reader_feed,
             news_backup::news_backup,
             news_backup::news_restore,
             ai::ai_account,

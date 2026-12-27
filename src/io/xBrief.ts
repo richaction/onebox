@@ -1,14 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { accountWeights, candidates, fitTexts, followed, mergeAccounts, originalItems, readItems, readSince, whole, type Account, type Timeline, type XBrief, type XFound, type XItem, type XPost } from '../core/xBrief'
-import { nextToRead, readDigest, type Following, type MineBrief } from '../core/xFollowing'
+import { accountWeights, candidates, fitTexts, followed, mergeAccounts, originalItems, readItems, readSince, type Account, type Timeline, type XBrief, type XFound, type XItem, type XPost } from '../core/xBrief'
+import type { Following } from '../core/xFollowing'
 import { newsSlot } from '../core/dailyNews'
 import { activeLead, adjustWeights, brokenAccounts, findLeads, freshPlaces, judgeInput, pickFresh, readJudgements, record, recordsKept, reviewDue, scoreAccounts, trialPeriod, weakAccounts, type XRecord, type XReview } from '../core/xReview'
 import { createAiSession } from './aiSession'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
 import { preferredModel, structuredTurn } from './structuredTurn'
-import { createXFollowing } from './xFollowing'
 
 const accountsKey = 'onebox.x-accounts'
 const readKey = 'onebox.x-brief.read'
@@ -18,12 +17,7 @@ const parallel = 5
 // Two days of briefs, to recognize what was already shown.
 const remembered = 6
 
-// How many of the reader's own accounts one brief reads. Three briefs a day get around to about 450.
-const mineReads = 150
-// A post can wait for the account's next turn.
-const mineReach = 36 * 3600000
-
-type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[]; records?: XRecord[]; reviews?: XReview[]; following?: Following | null }
+type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[]; records?: XRecord[]; reviews?: XReview[] }
 // Only the public service. A daily routine in the reader's own X session could get the account restricted.
 export const xSource = {
   timeline: (handle: string, days?: number) => invoke<string>('x_timeline', { handle, days }),
@@ -67,7 +61,6 @@ export function createXBriefs(session = createAiSession()) {
   const [records, setRecords] = createSignal<XRecord[]>([])
   const [reviews, setReviews] = createSignal<XReview[]>([])
   const [reviewing, setReviewing] = createSignal(false)
-  const [readingMine, setReadingMine] = createSignal<{ done: number; total: number }>()
   let seen = 0
   try { seen = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
   const [read, setRead] = createSignal(seen)
@@ -78,9 +71,6 @@ export function createXBriefs(session = createAiSession()) {
   let disposed = false
   let tries = { slot: 0, count: 0, at: 0 }
   const unsaved: Account[] = []
-  const mine = createXFollowing(session, { timeline: (handle, days) => xSource.timeline(handle, days),
-    store: async list => { if (xStore.enabled()) await xStore.following(list).catch(() => { setStorageError(true) }) },
-    left: handle => { if (followed(untrack(accounts)).some(name => name.toLowerCase() === handle.toLowerCase())) drop(handle) } })
 
   async function open() {
     if (ready) return true
@@ -90,7 +80,6 @@ export function createXBriefs(session = createAiSession()) {
       setRecent(saved.recent)
       setRecords(saved.records ?? [])
       setReviews(saved.reviews ?? [])
-      mine.load(saved.following)
       setStorageError(false)
       ready = true
       // Accounts used to live in the web view's storage. Move them over once.
@@ -209,47 +198,6 @@ export function createXBriefs(session = createAiSession()) {
     flush()
   }
 
-  // The accounts the reader follows on X. Every chosen post is kept whole; GPT only adds a summary.
-  async function makeMine(slot: number, force: boolean) {
-    const list = untrack(mine.list)
-    const brief = () => untrack(recent).find(row => row.slot === slot)
-    if (!list?.accounts.length || !brief()) return
-    const put = (part: MineBrief) => save({ ...brief()!, mine: part })
-    if (!brief()!.mine || force) {
-      const now = Date.now()
-      const known = new Map(gathered.map(row => [row.handle.toLowerCase(), row]))
-      const waiting = nextToRead(list, now, mineReads)
-      const count = waiting.length
-      const timelines: Timeline[] = []
-      let done = 0
-      setReadingMine({ done, total: count })
-      await Promise.all(Array.from({ length: parallel }, async () => {
-        for (let handle; !disposed && (handle = waiting.shift());) {
-          try { timelines.push(known.get(handle.toLowerCase()) ?? JSON.parse(await xSource.timeline(handle))) } catch { /* Counted as unread. */ }
-          if (!disposed) { setReadingMine({ done: ++done, total: count }); flush() }
-        }
-      }))
-      if (disposed || timelines.length < count / 3) return
-      const shown = new Set(untrack(recent).filter(row => row.slot !== slot).flatMap(row => row.mine?.items.map(item => item.post.id) ?? []))
-      const posts = candidates(timelines, now, accountWeights(untrack(accounts)), shown, now - mineReach, whole)
-      await put({ accounts: count, read: timelines.length, items: posts.map(post => ({ post })) })
-      await mine.wasRead(new Set(timelines.map(row => row.handle.toLowerCase())), now)
-    }
-    const part = brief()?.mine
-    if (!part || part.done || !await session.check() || disposed) return
-    if (!part.items.length) return put({ ...part, done: true })
-    controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(240000)])
-    try {
-      const posts = part.items.map(item => item.post)
-      const output = await structuredTurn('digest', JSON.stringify({ posts: inputOf(posts).map(({ id, author, text, quoted }) => ({ id, author, text, quoted })) }), await preferredModel(), signal)
-      const items = readDigest(output, part.items)
-      if (!disposed && !signal.aborted && items) await put({ ...part, items, done: true })
-    } catch (error) {
-      if (!signal.aborted) session.report(error)
-    } finally { controller = undefined }
-  }
-
   // Only public posts are sent, never the account list or what the reader opened.
   function inputOf(posts: XPost[]) {
     const texts = fitTexts(posts)
@@ -270,8 +218,7 @@ export function createXBriefs(session = createAiSession()) {
       gathered = timelines
       const shown = new Set(earlier.flatMap(brief => brief.items.flatMap(item => item.posts.map(post => post.id))))
       const posts = candidates(timelines, now, accountWeights(untrack(accounts)), shown, since)
-      const before = untrack(recent).find(brief => brief.slot === slot)?.mine
-      raw = { slot, fetched: now, hours: Math.round((now - since) / 3600000), ...counts, posts: posts.length, items: originalItems(posts), ...(before && { mine: before }) }
+      raw = { slot, fetched: now, hours: Math.round((now - since) / 3600000), ...counts, posts: posts.length, items: originalItems(posts) }
       await save(raw)
     }
     if (!await session.check() || disposed) return 'idle'
@@ -326,30 +273,14 @@ export function createXBriefs(session = createAiSession()) {
         tries = { slot, count: tries.count + 1, at: Date.now() }
         if (result === 'idle' && !cached && untrack(records)[0]?.slot === slot && session.state() === 'ready') await maintain().catch(() => {})
       }
-      await tendMine(slot, force)
     } finally {
       running = false
       gathered = []
     }
   }
 
-  let mineTries = { slot: 0, count: 0, at: 0 }
-  async function tendMine(slot: number, force: boolean) {
-    if (disposed || !untrack(mine.list)) return
-    const part = untrack(recent).find(brief => brief.slot === slot)?.mine
-    if (mineTries.slot !== slot) mineTries = { slot, count: 0, at: 0 }
-    if (force || !part?.done && mineTries.count < maximumTries && Date.now() - mineTries.at >= retryDelay) {
-      mineTries = { slot, count: mineTries.count + 1, at: Date.now() }
-      setReadingMine({ done: 0, total: 0 })
-      flush()
-      try { await makeMine(slot, force) } finally { if (!disposed) { setReadingMine(undefined); flush() } }
-    }
-    mine.tend()
-  }
-
   session.onReady(() => {
     tries = { slot: 0, count: 0, at: 0 }
-    mineTries = { slot: 0, count: 0, at: 0 }
     void check()
   })
   onSettled(() => {
@@ -372,18 +303,10 @@ export function createXBriefs(session = createAiSession()) {
   const drop = (handle: string) => change([{ handle, following: false, by: 'manual', trial: 0, updated: Date.now() }])
 
   return { briefs, latest, slots: index, status, storageError, accounts, records, reviews, reviewing,
-    /** Whether GPT can be asked. Everything else works without it. */
-    gpt: session.state,
-    mine: { ...mine, reading: readingMine,
-      /** Reads the list, then its posts for the current brief. */
-      connect: async () => {
-        if (!await mine.sync()) return
-        mineTries = { slot: 0, count: 0, at: 0 }
-        void check()
-      } },
     /** Keeps an account from now on, as one the reader chose. */
     keep: (handle: string) => change([{ handle, following: true, by: 'manual', trial: 0, updated: Date.now() }]),
-    drop,
+    /** An account left for good should not come back through the picks. */
+    drop: (handle: string) => { if (followed(untrack(accounts)).some(name => name.toLowerCase() === handle.toLowerCase())) drop(handle) },
     unread: () => status() !== 'working' && (latest()?.fetched ?? 0) > read() && !!latest()?.items.length,
     markRead(fetched: number) {
       if (fetched <= untrack(read)) return

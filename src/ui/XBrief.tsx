@@ -1,10 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { hours } from '../core/dailyNews'
 import type { Kind, XBrief, XFound, XItem, XPost } from '../core/xBrief'
-import type { MineItem } from '../core/xFollowing'
 import { locale, t } from '../i18n'
 import type { XBriefs } from '../io/xBrief'
-import { FollowingNotice, showFollowingReview } from './FollowingReview'
 import { showAccountReview } from './XAccountReview'
 import { createReadingPlaces } from './readingPlaces'
 import { Rich } from './RichText'
@@ -12,43 +10,8 @@ import { Rich } from './RichText'
 const kindLabels: Record<Kind, string> = { ai: t('AI first-hand'), tool: t('Open source and tools'), money: t('Ways to earn'),
   free: t('Free offers'), insight: t('Methods and opinions'), news: t('Industry news') }
 const briefLabel = (hour: number) => hour === 8 ? t('Morning brief') : hour === 12 ? t('Midday brief') : t('Evening brief')
-const partKey = 'onebox.x-brief.part'
-export type Part = 'picks' | 'mine'
-export const savedPart = (): Part => { try { return localStorage.getItem(partKey) === 'mine' ? 'mine' : 'picks' } catch { return 'picks' } }
 const calendar = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' })
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-
-/** One post of an account the reader follows: a summary on top, the post itself unchanged below. */
-function Post(props: { item: MineItem; x: XBriefs; expanded: boolean; toggle: () => void; open: (url: string) => void }) {
-  const link = (event: MouseEvent) => { event.preventDefault(); props.open(props.item.post.url) }
-  const post = () => props.item.post
-  const long = () => post().text.length > 1200
-  return <article class="x-post" data-x-post={post().id}>
-    <div class="daily-story">
-      <div class="x-post-author"><a href={post().url} onClick={link}><strong>{post().name}</strong> @{post().handle}</a>
-        <span>{moment.format(post().at)}
-          <Show when={post().likes}> · {t('{0} likes', post().likes.toLocaleString(locale))}</Show>
-          <Show when={(post().boost ?? 0) >= 2}> · {t('{0}× median engagement', post().boost!.toLocaleString(locale))}</Show></span></div>
-      <Show when={props.item.summary}>{summary => <div class="x-post-summary">
-        <h4>{t('Summary by GPT')}</h4>
-        <p><Rich text={summary()} /></p>
-        <Show when={props.item.points?.length}><ul><For each={props.item.points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
-      </div>}</Show>
-      <div class={['x-post-text', { 'x-post-cut': long() && !props.expanded }]}>{post().text}</div>
-      <Show when={long()}><button type="button" class="daily-toggle" aria-expanded={props.expanded ? 'true' : 'false'} onClick={() => props.toggle()}>
-        {props.expanded ? t('Collapse') : t('Show the whole post')}</button></Show>
-      <Show when={post().media?.length}><div class="x-post-media" data-count={post().media!.length}>
-        <For each={post().media}>{media => <a href={post().url} onClick={link} aria-label={media.video ? t('Play on X') : t('Original post')} data-video={media.video ? '' : undefined}>
-          <img src={media.image} alt="" loading="lazy" referrerpolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true }} /></a>}</For>
-      </div></Show>
-      <Show when={post().quote}>{quote => <blockquote class="x-original">{quote().handle && <strong>@{quote().handle} </strong>}{quote().text}</blockquote>}</Show>
-      <div class="daily-meta">
-        <a class="daily-source" href={post().url} onClick={link}>{t('Original post')} ↗</a>
-        <Rating posts={[post()]} x={props.x} />
-      </div>
-    </div>
-  </article>
-}
 
 function Rating(props: { posts: XPost[]; x: XBriefs }) {
   const [rated, setRated] = createSignal<1 | -1>()
@@ -110,12 +73,6 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
   // Opening always starts with the latest brief, at the place where that one was left.
   const [chosen, setChosen] = createSignal<number>()
   const [loadFailed, setLoadFailed] = createSignal(false)
-  const [part, setPart] = createSignal<Part>(savedPart())
-  function turn(next: Part) {
-    setPart(next)
-    try { localStorage.setItem(partKey, next) } catch { /* Session only. */ }
-    props.scroller().scrollTop = 0
-  }
   const current = createMemo(() => {
     if (props.reading && props.reading.slot === chosen()) return props.reading
     if (chosen()) return x.briefs().find(brief => brief.slot === chosen())
@@ -158,7 +115,7 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
       if (task === searches) setFound(result)
     } catch { if (task === searches) setLoadFailed(true) }
   }
-  const total = () => found()!.reduce((sum, group) => sum + group.items.length + (group.mine?.length ?? 0), 0)
+  const total = () => found()!.reduce((sum, group) => sum + group.items.length, 0)
   const days = createMemo(() => {
     const groups = new Map<string, number[]>()
     for (const slot of x.slots().length ? x.slots() : x.briefs().map(brief => brief.slot)) {
@@ -185,39 +142,9 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
       <For each={groups()}>{group => <>
         <h2 class="x-found-brief">{calendar.format(group.slot)} · {briefLabel(new Date(group.slot).getHours())}</h2>
         <For each={group.items}>{(item, i) => <Story item={item} rank={i() + 1} x={x} expanded={places.isOpen(group.slot, item.posts[0].id)} toggle={() => places.toggle(group.slot, item.posts[0].id)} open={props.open} />}</For>
-        <For each={group.mine ?? []}>{item => <Post item={item} x={x} expanded={places.isOpen(group.slot, item.post.id)} toggle={() => places.toggle(group.slot, item.post.id)} open={props.open} />}</For>
       </>}</For>
     </>}</Show>
   </>
-  function Mine() {
-    const mine = x.mine
-    const list = () => mine.list()
-    return <Show when={list()} fallback={<div class="x-connect">
-      <h3>{t('Posts of the accounts you follow')}</h3>
-      <p>{t('Onebox reads whom you follow from your own X page, once and only when you ask. Their posts then come from a public service, without your account.')}</p>
-      <Show when={mine.work()} fallback={<button type="button" class="ob-button ob-button-primary" onClick={() => void mine.connect()}>{t('Read my following list')}</button>}>
-        {work => <p role="status">{t('Reading your following list: {0}', work().done.toLocaleString(locale))}</p>}
-      </Show>
-      <FollowingNotice x={x} />
-    </div>}>
-      <div class="x-brief-heading">
-        <span>{current()?.mine ? t('Read {0} of {1} accounts this time · {2} followed', current()!.mine!.read, current()!.mine!.accounts, list()!.accounts.length) : t('{0} accounts followed', list()!.accounts.length)}</span>
-        <button type="button" class="x-score-button" onClick={() => showFollowingReview(x, props.open)}>
-          {mine.work()?.kind === 'scores' ? t('Scoring {0}/{1}', mine.work()!.done, mine.work()!.total ?? 0) : t('Weekly scores')}</button>
-      </div>
-      <FollowingNotice x={x} />
-      <Show when={mine.reading() && current() === x.latest() && !current()?.mine?.done}><p class="daily-info" role="status">
-        {current()?.mine ? t('GPT is writing the summaries. The originals are ready.') : t('Reading the posts of your accounts: {0} of {1}', mine.reading()!.done, mine.reading()!.total)}</p></Show>
-      <Show when={current()?.mine?.items.length && !current()!.mine!.done && !['ready', 'unknown'].includes(x.gpt())}><p class="daily-info" role="status">
-        {x.gpt() === 'limited' ? t('The GPT limit is used up, so the summaries follow later. The originals are complete.')
-          : t('GPT is not available, so there are no summaries yet. The originals are complete. Sign in to ChatGPT in the AI sidebar to add them.')}</p></Show>
-      <Show when={current()?.mine} fallback={<Show when={!mine.reading()}><p>{t('This brief has no posts of your accounts.')}</p></Show>}>{part => <>
-        <Show when={!part().items.length}><p>{t('Nothing new from your accounts this round.')}</p></Show>
-        <For each={part().items} keyed={item => item.post.id}>{item => <Post item={item()} x={x} expanded={places.isOpen(current()!.slot, item().post.id)}
-          toggle={() => places.toggle(current()!.slot, item().post.id)} open={props.open} />}</For>
-      </>}</Show>
-    </Show>
-  }
   function Brief() { return <>
     <Show when={current()}>{brief => <>
       <nav class="source-tabs">
@@ -233,14 +160,10 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
         </select>
       </nav>
     </>}</Show>
-    <div class="x-parts" role="tablist" aria-label={t('X trends')}>
-      <button type="button" role="tab" aria-selected={part() === 'picks' ? 'true' : 'false'} onClick={() => turn('picks')}>{t('Picks')}</button>
-      <button type="button" role="tab" aria-selected={part() === 'mine' ? 'true' : 'false'} onClick={() => turn('mine')}>{t('Accounts I follow')}</button>
-      <Show when={x.latest() !== current() && x.unread()}>
-        <button type="button" class="source-updates" onClick={() => void choose(x.latest()!.slot)}>{t('Latest brief')} ↑</button>
-      </Show>
-    </div>
-    <Show when={part() === 'picks'} fallback={<Mine />}><Picks /></Show>
+    <Show when={x.latest() !== current() && x.unread()}>
+      <div class="x-parts"><button type="button" class="source-updates" onClick={() => void choose(x.latest()!.slot)}>{t('Latest brief')} ↑</button></div>
+    </Show>
+    <Picks />
   </> }
   function Picks() { return <>
     <Show when={current()}>{brief =>

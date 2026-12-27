@@ -1,0 +1,284 @@
+import { createComponent } from 'solid-js'
+import { render } from '@solidjs/web'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { arrange, dueSources, feedUrl, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import type { Timeline } from '../src/core/xBrief'
+import type { Following } from '../src/core/xFollowing'
+import { ai, type AiEvent } from '../src/io/ai'
+import { createAiSession } from '../src/io/aiSession'
+import { createReader, readerSource, readerStore, type Reader } from '../src/io/reader'
+import { xSource, xStore } from '../src/io/xBrief'
+import { unfollowLimit, xAccount } from '../src/io/xFollowing'
+import ReaderPanel from '../src/ui/Reader'
+import { showSubscriptionReview } from '../src/ui/SubscriptionReview'
+import { afterUiEvent } from './uiEvents'
+
+const now = new Date(2026, 11, 27, 9).getTime()
+const hour = 3600000
+const day = 24 * hour
+const line = (handle: string, posts: Partial<Timeline['posts'][number]>[], followers = 10000): Timeline => ({ handle, name: 'Name ' + handle, followers,
+  posts: posts.map((post, i) => ({ id: handle + i, text: `${handle} ${['compiler', 'database', 'keyboard', 'satellite', 'telescope'][i % 5].repeat(4)} with enough words to say something`, at: Date.now() - (i + 1) * hour, likes: 20, ...post })) })
+const list = (handles: string[], more: Partial<Following> = {}): Following => ({ me: 'me', at: 1, accounts: handles.map(handle => ({ handle, name: 'Name ' + handle })), scores: [], ...more })
+const row = (id: string, more: Partial<SourceRow> = {}): SourceRow => ({ id, added: now, checked: now, failed: 0, visits: 0, keep: false, total: 0, unread: 0, ...more })
+const blog = 'https://blog.example/feed'
+
+let dispose: (() => void) | undefined
+beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now) })
+afterEach(() => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); localStorage.clear(); document.body.replaceChildren() })
+
+it('keeps whole posts with their thread, and reads addresses as people paste them', () => {
+  const text = '很长的原文。'.repeat(400)
+  const media = [{ image: 'https://pbs.twimg.com/media/a.jpg' }]
+  const posts = postsOf(line('alice', [{ id: '1', text, media }, { id: '2', parent: '1', text: '续篇' }, { id: '3', sensitive: true }]))
+  expect(posts).toEqual([{ key: '1', url: 'https://x.com/alice/status/1', title: '', text: text + '\n\n续篇', at: now - hour, data: { media, likes: 20 } }])
+  expect([feedUrl('blog.example/feed'), feedUrl(' https://a.org '), feedUrl('file:///etc/passwd'), feedUrl('hello'), feedUrl('')]).toEqual(['https://blog.example/feed', 'https://a.org/', undefined, undefined, undefined])
+})
+
+it('advises by score and by whether the reader opens an account at all', () => {
+  const old = { added: now - 40 * day, total: 20, unread: 20 }
+  const score = (value: number) => ({ handle: '', at: now, state: 'scored' as const, score: value, posts: 9, quality: value })
+  const following = list(['good', 'weak', 'loved'], { scores: [{ ...score(80), handle: 'good' }, { ...score(50), handle: 'weak' }, { ...score(20), handle: 'loved' }] })
+  following.accounts[2].keep = true
+  const advice = (rows: SourceRow[]) => Object.fromEntries(sourcesOf(rows, following, now).map(source => [source.name, source.advice]))
+  // New subscriptions are judged by their score alone.
+  expect(advice([row(blog, { url: blog, title: 'Blog', score: score(70) })])).toEqual({ 'Name good': 'keep', 'Name weak': 'consider', 'Name loved': 'keep', Blog: 'keep' })
+  expect(advice([row('x:good', old), row('x:weak', old), row('x:loved', old), row(blog, { ...old, url: blog, title: 'Blog', score: score(70), opened: now - day })]))
+    .toEqual({ 'Name good': 'consider', 'Name weak': 'remove', 'Name loved': 'keep', Blog: 'keep' })
+  // Someone no longer followed on X is not shown, whatever is still stored.
+  expect(advice([row('x:gone', old)])).not.toHaveProperty('gone')
+})
+
+it('looks at everyone in turn, and less often at what keeps failing', () => {
+  const sources = sourcesOf([row('x:a', { checked: now - 7 * hour }), row('x:b', { checked: now - hour }), row('x:c', { checked: now - 7 * hour, failed: 3 }), row(blog, { url: blog, checked: now - 2 * hour })], list(['a', 'b', 'c', 'new']), now)
+  expect(dueSources(sources, now, 9).map(source => source.name)).toEqual(['Name new', 'Name a', 'blog.example'])
+  expect(dueSources(sources, now, 1)).toHaveLength(1)
+  const rows = sourcesOf([row('x:a', { unread: 0, latest: 9 }), row('x:b', { unread: 2, latest: 5 }), row('x:c', { unread: 1, latest: 7 })],
+    list(['a', 'b', 'c'], { scores: [{ handle: 'b', at: 1, state: 'scored', score: 30 }, { handle: 'c', at: 1, state: 'scored', score: 90 }] }), now)
+  expect(arrange(rows, 'score', '', true).map(source => source.handle)).toEqual(['c', 'b'])
+  expect(arrange(rows, 'latest', '', false).map(source => source.handle)).toEqual(['a', 'c', 'b'])
+  expect(arrange(rows, 'score', '@A', true).map(source => source.handle)).toEqual(['a'])
+})
+
+it('asks GPT only about posts that need it, and takes over nothing else', () => {
+  const post = (id: number, text: string, more: Partial<Post> = {}): Post => ({ id, source: 'x:a', key: String(id), url: 'https://x.com/a/status/' + id, title: '', text, at: 1, data: {}, read: false, ...more })
+  const posts = [post(7, 'x'.repeat(100)), post(8, '短的中文'), post(9, '长'.repeat(300)), post(10, 'y'.repeat(100), { summary: { text: '有了' } }), post(11, 'gm')]
+  expect(posts.filter(needsSummary).map(item => item.id)).toEqual([7, 9])
+  expect(summaryInput([posts[0], post(1, 'z'.repeat(30000), { source: blog, url: 'https://blog.example/a', title: 'T' })])).toMatchObject([{ id: 1, author: '@a' }, { id: 2, author: 'blog.example', title: 'T', text: expect.stringMatching(/\[cut by Onebox\]$/) }])
+  const found = readSummaries({ posts: [{ id: 1, summary: '讲了一件事 https://evil.example', points: ['要点'] }, { id: 2, summary: '', points: [] }, { id: 7, summary: '没有这条', points: [] }] }, posts)
+  expect([...found!]).toEqual([[7, { text: '讲了一件事', points: ['要点'] }]])
+  expect(readSummaries({}, posts)).toBeUndefined()
+})
+
+/** The database, in memory. */
+function fakeStore(saved?: Following) {
+  const rows = new Map<string, SourceRow>()
+  const posts: Post[] = []
+  const source = (id: string) => { if (!rows.has(id)) rows.set(id, row(id, { checked: 0 })); return rows.get(id)! }
+  const count = () => [...rows.values()].map(item => { const own = posts.filter(post => post.source === item.id); return { ...item, total: own.length, unread: own.filter(post => !post.read).length, latest: Math.max(0, ...own.map(post => post.at)) } })
+  const fake: Partial<Record<keyof typeof readerStore, unknown>> = {
+    enabled: () => true,
+    open: async () => ({ sources: count(), following: saved ?? null }),
+    posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !id || post.source === id).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post })),
+    put: async (id: string, fresh: NewPost[], at: number) => {
+      for (const post of fresh) if (!posts.some(old => old.source === id && old.key === post.key)) posts.push({ ...post, id: posts.length + 1, source: id, read: false })
+      Object.assign(source(id), { checked: at, failed: 0 })
+    },
+    failed: async (id: string) => { source(id).failed++ },
+    read: async (ids: number[]) => { for (const post of posts) if (ids.includes(post.id)) post.read = true },
+    readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
+    visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
+    summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    subscribe: async (feed: { url: string; title: string }) => { if (rows.has(feed.url)) return false; Object.assign(source(feed.url), feed); return true },
+    remove: async (ids: string[]) => { for (const id of ids) { rows.delete(id); posts.splice(0, posts.length, ...posts.filter(post => post.source !== id)) } },
+    keep: async (id: string, keep: boolean) => { source(id).keep = keep },
+    score: async (id: string, score: SourceRow['score']) => { source(id).score = score },
+  }
+  for (const [name, run] of Object.entries(fake)) vi.spyOn(readerStore, name as 'read').mockImplementation(run as never)
+  return { rows, posts }
+}
+
+const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
+function mount(saved?: Following, signedIn = true) {
+  let emit!: (event: AiEvent) => void
+  const store = fakeStore(saved)
+  vi.spyOn(xStore, 'enabled').mockReturnValue(true)
+  const stored = vi.spyOn(xStore, 'following').mockResolvedValue()
+  vi.spyOn(ai, 'events').mockImplementation(async handler => { emit = handler; return () => {} })
+  vi.spyOn(ai, 'account').mockResolvedValue((signedIn ? { email: 'user@example.org', plan: 'plus' } : null) as never)
+  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'm', isDefault: true }] as never)
+  let threads = 0
+  vi.spyOn(ai, 'newThread').mockImplementation(async () => 't' + ++threads)
+  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined as never)
+  const start = vi.spyOn(ai, 'start').mockImplementation(async (thread, input, _model, _effort, options) => {
+    const asked = JSON.parse(input)
+    const output = options?.purpose === 'accounts' ? { accounts: asked.accounts.map((item: { id: number; handle: string }) => ({ id: item.id, quality: quality[item.handle] ?? 50, reason: '理由' })) }
+      : { posts: asked.posts.map((item: { id: number; author: string }) => ({ id: item.id, summary: '摘要' + item.author, points: [] })) }
+    queueMicrotask(() => {
+      emit({ method: 'item/completed', params: { threadId: thread, turnId: 'u', item: { id: 'i', type: 'agentMessage', text: JSON.stringify(output) } } } as never)
+      emit({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'u', status: 'completed' } } } as never)
+    })
+    return 'u'
+  })
+  const timeline = vi.spyOn(xSource, 'timeline').mockImplementation(async handle => {
+    if (handle === 'private') throw new Error('X account unavailable')
+    return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: Date.now() - 60 * day }] : handle === 'weak' ? [0, 1, 2].map(() => ({ likes: 0, text: 'gm' })) : Array.from({ length: 6 }, (_, i) => ({ at: Date.now() - (i + 1) * day + 2 * hour, likes: 90 }))))
+  })
+  const feed = vi.spyOn(readerSource, 'feed').mockImplementation(async () => ({ url: blog, title: '某博客', site: 'https://blog.example/',
+    posts: [{ key: 'one', url: 'https://blog.example/one', title: '第一篇', text: '正文', at: now - hour, data: {} }] }))
+  const following = vi.spyOn(xAccount, 'following').mockImplementation(async progress => {
+    progress(2)
+    return { me: 'me', total: 4, accounts: ['strong', 'weak', 'quiet', 'private'].map(handle => ({ handle, name: 'Name ' + handle })) }
+  })
+  vi.spyOn(xAccount, 'pause').mockResolvedValue()
+  const unfollow = vi.spyOn(xAccount, 'unfollow').mockResolvedValue({ done: true })
+  const host = document.body.appendChild(document.createElement('div'))
+  const open = vi.fn()
+  const dropPick = vi.fn()
+  let reader!: Reader
+  dispose = render(() => {
+    reader = createReader(createAiSession(), dropPick)
+    return createComponent(ReaderPanel, { reader, back() {}, open })
+  }, host)
+  const press = (label: string, root: ParentNode = host) => {
+    const button = [...root.querySelectorAll('button')].find(node => node.textContent!.trim().startsWith(label))
+    expect(button, label).toBeTruthy()
+    afterUiEvent(() => button!.click())
+  }
+  const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
+  const settled = () => vi.waitFor(() => { expect(reader.x.list()?.scores.length).toBe(reader.x.list()?.accounts.length); expect(reader.x.work()).toBeUndefined() })
+  return { host, open, start, stored, timeline, feed, following, unfollow, dropPick, press, account, settled, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+}
+
+it('reads the X list only when asked, then shows whole posts by account and writes summaries on request', async () => {
+  const { host, open, start, following, press, account, settled, store } = mount()
+  await vi.waitFor(() => expect(host.textContent).toContain('不使用你的账号'))
+  expect(following).not.toHaveBeenCalled()
+  press('读取我的关注列表')
+  await settled()
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-row').length).toBeGreaterThan(2))
+  // The best account with something new comes first.
+  expect(host.querySelectorAll('.reader-row')[1].textContent).toContain('Name strong')
+  account('Name strong')
+  await vi.waitFor(() => expect(host.querySelectorAll('article.x-post')).toHaveLength(6))
+  expect(host.querySelector('.x-post-text')?.textContent).toContain('strong compiler')
+  // Opened is read, but what was new keeps its mark while it is on screen.
+  await vi.waitFor(() => expect(store.posts.filter(post => post.source === 'x:strong' && !post.read)).toHaveLength(0))
+  expect(host.querySelectorAll('.reader-new').length).toBeGreaterThan(0)
+  expect(store.rows.get('x:strong')).toMatchObject({ visits: 1, opened: now })
+  // No tokens are spent on reading. Only the weekly scores have asked GPT so far.
+  expect(start.mock.calls.map(call => call[4]?.purpose)).not.toContain('digest')
+  press('用 GPT 总结 6 条')
+  await vi.waitFor(() => expect(host.querySelectorAll('.x-post-summary')).toHaveLength(6))
+  expect(Object.keys(JSON.parse(start.mock.calls.find(call => call[4]?.purpose === 'digest')![1]))).toEqual(['posts'])
+  // A summary is written once.
+  press('全部')
+  account('全部最新')
+  account('Name strong')
+  await vi.waitFor(() => expect(host.querySelectorAll('.x-post-summary')).toHaveLength(6))
+  expect(start.mock.calls.filter(call => call[4]?.purpose === 'digest')).toHaveLength(1)
+  afterUiEvent(() => host.querySelector<HTMLElement>('.x-post .daily-source')!.click())
+  expect(open).toHaveBeenCalledWith('https://x.com/strong/status/strong0')
+})
+
+it('subscribes to a feed by its address and unsubscribes with its posts', async () => {
+  const { host, feed, press, reader, store } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  const form = host.querySelector<HTMLFormElement>('.reader-add form')!
+  const submit = (address: string) => {
+    form.querySelector('input')!.value = address
+    afterUiEvent(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  }
+  feed.mockRejectedValueOnce('no-feed')
+  submit('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-add [role=alert]')?.textContent).toContain('没有找到 RSS'))
+  submit('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.x-post h3')?.textContent).toBe('第一篇'))
+  expect(feed).toHaveBeenLastCalledWith('https://blog.example/')
+  expect(reader().sources()).toMatchObject([{ name: '某博客', page: 'https://blog.example/' }])
+  press('取消订阅')
+  await vi.waitFor(() => expect(reader().sources()).toEqual([]))
+  expect(store.posts).toEqual([])
+})
+
+it('works without ChatGPT, says when X needs a sign-in, and completes the scores later', async () => {
+  const { host, start, following, press, reader, settled, timeline, notify, account } = mount(undefined, false)
+  await vi.waitFor(() => expect(host.textContent).toContain('不使用你的账号'))
+  following.mockRejectedValueOnce(new Error('site-login:x'))
+  press('读取我的关注列表')
+  await vi.waitFor(() => expect(host.querySelector('.sign-in-prompt')).toBeTruthy())
+  press('读取我的关注列表')
+  await settled()
+  await vi.waitFor(() => expect(host.textContent).toContain('Name strong'))
+  account('Name strong')
+  await vi.waitFor(() => expect(host.querySelector('article.x-post')).toBeTruthy())
+  press('用 GPT 总结')
+  await vi.waitFor(() => expect(host.textContent).toContain('ChatGPT 登录'))
+  expect(start).not.toHaveBeenCalled()
+  showSubscriptionReview(reader(), vi.fn())
+  const dialog = document.querySelector('dialog.follow-review')!
+  expect(dialog.textContent).toContain('有 2 个账号只按数据打分')
+  expect(reader().x.list()?.scores.find(score => score.handle === 'strong')?.score).toBeGreaterThan(80)
+  const reads = timeline.mock.calls.length
+  vi.mocked(ai.account).mockResolvedValue({ email: 'user@example.org', plan: 'plus' } as never)
+  notify({ method: 'account/login/completed', params: { success: true, loginId: 'id' } } as never)
+  await vi.waitFor(() => expect(reader().gpt()).toBe('ready'))
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(reader().x.list()?.scores.find(score => score.handle === 'weak')).toMatchObject({ quality: 5, reason: '理由' }))
+  expect(timeline.mock.calls.filter(call => call[1] === 7).length).toBeLessThanOrEqual(reads)
+})
+
+it('reminds once a week, and removes only what was picked and confirmed', async () => {
+  const { host, reader, unfollow, press, settled, dropPick, store } = mount(list(['strong', 'weak', 'quiet', 'private', 'picked']))
+  await settled()
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-cleanup')?.textContent).toContain('有 2 个账号'))
+  press('下周再提醒')
+  expect(host.querySelector('.reader-cleanup')).toBeNull()
+  expect(reader().cleanupDue()).toBe(0)
+  vi.mocked(Date.now).mockReturnValue(now + 7 * day)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(host.querySelector('.reader-cleanup')).toBeTruthy())
+  await settled()
+  press('去清理')
+  expect(host.querySelector('.reader-cleanup')).toBeNull()
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.follow-review')!
+  const names = () => [...dialog.querySelectorAll('.follow-list a strong')].map(node => node.textContent)
+  const box = (name: string) => [...dialog.querySelectorAll('.follow-list li')].find(item => item.textContent!.includes(name))!.querySelector<HTMLInputElement>('input')!
+  press('建议移除', dialog)
+  expect(names()).toEqual(['Name quiet', 'Name weak'])
+  expect(dialog.querySelectorAll('input:checked')).toHaveLength(0)
+  afterUiEvent(() => box('Name weak').click())
+  // The feed has a score of its own by now, over a month.
+  press('可以考虑', dialog)
+  expect(names()).toContain('某博客')
+  afterUiEvent(() => box('某博客').click())
+  press('移除 2 个', dialog)
+  // Nothing happens before the second, explicit step, which tells X from the rest.
+  expect(dialog.querySelector('.follow-confirm')?.textContent).toMatch(/取消订阅 1 个 RSS.*某博客.*@weak/u)
+  expect(unfollow).not.toHaveBeenCalled()
+  press('取消', dialog.querySelector('footer')!)
+  expect(dialog.querySelector('.follow-confirm')).toBeNull()
+  press('移除 2 个', dialog)
+  afterUiEvent(() => dialog.querySelector<HTMLElement>('.follow-leave')!.click())
+  await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['Name strong', 'Name quiet', 'Name private', 'Name picked']))
+  expect(unfollow.mock.calls.flat()).toEqual(['weak'])
+  expect(dropPick).toHaveBeenCalledWith('weak')
+  await vi.waitFor(() => expect(store.posts.some(post => post.source === 'x:weak' || post.source === blog)).toBe(false))
+  dialog.close()
+})
+
+it('stops at the first doubt and keeps the account, and never leaves many at once', async () => {
+  const many = Array.from({ length: 30 }, (_, i) => 'a' + i)
+  const { reader, unfollow } = mount(list(many, { scores: many.map(handle => ({ handle, at: now, state: 'quiet' as const })) }))
+  await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
+  await vi.waitFor(() => expect(reader().x.work()).toBeUndefined())
+  unfollow.mockResolvedValueOnce({ done: true }).mockResolvedValueOnce({ failed: true })
+  await reader().x.unfollow(many)
+  expect(unfollow).toHaveBeenCalledTimes(2)
+  expect(reader().x.problem()).toBe('x-unfollow-failed')
+  expect(reader().x.leaving()).toEqual({ a0: 'done', a1: 'failed' })
+  expect(reader().x.list()!.accounts).toHaveLength(29)
+  unfollow.mockClear()
+  await reader().x.unfollow(many.slice(1))
+  expect(unfollow).toHaveBeenCalledTimes(unfollowLimit)
+})

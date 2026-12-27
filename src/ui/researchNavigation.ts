@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import type { Topic } from '../core/dailyNews'
 
 export function createResearchNavigation() {
-  const [view, setView] = createSignal<'search' | 'news'>()
+  const [view, setView] = createSignal<'search' | 'news' | 'reader'>()
   const [entry, setEntry] = createSignal<'home' | 'results' | Topic>()
   const request = () => {
     const origin = entry()
@@ -23,9 +23,14 @@ export function createResearchNavigation() {
     setEntry(origin)
     setView('search')
   }
+  function reader() {
+    setResume(undefined)
+    setEntry(undefined)
+    setView('reader')
+  }
   function back() {
     if (view() === 'search' && request()) news(request())
     else close()
   }
-  return { view, entry, request, resume, close, news, search, back }
+  return { view, entry, request, resume, close, news, search, reader, back }
 }

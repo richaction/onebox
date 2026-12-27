@@ -6,7 +6,6 @@ import type { DailyNews } from '../io/dailyNews'
 import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
 import { showAccountReview } from './XAccountReview'
-import { showFollowingReview } from './FollowingReview'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
 import { XBriefView } from './XBrief'
@@ -202,7 +201,6 @@ export default function DailyNewsPanel(props: {
         queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
       } })
       items.push({ label: t('Account scores'), run: () => showAccountReview(x, props.open) })
-      if (x.mine.list()) items.push({ label: t('Accounts I follow on X'), run: () => showFollowingReview(x, props.open) })
       return items
     }
     if (!news.busy() && current()?.slot === news.editions()[0]?.slot) items.push({ label: t('Refresh trends'), run: () => { setReading(undefined); news.refresh() } })

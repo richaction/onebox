@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use tauri::Url;
 
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
+// Feeds with full articles are longer than any page worth reading.
+const FEED_LIMIT: u64 = 12 * 1024 * 1024;
 const TEXT_LIMIT: usize = 8_000;
 const REDIRECTS: usize = 3;
 
@@ -71,7 +73,7 @@ fn public_address(url: &Url) -> Result<(String, u16, IpAddr), String> {
 }
 
 /// One request without following redirects: (status, redirect target, body).
-fn fetch(url: &Url, proxy: &Network, accept: &str) -> Result<(u16, Option<String>, Vec<u8>), String> {
+fn fetch(url: &Url, proxy: &Network, accept: &str, limit: u64) -> Result<(u16, Option<String>, Vec<u8>), String> {
     let (host, port, ip) = public_address(url)?;
     let pin = match ip {
         IpAddr::V4(v) => format!("{host}:{port}:{v}"),
@@ -97,8 +99,8 @@ fn fetch(url: &Url, proxy: &Network, accept: &str) -> Result<(u16, Option<String
         .spawn()
         .map_err(|err| err.to_string())?;
     let mut body = Vec::new();
-    let read = request.stdout.take().expect("piped stdout").take(BODY_LIMIT).read_to_end(&mut body);
-    if body.len() as u64 == BODY_LIMIT || read.is_err() {
+    let read = request.stdout.take().expect("piped stdout").take(limit).read_to_end(&mut body);
+    if body.len() as u64 == limit || read.is_err() {
         let _ = request.kill();
     }
     let mut trailer = String::new();
@@ -212,10 +214,19 @@ fn page_media(doc: &Document, base: &Url) -> Vec<PageMedia> {
 }
 
 fn download(href: &str, accept: &str) -> Result<(Url, Vec<u8>), String> {
+    download_up_to(href, accept, BODY_LIMIT)
+}
+
+/// Blocking. A feed, or the page that may link to one.
+pub(crate) fn download_feed(href: &str) -> Result<(Url, Vec<u8>), String> {
+    download_up_to(href, "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5", FEED_LIMIT)
+}
+
+fn download_up_to(href: &str, accept: &str, limit: u64) -> Result<(Url, Vec<u8>), String> {
     let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
     let proxy = Network::resolve();
     for _ in 0..=REDIRECTS {
-        let (status, redirect, body) = fetch(&url, &proxy, accept)?;
+        let (status, redirect, body) = fetch(&url, &proxy, accept, limit)?;
         if (300..400).contains(&status) {
             // Each hop is checked again: a public page may not redirect to an internal one.
             url = url.join(&redirect.ok_or("网页跳转缺少地址")?).map_err(|_| "网页跳转地址无效".to_string())?;

@@ -22,6 +22,7 @@ import { documentUpdates } from './io/documentUpdates'
 import { createResearchNavigation } from './ui/researchNavigation'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
+import { createReader } from './io/reader'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import { insertSourceClip, type SourceClip } from './core/sourceClips'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
@@ -111,6 +112,7 @@ export default function App() {
   const desktop = isTauri()
   const news = desktop ? createDailyNews() : undefined
   const xBriefs = news ? createXBriefs(news.session) : undefined
+  const reader = news ? createReader(news.session, handle => xBriefs?.drop(handle)) : undefined
   const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
@@ -576,6 +578,12 @@ export default function App() {
     setResearchOpened(true)
     if (navigation.view() === 'news') navigation.close()
     else navigation.news(navigation.request())
+  }
+  const toggleReader = () => {
+    if (browser()) closeBrowser()
+    setResearchOpened(true)
+    if (navigation.view() === 'reader') navigation.close()
+    else navigation.reader()
   }
   let browserRequests = 0
   /** Opens a web page in the side browser; `from` is the document link it came from, if any. */
@@ -2487,6 +2495,14 @@ export default function App() {
               {t('Daily news')}
               <Show when={newsUnread()}><span class="news-unread" title={t('New daily brief')} /></Show>
             </button>
+            <button type="button" class="daily-news-toggle reader-toggle" data-activate-on-release
+              aria-expanded={navigation.view() === 'reader' ? 'true' : 'false'} onClick={toggleReader}>
+              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M3 3a10 10 0 0 1 10 10M3 7.2A5.8 5.8 0 0 1 8.8 13" /><circle cx="3.9" cy="12.1" r="1.1" fill="currentColor" stroke="none" />
+              </svg>
+              {t('Subscriptions')}
+              <Show when={reader?.cleanupDue()}><span class="news-unread" title={t('Some accounts could be cleaned up')} /></Show>
+            </button>
             <button type="button" class="source-search-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
               onClick={() => toggleSearch('home')}>
@@ -2513,7 +2529,7 @@ export default function App() {
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
             <Loading>
-              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs}
+              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs} reader={reader}
                 onActivity={searchActivity} onInsert={insertClip}
                 onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
             </Loading>

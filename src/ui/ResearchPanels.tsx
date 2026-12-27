@@ -2,11 +2,14 @@ import { Show, untrack, type ComponentProps } from 'solid-js'
 import SourceSearch from './SourceSearch'
 import DailyNewsPanel from './DailyNews'
 import type { XBriefs } from '../io/xBrief'
+import type { Reader } from '../io/reader'
+import ReaderPanel from './Reader'
 import type { createResearchNavigation } from './researchNavigation'
 
 type Props = Omit<ComponentProps<typeof SourceSearch>, 'onClose' | 'visible' | 'entry' | 'returnToNews'> & {
   navigation: ReturnType<typeof createResearchNavigation>
   xBriefs?: XBriefs
+  reader?: Reader
 }
 
 export default function ResearchPanels(props: Props) {
@@ -18,6 +21,9 @@ export default function ResearchPanels(props: Props) {
     <Show when={nav.view() === 'news' && props.news}>{news =>
       <DailyNewsPanel news={news()} x={props.xBriefs} visible back={nav.close} resume={nav.resume()}
         open={url => props.onExternal?.(url)} explore={nav.search} />
+    }</Show>
+    <Show when={nav.view() === 'reader' && props.reader}>{reader =>
+      <ReaderPanel reader={reader()} back={nav.close} open={url => props.onExternal?.(url)} />
     }</Show>
   </>
 }

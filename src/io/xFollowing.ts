@@ -197,9 +197,9 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
         if (disposed) return
         if (answer.done) {
           mark(handle, 'done')
-          connect.left(handle)
           await change(list => ({ ...list, accounts: list.accounts.filter(row => key(row.handle) !== key(handle)),
             scores: list.scores.filter(row => key(row.handle) !== key(handle)), ...(list.total && { total: list.total - 1 }) }))
+          connect.left(handle)
         } else if (answer.missing) mark(handle, 'missing')
         else {
           mark(handle, 'failed')
@@ -216,7 +216,5 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     load: (saved: Following | null | undefined) => { if (saved) setList(saved) },
     stop: () => { stopped = true },
     keep: (handle: string, keep: boolean) => void change(list => ({ ...list, accounts: list.accounts.map(row =>
-      key(row.handle) === key(handle) ? { ...row, keep: keep || undefined } : row) })),
-    /** Notes when accounts were read, so that all of them get their turn. */
-    wasRead: (handles: ReadonlySet<string>, at: number) => change(list => ({ ...list, accounts: list.accounts.map(row => handles.has(key(row.handle)) ? { ...row, read: at } : row) })) }
+      key(row.handle) === key(handle) ? { ...row, keep: keep || undefined } : row) })) }
 }
