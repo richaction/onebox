@@ -28,7 +28,12 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS reader_unread ON reader_posts(at) WHERE read=0;
         -- For a day, everyone followed on X was taken in without being asked for.
         DELETE FROM reader_sources WHERE url IS NULL;",
-    )
+    )?;
+    // The article itself, for feeds that only give its beginning.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name='full'")?.exists([])? {
+        db.execute_batch("ALTER TABLE reader_posts ADD COLUMN full TEXT")?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -58,6 +63,7 @@ pub enum Request {
     ReadAll { source: Option<String>, until: i64 },
     Visit { source: String, at: i64 },
     Summaries { rows: Vec<Summary> },
+    Full { id: i64, text: String },
     Subscribe { url: String, title: String, site: Option<String>, at: i64 },
     Remove { sources: Vec<String> },
     Keep { source: String, keep: bool },
@@ -89,7 +95,7 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
         )?.execute(params![source, post.key, post.url, post.title, post.text, post.at, post.data.to_string(), read])?;
         if added == 0 {
             tx.prepare_cached(
-                "UPDATE reader_posts SET summary=CASE WHEN text=?4 THEN summary END, url=?2, title=?3, text=?4, data=?5 WHERE source=?1 AND key=?6",
+                "UPDATE reader_posts SET summary=CASE WHEN text=?4 THEN summary END, full=CASE WHEN text=?4 THEN full END, url=?2, title=?3, text=?4, data=?5 WHERE source=?1 AND key=?6",
             )?.execute(params![source, post.url, post.title, post.text, post.data.to_string(), post.key])?;
         }
         fresh += added * usize::from(!read);
@@ -170,11 +176,11 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             }
             values.push(Sql::from(i64::from(limit.min(200))));
             let rows = db
-                .prepare(&format!("SELECT id,source,key,url,title,text,at,data,summary,read FROM reader_posts WHERE {filter} ORDER BY at DESC, id DESC LIMIT ?"))?
+                .prepare(&format!("SELECT id,source,key,url,title,coalesce(full,text),at,data,summary,read,full IS NOT NULL FROM reader_posts WHERE {filter} ORDER BY at DESC, id DESC LIMIT ?"))?
                 .query_map(params_from_iter(values), |r| {
                     Ok(json!({"id": r.get::<_, i64>(0)?, "source": r.get::<_, String>(1)?, "key": r.get::<_, String>(2)?,
                         "url": r.get::<_, String>(3)?, "title": r.get::<_, String>(4)?, "text": r.get::<_, String>(5)?, "at": r.get::<_, i64>(6)?,
-                        "data": decode(r.get(7)?)?, "summary": r.get::<_, Option<String>>(8)?.map(decode).transpose()?, "read": r.get::<_, bool>(9)?}))
+                        "data": decode(r.get(7)?)?, "summary": r.get::<_, Option<String>>(8)?.map(decode).transpose()?, "read": r.get::<_, bool>(9)?, "whole": r.get::<_, bool>(10)?}))
                 })?
                 .collect::<Result<Vec<_>>>()?;
             return Ok(json!(rows));
@@ -203,6 +209,9 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 tx.prepare_cached("UPDATE reader_posts SET summary=? WHERE id=?")?.execute(params![row.summary.to_string(), row.id])?;
             }
             tx.commit()?;
+        }
+        Request::Full { id, text } => {
+            db.execute("UPDATE reader_posts SET full=? WHERE id=?", params![text, id])?;
         }
         Request::Subscribe { url, title, site, at } => return Ok(json!(subscribe(db, &url, &title, site.as_deref(), at)?)),
         Request::Remove { sources } => {
@@ -256,6 +265,17 @@ fn pictures(html: &str, base: &Url) -> Vec<Value> {
     }).take(4).collect()
 }
 
+/// Some feeds, such as Hacker News, give nothing but a link to the comments.
+fn only_link(html: &str, base: &Url) -> Option<Url> {
+    let doc = Document::from(html);
+    let links = doc.select("a[href]");
+    let label = links.text().trim().to_owned();
+    if links.length() != 1 || label.is_empty() || doc.select("body").text().trim() != label {
+        return None;
+    }
+    base.join(&links.attr("href")?).ok().filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
     let feed = feed_rs::parser::parse(bytes).ok()?;
     let web = |href: &str| base.join(href).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
@@ -266,16 +286,20 @@ fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
         let link = entry.links.iter().find(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate")).or(entry.links.first());
         let url = link.and_then(|link| web(&link.href)).or_else(|| web(&entry.id))?;
         let html = entry.content.and_then(|content| content.body).or(entry.summary.map(|summary| summary.content)).unwrap_or_default();
+        let comments = only_link(&html, &url);
         let (_, text) = crate::web_page::page_text(&format!("<article>{html}</article>"));
-        let text = if text.is_empty() { one_line(&html, 20_000) } else { text.chars().take(20_000).collect() };
+        let text = if comments.is_some() { String::new() } else if text.is_empty() { one_line(&html, 20_000) } else { text.chars().take(20_000).collect() };
         if title.is_empty() && text.is_empty() {
             return None;
         }
         let images = pictures(&html, &url);
+        let mut data = json!({});
+        if !images.is_empty() { data["media"] = json!(images) }
+        if let Some(comments) = comments { data["comments"] = json!(comments.as_str()) }
         // A date in the future would keep the post on top for good.
         let at = entry.published.or(entry.updated).map_or(now, |time| time.timestamp().as_millisecond()).min(now);
         Some(Post { key: if entry.id.is_empty() { url.to_string() } else { entry.id.chars().take(1000).collect() },
-            url: url.into(), title, text, at, data: if images.is_empty() { json!({}) } else { json!({"media": images}) } })
+            url: url.into(), title, text, at, data })
     }).collect();
     let title = feed.title.map(|title| one_line(&title.content, 200)).filter(|title| !title.is_empty())
         .unwrap_or_else(|| base.host_str().unwrap_or_default().to_owned());
@@ -312,6 +336,16 @@ pub async fn reader_feed(webview: Webview, url: String) -> std::result::Result<F
         return Err("Unknown window".into());
     }
     tauri::async_runtime::spawn_blocking(move || fetch(&url)).await.map_err(|e| e.to_string())?
+}
+
+/// The text of one article, for a feed that gives only its title or beginning. No AI is involved.
+#[tauri::command]
+pub async fn reader_article(webview: Webview, url: String) -> std::result::Result<String, String> {
+    if webview.label() != "main" {
+        return Err("Unknown window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || crate::web_page::read_page(&url).map(|page| page.into_text().chars().take(20_000).collect()))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -361,6 +395,15 @@ mod tests {
         again["text"] = json!("corrected");
         send(&mut db, json!({"action":"put","source":"x:a","at":now + 3,"posts":[again]})).unwrap();
         assert_eq!(first(&mut db)["summary"], Value::Null);
+        // The whole article stays while the feed repeats the same beginning.
+        let row = first(&mut db);
+        assert_eq!((&row["text"], &row["whole"]), (&json!("corrected"), &json!(false)));
+        send(&mut db, json!({"action":"full","id":row["id"],"text":"the whole article"})).unwrap();
+        let mut again = post("2", now - DAY);
+        again["text"] = json!("corrected");
+        send(&mut db, json!({"action":"put","source":"x:a","at":now + 4,"posts":[again]})).unwrap();
+        let row = first(&mut db);
+        assert_eq!((&row["text"], &row["whole"]), (&json!("the whole article"), &json!(true)));
         send(&mut db, json!({"action":"readAll","source":"x:a","until":now})).unwrap();
         assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9"]);
     }
@@ -412,9 +455,27 @@ mod tests {
             <entry><title>E</title><id>tag:a.org,1</id><link href="https://a.org/e"/><updated>2026-12-20T00:00:00Z</updated><summary>S</summary></entry></feed>"#;
         let feed = parse(atom.as_bytes(), &base, now).unwrap();
         assert_eq!((feed.site.as_deref(), feed.posts[0].text.as_str()), (Some("https://a.org/"), "S"));
+        let hn = r#"<rss version="2.0"><channel><title>HN</title><link>https://hn.example/</link><item><title>Story</title><link>https://a.org/s</link><description><![CDATA[<a href="https://hn.example/item?id=1">Comments</a>]]></description></item>
+            <item><title>Two</title><link>https://a.org/t</link><description><![CDATA[Read <a href="https://a.org/t">this</a>]]></description></item></channel></rss>"#;
+        let feed = parse(hn.as_bytes(), &base, now).unwrap();
+        assert_eq!((feed.posts[0].text.as_str(), &feed.posts[0].data["comments"]), ("", &json!("https://hn.example/item?id=1")));
+        assert_eq!((feed.posts[1].text.as_str(), &feed.posts[1].data), ("Read this", &json!({})));
         assert!(parse(b"<html><head><title>x</title></head></html>", &base, now).is_none());
         let page = r#"<head><link rel="alternate" type="application/rss+xml" href="/rss"><link rel="alternate" hreflang="en" href="/en"></head>"#;
         assert_eq!(linked(page, &base).iter().map(Url::as_str).collect::<Vec<_>>(), ["https://blog.example/rss"]);
+    }
+
+    /// `cargo test -- --ignored --nocapture live_articles`
+    #[test]
+    #[ignore]
+    fn live_articles() {
+        let feed = fetch("https://news.ycombinator.com/rss").unwrap();
+        for post in feed.posts.iter().take(12) {
+            let started = std::time::Instant::now();
+            let text = crate::web_page::read_page(&post.url).map(|page| page.into_text());
+            println!("{:?} {:?} {} {}", started.elapsed(), text.as_ref().map(|text| text.chars().count()), post.title,
+                text.as_deref().unwrap_or_default().chars().take(90).collect::<String>().replace('\n', " / "));
+        }
     }
 
     /// `cargo test -- --ignored --nocapture live_feeds`

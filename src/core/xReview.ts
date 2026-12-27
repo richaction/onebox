@@ -172,12 +172,15 @@ export function adjustWeights(scores: readonly Score[], rows: readonly Account[]
   })
 }
 
-/** A few recent posts of each account for GPT to judge. */
-export function judgeInput(timelines: readonly Timeline[], now: number, days = 30) {
+/** A few recent posts of each account for GPT to judge: the most liked one, and the newest as what is usual. */
+export function judgeInput(timelines: readonly Timeline[], now: number, days = 30, length = 150) {
   return timelines.flatMap(({ handle, name, followers, posts }) => {
     const recent = posts.filter(post => !post.parent && now - post.at < days * day && post.text.trim())
-      .sort((a, b) => (b.likes ?? 0) - (a.likes ?? 0)).slice(0, 3)
-    return recent.length ? [{ handle, name, followers, posts: recent.map(post => post.text.replace(/\s+/g, ' ').slice(0, 150)) }] : []
+      .sort((a, b) => b.at - a.at)
+    if (!recent.length) return []
+    const best = recent.reduce((a, b) => (b.likes ?? 0) > (a.likes ?? 0) ? b : a)
+    const sample = [best, ...recent.filter(post => post !== best).slice(0, 2)]
+    return [{ handle, name, followers, posts: sample.map(post => post.text.replace(/\s+/g, ' ').slice(0, length)) }]
   })
 }
 

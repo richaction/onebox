@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { arrange, mentions, needsSummary, suggestedFeeds, type Order, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { Rich } from './RichText'
@@ -18,7 +18,7 @@ const number = (value: number) => value.toLocaleString(locale)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
 /** One post as it was published, with a summary above it when there is one. */
-function Post(props: { post: ReaderPost; author?: Source; fresh: boolean; busy: boolean; show?: (id: string) => void; open: (url: string) => void }) {
+function Post(props: { reader: Reader; post: ReaderPost; author?: Source; fresh: boolean; busy: boolean; show?: (id: string) => void; open: (url: string) => void }) {
   const post = () => props.post
   const [whole, setWhole] = createSignal(false)
   const long = () => post().text.length > 1200
@@ -35,7 +35,12 @@ function Post(props: { post: ReaderPost; author?: Source; fresh: boolean; busy: 
         <p><Rich text={summary().text} /></p>
         <Show when={summary().points?.length}><ul><For each={summary().points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
       </div>}</Show>
-      <div class={['x-post-text', { 'x-post-cut': long() && !whole() }]}>{post().text}</div>
+      <Show when={post().text}><div class={['x-post-text', { 'x-post-cut': long() && !whole() }]}>{post().text}</div></Show>
+      <Show when={thin(post())}><p class="reader-whole">
+        <Show when={props.reader.closed().has(post().id) && !props.reader.fetching().has(post().id)}><span role="status">{t('The article could not be read here. Open the original.')}</span></Show>
+        <button type="button" class="daily-toggle" disabled={props.reader.fetching().has(post().id)} onClick={() => void props.reader.readWhole(post())}>
+          {props.reader.fetching().has(post().id) ? t('Reading the article…') : props.reader.closed().has(post().id) ? t('Try again') : t('Read the whole article')}</button>
+      </p></Show>
       <Show when={long()}><button type="button" class="daily-toggle" aria-expanded={whole() ? 'true' : 'false'} onClick={() => setWhole(!whole())}>
         {whole() ? t('Collapse') : t('Show the whole post')}</button></Show>
       <Show when={post().data.media?.length}><div class="x-post-media" data-count={post().data.media!.length}>
@@ -43,7 +48,8 @@ function Post(props: { post: ReaderPost; author?: Source; fresh: boolean; busy: 
           <img src={media.image} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={event => { event.currentTarget.parentElement!.hidden = true }} /></a>}</For>
       </div></Show>
       <Show when={post().data.quote}>{quote => <blockquote class="x-original">{quote().handle && <strong>@{quote().handle} </strong>}{quote().text}</blockquote>}</Show>
-      <div class="daily-meta"><a class="daily-source" href={post().url} onClick={link}>{t('Original post')} ↗</a></div>
+      <div class="daily-meta"><a class="daily-source" href={post().url} onClick={link}>{t('Original post')} ↗</a>
+        <Show when={post().data.comments}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show></div>
     </div>
   </article>
 }
@@ -192,12 +198,12 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
     if (source) void reader.visit(source)
   }
   async function write(rows: readonly ReaderPost[]) {
-    const result = await reader.summarize(rows.filter(needsSummary))
-    if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : t('GPT could not write the summaries. Try again later.'))
+    const result = await reader.summarize(rows.filter(reader.needsSummary))
+    if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('GPT could not write the summaries. Try again later.'))
   }
   createEffect(() => reader.changes(), () => { void load(untrack(chosen), Math.max(page, untrack(posts).length), false) })
   const open = (url: string) => props.open(url)
-  const waiting = () => posts().filter(needsSummary).length
+  const waiting = () => posts().filter(reader.needsSummary).length
   const review = () => { reader.cleanupSeen(); showSubscriptionReview(reader, props.open) }
   const Tools = (tools: { source: Source }) => {
     const source = () => tools.source
@@ -274,7 +280,7 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
               <label><input type="checkbox" checked={reader.auto()} onChange={event => reader.setAuto(event.currentTarget.checked)} />{t('Always when I open an account')}</label>
             </div>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
-            <For each={posts()} keyed={post => post.id}>{post => <Post post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
+            <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
               busy={reader.summarizing().has(post().id)} show={show} open={open} />}</For>
             <Show when={!posts().length && !loading()}><p>{current()?.failed ? t('Could not be read lately. The account may be private, or the feed has moved.') : current()?.checked === 0 || !chosen() ? t('Posts are being fetched. They appear here one account after the other.') : t('No posts.')}</p></Show>
             <Show when={more()}><button type="button" class="ob-button" onClick={() => void load(chosen(), posts().length + page, false)}>{t('Show more')}</button></Show>

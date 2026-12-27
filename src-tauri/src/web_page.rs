@@ -122,7 +122,13 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
         .unwrap_or_else(|| doc.select("head title").text().to_string());
     doc.select("script, style, noscript, template, svg, iframe, form, button, nav, [aria-hidden='true'], [hidden]").remove();
     let main = doc.select("main, article, [role='main']");
-    let root: Selection = if main.exists() { main.first() } else { doc.select("body") };
+    let root: Selection = if main.first().is("article") {
+        // Cards of related articles can come before the article itself.
+        let size = |part: &Selection| part.text().split_whitespace().map(str::len).sum::<usize>();
+        let body = doc.select("body");
+        // Where they are all there is, the story stands outside of them.
+        main.iter().max_by_key(size).filter(|part| size(part) * 4 >= size(&body)).unwrap_or(body)
+    } else if main.exists() { main.first() } else { doc.select("body") };
     let mut lines: Vec<String> = Vec::new();
     for node in root.select("h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, dt, dd, td, th, figcaption").iter() {
         // Text of nested blocks is collected from the inner element.
@@ -267,6 +273,10 @@ pub async fn x_timeline(webview: tauri::Webview, handle: String, days: Option<u3
 /// Blocking: call it off the main thread.
 pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
     let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;
+    // A PDF or a picture is no text, whatever it looks like once decoded.
+    if body.starts_with(b"%PDF") || body.iter().take(1024).any(|byte| *byte == 0) {
+        return Err("网页没有可读的正文".into());
+    }
     let html = String::from_utf8_lossy(&body);
     let (title, text) = if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
         crate::research::discussion(&html)
@@ -290,6 +300,10 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
 }
 
 impl PageText {
+    pub(crate) fn into_text(self) -> String {
+        self.text
+    }
+
     /// What the AI receives from the tool.
     pub(crate) fn for_model(&self) -> String {
         format!("Title: {}\nURL: {}\n\n{}", self.title, self.url, self.text.chars().take(TEXT_LIMIT).collect::<String>())
@@ -320,6 +334,14 @@ mod tests {
         assert_eq!(media[3].url, "https://example.org/demo.mp4");
         assert_eq!(media[3].animated, Some(true));
         assert_eq!(media[3].poster.as_deref(), Some("https://example.org/cover.jpg"));
+    }
+
+    #[test]
+    fn reads_the_article_and_not_a_card_before_it() {
+        let html = "<body><article><h3>Related</h3><p>Another story</p></article><article><h1>Title</h1><p>The story itself, which is longer.</p></article></body>";
+        assert_eq!(page_text(html).1, "# Title\nThe story itself, which is longer.");
+        let html = format!("<body><div><p>{}</p></div><article><p>Related</p></article></body>", "The story. ".repeat(20));
+        assert!(page_text(&html).1.starts_with("The story."));
     }
 
     #[test]

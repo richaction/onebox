@@ -11,6 +11,8 @@ export type Followed = { handle: string; name?: string; description?: string; fo
 export type WeekScore = { handle: string; at: number; state: 'scored' | 'quiet' | 'unreadable'; score?: number
   posts?: number; typical?: number; ads?: number; latest?: number; quality?: number; reason?: string; tried?: number
   best?: { url: string; likes: number }
+  /** Which rules a feed was scored by. Older scores are made again. */
+  rules?: number
   /** While GPT was not available: the measured part, and what it needs to judge the rest later. */
   open?: { measured: number; name?: string; followers?: number; posts: string[] } }
 export type Following = { me: string; at: number; total?: number; accounts: Followed[]; scores: WeekScore[] }
@@ -58,6 +60,22 @@ export function scoreWeek(timeline: Timeline, now: number, judged?: Judged, samp
     best: { url: `https://x.com/${handle}/status/${best.id}`, likes: best.likes ?? 0 },
     ...(!judged && sample?.length && { open: { measured: rest, name: timeline.name, followers, posts: sample } }),
     ...(ads && { ads }), ...(judged && { quality: judged.quality, ...(judged.reason && { reason: judged.reason }) }) }
+}
+
+/** The rules for feeds. Raise it when they change. */
+export const feedRules = 1
+/**
+ * Feeds have neither likes nor followers: 70 for quality as GPT sees it, 20 for publishing regularly, 10 for substance.
+ * Four articles a month are regular.
+ */
+export function scoreFeed(timeline: Timeline, now: number, span: number, judged?: Judged): WeekScore {
+  const { best: _, typical: __, ads: ___, quality: ____, reason: _____, ...row } = scoreWeek(timeline, now, undefined, undefined, span)
+  if (row.state !== 'scored') return { ...row, rules: feedRules }
+  const recent = timeline.posts.filter(post => post.at <= now && post.at > now - span)
+  const solid = recent.filter(post => !isAd(post.text) && words(post.text).length >= 20).length / recent.length
+  const measured = 20 * limit(recent.length / 4) + 10 * solid
+  return { ...row, rules: feedRules, score: Math.round(judged ? 70 * judged.quality / 100 + measured : measured / 30 * 100),
+    ...(judged && { quality: judged.quality, ...(judged.reason && { reason: judged.reason }) }) }
 }
 
 type Judged = { quality: number; reason: string }

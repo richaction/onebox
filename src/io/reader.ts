@@ -1,8 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, dueSources, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
+import { cleanup, cleanupEvery, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
 import type { Timeline } from '../core/xBrief'
-import { scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
+import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
@@ -20,10 +20,13 @@ const fresh = 15 * 60000
 /** Blogs write less often than people post. */
 const feedSpan = 30 * 86400000
 const batch = 12
+/** Feeds scored with one request, so that each gets enough text. The others follow an hour later. */
+const feedsAtOnce = 8
 
 export type Feed = { url: string; title: string; site?: string | null; posts: NewPost[] }
 export const readerSource = {
   feed: (url: string) => invoke<Feed>('reader_feed', { url }),
+  article: (url: string) => invoke<string>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
 export const readerStore = {
@@ -36,6 +39,7 @@ export const readerStore = {
   readAll: (source: string | undefined, until: number) => send({ action: 'readAll', source, until }),
   visit: (source: string, at: number) => send({ action: 'visit', source, at }),
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
+  full: (id: number, text: string) => send({ action: 'full', id, text }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
   keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
@@ -58,6 +62,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [now, setNow] = createSignal(Date.now())
   /** Counts what was stored, so that an open account shows new posts. */
   const [changes, setChanges] = createSignal(0)
+  /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
+  const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
+  const [closed, setClosed] = createSignal<ReadonlySet<number>>(new Set())
   let ready = false
   let running = false
   let disposed = false
@@ -120,24 +127,58 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     changed()
   }
 
-  /** Scores the subscriptions once a week from their stored posts: accounts by the past week, feeds by a month, because they publish less often. */
+  const without = <T,>(ids: ReadonlySet<T>, id: T) => new Set([...ids].filter(other => other !== id))
+  /** Reads the articles themselves where a feed gave little more than a title. No GPT is involved. */
+  async function complete(posts: readonly Post[]): Promise<Post[]> {
+    const done = [...posts]
+    const waiting = [...posts.entries()].filter(([, post]) => thin(post) && !untrack(fetching).has(post.id))
+    await Promise.all(Array.from({ length: parallel }, async () => {
+      for (let next; !disposed && (next = waiting.shift());) {
+        const [i, post] = next
+        setFetching(ids => new Set([...ids, post.id]))
+        flush()
+        try {
+          const text = (await readerSource.article(post.url)).trim()
+          // A sign-in page or a cookie notice says less than an article.
+          if (text.length < Math.max(200, post.text.length)) throw new Error('No article')
+          await readerStore.full(post.id, text)
+          done[i] = { ...post, text, whole: true }
+          setClosed(ids => without(ids, post.id))
+        } catch { if (!disposed) setClosed(ids => new Set([...ids, post.id])) }
+        if (!disposed) { setFetching(ids => without(ids, post.id)); flush() }
+      }
+    }))
+    return done
+  }
+
+  /** Scores the subscriptions once a week from their stored posts. Many share one request: accounts by the past week, feeds by a month, because they publish less often. */
   async function scoreSources() {
     const at = Date.now()
-    const due = untrack(sources).filter(row => row.checked && row.total && at - (row.score?.at ?? 0) >= cleanupEvery).slice(0, 40)
+    const due = untrack(sources).filter(row => row.checked && row.total && (at - (row.score?.at ?? 0) >= cleanupEvery || (!row.handle && row.score?.rules !== feedRules)))
     if (!due.length || !await session.check() || disposed) return
-    const timelines = await Promise.all(due.map(async row => ({ row, timeline: timelineOf(row, await readerStore.posts({ source: row.id, unread: false, limit: 60 })) })))
-    const span = (row: { handle?: string }) => row.handle ? cleanupEvery : feedSpan
-    const asked = timelines.flatMap(({ row, timeline }) => judgeInput([timeline], at, span(row) / 86400000))
+    const stored = (row: { id: string }) => readerStore.posts({ source: row.id, unread: false, limit: 60 })
+    const accounts = await Promise.all(due.filter(row => row.handle).slice(0, 40).map(async row => ({ row, timeline: timelineOf(row, await stored(row)) })))
+    const feeds = await Promise.all(due.filter(row => !row.handle).slice(0, feedsAtOnce).map(async row => {
+      const posts = await stored(row)
+      const sample = await complete(sampleOf(posts, at - feedSpan))
+      return { row, posts: posts.map(post => sample.find(read => read.id === post.id) ?? post), sample }
+    }))
+    if (disposed) return
+    // Public posts only. Neither who subscribes to them nor what was read is sent.
     try {
-      // Public posts only. Neither who subscribes to them nor what was read is sent.
-      const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ handle, name, followers, posts }, i) => ({ id: i + 1, handle: handle.includes('/') ? name : '@' + handle, followers, posts })) }),
+      const asked = judgeInput(accounts.map(item => item.timeline), at, cleanupEvery / 86400000, Math.max(150, Math.min(280, Math.floor(24000 / (3 * Math.max(1, accounts.length))))))
+      const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ handle, followers, posts }, i) => ({ id: i + 1, handle: '@' + handle, followers, posts })) }),
         await preferredModel(), AbortSignal.timeout(240000)), asked) : new Map()
-      for (const { row, timeline } of timelines) {
-        const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()), undefined, span(row))
+      for (const { row, timeline } of accounts) {
+        const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()))
         await readerStore.score(row.id, score)
       }
-      await reload()
+      const shown = feeds.filter(feed => feed.sample.length)
+      const rated = shown.length ? readJudgements(await structuredTurn('feeds', JSON.stringify({ feeds: feedInput(shown.map(({ row, posts, sample }) => ({ name: row.name, titles: posts.map(post => post.title), sample }))) }),
+        await preferredModel(), AbortSignal.timeout(240000)), shown.map(({ row }) => ({ handle: row.id }))) : new Map()
+      for (const { row, posts } of feeds) await readerStore.score(row.id, scoreFeed(timelineOf(row, posts), at, feedSpan, rated.get(row.id.toLowerCase())))
     } catch (error) { session.report(error) }
+    await reload()
   }
   let scoredAt = 0
 
@@ -159,7 +200,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     } finally { running = false }
   }
 
-  /** Writes the missing summaries of the given posts, and keeps them for good. */
+  /** Writes the missing summaries of the given posts with one request, and keeps them for good. */
   async function summarize(posts: readonly Post[]) {
     const open = posts.filter(post => !post.summary && !untrack(summarizing).has(post.id)).slice(0, batch)
     if (!open.length) return
@@ -168,7 +209,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     setSummarizing(old => new Set([...old, ...ids]))
     flush()
     try {
-      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(open) }), await preferredModel(), AbortSignal.timeout(240000)), open)
+      // A title alone is nothing to summarize.
+      const ready = (await complete(open)).filter(post => !thin(post) || post.text.length > 60)
+      if (!ready.length) return 'closed' as const
+      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(ready) }), await preferredModel(), AbortSignal.timeout(240000)), ready)
       if (!found) throw new Error('Invalid summaries')
       await readerStore.summaries([...found].map(([id, summary]) => ({ id, summary })))
       changed()
@@ -204,7 +248,14 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     cleanupSeen: () => { const at = Date.now(); setAsked(at); store(cleanupKey, String(at)) },
     setAuto: (on: boolean) => { setAuto(on); store(summarizeKey, on ? '1' : '0') },
     posts: readerStore.posts,
-    needsSummary, summarize,
+    /** Whether a summary would help and can be had. */
+    needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
+    fetching, closed,
+    /** Reads one article from its own page. */
+    async readWhole(post: Post) {
+      await complete([post])
+      changed()
+    },
     /** Opens an account: counts the visit and looks for new posts when the last look was a while ago. */
     async visit(id: string) {
       await readerStore.visit(id, Date.now()).catch(() => {})

@@ -10,10 +10,14 @@ const turn = { x: 6 * hour, feed: hour }
 const neglected = 30 * day
 export const cleanupEvery = 7 * day
 
-export type PostData = { media?: XMedia[]; quote?: { handle?: string; text: string }; likes?: number; reposts?: number }
+export type PostData = { media?: XMedia[]; quote?: { handle?: string; text: string }; likes?: number; reposts?: number
+  /** Where the post is discussed, when the feed gives nothing else. */
+  comments?: string }
 export type NewPost = { key: string; url: string; title: string; text: string; at: number; data: PostData }
 export type Summary = { text: string; points?: string[] }
-export type Post = NewPost & { id: number; source: string; read: boolean; summary?: Summary | null }
+export type Post = NewPost & { id: number; source: string; read: boolean; summary?: Summary | null
+  /** The text was read from the article itself, not from the feed. */
+  whole?: boolean }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
 export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
   opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null }
@@ -128,8 +132,33 @@ export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ 
 /** The accounts to ask about in the regular clean-up. */
 export const cleanup = (sources: readonly Source[]) => sources.filter(row => row.advice === 'remove')
 
+/** Whether a feed gave only a title or the beginning, and the article itself has more. */
+export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
+  && (post.text.length < 200 || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
+
+/** Up to three articles from the beginning, middle and end of the time looked at. */
+export function sampleOf(posts: readonly Post[], since: number) {
+  const recent = posts.filter(post => post.at > since).sort((a, b) => b.at - a.at)
+  return [...new Set([0, Math.floor((recent.length - 1) / 2), recent.length - 1])].flatMap(i => recent[i] ?? [])
+}
+/** A long text by its beginning, middle and end. */
+export function excerpt(text: string, most: number) {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (flat.length <= most) return flat
+  const part = Math.floor(most / 4)
+  const middle = Math.floor((flat.length - part) / 2)
+  return [flat.slice(0, most - 2 * part), flat.slice(middle, middle + part), flat.slice(-part)].join(' […] ')
+}
+const feedBudget = 24000
+/** What GPT sees of the feeds: their titles, and excerpts long enough to judge an article by. */
+export function feedInput(feeds: readonly { name: string; titles: readonly string[]; sample: readonly Post[] }[]) {
+  const each = Math.min(1500, Math.floor(feedBudget / Math.max(1, feeds.length * 3)))
+  return feeds.map(({ name, titles, sample }, i) => ({ id: i + 1, name, titles: titles.filter(Boolean).slice(0, 10).map(title => title.slice(0, 100)),
+    articles: sample.map(post => excerpt([post.title, post.text].filter(Boolean).join('. '), each)) }))
+}
+
 /** Whether a summary says more than the post itself at a glance. */
-export const needsSummary = (post: Post) => !post.summary && (post.text.length > 280 || (post.text.length > 60 && !chinese(post.text)))
+export const needsSummary = (post: Post) => !post.summary && (thin(post) || post.text.length > 280 || (post.text.length > 60 && !chinese(post.text)))
 
 const inputBudget = 26000
 /** Posts for one request, whole where they fit. */

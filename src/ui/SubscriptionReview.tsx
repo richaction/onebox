@@ -168,7 +168,7 @@ function Review(props: { reader: Reader; x: boolean; open: (url: string) => void
 function show(reader: Reader, x: boolean, open: (url: string) => void) {
   const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: x ? t('Choose from whom you follow on X') : t('Scores and clean-up'),
     description: x ? t('Only accounts you subscribe to here are read. The scores are of the day you asked for them.')
-      : t('Scores the past seven days, or thirty for feeds: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. You decide who stays.'),
+      : t('X accounts by the past seven days: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. Blogs and feeds by the past thirty: 70 quality, 20 regularity, 10 substance. You decide who stays.'),
     onClose: () => dialog.close() })
   footer.remove()
   const dispose = render(() => <Review reader={reader} x={x} open={open} close={() => dialog.close()} />, body)
