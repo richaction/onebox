@@ -149,14 +149,12 @@ function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost
 
 function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose: () => void }) {
   const picture = () => props.post.data.media?.[0]?.image
-  const text = () => props.post.title ? opening(props.post) : ''
   return <button type="button" class="reader-entry" data-post={props.post.id} data-read={props.post.read ? '' : undefined} aria-current={props.chosen ? 'true' : undefined} onClick={() => props.choose()}>
     <Show when={!props.post.read}><i class="reader-new" role="img" aria-label={t('New')} /></Show>
     <Show when={props.source}>{source => <Icon source={source()} />}</Show>
     <span class="reader-entry-text">
       <small><Show when={props.source}>{source => <b>{source().name}</b>}</Show><i>{props.source ? '\u00a0· ' : ''}{ago(props.post.at)}</i></small>
-      {/* Title and beginning share three lines: a long title leaves less room for the rest. */}
-      <span><strong>{titleOf(props.post)}</strong><Show when={text()}><br /><span>{text()}</span></Show></span>
+      <strong>{titleOf(props.post)}</strong>
     </span>
     <Show when={picture()}>{image => <img src={image()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={event => { event.currentTarget.hidden = true }} />}</Show>
   </button>
