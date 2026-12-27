@@ -66,10 +66,6 @@ function Discussion(props: { analysis: Analysis; open: (url: string) => void }) 
         </li>
       }</For></ol>
     </Show>
-    <Show when={props.analysis.open}>
-      <h4>{t('Still unclear')}</h4>
-      <p><Rich text={props.analysis.open} /></p>
-    </Show>
   </div>
 }
 

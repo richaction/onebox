@@ -7,7 +7,7 @@ import { sources, type Source } from './siteSearch'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
 type Status = 'idle' | 'working' | 'login' | 'blocked' | 'failed'
-type Output = { title: string; overview: string; points: string[]; views: { stance: string; detail: string; quote: string; ids: number[] }[]; open: string }
+type Output = { title: string; overview: string; points: string[]; views: { stance: string; detail: string; quote: string; ids: number[] }[] }
 
 const maximumAnswers = 20
 const maximumViews = 10
@@ -114,7 +114,7 @@ async function analyze(story: Story, answers: Source[], model: AiModel, signal: 
     return [{ stance, detail, sources: cited.map(item => item.href), ...(origin && { quote: { text: quote, url: origin.href, ...(origin.metrics?.votes && { votes: origin.metrics.votes }) } }) }]
   })
   return { version, title, overview, points: output.points.map(point => clean(point, 180)).filter(Boolean).slice(0, 5), views,
-    open: clean(output.open, 200), answers: answers.length }
+    answers: answers.length }
 }
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void, session: AiSession) {

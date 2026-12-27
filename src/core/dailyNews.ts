@@ -33,7 +33,6 @@ export type Analysis = {
   overview: string
   points: string[]
   views: { stance: string; detail: string; sources: string[]; quote?: Quote & { votes?: number } }[]
-  open: string
   answers: number
 }
 // A topic keeps one place while it lasts. Ranks are board positions, by feed, oldest first.

@@ -18,7 +18,7 @@ const answers = [answer(1, '合同是员工自己签的，银行起诉时首先�
   answer(2, '如果公司组织员工骗贷，应当先报案，刑事立案以后民事部分可能中止审理。', 300)]
 const page = (items: unknown[]) => JSON.stringify({ status: 'ready', items })
 const generated = { title: '员工替公司背上贷款', overview: '一家公司的员工以个人名义贷款买车，公司资金链断裂后被银行追债，债务由谁承担成了争论焦点。',
-  points: ['共涉及41名员工'], open: '公司负责人是否涉嫌犯罪尚无结论。', views: [
+  points: ['共涉及41名员工'], views: [
     { stance: '合同有效', detail: '**签字的是员工本人**，银行可以直接向员工追偿。', quote: '银行起诉时首先看的就是签字', ids: [2] },
     { stance: '先报案', detail: '公司可能涉嫌骗贷，立案后民事案件会中止。', quote: '这句话没有人说过', ids: [1] },
     { stance: '无依据', detail: '没有任何回答支持的观点。', quote: '', ids: [9] }] }
@@ -196,7 +196,7 @@ it('shows a new brief at once, and leaves the one being read alone', async () =>
 it('fills the list with topics people discuss, and stops when pages keep failing or Zhihu asks for a check', async () => {
   const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) => ({ title: '话题' + String.fromCharCode(0x4e00 + i * 9), link: question + i })) }))
   const { mount, host, read, reply } = fixture(rows)
-  reply.mockReturnValueOnce({ title: '', overview: '', points: [], views: [], open: '' })
+  reply.mockReturnValueOnce({ title: '', overview: '', points: [], views: [] })
   mount()
   await vi.waitFor(() => expect(news.editions()[0].stories.filter(story => story.analysis)).toHaveLength(25))
   await vi.waitFor(() => expect(news.analysis.status()).toBe('idle'))
@@ -224,7 +224,7 @@ it('keeps up to ten views and rewrites a summary from an older format once', asy
   const { mount, host, reply, read } = fixture()
   reply.mockReturnValue({ ...generated, views: Array.from({ length: 14 }, (_, i) => ({ ...generated.views[0], stance: '观点' + i })) })
   const saved = JSON.parse(localStorage.getItem(newsKey)!)
-  saved[0].stories[0].analysis = { title: '旧标题', overview: '旧的总结。', points: [], views: [], open: '', answers: 5 }
+  saved[0].stories[0].analysis = { title: '旧标题', overview: '旧的总结。', points: [], views: [], answers: 5 }
   localStorage.setItem(newsKey, JSON.stringify(saved))
   mount()
   await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} viewpoints', 10)))

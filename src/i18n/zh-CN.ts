@@ -765,7 +765,6 @@ export const zhCN = {
   '{0} upvotes': '{0} 赞同',
   'Answer {0}': '回答 {0}',
   'Original answer': '看原回答',
-  'Still unclear': '尚不清楚',
   'Sign in to Zhihu to summarize the discussions.': '登录知乎后可以总结各条热点的讨论。',
   'Summarized by GPT from {0} answers': 'GPT 综合 {0} 条回答',
   'Summarize discussion': '总结讨论',

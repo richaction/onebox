@@ -490,7 +490,7 @@ it('keeps one short list, skips topics without discussion, and repeats one only 
   expect(featured(morning)).toHaveLength(25)
   const [first, second] = morning.stories
   first.analysis = null
-  second.analysis = { title: '标题', overview: '早上的总结。', points: [], views: [], open: '', answers: 3 }
+  second.analysis = { title: '标题', overview: '早上的总结。', points: [], views: [], answers: 3 }
   expect(featured(morning)).toHaveLength(25)
   expect(featured(morning)[0]).toBe(second)
   const title = second.listings[0].title
