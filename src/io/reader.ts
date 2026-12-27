@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { cleanup, cleanupEvery, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
+import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
 import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
@@ -330,6 +331,26 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       flush()
       await readerStore.order(ids).catch(() => { setFailed(true) })
       await reload()
+    },
+    /** The list of subscriptions as a file for another computer or reader. */
+    list: () => toOpml(untrack(sources), new Date()),
+    /** Subscribes to everything in such a file. What is here already stays as it is. */
+    async take(text: string) {
+      const listed = fromOpml(text)
+      if (!listed) throw new Error('no-opml')
+      const first = !untrack(rows).length
+      let added = 0
+      for (const { url, title, site } of listed) if (await readerStore.subscribe({ url, title, site: site ?? null }, Date.now()).catch(() => false)) added++
+      await reload()
+      // The order comes along, too, unless there is one here already.
+      if (first && added) {
+        const ids = new Map(untrack(rows).map(row => [row.url.toLowerCase(), row.id]))
+        await readerStore.order(listed.flatMap(row => ids.get(row.url.toLowerCase()) ?? [])).catch(() => {})
+        await reload()
+      }
+      changed()
+      void tick()
+      return { added, all: listed.length }
     },
     /** Ends subscriptions in Onebox. Nothing changes on X. */
     unsubscribe: forget,

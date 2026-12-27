@@ -210,3 +210,4 @@
 .reader-ask p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); overflow-wrap: anywhere; }
 .reader-ask .reader-leave { color: light-dark(#b3261e, #ff9c94); }
 .daily-body .reader-end { margin: 18px 16px 8px; font-size: 12px; line-height: 1.6; text-align: center; color: var(--ob-text-secondary); }
+.reader-transfer > div { display: flex; flex-wrap: wrap; gap: 8px; }

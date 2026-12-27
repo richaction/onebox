@@ -1,3 +1,4 @@
+import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
 import { arrange, mentions, moved, opening, readingTime, recognize, suggestedFeeds, thin, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
@@ -5,6 +6,7 @@ import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
 import ContextMenu, { type ContextAction } from './ContextMenu'
+import { tauriFileSystem } from '../io/tauri'
 import { askText, confirmUnsubscribe } from './readerDialogs'
 import PanelDivider from './PanelDivider'
 import { pictureShape, sawPicture } from './pictureShape'
@@ -321,11 +323,46 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
       <button type="submit" class="ob-button">{t('Save')}</button>
       <p>{t('Asked first. Without one, Onebox asks public servers run by volunteers, who can see which routes are read.')}</p>
     </form></Show>
+    <Transfer reader={reader} />
     <Show when={reader.x.list()} fallback={<Connect reader={reader} />}>
       <h3>{t('From whom you follow on X')}</h3>
       <p>{t('Following is not subscribing. Choose the ones you want to read here.')}</p>
       <button type="button" class="ob-button" onClick={() => showFollowedOnX(reader, props.open)}>{t('Choose from {0} accounts…', number(reader.followed().length))}</button>
     </Show>
+  </section>
+}
+
+const listFilter = { name: 'OPML', extensions: ['opml', 'xml'] }
+/** Takes the list of subscriptions to another computer, or from another reader. */
+function Transfer(props: { reader: Reader }) {
+  const reader = untrack(() => props.reader)
+  const [busy, setBusy] = createSignal(false)
+  const [done, setDone] = createSignal('')
+  const run = (work: () => Promise<string | undefined>) => async () => {
+    setBusy(true)
+    setDone('')
+    try { setDone(await work() ?? '') }
+    catch (error) { setDone(error instanceof Error && error.message === 'no-opml' ? t('This file holds no list of subscriptions.') : t('That did not work. Try again.')) }
+    finally { setBusy(false) }
+  }
+  const give = run(async () => {
+    const path = await saveFile({ defaultPath: `Onebox-${t('Subscriptions')}-${new Date().toLocaleDateString('sv')}.opml`, filters: [{ name: 'OPML', extensions: ['opml'] }] })
+    if (!path) return
+    await tauriFileSystem.writeText(path, reader.list())
+    return t('Exported {0} subscriptions. Import the file on the other computer.', number(reader.sources().length))
+  })
+  const take = run(async () => {
+    const path = await openFile({ multiple: false, filters: [listFilter] })
+    if (typeof path !== 'string') return
+    const { added, all } = await reader.take(await tauriFileSystem.readText(path))
+    return t('Added {0} of {1}. The others were here already.', number(added), number(all))
+  })
+  return <section class="reader-transfer">
+    <h3>{t('Another computer')}</h3>
+    <p>{t('Take the list along as an OPML file, which other readers understand, too. Articles are not in it, each computer fetches them itself.')}</p>
+    <div><button type="button" class="ob-button" disabled={busy() || !reader.sources().length} onClick={give}>{t('Export subscriptions…')}</button>
+      <button type="button" class="ob-button" disabled={busy()} onClick={take}>{t('Import subscriptions…')}</button></div>
+    <Show when={done()}><p role="status" class="daily-info">{done()}</p></Show>
   </section>
 }
 

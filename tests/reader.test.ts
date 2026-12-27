@@ -550,6 +550,19 @@ it('keeps the articles of each source apart, with more of them and while another
   expect(titles().every(title => title.startsWith('b '))).toBe(true)
 })
 
+it('takes over a list from another computer, and adds nothing twice', async () => {
+  const { reader } = mount()
+  const list = (names: string[]) => `<opml><body>${names.map(name => `<outline text="${name}" xmlUrl="https://${name}.example/feed"/>`).join('')}</body></opml>`
+  await vi.waitFor(() => expect(reader().sources()).toEqual([]))
+  expect(await reader().take(list(['c', 'a', 'b']))).toEqual({ added: 3, all: 3 })
+  expect(reader().sources().map(source => [source.name, source.position]).sort()).toEqual([['a', 1], ['b', 2], ['c', 0]])
+  expect(await reader().take(list(['a', 'd']))).toEqual({ added: 1, all: 2 })
+  // The order that is here stays.
+  expect(reader().sources().find(source => source.name === 'c')?.position).toBe(0)
+  expect(reader().list()).toContain('xmlUrl="https://d.example/feed"')
+  await expect(reader().take('nothing')).rejects.toThrow('no-opml')
+})
+
 it('makes the columns wider and remembers it', async () => {
   const { host, reader } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
