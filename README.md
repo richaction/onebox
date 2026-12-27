@@ -1,10 +1,14 @@
-# Onebox
+<h1 align="center">Onebox</h1>
 
-**简体中文** · [English](README.en.md)
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a>
+</p>
 
-[![最新版本](https://img.shields.io/github/v/release/richaction/onebox?label=macOS&style=flat-square)](https://github.com/richaction/onebox/releases/latest)
-[![MIT 许可证](https://img.shields.io/badge/许可证-MIT-2563EB?style=flat-square)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/桌面端-Tauri_2-16847E?style=flat-square&logo=tauri&logoColor=white)](#本地开发)
+<p align="center">
+  <a href="https://github.com/richaction/onebox/releases/latest"><img alt="macOS 最新版本" src="https://img.shields.io/github/v/release/richaction/onebox?label=macOS&amp;style=flat-square&amp;cacheSeconds=300"></a>
+  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/许可证-MIT-2563EB?style=flat-square"></a>
+  <a href="#本地开发"><img alt="Tauri 2" src="https://img.shields.io/badge/桌面端-Tauri_2-16847E?style=flat-square&amp;logo=tauri&amp;logoColor=white"></a>
+</p>
 
 **Onebox 是本地优先的 Markdown 笔记与阅读工作区。** 订阅感兴趣的作者、搜索资料，把一篇文章或一段摘录存成笔记。下次需要时，可以搜索整个工作区，也可以向 AI 提问，沿引用回到原文。
 

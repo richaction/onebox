@@ -1,10 +1,14 @@
-# Onebox
+<h1 align="center">Onebox</h1>
 
-[简体中文](README.md) · **English**
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong>
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/richaction/onebox?label=macOS&style=flat-square)](https://github.com/richaction/onebox/releases/latest)
-[![MIT license](https://img.shields.io/badge/license-MIT-2563EB?style=flat-square)](LICENSE)
-[![Tauri 2](https://img.shields.io/badge/desktop-Tauri_2-16847E?style=flat-square&logo=tauri&logoColor=white)](#development)
+<p align="center">
+  <a href="https://github.com/richaction/onebox/releases/latest"><img alt="Latest macOS release" src="https://img.shields.io/github/v/release/richaction/onebox?label=macOS&amp;style=flat-square&amp;cacheSeconds=300"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-2563EB?style=flat-square"></a>
+  <a href="#development"><img alt="Tauri 2" src="https://img.shields.io/badge/desktop-Tauri_2-16847E?style=flat-square&amp;logo=tauri&amp;logoColor=white"></a>
+</p>
 
 **Onebox is a local-first workspace for reading and writing Markdown.** Follow authors, search for sources and save an article or a passage as a note. Find it later across your folders, or ask a question and follow citations back to your notes.
 
