@@ -14,7 +14,6 @@ import './dailyNews.css'
 import './reader.css'
 
 const page = 30
-const allKey = 'onebox.reader.all'
 /** The columns the reader can make wider or narrower, in pixels. */
 const columns = {
   list: { key: 'onebox.reader.list-width', least: 150, most: 360 },
@@ -353,7 +352,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const [chosen, setChosen] = createSignal<string>()
   const [picked, setPicked] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
-  const [everyone, setEveryone] = createSignal(saved(allKey) === '1')
   const [posts, setPosts] = createSignal<ReaderPost[]>([])
   const [more, setMore] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
@@ -364,7 +362,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const current = () => chosen() === undefined ? undefined : names().get(chosen()!)
   const stream = () => !!current()?.handle
   const article = createMemo(() => stream() || adding() ? undefined : posts().find(post => post.id === opened()))
-  const listed = createMemo(() => arrange(reader.sources(), !everyone(), chosen()))
+  const listed = createMemo(() => arrange(reader.sources()))
   const [menuAt, setMenuAt] = createSignal<{ id: string; x: number; y: number }>()
   /** A row being dragged, and the one it would go before. An empty name is the end. */
   const [drag, setDrag] = createSignal<{ id: string; before: string }>()
@@ -585,10 +583,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </header>
     <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': widths().entries && `${widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
-        <div class="reader-filter">
-          <button type="button" aria-pressed={everyone() ? 'true' : 'false'} onClick={() => { setEveryone(true); remember(allKey, '1') }}>{t('All')}</button>
-          <button type="button" aria-pressed={everyone() ? 'false' : 'true'} onClick={() => { setEveryone(false); remember(allKey, '0') }}>{t('Unread')}</button>
-        </div>
         <div class="reader-accounts" ref={accounts} data-dragging={drag() ? '' : undefined} data-end={drag()?.before === '' ? '' : undefined}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}
             onContextMenu={event => { event.preventDefault(); setMenuAt({ id: '', x: event.clientX, y: event.clientY }) }}>
@@ -604,7 +598,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
               <Show when={row().unread}><em>{number(row().unread)}</em></Show>
             </button>
           )}</For>
-          <Show when={!listed().length}><p class="daily-info">{reader.sources().length ? t('All read.') : t('No subscriptions yet.')}</p></Show>
+          <Show when={!listed().length}><p class="daily-info">{t('No subscriptions yet.')}</p></Show>
         </div>
       </nav>
       <div class="reader-divider"><PanelDivider label={t('Resize the list of subscriptions')} onResizing={resizing('list')} onResizeBy={resize('list')} /></div>

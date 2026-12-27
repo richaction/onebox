@@ -143,9 +143,8 @@ export function dueSources(sources: readonly Source[], now: number, most: number
 }
 
 /** In the order the reader made. What has no place in it, like a new subscription, comes first, the latest updated on top. */
-export function arrange(sources: readonly Source[], onlyUnread = false, open?: string) {
-  return sources.filter(row => !onlyUnread || row.unread || row.id === open)
-    .sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
+export function arrange(sources: readonly Source[]) {
+  return [...sources].sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
 }
 /** The whole order after one source was put before another, or at the end. */
 export function moved(sources: readonly Source[], id: string, before?: string) {
