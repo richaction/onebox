@@ -12,7 +12,8 @@ import { xSource, xStore } from './xBrief'
 import { createXFollowing } from './xFollowing'
 
 const cleanupKey = 'onebox.reader.cleanup'
-const summarizeKey = 'onebox.reader.summarize'
+/** The reader's own RSSHub server. */
+const hubKey = 'onebox.reader.rsshub'
 const parallel = 4
 /** Sources looked at per minute. */
 const perTick = 16
@@ -23,9 +24,9 @@ const batch = 12
 /** Feeds scored with one request, so that each gets enough text. The others follow an hour later. */
 const feedsAtOnce = 8
 
-export type Feed = { url: string; title: string; site?: string | null; posts: NewPost[] }
+export type Feed = { url: string; title: string; site?: string | null; icon?: string | null; posts: NewPost[] }
 export const readerSource = {
-  feed: (url: string) => invoke<Feed>('reader_feed', { url }),
+  feed: (url: string, icon: boolean, hub?: string) => invoke<Feed>('reader_feed', { url, icon, hub }),
   article: (url: string) => invoke<{ text: string; html: string }>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
@@ -33,7 +34,7 @@ export const readerStore = {
   enabled: isTauri,
   open: () => send<{ sources: SourceRow[]; following: Following | null }>({ action: 'open' }),
   posts: (query: { source?: string; unread: boolean; before?: number; limit: number }) => send<Post[]>({ action: 'posts', ...query }),
-  put: (source: string, posts: NewPost[], at: number) => send<number>({ action: 'put', source, posts, at }),
+  put: (source: string, posts: NewPost[], at: number, icon?: string | null) => send<number>({ action: 'put', source, posts, at, icon }),
   failed: (source: string, at: number) => send({ action: 'failed', source, at }),
   read: (ids: number[]) => send({ action: 'read', ids }),
   readAll: (source: string | undefined, until: number) => send({ action: 'readAll', source, until }),
@@ -59,7 +60,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [failed, setFailed] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal<ReadonlySet<string>>(new Set())
   const [summarizing, setSummarizing] = createSignal<ReadonlySet<number>>(new Set())
-  const [auto, setAuto] = createSignal(stored(summarizeKey) === '1')
+  const [hub, setHub] = createSignal(stored(hubKey) ?? '')
   const [asked, setAsked] = createSignal(Number(stored(cleanupKey)) || 0)
   const [now, setNow] = createSignal(Date.now())
   /** Counts what was stored, so that an open account shows new posts. */
@@ -109,8 +110,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     flush()
     try {
       const handle = id.startsWith('x:') ? id.slice(2) : undefined
-      const posts = handle ? postsOf(JSON.parse(await xSource.timeline(handle))) : (await readerSource.feed(id)).posts
-      if (wanted(id)) await readerStore.put(id, posts, Date.now())
+      const known = untrack(rows).find(row => row.id === id)?.icon
+      const timeline: Timeline | undefined = handle ? JSON.parse(await xSource.timeline(handle)) : undefined
+      const feed = timeline ? { posts: postsOf(timeline), icon: timeline.avatar } : await readerSource.feed(id, known == null, untrack(hub) || undefined)
+      if (wanted(id)) await readerStore.put(id, feed.posts, Date.now(), feed.icon)
       return true
     } catch {
       if (wanted(id)) await readerStore.failed(id, Date.now()).catch(() => {})
@@ -243,13 +246,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
 
   const weak = createMemo(() => cleanup(sources()))
   return {
-    sources, followed, changes, failed, refreshing, summarizing, auto, gpt: session.state,
+    sources, followed, changes, failed, refreshing, summarizing, gpt: session.state,
+    hub, setHub: (address: string) => { setHub(address); store(hubKey, address) },
     x,
     unread: () => sources().reduce((sum, row) => sum + row.unread, 0),
     /** Accounts to clean up, once a week. */
     cleanupDue: () => now() - asked() >= cleanupEvery ? weak().length : 0,
     cleanupSeen: () => { const at = Date.now(); setAsked(at); store(cleanupKey, String(at)) },
-    setAuto: (on: boolean) => { setAuto(on); store(summarizeKey, on ? '1' : '0') },
     posts: readerStore.posts,
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
@@ -296,7 +299,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         const timeline: Timeline | undefined = known ? undefined : JSON.parse(await xSource.timeline(handle))
         const title = known?.name ?? timeline?.name ?? handle
         const added = await readerStore.subscribe({ url: 'https://x.com/' + (known?.handle ?? timeline?.handle ?? handle), title }, Date.now())
-        if (added && timeline) await readerStore.put(xId(handle), postsOf(timeline), Date.now())
+        if (added && timeline) await readerStore.put(xId(handle), postsOf(timeline), Date.now(), timeline.avatar)
         // The score of the following list holds until the next weekly one.
         if (added && known?.score) await readerStore.score(xId(handle), known.score)
         await reload()
@@ -306,9 +309,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       }
       const url = feedUrl(address)
       if (!url) throw new Error('no-feed')
-      const feed = await readerSource.feed(url)
+      const feed = await readerSource.feed(url, true, untrack(hub) || undefined)
       const added = await readerStore.subscribe({ url: feed.url, title: feed.title, site: feed.site ?? null }, Date.now())
-      if (added) await readerStore.put(feed.url, feed.posts, Date.now())
+      if (added) await readerStore.put(feed.url, feed.posts, Date.now(), feed.icon)
       await reload()
       changed()
       return { id: feed.url, title: feed.title, added }

@@ -1,7 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { arrange, dueSources, excerpt, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { arrange, dueSources, excerpt, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -51,6 +51,27 @@ it('knows which feed posts lack their article, and shows GPT fair excerpts of fe
   expect(sampleOf([], 0)).toEqual([])
   const many = feedInput(Array.from({ length: 8 }, () => ({ name: 'n', titles: ['t'], sample: [1, 2, 3].map(id => post(id, long)) })))
   expect(JSON.stringify(many).length).toBeLessThan(30000)
+})
+
+it('recognizes what is pasted', () => {
+  const kind = (text: string) => { const found = recognize(text); return found && [found.kind, found.name] }
+  expect(kind('@dotey')).toEqual(['x', '@dotey'])
+  expect(kind('https://x.com/dotey/status/42')).toEqual(['post', '@dotey'])
+  expect(kind('rsshub://cls/depth/1000')).toEqual(['rsshub', 'cls/depth/1000'])
+  expect(kind('https://rsshub.app/36kr/hot-list/24/')).toEqual(['rsshub', '36kr/hot-list/24'])
+  expect(kind('https://blog.example/feed')).toEqual(['web', 'blog.example'])
+  expect(kind('hello')).toBeUndefined()
+  // A server of one's own is an ordinary address.
+  expect(feedUrl('https://hub.mine.example/cls/depth')).toBe('https://hub.mine.example/cls/depth')
+  expect(feedUrl('https://rsshub.app/')).toBe('https://rsshub.app/')
+})
+
+it('begins a post where its text begins', () => {
+  const of = (title: string, text: string) => opening({ title, text } as Post)
+  expect(of('标题', '# 小标题\n正文')).toBe('小标题 正文')
+  expect(of('标题', '原创 某某 2026-12-26 11:30 北京\n正文')).toBe('正文')
+  expect(of('标题', '标题 正文')).toBe('正文')
+  expect(of('标题', '（本文作者为 某某，某媒体经授权发布） 正文')).toBe('正文')
 })
 
 it('finds the author in what X shares', () => {
@@ -266,7 +287,7 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   await vi.waitFor(() => expect(host.querySelector('.reader-add [role=alert]')?.textContent).toContain('没有找到 RSS'))
   submit('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
-  expect(feed).toHaveBeenLastCalledWith('https://blog.example/')
+  expect(feed).toHaveBeenLastCalledWith('https://blog.example/', true, undefined)
   press('＋ 添加订阅')
   submit('@Strong')
   await vi.waitFor(() => expect(reader().sources().map(source => [source.id, source.name, source.page])).toEqual([[blog, '某博客', 'https://blog.example/'], ['x:strong', 'Name Strong', 'https://x.com/Strong']]))

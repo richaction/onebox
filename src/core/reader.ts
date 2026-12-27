@@ -12,7 +12,8 @@ export const cleanupEvery = 7 * day
 
 export type PostData = { media?: XMedia[]; quote?: { handle?: string; text: string }; likes?: number; reposts?: number
   /** Where the post is discussed, when the feed gives nothing else. */
-  comments?: string }
+  comments?: string
+  author?: string }
 /** `html` is the text with its structure, for posts that have one. */
 export type NewPost = { html?: string; key: string; url: string; title: string; text: string; at: number; data: PostData }
 export type Summary = { text: string; points?: string[] }
@@ -25,7 +26,9 @@ export type Post = NewPost & { id: number; source: string; read: boolean; summar
   note?: string | null }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
 export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
-  opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null }
+  opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null
+  /** The address of a picture, or empty when there is none. */
+  icon?: string | null }
 export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
@@ -66,13 +69,26 @@ export function mentions(text: string, accounts: readonly Source[], most = 8) {
     .sort((a, b) => a.rank - b.rank || (b.row.score?.score ?? -1) - (a.row.score?.score ?? -1) || a.row.name.localeCompare(b.row.name)).slice(0, most).map(item => item.row)
 }
 
+/** Servers of RSSHub. An address on one of them stands for the route, because any of them may be gone tomorrow. */
+const hubs = /^https?:\/\/(?:rsshub\.app|rsshub-balancer\.virworks\.moe|rsshub\.rssforever\.com|rsshub2?\.asailor\.org|hub\.slarker\.me)\/(?=\S)/i
 export const feedUrl = (text: string) => {
+  const route = /rsshub:\/\/\/?([^\s?#]\S*)/i.exec(text)?.[1] ?? (hubs.test(text.trim()) ? text.trim().replace(hubs, '') : undefined)
+  if (route) return 'rsshub://' + route.replace(/\/+$/, '')
   // An article is often shared with its title in front.
   const url = /https?:\/\/\S+/i.exec(text)?.[0] ?? text
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim())
     return /^https?:$/.test(parsed.protocol) && parsed.hostname.includes('.') ? parsed.href : undefined
   } catch { return undefined }
+}
+
+/** What an address will be taken for, to show while it is typed. */
+export function recognize(text: string): { kind: 'x' | 'post' | 'rsshub' | 'web'; name: string } | undefined {
+  const author = xAuthor(text)
+  if (author) return author.post ? { kind: 'post', name: author.handle ? '@' + author.handle : '' } : { kind: 'x', name: '@' + author.handle }
+  const url = feedUrl(text)
+  if (!url) return
+  return url.startsWith('rsshub://') ? { kind: 'rsshub', name: url.slice(9) } : { kind: 'web', name: new URL(url).hostname }
 }
 
 /** The posts of an X account as they are kept: whole, with the rest of a thread below. */
@@ -141,7 +157,7 @@ export const cleanup = (sources: readonly Source[]) => sources.filter(row => row
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
 /** The beginning of a post for a list, without its title and marks. */
 export function opening(post: Post, most = 160) {
-  const text = (post.summary?.text ?? post.text).replace(/^#{1,6} /gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(byline, '')
+  const text = (post.summary?.text ?? post.text).replace(/^#{1,6} /gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(byline, '').replace(/^[（(]本文作者为[^）)]{1,60}[）)]\s*/, '')
   return (post.title && text.startsWith(post.title) ? text.slice(post.title.length).trim() : text).slice(0, most)
 }
 /** Minutes to read a text: 400 Chinese characters or 220 words each. */
@@ -204,6 +220,9 @@ export function readSummaries(output: unknown, posts: readonly Post[]) {
 
 /** Places worth subscribing to, offered but never added by themselves. */
 export const suggestedFeeds = [
+  { title: '财联社 - 头条', url: 'rsshub://cls/depth/1000' },
+  { title: '36氪 - 24小时热榜', url: 'rsshub://36kr/hot-list/24' },
+  { title: '华尔街见闻 - 最热文章', url: 'rsshub://wallstreetcn/hot' },
   { title: 'Hacker News', url: 'https://news.ycombinator.com/rss' },
   { title: "Simon Willison's Weblog", url: 'https://simonwillison.net/atom/everything/' },
   { title: '量子位', url: 'https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml' },

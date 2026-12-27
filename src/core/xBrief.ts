@@ -13,6 +13,7 @@ export type Timeline = {
   handle: string
   name?: string
   followers?: number
+  avatar?: string | null
   posts: { id: string; text: string; at: number; likes?: number; reposts?: number; replies?: number
     sensitive?: boolean; parent?: string | null; quote?: { handle?: string; text: string } | null; media?: XMedia[] }[]
   // Whom it reposted.

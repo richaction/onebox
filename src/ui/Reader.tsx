@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from 'solid-js'
-import { arrange, mentions, opening, readingTime, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
+import { arrange, mentions, opening, readingTime, recognize, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { articleBody, plainBody } from './articleBody'
@@ -23,6 +23,33 @@ const ago = (at: number) => {
   return minutes < 60 ? relative.format(-Math.max(0, minutes), 'minute') : minutes < 24 * 60 ? relative.format(-Math.round(minutes / 60), 'hour')
     : minutes < 7 * 24 * 60 ? relative.format(-Math.round(minutes / 1440), 'day') : day.format(at)
 }
+const drawings = {
+  refresh: 'M13.2 6.3A5.6 5.6 0 0 0 3 5.2M2.8 9.7A5.6 5.6 0 0 0 13 10.8M3 2.4v2.9h2.9M13 13.6v-2.9h-2.9',
+  done: 'M8 13.8A5.8 5.8 0 1 0 8 2.2a5.8 5.8 0 0 0 0 11.6ZM5.5 8.2l1.8 1.7 3.2-3.6',
+  more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
+  up: 'M8 12.8V3.4M4.2 7 8 3.2 11.8 7', down: 'M8 3.2v9.4M4.2 9 8 12.8 11.8 9',
+  note: 'M4 2.6h8v11l-4-2.8-4 2.8Z',
+  talk: 'M2.6 3.4h10.8v7.4H7.6l-3 2.6v-2.6h-2Z',
+  original: 'M6.6 3.4H3.4v9.2h9.2V9.4M9.2 2.8h4v4M13 3 7.4 8.6',
+  spark: 'M7 2.6c.5 3 1.5 4 4.4 4.5C8.500 7.600 7.500 8.600 7 11.600 6.500 8.600 5.500 7.600 2.600 7.100 5.500 6.600 6.500 5.600 7 2.600ZM12.200 10.200c.2 1.100.6 1.500 1.700 1.700-1.100.2-1.500.6-1.700 1.700-.2-1.100-.6-1.500-1.700-1.700 1.100-.2 1.500-.6 1.700-1.700Z',
+  person: 'M8 7.600a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM3.400 13.200c.3-2.300 2-3.600 4.600-3.600s4.300 1.300 4.600 3.600Z',
+  time: 'M8 13.800A5.800 5.800 0 1 0 8 2.200a5.800 5.800 0 0 0 0 11.600ZM8 4.900V8l2.100 1.400',
+}
+const Glyph = (props: { name: keyof typeof drawings; filled?: boolean }) =>
+  <svg width="16" height="16" viewBox="0 0 16 16" fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={props.name === 'more' ? '2' : '1.3'} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={drawings[props.name]} /></svg>
+
+/** The picture of a source, or the first letter of its name. */
+function Icon(props: { source: Source }) {
+  const [broken, setBroken] = createSignal('')
+  const hue = () => [...props.source.id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
+  return <span class="reader-icon" aria-hidden="true">
+    <Show when={props.source.icon && broken() !== props.source.icon ? props.source.icon : undefined}
+      fallback={<i style={{ background: `hsl(${hue()} 45% 48%)` }}>{[...props.source.name.trim()][0]?.toUpperCase() ?? '·'}</i>}>
+      {icon => <img src={icon()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(icon())} />}
+    </Show>
+  </span>
+}
+
 const titleOf = (post: ReaderPost) => post.title || opening(post, 90)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
@@ -34,9 +61,10 @@ type Notes = {
   openNote?: (path: string) => Promise<boolean>
 }
 
-function SaveNote(props: Notes & { reader: Reader; post: ReaderPost; source?: Source }) {
+function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderPost; source?: Source }) {
   const [saving, setSaving] = createSignal(false)
   const [issue, setIssue] = createSignal('')
+  const label = () => saving() ? t('Saving…') : props.post.note ? t('Open the note') : t('Save as a note')
   async function save() {
     const post = props.post
     setSaving(true)
@@ -54,9 +82,9 @@ function SaveNote(props: Notes & { reader: Reader; post: ReaderPost; source?: So
     await props.reader.noted(id, null)
   }
   return <>
-    <button type="button" class="daily-toggle" disabled={saving()} onClick={() => void (props.post.note ? open() : save())}>
-      {saving() ? t('Saving…') : props.post.note ? t('Open the note') : t('Save as a note')}</button>
-    <Show when={issue()}><span role="status">{issue()}</span></Show>
+    <button type="button" class={props.icon ? 'reader-tool' : 'daily-toggle'} title={props.icon ? label() : undefined} disabled={saving()} onClick={() => void (props.post.note ? open() : save())}>
+      <Show when={props.icon}><Glyph name="note" filled={!!props.post.note} /></Show><span>{label()}</span></button>
+    <Show when={issue()}><span role="status" class="reader-issue">{issue()}</span></Show>
   </>
 }
 
@@ -101,11 +129,12 @@ function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose
   const picture = () => props.post.data.media?.[0]?.image
   const text = () => props.post.title ? opening(props.post) : ''
   return <button type="button" class="reader-entry" data-post={props.post.id} data-read={props.post.read ? '' : undefined} aria-current={props.chosen ? 'true' : undefined} onClick={() => props.choose()}>
+    <Show when={!props.post.read}><i class="reader-new" role="img" aria-label={t('New')} /></Show>
+    <Show when={props.source}>{source => <Icon source={source()} />}</Show>
     <span class="reader-entry-text">
-      <small><Show when={!props.post.read}><i class="reader-new" role="img" aria-label={t('New')} /></Show>
-        <Show when={props.source}>{source => <><b>{source().name}</b> · </>}</Show>{ago(props.post.at)}</small>
-      <strong>{titleOf(props.post)}</strong>
-      <Show when={text()}><span>{text()}</span></Show>
+      <small><Show when={props.source}>{source => <b>{source().name}</b>}</Show><i>{props.source ? '\u00a0· ' : ''}{ago(props.post.at)}</i></small>
+      {/* Title and beginning share three lines: a long title leaves less room for the rest. */}
+      <span><strong>{titleOf(props.post)}</strong><Show when={text()}><br /><span>{text()}</span></Show></span>
     </span>
     <Show when={picture()}>{image => <img src={image()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={event => { event.currentTarget.hidden = true }} />}</Show>
   </button>
@@ -118,6 +147,28 @@ function Article(props: Notes & { reader: Reader; post: ReaderPost; source?: Sou
   let page!: HTMLDivElement
   const reading = () => reader.fetching().has(post().id)
   const link = (event: MouseEvent) => { event.preventDefault(); props.open(post().url) }
+  const [heads, setHeads] = createSignal<{ text: string; level: number; at: HTMLElement }[]>([])
+  const [progress, setProgress] = createSignal<number>()
+  const [active, setActive] = createSignal(-1)
+  const pane = () => page.closest<HTMLElement>('.reader-reading')
+  function measure() {
+    const view = pane()
+    if (!view) return
+    const room = view.scrollHeight - view.clientHeight
+    setProgress(room > 80 ? Math.min(100, Math.round(view.scrollTop / room * 100)) : undefined)
+    const top = view.getBoundingClientRect().top + 110
+    setActive(untrack(heads).findLastIndex(head => head.at.getBoundingClientRect().top <= top))
+  }
+  onSettled(() => {
+    const view = pane()
+    let frame = 0
+    const later = () => { frame ||= requestAnimationFrame(() => { frame = 0; measure() }) }
+    view?.addEventListener('scroll', later, { passive: true })
+    // Pictures make the text longer as they arrive.
+    const size = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(later)
+    size?.observe(page)
+    return () => { view?.removeEventListener('scroll', later); size?.disconnect(); cancelAnimationFrame(frame) }
+  })
   createEffect(() => ({ id: post().id, text: post().text, title: post().title }), ({ id, text, title }) => {
     let current = true
     void reader.html(id).then(html => {
@@ -128,31 +179,42 @@ function Article(props: Notes & { reader: Reader; post: ReaderPost; source?: Sou
         page.replaceChildren(made.body)
         void made.highlight()
       } else page.replaceChildren(plainBody(text))
+      setHeads([...page.querySelectorAll<HTMLElement>('h2, h3')].map(at => ({ at, text: at.textContent!.trim(), level: Number(at.localName[1]) })).filter(head => head.text).slice(0, 30))
+      measure()
     })
     return () => { current = false }
   })
   return <article class="reader-page" data-post={post().id}>
     <div class="reader-bar">
       <button type="button" class="reader-back" onClick={() => props.back()}>‹ {t('Articles')}</button>
-      <button type="button" title={t('Previous article (K)')} aria-label={t('Previous article (K)')} onClick={() => props.step(-1)}>↑</button>
-      <button type="button" title={t('Next article (J)')} aria-label={t('Next article (J)')} onClick={() => props.step(1)}>↓</button>
-      <span />
-      <Show when={reader.needsSummary(post()) || reader.summarizing().has(post().id)}><button type="button" disabled={reader.summarizing().has(post().id)} onClick={() => props.summarize()}>
-        {reader.summarizing().has(post().id) ? t('Summarizing…') : t('Summarize with GPT')}</button></Show>
-      <Show when={props.save}><SaveNote reader={reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show>
-      <Show when={post().data.comments}>{url => <a href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show>
-      <a href={post().url} onClick={link}>{t('Original')} ↗</a>
+      <button type="button" class="reader-tool" title={t('Previous article (K)')} onClick={() => props.step(-1)}><Glyph name="up" /><span>{t('Previous article (K)')}</span></button>
+      <button type="button" class="reader-tool" title={t('Next article (J)')} onClick={() => props.step(1)}><Glyph name="down" /><span>{t('Next article (J)')}</span></button>
+      <i />
+      <Show when={reader.needsSummary(post()) && !reader.summarizing().has(post().id)}><button type="button" class="reader-tool" title={t('Summarize with GPT')} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
+      <Show when={props.save}><SaveNote icon reader={reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show>
+      <Show when={post().data.comments}>{url => <a class="reader-tool" title={t('Discussion')} href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}><Glyph name="talk" /><span>{t('Discussion')}</span></a>}</Show>
+      <a class="reader-tool" title={t('Original')} href={post().url} onClick={link}><Glyph name="original" /><span>{t('Original')}</span></a>
     </div>
+    <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
+      <Show when={heads().length > 1}><nav aria-label={t('Contents')}><For each={heads()}>{(head, index) =>
+        <button type="button" data-level={head.level} aria-current={active() === index() ? 'true' : undefined} onClick={() => head.at.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><i /><span>{head.text}</span></button>}</For></nav></Show>
+      <Show when={progress() !== undefined}><small>{progress()}%</small></Show>
+    </div></aside></Show>
     <header>
       <h1><a href={post().url} onClick={link}>{titleOf(post())}</a></h1>
-      <p><Show when={props.source}>{source => <><button type="button" onClick={() => props.show(source().id)}>{source().name}</button> · </>}</Show>
-        {moment.format(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></p>
+      <p>
+        <Show when={props.source}>{source => <button type="button" onClick={() => props.show(source().id)}><Icon source={source()} />{source().name}</button>}</Show>
+        <Show when={post().data.author}>{author => <span><Glyph name="person" />{author()}</span>}</Show>
+        <span title={moment.format(post().at)}><Glyph name="time" />{ago(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></span>
+      </p>
     </header>
-    <Show when={post().summary}>{summary => <section class="reader-summary" aria-label={t('Summary by GPT')}>
-      <h2>✨ {t('Summary by GPT')}</h2>
-      <p><Rich text={summary().text} /></p>
-      <Show when={summary().points?.length}><ul><For each={summary().points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
-    </section>}</Show>
+    <Show when={post().summary || reader.summarizing().has(post().id)}><section class="reader-summary" aria-label={t('AI summary')}>
+      <h2><Glyph name="spark" /><span>{t('AI summary')}</span></h2>
+      <Show when={post().summary} fallback={<div class="daily-expected" role="status" aria-label={t('Summarizing…')}><i /><i /></div>}>{summary => <>
+        <p><Rich text={summary().text} /></p>
+        <Show when={summary().points?.length}><ul><For each={summary().points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
+      </>}</Show>
+    </section></Show>
     <div class="reader-prose" ref={page} />
     <Show when={reading()}><div class="daily-expected" role="status" aria-label={t('Reading the article…')}><i /><i /><i /><i /></div></Show>
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here. Open the original.')}</span>
@@ -163,11 +225,15 @@ function Article(props: Notes & { reader: Reader; post: ReaderPost; source?: Sou
 function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   let field!: HTMLInputElement
+  let hub!: HTMLInputElement
   const [busy, setBusy] = createSignal('')
   const [issue, setIssue] = createSignal('')
   const [login, setLogin] = createSignal('')
   const [typed, setTyped] = createSignal('')
   const [active, setActive] = createSignal(0)
+  const kind = () => recognize(typed())
+  const kinds = { x: t('X account'), post: t('The author of a post on X'), rsshub: 'RSSHub', web: t('Website or RSS: the feed is found by itself') }
+  const [server, setServer] = createSignal(false)
   const have = (url: string) => reader.sources().some(row => row.url === url)
   /** Whom `@` offers, and the name as it was typed when it is nobody of them. */
   const offers = createMemo((): { id: string; address: string; row?: Source }[] => {
@@ -191,6 +257,7 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
       if (signInSite(text)) setLogin(address)
       else setIssue(text === 'x-author' ? t('Could not find out who wrote this. Paste the author\'s @name instead.')
         : /\/\/mp\.weixin\.qq\.com\//i.test(address) ? t('WeChat articles do not lead to a feed, so their account cannot be subscribed to.')
+          : text === 'no-rsshub' ? t('No RSSHub server gave this route just now. Check the route, try again later, or enter a server of your own below.')
           : text === 'no-feed' ? t('No feed found at this address. Try the address of the feed itself.')
             : text === 'X account unavailable' ? t('The posts of this account could not be read. It may be private, or the public service missed it. Try again.')
               : t('Could not read this address: {0}', text))
@@ -207,9 +274,9 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
   }
   return <section class="reader-add">
     <h2>{t('Add a subscription')}</h2>
-    <p>{t('Paste an article you like to subscribe to its author, or type @ to choose from whom you follow on X. Blogs and RSS feeds work, too.')}</p>
+    <p>{t('Paste any address: an X account or post, a website, an RSS feed or an RSSHub route. Onebox finds out which it is. Type @ to choose from whom you follow on X.')}</p>
     <form onSubmit={event => { event.preventDefault(); void add(field.value) }}>
-      <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('Article address, @name, or RSS')} aria-label={t('Address or name')}
+      <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('Address, @name, or rsshub://…')} aria-label={t('Address or name')}
         role="combobox" aria-expanded={offers().length ? 'true' : 'false'} aria-controls="reader-mentions" aria-autocomplete="list"
         aria-activedescendant={offers().length ? `reader-mention-${active()}` : undefined}
         onInput={event => type(event.currentTarget.value)} onKeyDown={keys} />
@@ -227,15 +294,23 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
           </>}</Show>
         </li>}</For>
     </ul></Show>
+    <Show when={!offers().length && kind()}>{found => <p class="reader-kind"><b data-kind={found().kind}>{kinds[found().kind]}</b> {found().name}</p>}</Show>
     <Show when={typed().trim().startsWith('@') && !reader.x.list() && !reader.x.work()}>
       <p class="daily-info">{t('Read your following list below once, and @ finds the people in it.')}</p>
     </Show>
     <Show when={login()}><SignInPrompt site="x" reason={t('X shows the author of this address only after signing in.')} onDone={() => void add(login())} /></Show>
     <Show when={issue()}><p role="alert" class="daily-info">{issue()}</p></Show>
     <h3>{t('Suggestions')}</h3>
-    <ul class="reader-suggestions"><For each={suggestedFeeds}>{feed => <li><span>{feed.title}</span>
+    <ul class="reader-suggestions"><For each={suggestedFeeds}>{feed => <li><span>{feed.title}<Show when={feed.url.startsWith('rsshub:')}><small class="reader-hub">RSSHub</small></Show></span>
       <button type="button" class="ob-button" disabled={!!busy() || have(feed.url)} onClick={() => void add(feed.url)}>
         {have(feed.url) ? t('Subscribed') : busy() === feed.url ? t('Adding…') : t('Subscribe')}</button></li>}</For></ul>
+    <p class="reader-hubs"><a href="https://docs.rsshub.app/routes/popular" onClick={event => { event.preventDefault(); props.open('https://docs.rsshub.app/routes/popular') }}>{t('Find more on RSSHub')} ↗</a>
+      <button type="button" aria-expanded={server() ? 'true' : 'false'} onClick={() => setServer(!server())}>{t('My RSSHub server')}</button></p>
+    <Show when={server()}><form class="reader-server" onSubmit={event => { event.preventDefault(); const address = hub.value.trim().replace(/\/+$/, ''); if (address && !/^https:\/\/[^\s/]+\.[^\s/]+(?:\/\S*)?$/.test(address)) { setIssue(t('Enter an address that begins with https://')); return } reader.setHub(address); setServer(false) }}>
+      <input ref={hub} type="text" inputmode="url" spellcheck={false} autocomplete="off" value={reader.hub()} placeholder="https://rsshub.example.com" aria-label={t('My RSSHub server')} />
+      <button type="submit" class="ob-button">{t('Save')}</button>
+      <p>{t('Asked first. Without one, Onebox asks public servers run by volunteers, who can see which routes are read.')}</p>
+    </form></Show>
     <Show when={reader.x.list()} fallback={<Connect reader={reader} />}>
       <h3>{t('From whom you follow on X')}</h3>
       <p>{t('Following is not subscribing. Choose the ones you want to read here.')}</p>
@@ -294,7 +369,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       if (unread.length) setFresh(old => new Set([...old, ...unread.map(post => post.id)]))
       // Opening an account on X is reading it. Articles are read one by one.
       if (source?.startsWith('x:')) await reader.markRead(unread)
-      if (source && first && reader.auto()) void write(rows)
     } catch { if (id === task) setNotice(t('Could not read the saved posts.')) }
     finally { if (id === task) setLoading(false) }
   }
@@ -363,20 +437,20 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   }
   const pick = (run: () => void) => () => { menu.open = false; run() }
   const Heading = () => <header class="reader-entries-heading">
+    <Show when={current()}>{source => <Icon source={source()} />}</Show>
     <div><h2>{current()?.name ?? t('Latest from everyone')}</h2>
       <Show when={current()}>{source => <p title={source().score?.reason || source().description || undefined}><b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b> {source().score?.reason || source().description || t('Not scored')}</p>}</Show></div>
-    <button type="button" title={t('Mark all as read')} aria-label={t('Mark all as read')} disabled={!(current()?.unread ?? reader.unread())} onClick={() => { setPosts(rows => rows.map(row => ({ ...row, read: true }))); void reader.markAll(chosen()) }}>✓</button>
+    <Show when={current()}>{source => <button type="button" class="reader-tool" title={t('Refresh')} data-busy={reader.refreshing().has(source().id) ? '' : undefined} disabled={reader.refreshing().has(source().id)} onClick={() => void reader.refresh(source().id)}><Glyph name="refresh" /><span>{t('Refresh')}</span></button>}</Show>
+    <button type="button" class="reader-tool" title={t('Mark all as read')} disabled={!(current()?.unread ?? reader.unread())} onClick={() => { setPosts(rows => rows.map(row => ({ ...row, read: true }))); void reader.markAll(chosen()) }}><Glyph name="done" /><span>{t('Mark all as read')}</span></button>
     <details ref={menu} class="reader-more" onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false }}>
-      <summary aria-label={t('More')}>⋯</summary>
+      <summary class="reader-tool" title={t('More')}><Glyph name="more" /><span>{t('More')}</span></summary>
       <div>
         <Show when={current()}>{source => <>
-          <button type="button" disabled={reader.refreshing().has(source().id)} onClick={pick(() => void reader.refresh(source().id))}>{t('Refresh')}</button>
           <button type="button" onClick={pick(() => open(source().page))}>{t('Open the website')} ↗</button>
           <button type="button" onClick={pick(() => void reader.keep(source().id, !source().keep))}>{source().keep ? t('Undo keep') : t('Keep')}</button>
           <button type="button" onClick={pick(() => { const { id } = source(); show(); void reader.unsubscribe([id]) })}>{t('Unsubscribe')}</button>
         </>}</Show>
         <Show when={waiting()}><button type="button" disabled={!!reader.summarizing().size} onClick={pick(() => { setNotice(''); void write(posts()) })}>{t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
-        <label><input type="checkbox" checked={reader.auto()} onChange={event => reader.setAuto(event.currentTarget.checked)} />{t('Always when I open an account')}</label>
       </div>
     </details>
   </header>
@@ -408,9 +482,9 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <span><strong>{t('Latest from everyone')}</strong></span><Show when={reader.unread()}><em>{number(reader.unread())}</em></Show>
           </button>
           <For each={listed()} keyed={row => row.id}>{row => (
-            <button type="button" class="reader-row" title={row().score?.reason || undefined} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
-              <b class="x-score" data-level={level(row().score?.score)}>{row().score?.score ?? '–'}</b>
-              <span><strong>{row().name}</strong><small>{row().handle ? '@' + row().handle : t('Feed')}</small></span>
+            <button type="button" class="reader-row" title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
+              <Icon source={row()} />
+              <span><strong>{row().name}</strong></span>
               <Show when={row().unread}><em>{number(row().unread)}</em></Show>
             </button>
           )}</For>
@@ -429,13 +503,12 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <Show when={stream()} fallback={<>
               <Heading />
               <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
-              <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={chosen() ? undefined : names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} />}</For>
+              <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} />}</For>
             </>}>
             <Show when={current()}>{source => <Tools source={source()} />}</Show>
             <div class="reader-summaries">
               <Show when={waiting() || reader.summarizing().size}><button type="button" disabled={!!reader.summarizing().size} onClick={() => { setNotice(''); void write(posts()) }}>
                 {reader.summarizing().size ? t('Summarizing…') : t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
-              <label><input type="checkbox" checked={reader.auto()} onChange={event => reader.setAuto(event.currentTarget.checked)} />{t('Always when I open an account')}</label>
             </div>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
             <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}

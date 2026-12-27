@@ -131,7 +131,7 @@ pub(super) fn fetch(handle: &str, days: Option<u32>) -> Result<String, String> {
             }
         }
         return Ok(json!({
-            "handle": author["screen_name"], "name": author["name"], "followers": author["followers"],
+            "handle": author["screen_name"], "name": author["name"], "followers": author["followers"], "avatar": author["avatar_url"],
             "posts": posts, "shared": shared, "active": active,
         })
         .to_string());

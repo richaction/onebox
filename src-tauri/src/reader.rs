@@ -41,6 +41,10 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             }
         }
     }
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='icon'")?.exists([])? {
+        // Due at once, so that the subscriptions already here get their icon.
+        db.execute_batch("ALTER TABLE reader_sources ADD COLUMN icon TEXT; UPDATE reader_sources SET checked=1 WHERE checked>1")?;
+    }
     Ok(())
 }
 
@@ -67,7 +71,8 @@ pub enum Request {
     Open,
     /// The newest posts of one source or of all, before a time.
     Posts { source: Option<String>, unread: bool, before: Option<i64>, limit: u32 },
-    Put { source: String, posts: Vec<Post>, at: i64 },
+    /// `icon` is empty when the source is known to have none.
+    Put { source: String, posts: Vec<Post>, at: i64, icon: Option<String> },
     Failed { source: String, at: i64 },
     Read { ids: Vec<i64> },
     /// Everything of one source, or of all, up to a time.
@@ -125,7 +130,7 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
 fn sources(db: &Connection) -> Result<Vec<Value>> {
     db.prepare(
         "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,s.score,
-            count(p.id), coalesce(sum(p.read=0),0), max(p.at)
+            count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon
          FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id GROUP BY s.id",
     )?
     .query_map([], |r| {
@@ -135,7 +140,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
             "site": r.get::<_, Option<String>>(3)?, "added": r.get::<_, i64>(4)?, "checked": r.get::<_, i64>(5)?,
             "failed": r.get::<_, i64>(6)?, "opened": r.get::<_, Option<i64>>(7)?, "visits": r.get::<_, i64>(8)?,
             "keep": r.get::<_, bool>(9)?, "score": score, "total": r.get::<_, i64>(11)?, "unread": r.get::<_, i64>(12)?,
-            "latest": r.get::<_, Option<i64>>(13)?,
+            "latest": r.get::<_, Option<i64>>(13)?, "icon": r.get::<_, Option<String>>(14)?,
         }))
     })?
     .collect()
@@ -160,7 +165,8 @@ fn name(url: &str) -> Option<String> {
 
 pub(crate) fn subscribe(db: &Connection, url: &str, title: &str, site: Option<&str>, at: i64) -> Result<bool> {
     let web = |url: &str| url.len() <= 2000 && Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
-    if !web(url) || title.chars().count() > 300 || site.is_some_and(|site| !web(site)) {
+    let hub = url.len() <= 2000 && route(url).is_some();
+    if !(web(url) || hub) || title.chars().count() > 300 || site.is_some_and(|site| !web(site)) {
         return Err(invalid());
     }
     let id = name(url).unwrap_or_else(|| url.to_owned());
@@ -200,7 +206,12 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 .collect::<Result<Vec<_>>>()?;
             return Ok(json!(rows));
         }
-        Request::Put { source, posts, at } => return Ok(json!(put(db, &source, &posts, at)?)),
+        Request::Put { source, posts, at, icon } => {
+            if let Some(icon) = icon.filter(|icon| icon.is_empty() || (icon.starts_with("https://") && icon.len() <= 2000)) {
+                db.execute("UPDATE reader_sources SET icon=? WHERE id=?", params![icon, source])?;
+            }
+            return Ok(json!(put(db, &source, &posts, at)?));
+        }
         Request::Failed { source, at } => {
             // `checked` stays zero until the first success, which decides what counts as new.
             db.execute("UPDATE reader_sources SET failed=failed+1, checked=CASE WHEN checked=0 THEN 0 ELSE ? END WHERE id=?", params![at, source])?;
@@ -267,6 +278,8 @@ pub struct Feed {
     url: String,
     title: String,
     site: Option<String>,
+    /// A picture for the feed. Empty when there is none.
+    icon: Option<String>,
     posts: Vec<Post>,
 }
 
@@ -306,6 +319,8 @@ fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
     let web = |href: &str| base.join(href).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
     // A feed also links to itself. The other one is the site.
     let site = feed.links.iter().filter(|link| link.rel.as_deref() != Some("self")).find_map(|link| web(&link.href)).map(String::from);
+    let icon = feed.logo.or(feed.icon).and_then(|image| secure(&base.join(&image.uri).ok()?));
+    let publisher = feed.title.as_ref().map(|title| one_line(&title.content, 200)).unwrap_or_default();
     let posts = feed.entries.into_iter().take(KEPT as usize).filter_map(|entry| {
         let title = entry.title.as_ref().map(|title| one_line(&title.content, 300)).unwrap_or_default();
         let link = entry.links.iter().find(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate")).or(entry.links.first());
@@ -321,6 +336,8 @@ fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
         let images = pictures(&html, &url);
         let mut data = json!({});
         if !images.is_empty() { data["media"] = json!(images) }
+        let author = entry.authors.first().and_then(|author| author.name.as_deref()).map(|name| one_line(name, 60)).unwrap_or_default();
+        if !author.is_empty() && author != publisher && !author.contains('@') { data["author"] = json!(author) }
         if let Some(comments) = discussed { data["comments"] = json!(comments.as_str()) }
         // A date in the future would keep the post on top for good.
         let at = entry.published.or(entry.updated).map_or(now, |time| time.timestamp().as_millisecond()).min(now);
@@ -329,7 +346,7 @@ fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
     }).collect();
     let title = feed.title.map(|title| one_line(&title.content, 200)).filter(|title| !title.is_empty())
         .unwrap_or_else(|| base.host_str().unwrap_or_default().to_owned());
-    Some(Feed { url: base.to_string(), title, site, posts })
+    Some(Feed { url: base.to_string(), title, site, icon, posts })
 }
 
 /// The feeds a web page links to.
@@ -339,8 +356,56 @@ fn linked(html: &str, base: &Url) -> Vec<Url> {
         .filter_map(|link| base.join(&link.attr("href")?).ok()).take(3).collect()
 }
 
-fn fetch(address: &str) -> std::result::Result<Feed, String> {
+/// Many sites give the address of a picture without encryption, and serve it with.
+fn secure(url: &Url) -> Option<String> {
+    let mut url = url.clone();
+    if url.scheme() == "http" { url.set_scheme("https").ok()? }
+    (url.scheme() == "https" && url.as_str().len() <= 2000).then(|| url.into())
+}
+
+/// The icon a website names, or the one where it usually is.
+fn site_icon(site: &str) -> String {
+    let Ok((url, bytes)) = crate::web_page::download_feed(site) else { return String::new() };
+    let doc = Document::from(String::from_utf8_lossy(&bytes).as_ref());
+    let named = ["link[rel~='apple-touch-icon'][href]", "link[rel~='icon'][href]"].iter()
+        .find_map(|select| doc.select(select).iter().find_map(|link| secure(&url.join(&link.attr("href")?).ok()?)));
+    named.or_else(|| secure(&url.join("/favicon.ico").ok()?)).unwrap_or_default()
+}
+
+/// RSSHub makes feeds of sites that have none. Its own server turns readers away, so public ones run by others are
+/// asked, each when the one before did not answer. Checked from the reader's side in December 2026.
+const HUBS: [&str; 5] = ["https://rsshub-balancer.virworks.moe", "https://rsshub.rssforever.com", "https://rsshub.asailor.org", "https://hub.slarker.me", "https://rsshub.app"];
+/// The server that answered last.
+static HUB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The route in `rsshub://route`.
+fn route(address: &str) -> Option<&str> {
+    address.strip_prefix("rsshub://").map(|route| route.trim_matches('/')).filter(|route| !route.is_empty() && !route.contains("..") && !route.contains(char::is_whitespace))
+}
+
+fn from_hub(address: &str, route: &str, own: Option<&str>, now: i64) -> std::result::Result<Feed, String> {
+    let last = HUB.lock().ok().and_then(|hub| hub.clone());
+    let mut hubs: Vec<&str> = Vec::new();
+    for hub in own.into_iter().chain(last.as_deref()).chain(HUBS) {
+        let hub = hub.trim_end_matches('/');
+        if !hubs.contains(&hub) { hubs.push(hub) }
+    }
+    for hub in hubs {
+        let Ok((base, bytes)) = crate::web_page::download_feed(&format!("{hub}/{route}")) else { continue };
+        let Some(mut feed) = parse(&bytes, &base, now).filter(|feed| !feed.posts.is_empty()) else { continue };
+        if own != Some(hub) { if let Ok(mut last) = HUB.lock() { *last = Some(hub.to_owned()) } }
+        // The subscription is to the route, whichever server gives it.
+        feed.url = address.to_owned();
+        return Ok(feed);
+    }
+    Err("no-rsshub".into())
+}
+
+fn fetch(address: &str, hub: Option<&str>) -> std::result::Result<Feed, String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64);
+    if let Some(route) = route(address) {
+        return from_hub(address, route, hub, now);
+    }
     let (url, bytes) = crate::web_page::download_feed(address)?;
     if let Some(feed) = parse(&bytes, &url, now) {
         return Ok(feed);
@@ -355,13 +420,18 @@ fn fetch(address: &str) -> std::result::Result<Feed, String> {
     Err("no-feed".into())
 }
 
-/// Reads a feed, or the one that a web page links to.
+/// Reads a feed, or the one that a web page links to. `icon` asks for the icon of the site where the feed has none.
+/// `hub` is the reader's own RSSHub server.
 #[tauri::command]
-pub async fn reader_feed(webview: Webview, url: String) -> std::result::Result<Feed, String> {
+pub async fn reader_feed(webview: Webview, url: String, icon: bool, hub: Option<String>) -> std::result::Result<Feed, String> {
     if webview.label() != "main" {
         return Err("Unknown window".into());
     }
-    tauri::async_runtime::spawn_blocking(move || fetch(&url)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut feed = fetch(&url, hub.as_deref())?;
+        if icon && feed.icon.is_none() { feed.icon = Some(feed.site.as_deref().map(site_icon).unwrap_or_default()) }
+        Ok(feed)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize)]
@@ -460,7 +530,12 @@ mod tests {
         send(&mut db, json!({"action":"score","source":"x:a","score":{"score":70}})).unwrap();
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"A","at":9})).unwrap(), true);
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"B","at":9})).unwrap(), false);
-        assert!(send(&mut db, json!({"action":"subscribe","url":"file:///etc/passwd","title":"","at":9})).is_err());
+        assert_eq!(send(&mut db, json!({"action":"subscribe","url":"rsshub://cls/depth/1000","title":"C","at":9})).unwrap(), true);
+        for bad in ["file:///etc/passwd", "rsshub://", "rsshub://../x"] { assert!(send(&mut db, json!({"action":"subscribe","url":bad,"title":"","at":9})).is_err()) }
+        send(&mut db, json!({"action":"put","source":"rsshub://cls/depth/1000","at":DAY,"posts":[],"icon":"https://a.org/i.png"})).unwrap();
+        send(&mut db, json!({"action":"put","source":"rsshub://cls/depth/1000","at":DAY,"posts":[],"icon":"http://a.org/no.png"})).unwrap();
+        assert_eq!(send(&mut db, json!({"action":"open"})).unwrap()["sources"].as_array().unwrap().iter().find(|row| row["title"] == "C").unwrap()["icon"], "https://a.org/i.png");
+        send(&mut db, json!({"action":"remove","sources":["rsshub://cls/depth/1000"]})).unwrap();
         let open = send(&mut db, json!({"action":"open"})).unwrap();
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
         assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(100), &json!(119)));
@@ -504,7 +579,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_articles() {
-        let feed = fetch("https://news.ycombinator.com/rss").unwrap();
+        let feed = fetch("https://news.ycombinator.com/rss", None).unwrap();
         for post in feed.posts.iter().take(12) {
             let started = std::time::Instant::now();
             let text = crate::web_page::read_article(&post.url).map(|(text, _)| text);
@@ -517,10 +592,11 @@ mod tests {
     #[test]
     #[ignore]
     fn live_feeds() {
-        for url in ["https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml",
+        for url in ["https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml", "rsshub://cls/depth/1000", "rsshub://36kr/hot-list/24", "rsshub://wallstreetcn/hot",
             "https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml", "https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml"] {
-            match fetch(url) {
-                Ok(feed) => println!("{url}: {} | {} posts | {} chars | {:?}", feed.title, feed.posts.len(), feed.posts.first().map_or(0, |post| post.text.chars().count()), feed.url),
+            match fetch(url, None) {
+                Ok(feed) => println!("{url}: {} | {} posts | {} chars | {:?} | icon {:?} | {:?}", feed.title, feed.posts.len(), feed.posts.first().map_or(0, |post| post.text.chars().count()), feed.url,
+                    feed.icon.or_else(|| feed.site.as_deref().map(site_icon)), feed.posts.first().map(|post| &post.data["author"])),
                 Err(error) => println!("{url}: {error}"),
             }
         }
