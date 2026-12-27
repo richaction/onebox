@@ -425,11 +425,13 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       check: text => ({ value: text.trim().length <= 100 ? text.trim() : undefined, hint: own ? t('Leave it empty for its own name: {0}', own) : t('Leave it empty for its own name.') }) })
     if (answer !== undefined && answer !== name) await reader.rename(id, answer === own ? '' : answer).catch(() => { setNotice(t('Could not save')) })
   }
+  /** For one source, or without a name for all of them. */
   const actions = (id: string): ContextAction[] => {
+    if (!id) return [{ label: t('Refresh'), run: () => refresh() }, ...(reader.unread() ? [{ label: t('Mark all as read'), run: () => markAll() }] : [])]
     const source = names().get(id)
     if (!source) return []
     return [
-      ...(source.unread ? [{ label: t('Mark all as read'), run: () => { if (chosen() === id || !chosen()) setPosts(rows => rows.map(row => row.source === id ? { ...row, read: true } : row)); void reader.markAll(id) } }] : []),
+      ...(source.unread ? [{ label: t('Mark all as read'), run: () => markAll(id) }] : []),
       { label: t('Refresh'), run: () => void reader.refresh(id) },
       { label: t('Rename'), run: () => void rename(source) },
       ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : []),
@@ -536,12 +538,19 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </header>
   }
   const pick = (run: () => void) => () => { menu.open = false; run() }
+  const refreshing = () => chosen() ? reader.refreshing().has(chosen()!) : reader.refreshing().size > 0
+  const refresh = (id?: string) => { void (id ? reader.refresh(id) : reader.refreshAll()) }
+  function markAll(id?: string) {
+    setPosts(rows => rows.map(row => !id || row.source === id ? { ...row, read: true } : row))
+    void reader.markAll(id)
+  }
   const Heading = () => <header class="reader-entries-heading">
     <Show when={current()}>{source => <Icon source={source()} />}</Show>
     <div><h2>{current()?.name ?? t('Latest from everyone')}</h2>
       <Show when={current()}>{source => <p title={source().score?.reason || source().description || undefined}><b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b> {source().score?.reason || source().description || t('Not scored')}</p>}</Show></div>
-    <Show when={current()}>{source => <button type="button" class="reader-tool" title={t('Refresh')} data-busy={reader.refreshing().has(source().id) ? '' : undefined} disabled={reader.refreshing().has(source().id)} onClick={() => void reader.refresh(source().id)}><Glyph name="refresh" /><span>{t('Refresh')}</span></button>}</Show>
-    <button type="button" class="reader-tool" title={t('Mark all as read')} disabled={!(current()?.unread ?? reader.unread())} onClick={() => { setPosts(rows => rows.map(row => ({ ...row, read: true }))); void reader.markAll(chosen()) }}><Glyph name="done" /><span>{t('Mark all as read')}</span></button>
+    <button type="button" class="reader-tool" title={t('Refresh')} data-busy={refreshing() ? '' : undefined} disabled={refreshing()} onClick={() => refresh(chosen())}><Glyph name="refresh" /><span>{t('Refresh')}</span></button>
+    <Show when={current()}>
+    <button type="button" class="reader-tool" title={t('Mark all as read')} disabled={!current()?.unread} onClick={() => markAll(chosen())}><Glyph name="done" /><span>{t('Mark all as read')}</span></button>
     <details ref={menu} class="reader-more" onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false }}>
       <summary class="reader-tool" title={t('More')}><Glyph name="more" /><span>{t('More')}</span></summary>
       <div>
@@ -553,6 +562,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         <Show when={waiting()}><button type="button" disabled={!!reader.summarizing().size} onClick={pick(() => { setNotice(''); void write(posts()) })}>{t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
       </div>
     </details>
+    </Show>
   </header>
   return <section class="source-panel daily-news reader" onKeyDown={keys} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
@@ -581,7 +591,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <button type="button" aria-pressed={everyone() ? 'false' : 'true'} onClick={() => { setEveryone(false); remember(allKey, '0') }}>{t('Unread')}</button>
         </div>
         <div class="reader-accounts" ref={accounts} data-dragging={drag() ? '' : undefined} data-end={drag()?.before === '' ? '' : undefined}>
-          <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}>
+          <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}
+            onContextMenu={event => { event.preventDefault(); setMenuAt({ id: '', x: event.clientX, y: event.clientY }) }}>
             <span><strong>{t('Latest from everyone')}</strong></span><Show when={reader.unread()}><em>{number(reader.unread())}</em></Show>
           </button>
           <For each={listed()} keyed={row => row.id}>{row => (
@@ -598,7 +609,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </div>
       </nav>
       <div class="reader-divider"><PanelDivider label={t('Resize the list of subscriptions')} onResizing={resizing('list')} onResizeBy={resize('list')} /></div>
-      <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? ''} actions={untrack(() => actions(at.id))}
+      <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? t('Latest from everyone')} actions={untrack(() => actions(at.id))}
         close={restore => { setMenuAt(undefined); if (restore) accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`)?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller} onScroll={() => void extend()}>
         <div class="daily-body">

@@ -279,6 +279,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       else await reload()
     },
     refresh: (id: string) => lookAt([id]),
+    refreshAll: () => lookAt(untrack(rows).map(row => row.id)),
     async markRead(posts: readonly Post[]) {
       const ids = posts.filter(post => !post.read).map(post => post.id)
       if (!ids.length) return
