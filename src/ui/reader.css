@@ -98,6 +98,8 @@
 .reader-entry small i { flex: none; font-style: normal; }
 .reader-entry-text > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.42; }
 .reader-entry strong { font-size: 14.5px; font-weight: 600; }
+/* Read titles step back a little, but stay darker than the text below them. The weight stays, so that no line breaks anew. */
+.reader-entry[data-read]:not([aria-current]) strong { color: color-mix(in srgb, var(--ob-text) 72%, transparent); }
 .reader-entry-text > span > span { font-size: 13px; color: var(--ob-text-secondary); }
 .reader-entry > img { flex: none; width: 80px; height: 80px; border-radius: 10px; object-fit: cover; background: var(--ob-bg-hover); }
 .reader-entry > img[hidden] { display: none; }
