@@ -18,7 +18,40 @@ const number = (value: number) => value.toLocaleString(locale)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
 /** One post as it was published, with a summary above it when there is one. */
-function Post(props: { reader: Reader; post: ReaderPost; author?: Source; fresh: boolean; busy: boolean; show?: (id: string) => void; open: (url: string) => void }) {
+type Notes = {
+  /** Saves a post as a note and resolves to its path, or to nothing when no workspace is open. */
+  save?: (post: ReaderPost, source?: Source) => Promise<string | undefined>
+  /** Opens a saved note. Resolves to false when it is not there any more. */
+  openNote?: (path: string) => Promise<boolean>
+}
+
+function SaveNote(props: Notes & { reader: Reader; post: ReaderPost; source?: Source }) {
+  const [saving, setSaving] = createSignal(false)
+  const [issue, setIssue] = createSignal('')
+  async function save() {
+    const post = props.post
+    setSaving(true)
+    setIssue('')
+    try {
+      const path = await props.save!(post, props.source)
+      if (path) await props.reader.noted(post.id, path)
+      else setIssue(t('Open a workspace first'))
+    } catch { setIssue(t('Could not save')) } finally { setSaving(false) }
+  }
+  async function open() {
+    const { id, note } = props.post
+    if (await props.openNote?.(note!)) return
+    setIssue(t('The note is not there any more. You can save it again.'))
+    await props.reader.noted(id, null)
+  }
+  return <>
+    <button type="button" class="daily-toggle" disabled={saving()} onClick={() => void (props.post.note ? open() : save())}>
+      {saving() ? t('Saving…') : props.post.note ? t('Open the note') : t('Save as a note')}</button>
+    <Show when={issue()}><span role="status">{issue()}</span></Show>
+  </>
+}
+
+function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost; author?: Source; fresh: boolean; busy: boolean; show?: (id: string) => void; open: (url: string) => void }) {
   const post = () => props.post
   const [whole, setWhole] = createSignal(false)
   const long = () => post().text.length > 1200
@@ -49,7 +82,8 @@ function Post(props: { reader: Reader; post: ReaderPost; author?: Source; fresh:
       </div></Show>
       <Show when={post().data.quote}>{quote => <blockquote class="x-original">{quote().handle && <strong>@{quote().handle} </strong>}{quote().text}</blockquote>}</Show>
       <div class="daily-meta"><a class="daily-source" href={post().url} onClick={link}>{t('Original post')} ↗</a>
-        <Show when={post().data.comments}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show></div>
+        <Show when={post().data.comments}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show>
+        <Show when={props.save}><SaveNote reader={props.reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show></div>
     </div>
   </article>
 }
@@ -150,7 +184,7 @@ function Connect(props: { reader: Reader }) {
   </div>
 }
 
-export default function ReaderPanel(props: { reader: Reader; back: () => void; open: (url: string) => void }) {
+export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   let scroller!: HTMLDivElement
   const [chosen, setChosen] = createSignal<string>()
@@ -280,7 +314,7 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
               <label><input type="checkbox" checked={reader.auto()} onChange={event => reader.setAuto(event.currentTarget.checked)} />{t('Always when I open an account')}</label>
             </div>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
-            <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
+            <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
               busy={reader.summarizing().has(post().id)} show={show} open={open} />}</For>
             <Show when={!posts().length && !loading()}><p>{current()?.failed ? t('Could not be read lately. The account may be private, or the feed has moved.') : current()?.checked === 0 || !chosen() ? t('Posts are being fetched. They appear here one account after the other.') : t('No posts.')}</p></Show>
             <Show when={more()}><button type="button" class="ob-button" onClick={() => void load(chosen(), posts().length + page, false)}>{t('Show more')}</button></Show>

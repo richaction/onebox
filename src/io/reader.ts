@@ -40,6 +40,7 @@ export const readerStore = {
   visit: (source: string, at: number) => send({ action: 'visit', source, at }),
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
   full: (id: number, text: string) => send({ action: 'full', id, text }),
+  note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
   keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
@@ -251,6 +252,11 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
     fetching, closed,
+    /** Remembers where a post was saved, or that the note is gone. */
+    async noted(id: number, path: string | null) {
+      await readerStore.note(id, path)
+      changed()
+    },
     /** Reads one article from its own page. */
     async readWhole(post: Post) {
       await complete([post])

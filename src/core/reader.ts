@@ -17,7 +17,9 @@ export type NewPost = { key: string; url: string; title: string; text: string; a
 export type Summary = { text: string; points?: string[] }
 export type Post = NewPost & { id: number; source: string; read: boolean; summary?: Summary | null
   /** The text was read from the article itself, not from the feed. */
-  whole?: boolean }
+  whole?: boolean
+  /** Where it was saved as a note. */
+  note?: string | null }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
 export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
   opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null }

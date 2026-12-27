@@ -114,6 +114,33 @@ fn fetch(url: &Url, proxy: &Network, accept: &str, limit: u64) -> Result<(u16, O
     Ok((status, Some(redirect.to_string()).filter(|r| !r.is_empty()), body))
 }
 
+/// The part of a page that holds its story.
+fn main_content(doc: &Document) -> Selection<'_> {
+    // WeChat names the article itself.
+    let named = doc.select("#js_content");
+    if named.exists() { return named.first() }
+    let main = doc.select("main, article, [role='main']");
+    let body = doc.select("body");
+    if main.first().is("article") {
+        // Cards of related articles can come before the article itself.
+        let size = |part: &Selection| part.text().split_whitespace().map(str::len).sum::<usize>();
+        // Where they are all there is, the story stands outside of them.
+        main.iter().max_by_key(size).filter(|part| size(part) * 4 >= size(&body)).unwrap_or(body)
+    } else if main.exists() { main.first() } else { body }
+}
+
+/// Blocking. The article on a page as HTML, for a note that keeps its headings, links and pictures.
+pub(crate) fn article_html(href: &str) -> Result<(String, String), String> {
+    let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;
+    let discussion = url.host_str() == Some("news.ycombinator.com");
+    if discussion || body.starts_with(b"%PDF") || body.iter().take(1024).any(|byte| *byte == 0) {
+        return Err("网页没有可读的正文".into());
+    }
+    let doc = Document::from(String::from_utf8_lossy(&body).as_ref());
+    doc.select("script, style, noscript, template, svg, iframe, form, button, input, nav, aside, footer, [aria-hidden='true'], [hidden]").remove();
+    Ok((url.to_string(), main_content(&doc).html().to_string()))
+}
+
 /// Visible text in reading order: headings marked with #, one block per line, no scripts, menus or
 /// page chrome when the page marks its main content.
 pub(crate) fn page_text(html: &str) -> (String, String) {
@@ -121,14 +148,7 @@ pub(crate) fn page_text(html: &str) -> (String, String) {
     let title = doc.select("head meta[property='og:title']").attr("content").map(|s| s.to_string())
         .unwrap_or_else(|| doc.select("head title").text().to_string());
     doc.select("script, style, noscript, template, svg, iframe, form, button, nav, [aria-hidden='true'], [hidden]").remove();
-    let main = doc.select("main, article, [role='main']");
-    let root: Selection = if main.first().is("article") {
-        // Cards of related articles can come before the article itself.
-        let size = |part: &Selection| part.text().split_whitespace().map(str::len).sum::<usize>();
-        let body = doc.select("body");
-        // Where they are all there is, the story stands outside of them.
-        main.iter().max_by_key(size).filter(|part| size(part) * 4 >= size(&body)).unwrap_or(body)
-    } else if main.exists() { main.first() } else { doc.select("body") };
+    let root = main_content(&doc);
     let mut lines: Vec<String> = Vec::new();
     for node in root.select("h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, dt, dd, td, th, figcaption").iter() {
         // Text of nested blocks is collected from the inner element.

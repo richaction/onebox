@@ -23,6 +23,8 @@ import { createResearchNavigation } from './ui/researchNavigation'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
 import { createReader } from './io/reader'
+import type { Post, Source } from './core/reader'
+import { saveArticle } from './io/articleNotes'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import { insertSourceClip, type SourceClip } from './core/sourceClips'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
@@ -1146,6 +1148,19 @@ export default function App() {
     if (!current) return
     const folders = [current.root, ...(current.folders ?? [])]
     return folders.find(folder => nameOf(folder).toLowerCase() === 'inbox') ?? current.root
+  }
+  const saveReaderArticle = async (post: Post, source?: Source) => {
+    const root = noteRoot()
+    if (!root) return
+    const { path: saved, pictures } = await saveArticle(post, source, root)
+    refreshWorkspace()
+    void pictures.then(refreshWorkspace)
+    return saved
+  }
+  const openReaderNote = async (target: string) => {
+    if (!folderFor(target) || await desktopDocuments.version(target).catch(() => null) === null) return false
+    openFoundNote({ path: target })
+    return true
   }
   const insertClip = async (items: SourceClip[], job?: SourceDownload) => {
     const item = items[0]
@@ -2529,7 +2544,7 @@ export default function App() {
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
             <Loading>
-              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs} reader={reader}
+              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs} reader={reader} saveArticle={saveReaderArticle} openNote={openReaderNote}
                 onActivity={searchActivity} onInsert={insertClip}
                 onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
             </Loading>

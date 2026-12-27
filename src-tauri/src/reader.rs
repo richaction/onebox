@@ -30,8 +30,11 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         DELETE FROM reader_sources WHERE url IS NULL;",
     )?;
     // The article itself, for feeds that only give its beginning.
-    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name='full'")?.exists([])? {
-        db.execute_batch("ALTER TABLE reader_posts ADD COLUMN full TEXT")?;
+    // `note` is where the reader saved it.
+    for column in ["full", "note"] {
+        if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name=?")?.exists([column])? {
+            db.execute_batch(&format!("ALTER TABLE reader_posts ADD COLUMN {column} TEXT"))?;
+        }
     }
     Ok(())
 }
@@ -64,6 +67,7 @@ pub enum Request {
     Visit { source: String, at: i64 },
     Summaries { rows: Vec<Summary> },
     Full { id: i64, text: String },
+    Note { id: i64, path: Option<String> },
     Subscribe { url: String, title: String, site: Option<String>, at: i64 },
     Remove { sources: Vec<String> },
     Keep { source: String, keep: bool },
@@ -176,11 +180,12 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             }
             values.push(Sql::from(i64::from(limit.min(200))));
             let rows = db
-                .prepare(&format!("SELECT id,source,key,url,title,coalesce(full,text),at,data,summary,read,full IS NOT NULL FROM reader_posts WHERE {filter} ORDER BY at DESC, id DESC LIMIT ?"))?
+                .prepare(&format!("SELECT id,source,key,url,title,coalesce(full,text),at,data,summary,read,full IS NOT NULL,note FROM reader_posts WHERE {filter} ORDER BY at DESC, id DESC LIMIT ?"))?
                 .query_map(params_from_iter(values), |r| {
                     Ok(json!({"id": r.get::<_, i64>(0)?, "source": r.get::<_, String>(1)?, "key": r.get::<_, String>(2)?,
                         "url": r.get::<_, String>(3)?, "title": r.get::<_, String>(4)?, "text": r.get::<_, String>(5)?, "at": r.get::<_, i64>(6)?,
-                        "data": decode(r.get(7)?)?, "summary": r.get::<_, Option<String>>(8)?.map(decode).transpose()?, "read": r.get::<_, bool>(9)?, "whole": r.get::<_, bool>(10)?}))
+                        "data": decode(r.get(7)?)?, "summary": r.get::<_, Option<String>>(8)?.map(decode).transpose()?, "read": r.get::<_, bool>(9)?, "whole": r.get::<_, bool>(10)?,
+                        "note": r.get::<_, Option<String>>(11)?}))
                 })?
                 .collect::<Result<Vec<_>>>()?;
             return Ok(json!(rows));
@@ -212,6 +217,9 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         }
         Request::Full { id, text } => {
             db.execute("UPDATE reader_posts SET full=? WHERE id=?", params![text, id])?;
+        }
+        Request::Note { id, path } => {
+            db.execute("UPDATE reader_posts SET note=? WHERE id=?", params![path, id])?;
         }
         Request::Subscribe { url, title, site, at } => return Ok(json!(subscribe(db, &url, &title, site.as_deref(), at)?)),
         Request::Remove { sources } => {
@@ -276,16 +284,29 @@ fn only_link(html: &str, base: &Url) -> Option<Url> {
     base.join(&links.attr("href")?).ok().filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
+fn entry_html(entry: &feed_rs::model::Entry) -> String {
+    entry.content.as_ref().and_then(|content| content.body.clone()).or(entry.summary.as_ref().map(|summary| summary.content.clone())).unwrap_or_default()
+}
+
+/// One post as its feed gives it, with the address its links start from.
+fn from_feed(address: &str, key: &str) -> Option<Page> {
+    let (base, bytes) = crate::web_page::download_feed(address).ok()?;
+    let feed = feed_rs::parser::parse(&bytes[..]).ok()?;
+    let entry = feed.entries.into_iter().find(|entry| entry.id == key)?;
+    let url = entry.links.first().and_then(|link| base.join(&link.href).ok()).unwrap_or(base);
+    Some(Page { url: url.into(), html: entry_html(&entry) })
+}
+
 fn parse(bytes: &[u8], base: &Url, now: i64) -> Option<Feed> {
     let feed = feed_rs::parser::parse(bytes).ok()?;
     let web = |href: &str| base.join(href).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
     // A feed also links to itself. The other one is the site.
     let site = feed.links.iter().filter(|link| link.rel.as_deref() != Some("self")).find_map(|link| web(&link.href)).map(String::from);
     let posts = feed.entries.into_iter().take(KEPT as usize).filter_map(|entry| {
-        let title = entry.title.map(|title| one_line(&title.content, 300)).unwrap_or_default();
+        let title = entry.title.as_ref().map(|title| one_line(&title.content, 300)).unwrap_or_default();
         let link = entry.links.iter().find(|link| link.rel.as_deref().is_none_or(|rel| rel == "alternate")).or(entry.links.first());
         let url = link.and_then(|link| web(&link.href)).or_else(|| web(&entry.id))?;
-        let html = entry.content.and_then(|content| content.body).or(entry.summary.map(|summary| summary.content)).unwrap_or_default();
+        let html = entry_html(&entry);
         let comments = only_link(&html, &url);
         let (_, text) = crate::web_page::page_text(&format!("<article>{html}</article>"));
         let text = if comments.is_some() { String::new() } else if text.is_empty() { one_line(&html, 20_000) } else { text.chars().take(20_000).collect() };
@@ -348,6 +369,26 @@ pub async fn reader_article(webview: Webview, url: String) -> std::result::Resul
         .await.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+pub struct Page {
+    url: String,
+    html: String,
+}
+
+/// The article as HTML, to be saved as a note. A feed that has the whole text gives it cleaner than
+/// the page around it, and without asking a site that turns readers away. `feed` is left out where it does not.
+#[tauri::command]
+pub async fn reader_page(webview: Webview, url: String, feed: Option<String>, key: String) -> std::result::Result<Page, String> {
+    if webview.label() != "main" {
+        return Err("Unknown window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || match feed.and_then(|feed| from_feed(&feed, &key)) {
+        Some(page) => Ok(page),
+        None => crate::web_page::article_html(&url).map(|(url, html)| Page { url, html }),
+    })
+        .await.map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -403,7 +444,9 @@ mod tests {
         again["text"] = json!("corrected");
         send(&mut db, json!({"action":"put","source":"x:a","at":now + 4,"posts":[again]})).unwrap();
         let row = first(&mut db);
-        assert_eq!((&row["text"], &row["whole"]), (&json!("the whole article"), &json!(true)));
+        assert_eq!((&row["text"], &row["whole"], &row["note"]), (&json!("the whole article"), &json!(true), &Value::Null));
+        send(&mut db, json!({"action":"note","id":row["id"],"path":"/notes/a.md"})).unwrap();
+        assert_eq!(first(&mut db)["note"], "/notes/a.md");
         send(&mut db, json!({"action":"readAll","source":"x:a","until":now})).unwrap();
         assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9"]);
     }

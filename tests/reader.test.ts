@@ -125,6 +125,7 @@ function fakeStore(saved?: Following) {
     readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    note: async (id: number, path: string | null) => { posts.find(post => post.id === id)!.note = path },
     full: async (id: number, text: string) => { Object.assign(posts.find(post => post.id === id)!, { text, whole: true }) },
     subscribe: async (feed: { url: string; title: string }) => {
       const id = feed.url.startsWith('https://x.com/') ? 'x:' + feed.url.split('/')[3].toLowerCase() : feed.url
@@ -185,10 +186,12 @@ function mount(saved?: Following, signedIn = true) {
   })
   const host = document.body.appendChild(document.createElement('div'))
   const open = vi.fn()
+  const save = vi.fn(async (): Promise<string | undefined> => '/notes/a.md')
+  const openNote = vi.fn(async () => true)
   let reader!: Reader
   dispose = render(() => {
     reader = createReader(createAiSession())
-    return createComponent(ReaderPanel, { reader, back() {}, open })
+    return createComponent(ReaderPanel, { reader, back() {}, open, save, openNote })
   }, host)
   const press = (label: string, root: ParentNode = host) => {
     const button = [...root.querySelectorAll('button')].find(node => node.textContent!.trim().startsWith(label))
@@ -198,7 +201,7 @@ function mount(saved?: Following, signedIn = true) {
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
   const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, start, stored, timeline, feed, article, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, save, openNote, start, stored, timeline, feed, article, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
 }
 
 it('reads whom the reader follows only as a list to choose from, and posts only of the chosen', async () => {
@@ -406,6 +409,26 @@ it('reads the whole article on request, and summarizes many with one request', a
   await vi.waitFor(() => expect(host.querySelectorAll('.x-post-summary')).toHaveLength(2))
   expect(start).toHaveBeenCalledTimes(1)
   expect(article).toHaveBeenCalledTimes(3)
+})
+
+it('saves an article as a note, opens it, and offers to save it again once it is gone', async () => {
+  const { host, reader, save, openNote, press, start } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('article.x-post')).toBeTruthy())
+  const row = () => host.querySelector('article.x-post')!
+  save.mockResolvedValueOnce(undefined)
+  press('存为笔记', row())
+  await vi.waitFor(() => expect(row().textContent).toContain('请先打开一个工作区'))
+  press('存为笔记', row())
+  await vi.waitFor(() => expect(row().textContent).toContain('打开笔记'))
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: '第一篇' }), expect.objectContaining({ name: '某博客' }))
+  press('打开笔记', row())
+  await vi.waitFor(() => expect(openNote).toHaveBeenCalledWith('/notes/a.md'))
+  openNote.mockResolvedValueOnce(false)
+  press('打开笔记', row())
+  await vi.waitFor(() => expect(row().textContent).toMatch(/存为笔记.*可以重新保存/u))
+  expect(start).not.toHaveBeenCalled()
 })
 
 it('only subscribes and unsubscribes in the list of whom the reader follows', async () => {
