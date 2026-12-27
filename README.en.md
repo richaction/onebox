@@ -2,19 +2,52 @@
 
 [简体中文](README.md) · **English**
 
-[![In development](https://img.shields.io/badge/status-in_development-B56A18?style=flat-square)](#project-status)
+[![Latest release](https://img.shields.io/github/v/release/richaction/onebox?label=macOS&style=flat-square)](https://github.com/richaction/onebox/releases/latest)
 [![MIT license](https://img.shields.io/badge/license-MIT-2563EB?style=flat-square)](LICENSE)
 [![Tauri 2](https://img.shields.io/badge/desktop-Tauri_2-16847E?style=flat-square&logo=tauri&logoColor=white)](#development)
 
-Onebox is a desktop Markdown editor and local file workspace. Write notes, organize files, and preview PDFs, Office documents, images, and archives in one window. Notes are saved as `.md` or `.markdown` files on disk.
+**Onebox is a local-first workspace for reading and writing Markdown.** Follow authors, search for sources and save an article or a passage as a note. Find it later across your folders, or ask a question and follow citations back to your notes.
 
-[Project status](#project-status) · [Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Connect AI](#connect-ai) · [Development](#development)
+Notes are plain `.md` or `.markdown` files on disk. Images and videos use relative paths, so you can open the same notes in Typora or another editor. Writing, local search and file previews work without signing in.
+
+[Install](#install-on-macos) · [Subscriptions](#subscriptions) · [Search your notes](#search-your-notes) · [Edit Markdown](#markdown-editing) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
 ![Onebox demo workspace with a file tree on the left and a Markdown table in the editor](docs/screenshots/editor-workspace-en.png)
 
-## Project status
+## Install on macOS
 
-**The Markdown editor is about 70% complete.** This is an estimate of the editing experience. Writing, tables, code blocks, equations, and diagrams are available. Chinese IME input, trackpad text selection, fidelity when saving complex Markdown, and scrolling in long documents are still being refined.
+Check the chip or processor in Apple menu → About This Mac. Onebox requires macOS 12 or later.
+
+| Your Mac | Download Onebox 0.1.5 |
+| --- | --- |
+| Apple silicon (M series) | [Apple silicon DMG · 50.45 MB](https://github.com/richaction/onebox/releases/download/v0.1.5/Onebox-0.1.5-macOS-arm64.dmg) |
+| Intel processor | [Intel DMG · 52.11 MB](https://github.com/richaction/onebox/releases/download/v0.1.5/Onebox-0.1.5-macOS-x86_64.dmg) |
+
+Open the DMG and drag Onebox into Applications. Both apps are Developer ID signed and notarized by Apple. Open Onebox and drag your notes folder into the sidebar. [Release notes and checksums](https://github.com/richaction/onebox/releases/latest)
+
+## Subscriptions
+
+1. Open **Subscriptions → Subscribe**. Paste a website or an RSS, Atom or JSON Feed URL, enter an RSSHub route, or type `@` to choose an X account. Onebox reads only the accounts you subscribe to here. Your following list on X stays unchanged.
+2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read.
+3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
+
+You can specify your own RSSHub server. Operators of public servers can see which routes you request.
+
+## Search your notes
+
+Press **⌘⇧F** or choose **Search notes** in the sidebar to search filenames, headings and body text locally. Open a result to jump to a matching passage. Right-click a folder and choose **Search in this folder** to narrow the scope.
+
+| Example | Matches |
+| --- | --- |
+| `pricing strategy` | Both words anywhere in the same note |
+| `"release notes"` | The exact phrase |
+| `folder:Projects after:2026-12-01` | A path containing Projects and a modification date on or after December 1, 2026 |
+
+Choose **Ask AI** to have GPT suggest search terms for your question. Onebox searches locally, sends matching passages to GPT for an answer and checks each quote against your notes. Click a citation to compare the answer with the original passage. Right-click a note and choose **Keep from Ask AI** to exclude it from answers while keeping it searchable locally.
+
+## Backup and restore
+
+Go to **Settings → Data** to save daily news, X account records, search results, research reports and settings in a single `.onebox-backup` file. Restoring adds missing data. **Back up your Markdown files and attachments separately.** App backups exclude those files, AI chats and passwords. Onebox can rebuild the local search index from your folders.
 
 ## Features
 
@@ -31,14 +64,20 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 - **LaTeX equations.** Edit inline and standalone equations in place. Option-click to edit the LaTeX source. Right-click an equation and choose **Copy** to paste it as an image. Use the small copy button beside the equation to copy its LaTeX source. The repository includes examples of matrices, multiline derivations, piecewise functions, and equations mixed with prose.
 - **Mermaid and ECharts.** Edit Mermaid source alongside a live preview. Onebox displays syntax diagnostics and keeps the last successful preview visible. Edit ECharts configurations and see the charts in the document. Select a chart and click it again for a larger preview.
 - **Images, videos, and attachments.** Insert, drag in, or paste local attachments. In the image dialog, paste an HTTPS image URL or a public X post, then choose **Insert** to download the photos. For a post with several photos, insert just the linked one or choose to pick from all of them: every photo downloads to a staging area and appears as a thumbnail, you tick and reorder the ones to keep and insert them one per paragraph or as a grid, and the rest are discarded without touching `assets/`. Onebox uses the system HTTPS or SOCKS proxy for X requests on macOS. For public X Articles, long posts, photos, and videos, Onebox sends the post ID to FxTwitter first and tries X if needed. Standalone images default to 80% of the content width. Mermaid diagrams fit the available space. Drag an image edge to resize it and save its width with the document. Click an image to select it and click again to enlarge it. Insert and play local videos or videos from supported online links. Paste a public X video post or MP4 link in the video dialog, then choose **Insert** to download it for offline playback. A link ending in `/video/2` selects the second media item. Imported attachments live in an `assets/` directory next to the document and are referenced with relative paths.
-- **Clean up unused attachments.** Right-click the `assets` folder beside a document and choose **Clean up unused attachments…**. Onebox checks Markdown and common text files across all open workspace roots. Only direct imports whose filenames match their content hashes are listed. Select files to move to the system Trash. Onebox rechecks references before moving them. Check for uses outside the workspace or in binary documents separately.
+- **Check attachments.** Right-click a folder or Markdown file and choose **Check assets…**. Review broken references and unused files, then select the files you want to move to the Trash.
 - **Keep the original link.** Paste an HTTPS URL in the video, image or article dialog and choose **Insert original link** to add a standard Markdown link without saving a local attachment.
+
+### Video and subtitles
+
 - **Video playback.** Click the video to play or pause. Drag its edge to resize it in the document, even during playback.
 - **Video subtitles.** Use **CC** to import SRT or WebVTT, switch between Chinese, English and bilingual captions, adjust timing or export WebVTT. “Generate bilingual captions · GPT” uses an installed local engine (Whisper first, then Qwen) and translates only the subtitle text using the AI sidebar’s ChatGPT login. Video and audio stay local.
 - **Correct a subtitle.** Double-click a line to pause and edit it. For bilingual captions, choose “Retranslate line” to preview a GPT translation of just that line. Press Enter to save or Esc to cancel. Edits keep the original timing and leave Markdown unchanged. Other editors show a video link or linked poster. Keep `video.mp4.onebox-subtitles.json` beside the video when moving it.
 - **Export a video on macOS.** Right-click the video and choose **Export**. If there are no captions, Onebox copies the original file without re-encoding. Otherwise, it creates an MP4 with matching black bars above and below the picture and burns the captions into the lower bar. Export uses the language and timing set in **CC**. With **CC** off, it includes all available languages. You can track progress or cancel on the video. The original video, editable captions and Markdown stay unchanged.
 - **Subtitle plugins.** On Apple Silicon Macs, choose **CC → Local transcription · Whisper** for multilingual Whisper Small (about 198 MB installed) or **Local transcription · Qwen** for Qwen3-ASR with word alignment (about 4.5 GB). The first use asks before downloading and resumes recognition after installation. With neither installed, bilingual generation offers Whisper. Both engines run offline. You can edit the original captions before translating them.
 - **Manage plugins.** Open **Settings → Plugins** to install, repair or remove either plugin independently. Closing settings keeps the job running. Removal keeps videos and captions. Onebox pins [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and its model in the app and verifies downloads against SHA-256 hashes. Qwen uses its own [signed release feed](scripts/subtitles/qwen.json).
+
+### Import and manage media
+
 - **Import X Articles.** Paste a standalone X post URL in the document to open **Insert Article**. Confirm to import or keep the original link. You can also right-click in the body or type `/`, choose **Insert → Article**, paste the link of a public post that shares an X Article (`…/status/…`), and click Insert. The title, formatting, lists, quotes, code, formulas and every image are inserted at the cursor, with images saved to `assets/`. One undo removes the whole article. This also imports long posts, preserving the source, publication date, paragraphs, and photos.
 - **Media context menus.** Right-click an image or video to open its source or remove it from the document. Local source files stay on disk, and you can undo the edit. On macOS, images copy as image data and videos copy as files. Clicking the space to the right of a standalone image or video releases editor focus in place.
 - **Select, delete, and copy previews.** Click an image, video, Mermaid diagram, or ECharts chart to select it, then press Delete to remove it. The right-click menu also supports removal. Right-click a Mermaid diagram or ECharts chart and choose **Copy** to paste its rendered image into another app. The small copy button copies the Mermaid source or ECharts configuration.
@@ -54,7 +93,7 @@ Use **＋ Add video** or paste a supported video link. For X and Douyin posts, O
 
 - **Two layouts.** Portrait tiles, the default, crop every image to the same 3:4 upright frame, which suits portraits and phone photos; proportional rows keep each image's aspect ratio at a common row height. Choose small, medium or large tiles.
 - **Document order.** Headings become section titles and paragraphs become captions. Tables, code and other blocks show as a card that takes you to that spot in the editor.
-- **Browse and organize.** Click an image for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use **＋ Add images** to pick photos from a link. Every change can be undone and saves automatically.
+- **Browse and organize.** The gallery loads thumbnails first. Click an image for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use **＋ Add images** to pick photos from a link. Every change can be undone and saves automatically.
 - **Copy and paste.** Press ⌘V (Ctrl+V on Windows and Linux) to append clipboard images in order. Onebox stores them in `assets/`. On macOS, right-click a tile and choose **Copy image** or press ⌘C in the enlarged preview to copy the current image.
 - **Other editors are unaffected.** Gallery mode only writes a `<!--onebox:gallery-->` comment on the first line. Renderers that allow HTML, such as GitHub, Typora and Obsidian, show nothing for it, so the file stays an ordinary Markdown document with its images in order. A renderer with raw HTML switched off shows that line as text.
 
@@ -62,7 +101,7 @@ The repository includes a [gallery mode sample](examples/manual-testing/01%20%E7
 
 ### File workspace
 
-- **Manage a local folder.** Create, rename, drag, copy, cut, and paste files and folders in the workspace tree. File selections persist as folders expand or collapse.
+- **Manage a local folder.** Create, rename, drag, copy, cut, and paste files and folders in the workspace tree. File selections persist as folders expand or collapse. Onebox remembers which folders were expanded when you reopen it.
 - **Work with multiple files.** Shift-click to select a range, or Ctrl-click or ⌘-click to select individual files. The selection preview lists the files and shows image thumbnails. From there you can copy or cut the selection, or open a single file preview.
 - **Copy and paste with Finder.** On macOS, copy and paste files or folders between Finder and the Onebox workspace tree. After cutting in Onebox, use ⌥⌘V in Finder to move the items. Copying into a folder with a name conflict creates a numbered copy.
 - **Keep links valid when moving documents.** When you move Markdown files within a workspace, Onebox can move eligible local attachments with the document and update their relative links.
@@ -81,7 +120,7 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 
 ### Research
 
-Open **Research**, enter keywords and press Enter. The results show original sources. Automatic summaries and analysis are paused.
+Browse X picks and Zhihu briefs in **Daily news**, or open **Research** to look up a topic. You can browse and search without signing in to ChatGPT. Connect ChatGPT for AI summaries.
 
 - **Search.** On macOS, selected sources on X and Zhihu run in parallel, with up to 50 new results per site per run. Each Zhihu answer counts separately. Follow the sign-in prompt for a site if needed. Zhihu supports QR sign-in. Other desktop platforms support official sources.
 - **Recent searches.** Open Research from the toolbar to see a blank search field, sources and recent searches. Select a keyword to view saved results without running the search again. A background search notification opens its results directly.
@@ -91,11 +130,14 @@ Open **Research**, enter keywords and press Enter. The results show original sou
 - **Clip.** Click **Insert into MD** beside the source to save the entire result. To clip a passage, select it and choose **Insert into MD** from the right-click menu or the source bar. The editor on the right opens `Inbox/YYYY-MM-DD_keyword.md` in the workspace and appends the selection with a source link and publication date when available. Clipping downloads the source’s images, animations and available videos into the note’s attachments folder and inserts relative links. If a download fails, a warning appears and the text and source link are preserved. Edit or undo in place. The same keyword reuses that day’s note. If a workspace root is named Inbox, new notes go directly into it. Drag the divider between Research and Markdown to resize the panes. Onebox remembers the split. Without a workspace, notes go to `Onebox/Inbox` in Documents.
 - **Storage.** Each batch is saved as it arrives. The counter shows how many of the distinct results currently loaded have been saved. A local SQLite cache shared within the desktop user profile stores text, source details and preview links by permalink. Media files and temporary playback URLs stay out of the database. The main database is limited to 256 MiB. Online reading and clipping remain available when full. Clearing searches and cached results leaves Markdown notes intact.
 
+In **Settings → General → Search translation**, choose GPT or local HY-MT1.5. GPT receives the text to translate. On Apple silicon, the optional local plugin downloads about 1.5 GB on first use and works offline afterwards. If GPT fails, Onebox can use an installed local model. Local mode never switches to GPT automatically. The translation appears all at once. Select **Show original** to switch back.
+
 ### AI writing sidebar
 
 - **Edit inline.** Select text or a block and choose **AI → Edit inline** from the context menu. Enter your revision request in the document.
 - **Send a reference to the sidebar.** Choose **Send to AI Sidebar** to use the selection as context. With an empty selection, the same action clears the current reference. The plus button next to the prompt also lets you change the reference.
-- **Review suggestions.** Preview a suggested replacement or insertion in the document. Dismiss it, revise the suggestion and preview it again, or confirm it to apply the edit. Applied changes can be undone.
+- **Write into a document.** Ask AI to draft text or change specific passages. Switch to another note while it writes, then return to review the result or undo the edit.
+- **Update an existing note.** Right-click a Markdown file in the sidebar and choose **Check for updates with AI**. Verified additions appear at the top with sources. Use **Update history** to review or restore an earlier version.
 - **Switch conversations.** Use the plus button at the top of the sidebar to start a conversation. Open the title dropdown to browse, search, and switch conversations for the current document. Conversations persist until Onebox quits, and the app remembers the sidebar width.
 
 ## Screenshots
@@ -116,7 +158,7 @@ The sample files include inline equations, matrices, piecewise functions, and mu
 
 ![A Markdown document next to the AI sidebar with a quoted selection and an inline revision preview](docs/screenshots/ai-revision-en.png)
 
-The screenshot shows a sample document and conversation. The model picker is at the bottom of the sidebar, next to the usage indicator.
+The screenshot shows a sample document and conversation. The current version also supports writing responses in the background.
 
 ### PDF preview and outline
 
@@ -126,7 +168,7 @@ The screenshot shows a sample document and conversation. The model picker is at 
 
 ![Six files selected in the workspace tree with file types, thumbnails, and cut and copy buttons on the right](docs/screenshots/selection-preview-en.png)
 
-## Quick start
+## Build from source
 
 Run the development version from source. You need Git, [Bun](https://bun.com) 1.5 or newer, and a stable Rust toolchain installed through `rustup`. The commands below are for macOS. Install the Xcode command-line tools with `xcode-select --install`. Building FFmpeg on an Intel Mac also requires NASM. [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 
@@ -155,6 +197,8 @@ AI uses the system proxy settings by default. When you submit a request, Onebox 
 | Action | Shortcut or control |
 | --- | --- |
 | Open a file or workspace | ⌘O opens a file and ⌘⇧O opens a workspace |
+| Search | ⌘F in the current document, ⌘⇧F across workspace notes |
+| Formatting | ⌘D toggles strikethrough, ⌘T turns the current block into plain text |
 | Insert a block | Type `/` in the editor or open the block menu with a right-click |
 | Edit Mermaid | Click **Edit** above the diagram, then **Done** |
 | Edit an equation | Click to edit in place, or Option-click to edit the LaTeX source |
@@ -200,6 +244,7 @@ The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap
 
 ### Design and verification
 
+- [Subscription reader design](docs/%E8%AE%A2%E9%98%85%E9%98%85%E8%AF%BB%E8%AE%BE%E8%AE%A1.md) · [Workspace search design](docs/%E7%9F%A5%E8%AF%86%E5%BA%93%E4%B8%8E%E5%85%A8%E5%B1%80%E6%90%9C%E7%B4%A2%E8%AE%BE%E8%AE%A1.md)
 - [Demo files and manual test checklist](examples/manual-testing/00%20%E5%BC%80%E5%A7%8B%E6%B5%8B%E8%AF%95.md)
 - [Mermaid editing samples](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/Mermaid%20%E5%A4%9A%E5%9C%BA%E6%99%AF%E7%BC%96%E8%BE%91.md) · [Mermaid integration and stress samples](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/Mermaid%20%E8%81%94%E8%B0%83%E4%B8%8E%E5%8E%8B%E5%8A%9B%E6%A0%B7%E5%BC%A0.md) · [Equation verification](examples/manual-testing/01%20%E7%BC%96%E8%BE%91%E5%99%A8/%E5%85%AC%E5%BC%8F%E4%B8%93%E9%A1%B9%E9%AA%8C%E6%94%B6.md)
 - [Original requirements and technical design](docs/%E9%AB%98%E6%80%A7%E8%83%BD%E5%9D%97%E5%BC%8FMarkdown%E7%BC%96%E8%BE%91%E5%99%A8%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88.md)
