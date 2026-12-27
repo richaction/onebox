@@ -97,14 +97,14 @@
 .reader-entry > img[hidden] { display: none; }
 .reader-empty { display: grid; place-content: center; height: 100%; margin: 0; font-size: 14px; color: var(--ob-text-secondary); }
 
-/* The article: the headings, quotes and code of the editor, with more air between the lines. */
-.reader-page { box-sizing: content-box; max-width: 640px; margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
+/* The article is set like a note: the same type, measure and spacing, so that it looks the same once it is saved. */
+.reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
 .reader-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 2px; margin-inline: -9px; padding: 10px 0; background: var(--ob-bg); font-size: 13px; color: var(--ob-text-secondary); }
 .reader-bar > i { flex: 1; }
 .reader .reader-bar .reader-back { display: none; align-items: center; height: 30px; padding: 0 9px; font-size: 13px; color: var(--ob-text-secondary); white-space: nowrap; }
 .reader-issue { font-size: 12px; }
 .reader-page > header { margin: 26px 0 30px; }
-.reader-page > header h1 { margin: 0; font-size: calc(var(--ob-h1-size) * 1); font-weight: 700; line-height: 1.4; letter-spacing: -.01em; text-autospace: normal; text-wrap: pretty; overflow-wrap: anywhere; }
+.reader-page > header h1 { margin: 0; font-size: calc(var(--ob-h1-size) * 1); font-weight: 700; line-height: var(--ob-heading-line-height); letter-spacing: -.01em; text-autospace: normal; text-wrap: pretty; overflow-wrap: anywhere; }
 .reader-page { font-size: 16px; }
 .reader-page > header h1 a { color: inherit; text-decoration: none; }
 .reader-page > header p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 14px 0 0; font-size: 13px; line-height: 20px; color: var(--ob-text-secondary); }
@@ -135,35 +135,33 @@
 .reader .reader-toc nav:is(:hover, :focus-within) [data-level='3'] { padding-inline-start: 22px; }
 .reader-toc nav:is(:hover, :focus-within) [aria-current] { color: var(--ob-text); font-weight: 600; }
 .reader-toc small { display: block; min-width: 46px; padding-top: 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ob-text-secondary); }
-@container reading (width >= 850px) { .reader-toc { display: block; } }
+@container reading (width >= 920px) { .reader-toc { display: block; } }
 
-.reader-prose { font-size: 16px; line-height: 2; color: var(--ob-text); overflow-wrap: anywhere; text-autospace: normal; user-select: text; }
+.reader-prose { font-family: 'PingFang SC', var(--ob-font-sans); font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); color: var(--ob-text); overflow-wrap: anywhere; text-autospace: normal; user-select: text; }
 .reader-prose > :first-child { margin-top: 0; }
-.reader-prose :where(p, ul, ol, dl, blockquote, .reader-code, .reader-table, figure, details) { margin: 0 0 1.25em; }
-.reader-prose :is(h2, h3, h4, h5, h6) { margin: 2em 0 1em; font-weight: 600; line-height: var(--ob-heading-line-height); letter-spacing: -.01em; scroll-margin-top: 70px; }
+.reader-prose :where(p, ul, ol, dl, blockquote, .reader-code, .reader-table, figure, details) { margin: 0 0 calc(var(--ob-paragraph-inset) * 2); }
+.reader-prose :is(h2, h3, h4, h5, h6) { margin: calc((var(--md-heading-inset) + var(--md-paragraph-inset)) * 1rem) 0; font-weight: 600; line-height: var(--ob-heading-line-height); letter-spacing: -.01em; scroll-margin-top: 70px; }
 .reader-prose h2 { font-size: var(--ob-h2-size); }
 .reader-prose h3 { font-size: var(--ob-h3-size); }
 .reader-prose h4 { font-size: 1.125em; }
 .reader-prose h5 { font-size: 1em; }
 .reader-prose h6 { font-size: .9375em; }
-.reader-prose :is(h2, h3, h4) + :is(h3, h4, h5) { margin-top: 1em; }
-.reader-prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--ob-border); text-decoration-thickness: 1.5px; text-underline-offset: .25em; cursor: pointer; }
+.reader-prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--ob-link-underline); text-decoration-thickness: 1px; text-underline-offset: 2px; cursor: pointer; }
 .reader-prose a:hover { text-decoration-color: currentColor; }
 .reader-prose :is(strong, b) { font-weight: 600; }
-.reader-prose :is(ul, ol) { padding-inline-start: 1.6em; }
-.reader-prose li { margin: .35em 0; }
-.reader-prose li::marker { color: var(--ob-text-secondary); }
-.reader-prose li > :is(p, ul, ol) { margin: .35em 0; }
+.reader-prose ul { padding-inline-start: 1.35em; }
+.reader-prose ol { padding-inline-start: 1.6em; }
+.reader-prose li { margin: 2px 0; }
+.reader-prose li > :is(p, ul, ol) { margin: 2px 0; }
 .reader-prose dt { font-weight: 600; }
 .reader-prose dd { margin: 0 0 .7em 1.2em; }
-.reader-prose blockquote { padding: .55em .95em .55em var(--ob-quote-indent); border-inline-start: var(--ob-quote-border) solid var(--ob-quote-rail); border-start-end-radius: 6px; border-end-end-radius: 6px; background: var(--ob-quote-bg); line-height: 1.85; }
+.reader-prose blockquote { padding: .65em .85em .65em var(--ob-quote-indent); border-inline-start: var(--ob-quote-border) solid var(--ob-quote-rail); border-start-end-radius: 6px; border-end-end-radius: 6px; background: var(--ob-quote-bg); }
 .reader-prose blockquote blockquote { background: none; }
 .reader-prose blockquote > * + * { margin-top: .5em; }
 .reader-prose blockquote > p { margin-bottom: .5em; }
 .reader-prose :is(blockquote, details, td, th, li) > :last-child { margin-bottom: 0; }
 .reader-prose hr { height: 1px; margin: 2.4em 0; border: 0; background: var(--ob-border); }
-.reader-prose figure { margin-block: 1.8em; text-align: center; }
-.reader-prose figure + figure { margin-top: -.9em; }
+.reader-prose figure { margin-block: calc(var(--ob-paragraph-inset) * 2.4); text-align: center; }
 .reader-prose :is(img, video) { max-width: 100%; height: auto; border-radius: 8px; }
 .reader-prose figure :is(img, video) { display: block; max-height: 78vh; margin: 0 auto; }
 .reader-prose p img { vertical-align: middle; }

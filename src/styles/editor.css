@@ -1491,6 +1491,8 @@ body {
   font-family: 'PingFang SC', var(--ob-font-sans);
   font-size: var(--ob-font-size);
   line-height: var(--ob-line-height);
+  /* A little room between Chinese and Latin. Only shown: the text of the file has no spaces added. */
+  text-autospace: normal;
   color: var(--ob-text);
   caret-color: var(--ob-text);
   overflow-wrap: break-word;
@@ -1887,6 +1889,8 @@ body {
   border-inline-start-width: 2px;
   border-inline-start-color: color-mix(in srgb, var(--ob-quote-rail) 52%, transparent);
 }
+
+.ProseMirror :is(code, pre), .reader-prose :is(code, pre) { text-autospace: no-autospace; }
 
 /* 行内代码：Notion 的红色 #EB5757 + 暖灰底 */
 .ProseMirror code {

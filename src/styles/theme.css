@@ -5,8 +5,8 @@
     'Apple Color Emoji', Arial, sans-serif, 'Segoe UI Emoji', 'Segoe UI Symbol';
   --ob-font-size: 16px;
   --ob-line-height: 1.5;
-  --ob-paragraph-line-height: var(--md-body-leading, 1.6);
-  --ob-paragraph-inset: calc(var(--md-paragraph-inset, .375) * 1em);
+  --ob-paragraph-line-height: var(--md-body-leading, 1.8);
+  --ob-paragraph-inset: calc(var(--md-paragraph-inset, .5) * 1em);
   --ob-block-padding: 3px;
   --ob-block-margin: 1px;
   --ob-content-width: var(--md-content-width, 708px);
