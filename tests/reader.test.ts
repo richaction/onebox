@@ -372,10 +372,10 @@ it('scores subscriptions every week from what is stored, and reminds once a week
   expect(timeline.mock.calls.length).toBe(reads)
   expect(reader().sources().find(source => source.handle === 'weak')?.score).toMatchObject({ quality: 5, reason: '理由' })
   await vi.waitFor(() => expect(host.querySelector('.reader-cleanup')?.textContent).toContain('有 2 个账号'))
-  press('下周再提醒')
+  // The reminder is the only way there. Looking counts as reminded.
+  press('清理', host.querySelector('.reader-cleanup')!)
   expect(host.querySelector('.reader-cleanup')).toBeNull()
   expect(reader().cleanupDue()).toBe(0)
-  press('评分与清理')
   const names = () => [...dialog().querySelectorAll('.follow-list a strong')].map(node => node.textContent)
   expect(names()).toEqual(['Name quiet', 'Name weak'])
   expect(dialog().querySelectorAll('input:checked')).toHaveLength(0)

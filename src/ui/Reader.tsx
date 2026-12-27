@@ -502,7 +502,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       </button>
       <strong>{t('Subscriptions')}</strong>
       <span class="reader-heading-tools">
-        <button type="button" onClick={() => showSubscriptionReview(reader, props.open)}>{t('Scores and clean-up')}</button>
         <button type="button" onClick={() => setAdding(true)}>{t('＋ Subscribe')}</button>
       </span>
     </header>
