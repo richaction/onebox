@@ -39,6 +39,7 @@ it('does not repeat the title, nor who wrote it and when', () => {
   expect(html('<h1>Title</h1><h1>Part</h1><p>Text</p>')).toBe('<h2>Part</h2><p>Text</p>')
   expect(html('<p><strong><a href="https://a.b">title</a></strong></p><p>Text</p>')).toBe('<p>Text</p>')
   expect(html('<p>原创 关注前沿科技 2026-12-26 11:30 北京</p><p>正文</p>')).toBe('<p>正文</p>')
+  expect(html('<p>正文</p><p><a href="https://mp.weixin.qq.com/s">跳转微信打开</a></p>')).toBe('<p>正文</p>')
   expect(html('<p>会议在 2026-12-26 11:30 北京召开，欢迎参加</p><p>正文</p>')).toContain('会议在')
 })
 

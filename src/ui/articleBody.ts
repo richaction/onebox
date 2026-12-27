@@ -1,7 +1,7 @@
 // Shows the text of an article. It comes from the web, so nothing of its HTML is taken over: every element is
 // made here from a short list, with only the attributes that are named here.
 import { codeLanguage } from '../core/codeLanguages'
-import { byline } from '../core/reader'
+import { byline, leadsAway } from '../core/reader'
 import { t } from '../i18n'
 
 const inline = new Set(['strong', 'b', 'em', 'i', 'u', 's', 'del', 'ins', 'sub', 'sup', 'mark', 'small', 'kbd', 'q', 'cite', 'abbr', 'time'])
@@ -204,6 +204,7 @@ export function articleBody(html: string, title: string, open: (url: string) => 
   const made = parts(source)
   // What the heading above the text says already.
   while (made.length > 1 && made[0].nodeName === 'P' && !(made[0] as Element).querySelector('img') && (flat(made[0].textContent).toLowerCase() === flat(title).toLowerCase() || !flat(made[0].textContent).replace(byline, ''))) made.shift()
+  while (made.length > 1 && leadsAway.test(flat(made.at(-1)!.textContent))) made.pop()
   body.append(...made)
   return { body, highlight: () => color(codes) }
 }

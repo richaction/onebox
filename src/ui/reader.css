@@ -107,14 +107,12 @@
 
 /* The article is set like a note: the same type, measure and spacing, so that it looks the same once it is saved. */
 .reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
-.reader-bar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 2px; margin-inline: -9px; padding: 10px 0; background: var(--ob-bg); font-size: 13px; color: var(--ob-text-secondary); }
-.reader-bar > i { flex: 1; }
-.reader .reader-bar .reader-back { display: none; align-items: center; height: 30px; padding: 0 9px; font-size: 13px; color: var(--ob-text-secondary); white-space: nowrap; }
-.reader-issue { font-size: 12px; }
-.reader-page > header { margin: 26px 0 30px; }
+.reader-article-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-start: auto; }
+.reader-article-tools + .reader-heading-tools { margin-inline-start: 4px; }
+.reader-issue { overflow: hidden; font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
+.reader-page > header { margin: 40px 0 30px; }
 .reader-page > header h1 { margin: 0; font-size: calc(var(--ob-h1-size) * 1); font-weight: 700; line-height: var(--ob-heading-line-height); letter-spacing: -.01em; text-autospace: normal; text-wrap: pretty; overflow-wrap: anywhere; }
 .reader-page { font-size: 16px; }
-.reader-page > header h1 a { color: inherit; text-decoration: none; }
 .reader-page > header p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin: 14px 0 0; font-size: 13px; line-height: 20px; color: var(--ob-text-secondary); }
 .reader-page > header p > * { display: inline-flex; align-items: center; gap: 7px; }
 .reader-page > header .reader-icon { --size: 18px; }
@@ -209,7 +207,6 @@
   .reader[data-view=articles] .reader-posts { flex: 1; width: auto; border: 0; }
   .reader[data-view=articles]:not([data-reading]) .reader-reading, .reader[data-reading] .reader-posts { display: none; }
   .reader-divider-articles { display: none; }
-  .reader .reader-bar .reader-back { display: inline-flex; }
 }
 /* Too narrow for two columns: first the accounts, then what the chosen one wrote, then the article. */
 @container reader (width < 640px) {

@@ -441,7 +441,7 @@ it('lists articles, and reads one with its structure where it is chosen', async 
   expect(page().querySelector('h1')!.textContent).toBe('Story a')
   expect(entries()[0].getAttribute('aria-current')).toBe('true')
   await vi.waitFor(() => expect(store.posts.map(post => post.read)).toEqual([true, false, false]))
-  afterUiEvent(() => [...page().querySelectorAll('a')].find(link => link.textContent!.startsWith('讨论'))!.click())
+  press('讨论')
   expect(open).toHaveBeenLastCalledWith('https://hn.example/a')
   // On to the next ones by key.
   const key = (name: string) => afterUiEvent(() => page().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })))
@@ -558,8 +558,11 @@ it('saves an article as a note, opens it, and offers to save it again once it is
   await reader().subscribe('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
   afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
-  const row = () => host.querySelector('.reader-page')!
-  await vi.waitFor(() => expect(row().querySelector('.reader-prose strong')?.textContent).toBe('正文'))
+  const row = () => host.querySelector('.reader-article-tools')!
+  // The tools are there while an article is open, and none of them leads to the original.
+  expect(row().textContent).not.toContain('原文')
+  expect(host.querySelector('.reader-page a[href="https://blog.example/one"]')).toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('.reader-prose strong')?.textContent).toBe('正文'))
   noteFolder.mockReturnValueOnce(undefined)
   press('存为笔记', row())
   await vi.waitFor(() => expect(row().textContent).toContain('请先打开一个工作区'))

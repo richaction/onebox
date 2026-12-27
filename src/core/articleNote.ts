@@ -1,6 +1,6 @@
 // Turns an article into a note of its own: the title, who wrote it and where, and the text as it was published.
 import { DOMParser as NodeParser, type Node } from '@tiptap/pm/model'
-import { byline, type Post, type Source } from './reader'
+import { byline, leadsAway, type Post, type Source } from './reader'
 import { serializeMarkdown, serializeMarkdownForFile } from './markdown'
 import { schema } from './schema'
 
@@ -52,6 +52,7 @@ function tidy(html: string, base: string, title: string) {
   for (const heading of body.querySelectorAll('h1, h2')) if (flat(heading.textContent ?? '').toLowerCase() === flat(title).toLowerCase()) heading.remove()
   // Who wrote it and when stands above already.
   for (const line of [...body.querySelectorAll('p')].slice(0, 2)) if (!flat(line.textContent ?? '').replace(byline, '') && !line.querySelector('img')) line.remove()
+  for (const line of [...body.querySelectorAll('p')].slice(-2)) if (leadsAway.test(flat(line.textContent ?? ''))) line.remove()
   return body
 }
 

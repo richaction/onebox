@@ -164,6 +164,8 @@ export const cleanup = (sources: readonly Source[]) => sources.filter(row => row
 
 /** The line WeChat puts above an article: 原创 name 2026-12-26 11:30 place. */
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
+/** A line that only leads to the original. Feeds made from WeChat end with one. */
+export const leadsAway = /^(?:跳转微信打开|阅读原文|查看原文|原文链接)$/
 /** The beginning of a post for a list, without its title and marks. */
 export function opening(post: Post, most = 160) {
   const text = (post.summary?.text ?? post.text).replace(/^#{1,6} /gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(byline, '').replace(/^[（(]本文作者为[^）)]{1,60}[）)]\s*/, '')
