@@ -1218,7 +1218,6 @@ export const zhCN = {
   'That did not work. Try again.': '没有成功，请重试。',
   'Exported {0} subscriptions. Import the file on the other computer.': '已导出 {0} 个订阅。在另一台电脑上导入这个文件即可。',
   'Added {0} of {1}. The others were here already.': '已添加 {0} 个，文件里共 {1} 个，其余的已经订阅过。',
-  'Order by latest update': '恢复按更新排序',
   'Address or name': '链接或账号',
   'Looking it up…': '正在查找…',
   'Subscribe to {0}': '订阅 {0}',

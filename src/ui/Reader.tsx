@@ -466,9 +466,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       ...(source.unread ? [{ label: t('Mark all as read'), run: () => markAll(id) }] : []),
       { label: t('Refresh'), run: () => void reader.refresh(id) },
       { label: t('Rename'), run: () => void rename(source) },
-      { label: source.keep ? t('Undo keep') : t('Keep'), run: () => void reader.keep(id, !source.keep) },
-      ...(chosen() === id && waiting() ? [{ label: t('Summarize {0} posts with GPT', Math.min(12, waiting())), run: () => { setNotice(''); void write(posts()) } }] : []),
-      ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : []),
       { label: t('Unsubscribe'), separator: true, run: () => void leave(source) },
     ]
   }

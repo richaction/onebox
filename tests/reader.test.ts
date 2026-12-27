@@ -508,7 +508,9 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
   choose(1, '取消订阅')
   sure()
   await vi.waitFor(() => expect(order()).toEqual(['c', 'b']))
-  choose(0, '恢复按更新排序')
+  afterUiEvent(() => rows()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  expect(menu().map(button => button.textContent)).toEqual(['全部标为已读', '刷新', '重命名', '取消订阅'])
+  await reader().order([])
   await vi.waitFor(() => expect(order()).toEqual(['b', 'c']))
 })
 
