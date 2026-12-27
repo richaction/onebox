@@ -15,7 +15,8 @@
   gap: 4px;
   white-space: nowrap;
 }
-.source-search-toggle { margin-inline-start: 4px; }
+/* Only the first takes the free space, so that all of them stand together at the end. */
+:is(.source-search-toggle, .reader-toggle) { margin-inline-start: 4px; }
 :is(.source-search-toggle, .daily-news-toggle):hover { color: var(--ob-text); background: var(--ob-bg-hover); }
 :is(.source-search-toggle, .daily-news-toggle) svg { pointer-events: none; }
 :is(.source-search-toggle, .daily-news-toggle)[aria-expanded="true"] { background: var(--ob-bg-active); }
