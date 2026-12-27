@@ -29,7 +29,7 @@ export function FollowingNotice(props: { reader: Reader }) {
   }
   return <>
     <Show when={mine.problem() && signInSite(mine.problem())}>
-      <SignInPrompt site="x" reason={t('Sign in to X so that Onebox can read whom you follow.')} onDone={() => void mine.connect()} />
+      <SignInPrompt site="x" reason={t('Sign in to X so that Onebox can read whom you follow.')} onDone={() => void mine.sync()} />
     </Show>
     <Show when={message()}>{text => <p class="daily-info" role="alert">{text()}</p>}</Show>
   </>
@@ -49,65 +49,76 @@ function details(account: Source) {
   return parts.join(' · ')
 }
 
-function Review(props: { reader: Reader; open: (url: string) => void; close: () => void }) {
+/** `x` shows whom the reader follows on X, to choose subscriptions from or to leave them there. Otherwise it is about the subscriptions, and X is not touched. */
+function Review(props: { reader: Reader; x: boolean; open: (url: string) => void; close: () => void }) {
   const mine = untrack(() => props.reader.x)
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set())
   const [asking, setAsking] = createSignal(false)
-  const [chosen, setChosen] = createSignal<Advice>()
+  const [chosen, setChosen] = createSignal<Advice | undefined>(untrack(() => props.x) ? 'keep' : undefined)
   const reader = untrack(() => props.reader)
+  const x = untrack(() => props.x)
+  const all = x ? reader.followed : reader.sources
+  const subscribed = createMemo(() => new Set(reader.sources().map(row => row.id)))
+  const [adding, setAdding] = createSignal<ReadonlySet<string>>(new Set())
+  const [problem, setProblem] = createSignal('')
+  const add = async (row: Source) => {
+    setAdding(ids => new Set([...ids, row.id]))
+    setProblem('')
+    try { await reader.subscribe(row.page) } catch { setProblem(t('Could not subscribe to {0}. Try again.', row.name)) }
+    setAdding(ids => new Set([...ids].filter(id => id !== row.id)))
+  }
   // The weakest first where the reader may want to leave, the best first where they stay.
-  const sorted = createMemo(() => new Map(groups.map(({ advice }) => [advice, reader.sources().filter(row => row.advice === advice)
+  const sorted = createMemo(() => new Map(groups.map(({ advice }) => [advice, all().filter(row => row.advice === advice)
     .sort((a, b) => ((a.score?.score ?? 0) - (b.score?.score ?? 0)) * (advice === 'keep' ? -1 : 1) || (a.score?.latest ?? 0) - (b.score?.latest ?? 0))])))
   const shown = createMemo(() => groups.find(group => group.advice === chosen()) ?? groups.find(group => sorted().get(group.advice)?.length) ?? groups[0])
   const rows = () => sorted().get(shown().advice) ?? []
-  const chosenRows = createMemo(() => reader.sources().filter(row => picked().has(row.id)))
-  const names = () => chosenRows().flatMap(row => row.handle ?? [])
-  const feeds = () => chosenRows().filter(row => !row.handle)
+  const chosenRows = createMemo(() => all().filter(row => picked().has(row.id)))
+  const names = () => x ? chosenRows().flatMap(row => row.handle ?? []) : []
   const pick = (id: string, on: boolean) => setPicked(old => {
     const next = new Set(old)
     if (on) next.add(id)
     else next.delete(id)
     return next
   })
-  const measured = () => reader.sources().filter(row => row.score && row.score.state !== 'unreadable').length
+  const measured = () => all().filter(row => row.score && row.score.state !== 'unreadable').length
   const busy = () => !!mine.work()
   const open = () => mine.list()?.scores.filter(row => row.open).length ?? 0
   const link = (page: string) => (event: MouseEvent) => { event.preventDefault(); props.close(); props.open(page) }
   const leave = () => {
     const now = names().slice(0, unfollowLimit)
     setAsking(false)
-    const gone = feeds().map(row => row.id)
-    if (gone.length) void reader.unsubscribe(gone)
     // What could not be left stays ticked.
-    if (now.length) void mine.unfollow(now)
+    if (x) void mine.unfollow(now)
+    else void reader.unsubscribe(chosenRows().map(row => row.id))
   }
   return <>
     <div class="follow-status">
       <span role="status">
-        <Show when={mine.work()} fallback={t('{0} accounts, {1} with a result for the past week', number(reader.sources().length), number(measured()))}>
+        <Show when={mine.work()} fallback={t('{0} accounts, {1} with a result for the past week', number(all().length), number(measured()))}>
           {work => <>{work().kind === 'list' ? t('Reading your following list: {0}', number(work().done))
             : work().kind === 'scores' ? t('Scoring {0} of {1}. You can close this window.', number(work().done), number(work().total ?? 0))
               : t('Unfollowing {0} of {1}. Keep Onebox open.', number(work().done), number(work().total ?? 0))}</>}
         </Show>
       </span>
-      <Show when={busy()} fallback={<>
-        <button type="button" onClick={() => void mine.connect()}>{t('Update list from X')}</button>
+      <Show when={x}><Show when={busy()} fallback={<>
+        <button type="button" onClick={() => void mine.sync()}>{t('Update list from X')}</button>
         <button type="button" onClick={() => void mine.rate(true)}>{t('Score again')}</button>
       </>}>
         <Show when={mine.work()?.kind !== 'list'}><button type="button" onClick={mine.stop}>{t('Stop')}</button></Show>
-      </Show>
+      </Show></Show>
     </div>
-    <FollowingNotice reader={reader} />
-    <Show when={open()}>{count => <p class="daily-info" role="status">{t('{0} accounts are scored by numbers alone, because GPT was not available. None of them is suggested for removal. GPT adds its part once ChatGPT is signed in.', number(count()))}</p>}</Show>
+    <Show when={x}><FollowingNotice reader={reader} /></Show>
+    <Show when={problem()}><p class="daily-info" role="alert">{problem()}</p></Show>
+    <Show when={x && open()}>{count => <p class="daily-info" role="status">{t('{0} accounts are scored by numbers alone, because GPT was not available. None of them is suggested for removal. GPT adds its part once ChatGPT is signed in.', number(count()))}</p>}</Show>
     <nav class="follow-groups">
       <For each={groups}>{group =>
         <button type="button" aria-pressed={shown().advice === group.advice ? 'true' : 'false'} disabled={!sorted().get(group.advice)?.length}
-          onClick={() => setChosen(group.advice)}>{group.label} <span>{sorted().get(group.advice)?.length ?? 0}</span></button>
+          onClick={() => setChosen(group.advice)}>{group.label} <span>{number(sorted().get(group.advice)?.length ?? 0)}</span></button>
       }</For>
     </nav>
     <div class="follow-hint">
       <span>{shown().hint}</span>
-      <Show when={rows().length && shown().advice !== 'keep'}>
+      <Show when={rows().length && shown().advice !== 'keep' && !x}>
         <button type="button" onClick={() => {
           const all = rows().every(row => picked().has(row.id))
           setPicked(old => {
@@ -122,7 +133,7 @@ function Review(props: { reader: Reader; open: (url: string) => void; close: () 
       <For each={rows()} keyed={row => row.id}>{row => {
         const state = () => mine.leaving()[(row().handle ?? '').toLowerCase()]
         return <li>
-          <input type="checkbox" aria-label={row().handle ? t('Unfollow @{0}', row().handle) : t('Unsubscribe from {0}', row().name)} checked={picked().has(row().id)} disabled={mine.work()?.kind === 'unfollow'}
+          <input type="checkbox" aria-label={x ? t('Unfollow @{0}', row().handle) : t('Unsubscribe from {0}', row().name)} checked={picked().has(row().id)} disabled={mine.work()?.kind === 'unfollow'}
             onChange={event => pick(row().id, event.currentTarget.checked)} />
           <b class="x-score" data-level={row().score?.score === undefined ? '' : row().score!.score! >= 60 ? 'high' : row().score!.score! < 40 ? 'low' : ''}>{row().score?.score ?? '–'}</b>
           <div>
@@ -130,9 +141,12 @@ function Review(props: { reader: Reader; open: (url: string) => void; close: () 
             <Show when={row().score?.reason || row().description}>{text => <p>{text()}</p>}</Show>
             <span>{details(row())}</span>
           </div>
-          <Show when={state()} fallback={
-            <button type="button" class="ob-button" onClick={() => { const keep = !row().keep; void reader.keep(row(), keep); if (keep) pick(row().id, false) }}>
+          <Show when={state()} fallback={<Show when={x} fallback={
+            <button type="button" class="ob-button" onClick={() => { const keep = !row().keep; void reader.keep(row().id, keep); if (keep) pick(row().id, false) }}>
               {row().keep ? t('Undo keep') : t('Keep')}</button>}>
+            <button type="button" class="ob-button" disabled={adding().has(row().id) || subscribed().has(row().id)} onClick={() => void add(row())}>
+              {subscribed().has(row().id) ? t('Subscribed') : adding().has(row().id) ? t('Adding…') : t('Subscribe')}</button>
+          </Show>}>
             {value => <span class="x-settled" data-state={value()}>{states[value()]}</span>}
           </Show>
         </li>
@@ -142,11 +156,11 @@ function Review(props: { reader: Reader; open: (url: string) => void; close: () 
       <Show when={asking()} fallback={<>
         <button type="button" class="ob-button" onClick={props.close}>{t('Close')}</button>
         <button type="button" class="ob-button ob-button-primary" disabled={!chosenRows().length || busy()} onClick={() => setAsking(true)}>
-          {chosenRows().length ? t('Remove {0}…', chosenRows().length) : t('Remove…')}</button>
+          {x ? chosenRows().length ? t('Unfollow {0} on X…', chosenRows().length) : t('Unfollow on X…') : chosenRows().length ? t('Unsubscribe from {0}…', chosenRows().length) : t('Unsubscribe…')}</button>
       </>}>
         <p class="follow-confirm" role="alert">
-          <Show when={feeds().length}><strong>{t('Unsubscribe from {0} feeds?', feeds().length)}</strong>{' '}{feeds().map(row => row.name).join(', ')}{' '}</Show>
-          <Show when={names().length}>
+          <Show when={x} fallback={<><strong>{t('Unsubscribe from {0} accounts?', chosenRows().length)}</strong>{' '}{chosenRows().map(row => row.name).join(', ')}
+            <span>{t('They leave Onebox with their posts. Whom you follow on X stays as it is.')}</span></>}>
             <strong>{t('Unfollow {0} accounts on X?', Math.min(names().length, unfollowLimit))}</strong>{' '}
             {names().slice(0, unfollowLimit).map(name => '@' + name).join(' ')}
             <span>{t('This changes your X account and cannot be undone here. Onebox presses X\'s own button for one account after another, with pauses. X does not allow bulk unfollowing by tools and may restrict accounts that do it often.')}
@@ -154,20 +168,25 @@ function Review(props: { reader: Reader; open: (url: string) => void; close: () 
           </Show>
         </p>
         <button type="button" class="ob-button" onClick={() => setAsking(false)}>{t('Cancel')}</button>
-        <button type="button" class="ob-button follow-leave" disabled={busy()} onClick={leave}>{names().length ? t('Unfollow') : t('Unsubscribe')}</button>
+        <button type="button" class="ob-button follow-leave" disabled={busy()} onClick={leave}>{x ? t('Unfollow') : t('Unsubscribe')}</button>
       </Show>
     </footer>
   </>
 }
 
-/** Shows how the subscriptions did lately. The reader picks which ones to leave. */
-export function showSubscriptionReview(reader: Reader, open: (url: string) => void) {
-  const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: t('Scores and clean-up'),
-    description: t('Scores the past seven days: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. You decide who stays.'),
+function show(reader: Reader, x: boolean, open: (url: string) => void) {
+  const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: x ? t('Choose from whom you follow on X') : t('Scores and clean-up'),
+    description: x ? t('Only accounts you subscribe to here are read. The scores are of the day you asked for them.')
+      : t('Scores the past seven days, or thirty for feeds: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. You decide who stays.'),
     onClose: () => dialog.close() })
   footer.remove()
-  const dispose = render(() => <Review reader={reader} open={open} close={() => dialog.close()} />, body)
+  const dispose = render(() => <Review reader={reader} x={x} open={open} close={() => dialog.close()} />, body)
   dialog.onclose = () => { dispose(); dialog.remove() }
   document.body.append(dialog)
   dialog.showModal()
 }
+
+/** Shows how the subscriptions did lately. The reader picks which ones to leave. */
+export const showSubscriptionReview = (reader: Reader, open: (url: string) => void) => show(reader, false, open)
+/** Shows whom the reader follows on X, the best first, to subscribe to some of them. */
+export const showFollowedOnX = (reader: Reader, open: (url: string) => void) => show(reader, true, open)

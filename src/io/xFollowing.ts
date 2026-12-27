@@ -40,7 +40,6 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
   const [leaving, setLeaving] = createSignal<Record<string, Leaving>>({})
   let disposed = false
   let stopped = false
-  let retried = 0
   let changes: Promise<unknown> = Promise.resolve()
 
   const key = (handle: string) => handle.toLowerCase()
@@ -80,10 +79,6 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     flush()
     changes = changes.then(() => connect.store(next))
     await changes
-  }).then(done => {
-    // The posts for the current brief come first. The scores follow with the next tick.
-    if (done) retried = 0
-    return done
   })
 
   async function read(handles: readonly string[], step: () => void) {
@@ -167,19 +162,10 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     })
   }
 
-  /** Called with every tick: what GPT still has to judge, the weekly scores, and another try for accounts that could not be read. */
+  /** Called now and then: lets GPT judge what it could not when the reader asked for the scores. */
   function tend() {
     const current = untrack(list)
-    if (!current || untrack(work)) return
-    if (session.state() === 'ready' && unjudged(current).length && Date.now() - judgedAt >= retryAfter) return void complete()
-    const due = scoresDue(current, Date.now(), retryAfter)
-    if (!due.length) return
-    const known = new Map(current.scores.map(row => [key(row.handle), row]))
-    const again = due.every(handle => known.get(key(handle))?.state === 'unreadable' || known.get(key(handle))?.tried)
-    // Accounts that are private or gone never answer. Do not ask for them all day.
-    if (again && retried >= 4) return
-    retried = again ? retried + 1 : 0
-    void rate()
+    if (current && !untrack(work) && session.state() === 'ready' && unjudged(current).length && Date.now() - judgedAt >= retryAfter) void complete()
   }
 
   /** Leaves the chosen accounts on X, one after the other, and stops at the first sign of trouble. */

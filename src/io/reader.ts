@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, dueSources, feedUrl, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
+import { cleanup, cleanupEvery, dueSources, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, timelineOf, xHandle, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
 import type { Timeline } from '../core/xBrief'
 import { scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
@@ -14,7 +14,7 @@ import { createXFollowing } from './xFollowing'
 const cleanupKey = 'onebox.reader.cleanup'
 const summarizeKey = 'onebox.reader.summarize'
 const parallel = 4
-/** Sources looked at per minute. All of some 450 accounts get their turn within half an hour of opening the app. */
+/** Sources looked at per minute. */
 const perTick = 16
 const fresh = 15 * 60000
 /** Blogs write less often than people post. */
@@ -38,7 +38,7 @@ export const readerStore = {
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
-  keep: (source: string, keep: boolean, at: number) => send({ action: 'keep', source, keep, at }),
+  keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
   score: (source: string, score: WeekScore) => send({ action: 'score', source, score }),
 }
 
@@ -62,16 +62,12 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
   let running = false
   let disposed = false
   const x = createXFollowing(session, {
-    timeline: async (handle, days) => {
-      const text = await xSource.timeline(handle, days)
-      // The weekly look brings posts along that need not be fetched again.
-      await keepTimeline(handle, JSON.parse(text)).catch(() => {})
-      return text
-    },
+    timeline: xSource.timeline,
     store: async list => { if (xStore.enabled()) await xStore.following(list).catch(() => { setFailed(true) }) },
-    left: handle => { dropPick(handle); void forget([xId(handle)]) },
+    left: dropPick,
   })
-  const sources = createMemo(() => sourcesOf(rows(), x.list(), now()))
+  const sources = createMemo(() => sourcesOf(rows(), now()))
+  const followed = createMemo(() => followedOf(x.list(), now()))
 
   async function reload() {
     try {
@@ -96,8 +92,7 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
   }
 
   /** Whether a source is still subscribed to. It may have been removed while its posts were on their way. */
-  const wanted = (id: string) => id.startsWith('x:') ? !!untrack(x.list)?.accounts.some(row => xId(row.handle) === id) : untrack(rows).some(row => row.id === id)
-  const keepTimeline = async (handle: string, timeline: Timeline) => { if (wanted(xId(handle))) await readerStore.put(xId(handle), postsOf(timeline), Date.now()) }
+  const wanted = (id: string) => untrack(rows).some(row => row.id === id)
 
   /** Looks at one source now. Resolves to whether that worked. */
   async function look(id: string) {
@@ -106,11 +101,8 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
     flush()
     try {
       const handle = id.startsWith('x:') ? id.slice(2) : undefined
-      if (handle) await keepTimeline(handle, JSON.parse(await xSource.timeline(handle)))
-      else {
-        const { posts } = await readerSource.feed(id)
-        if (wanted(id)) await readerStore.put(id, posts, Date.now())
-      }
+      const posts = handle ? postsOf(JSON.parse(await xSource.timeline(handle))) : (await readerSource.feed(id)).posts
+      if (wanted(id)) await readerStore.put(id, posts, Date.now())
       return true
     } catch {
       if (wanted(id)) await readerStore.failed(id, Date.now()).catch(() => {})
@@ -129,22 +121,21 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
     changed()
   }
 
-  /** Scores feeds once a week like accounts, over a month, because they publish less often. */
-  async function scoreFeeds() {
+  /** Scores the subscriptions once a week from their stored posts: accounts by the past week, feeds by a month, because they publish less often. */
+  async function scoreSources() {
     const at = Date.now()
-    const due = untrack(sources).filter(row => row.url && row.checked && row.total && at - (row.score?.at ?? 0) >= cleanupEvery).slice(0, 40)
+    const due = untrack(sources).filter(row => row.checked && row.total && at - (row.score?.at ?? 0) >= cleanupEvery).slice(0, 40)
     if (!due.length || !await session.check() || disposed) return
-    const timelines = await Promise.all(due.map(async (row): Promise<Timeline> => ({ handle: row.id, name: row.name,
-      posts: (await readerStore.posts({ source: row.id, unread: false, limit: 40 })).map(post => ({ id: post.key, at: post.at, text: [post.title, post.text].filter(Boolean).join('. ') })) })))
-    const asked = judgeInput(timelines, at, feedSpan / 86400000)
-    if (!asked.length && !timelines.length) return
+    const timelines = await Promise.all(due.map(async row => ({ row, timeline: timelineOf(row, await readerStore.posts({ source: row.id, unread: false, limit: 60 })) })))
+    const span = (row: { handle?: string }) => row.handle ? cleanupEvery : feedSpan
+    const asked = timelines.flatMap(({ row, timeline }) => judgeInput([timeline], at, span(row) / 86400000))
     try {
       // Public posts only. Neither who subscribes to them nor what was read is sent.
-      const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ name, posts }, i) => ({ id: i + 1, handle: name, posts })) }),
+      const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ handle, name, followers, posts }, i) => ({ id: i + 1, handle: handle.includes('/') ? name : '@' + handle, followers, posts })) }),
         await preferredModel(), AbortSignal.timeout(240000)), asked) : new Map()
-      for (const timeline of timelines) {
-        const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()), undefined, feedSpan)
-        await readerStore.score(timeline.handle, score)
+      for (const { row, timeline } of timelines) {
+        const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()), undefined, span(row))
+        await readerStore.score(row.id, score)
       }
       await reload()
     } catch (error) { session.report(error) }
@@ -164,7 +155,7 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
       x.tend()
       if (Date.now() - scoredAt >= 3600000) {
         scoredAt = Date.now()
-        await scoreFeeds()
+        await scoreSources()
       }
     } finally { running = false }
   }
@@ -206,16 +197,8 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
 
   const weak = createMemo(() => cleanup(sources()))
   return {
-    sources, changes, failed, refreshing, summarizing, auto, gpt: session.state,
-    x: { ...x,
-      /** Reads the list from X, and forgets accounts that left it. */
-      connect: async () => {
-        if (!await x.sync()) return
-        const listed = new Set(untrack(x.list)!.accounts.map(row => xId(row.handle)))
-        const gone = untrack(rows).filter(row => row.id.startsWith('x:') && !listed.has(row.id)).map(row => row.id)
-        if (gone.length) await forget(gone)
-        void tick()
-      } },
+    sources, followed, changes, failed, refreshing, summarizing, auto, gpt: session.state,
+    x,
     unread: () => sources().reduce((sum, row) => sum + row.unread, 0),
     /** Accounts to clean up, once a week. */
     cleanupDue: () => now() - asked() >= cleanupEvery ? weak().length : 0,
@@ -242,8 +225,22 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
       await reload()
       changed()
     },
-    /** Finds the feed behind an address and subscribes to it. */
+    /** Subscribes to an X account, or to the feed behind an address. */
     async subscribe(address: string) {
+      const handle = xHandle(address)
+      if (handle) {
+        const known = untrack(followed).find(row => row.id === xId(handle))
+        const timeline: Timeline | undefined = known ? undefined : JSON.parse(await xSource.timeline(handle))
+        const title = known?.name ?? timeline?.name ?? handle
+        const added = await readerStore.subscribe({ url: 'https://x.com/' + (known?.handle ?? timeline?.handle ?? handle), title }, Date.now())
+        if (added && timeline) await readerStore.put(xId(handle), postsOf(timeline), Date.now())
+        // The score of the following list holds until the next weekly one.
+        if (added && known?.score) await readerStore.score(xId(handle), known.score)
+        await reload()
+        if (added && known) void lookAt([xId(handle)])
+        changed()
+        return { id: xId(handle), title, added }
+      }
       const url = feedUrl(address)
       if (!url) throw new Error('no-feed')
       const feed = await readerSource.feed(url)
@@ -253,10 +250,10 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
       changed()
       return { id: feed.url, title: feed.title, added }
     },
-    unsubscribe: (ids: string[]) => forget(ids.filter(id => !id.startsWith('x:'))),
-    async keep(source: { id: string; handle?: string }, keep: boolean) {
-      if (source.handle) return x.keep(source.handle, keep)
-      await readerStore.keep(source.id, keep, Date.now())
+    /** Ends subscriptions in Onebox. Nothing changes on X. */
+    unsubscribe: forget,
+    async keep(id: string, keep: boolean) {
+      await readerStore.keep(id, keep)
       await reload()
     },
   }

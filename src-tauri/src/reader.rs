@@ -1,8 +1,9 @@
-//! Subscriptions, read account by account: RSS and Atom feeds, and the accounts the reader follows on X.
-//! X accounts are sources named `x:<handle>`, feeds are named by their address.
+//! Subscriptions, read account by account: RSS and Atom feeds, and X accounts the reader chose.
+//! X accounts are sources named `x:<handle>`, feeds are named by their address. Following someone on X
+//! is no subscription: a source exists only once the reader has subscribed to it.
 use crate::news_store::{connect, decode, following, invalid};
 use dom_query::Document;
-use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, Result};
+use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{Manager, Url, Webview};
@@ -24,7 +25,9 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             data TEXT NOT NULL, summary TEXT, read INTEGER NOT NULL DEFAULT 0, UNIQUE(source,key)
         );
         CREATE INDEX IF NOT EXISTS reader_by_time ON reader_posts(source,at);
-        CREATE INDEX IF NOT EXISTS reader_unread ON reader_posts(at) WHERE read=0;",
+        CREATE INDEX IF NOT EXISTS reader_unread ON reader_posts(at) WHERE read=0;
+        -- For a day, everyone followed on X was taken in without being asked for.
+        DELETE FROM reader_sources WHERE url IS NULL;",
     )
 }
 
@@ -57,7 +60,7 @@ pub enum Request {
     Summaries { rows: Vec<Summary> },
     Subscribe { url: String, title: String, site: Option<String>, at: i64 },
     Remove { sources: Vec<String> },
-    Keep { source: String, keep: bool, at: i64 },
+    Keep { source: String, keep: bool },
     Score { source: String, score: Value },
 }
 
@@ -67,18 +70,12 @@ pub struct Summary {
     summary: Value,
 }
 
-fn known(db: &Connection, source: &str, at: i64) -> Result<()> {
-    if !(source.starts_with("x:") && source.len() <= 17 || source.starts_with("https://") || source.starts_with("http://")) {
-        return Err(invalid());
-    }
-    db.prepare_cached("INSERT OR IGNORE INTO reader_sources(id,added) VALUES(?,?)")?.execute(params![source, at])?;
-    Ok(())
-}
-
 fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usize> {
     let tx = db.transaction()?;
-    known(&tx, source, at)?;
-    let checked: i64 = tx.query_row("SELECT checked FROM reader_sources WHERE id=?", [source], |r| r.get(0))?;
+    // Removed while its posts were on their way.
+    let Some(checked) = tx.query_row("SELECT checked FROM reader_sources WHERE id=?", [source], |r| r.get::<_, i64>(0)).optional()? else {
+        return Ok(0);
+    };
     let mut fresh = 0;
     for post in posts {
         if post.key.is_empty() || !(post.url.starts_with("https://") || post.url.starts_with("http://")) {
@@ -127,7 +124,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
 
 /// The subscribed feeds, for a backup.
 pub(crate) fn feeds(db: &Connection) -> Result<Vec<Value>> {
-    db.prepare("SELECT url,title,site,added,keep FROM reader_sources WHERE url IS NOT NULL ORDER BY added,id")?
+    db.prepare("SELECT url,title,site,added,keep FROM reader_sources ORDER BY added,id")?
         .query_map([], |r| {
             Ok(json!({"url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 "site": r.get::<_, Option<String>>(2)?, "added": r.get::<_, i64>(3)?, "keep": r.get::<_, bool>(4)?}))
@@ -135,16 +132,24 @@ pub(crate) fn feeds(db: &Connection) -> Result<Vec<Value>> {
         .collect()
 }
 
+/// An X profile is known by its handle, whatever its spelling. Everything else is a feed with its own address.
+fn name(url: &str) -> Option<String> {
+    let parsed = Url::parse(url).ok().filter(|url| url.scheme() == "https" && url.host_str() == Some("x.com"))?;
+    let handle = parsed.path().trim_matches('/');
+    (!handle.is_empty() && handle.len() <= 15 && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then(|| format!("x:{}", handle.to_lowercase()))
+}
+
 pub(crate) fn subscribe(db: &Connection, url: &str, title: &str, site: Option<&str>, at: i64) -> Result<bool> {
     let web = |url: &str| url.len() <= 2000 && Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
     if !web(url) || title.chars().count() > 300 || site.is_some_and(|site| !web(site)) {
         return Err(invalid());
     }
-    Ok(db.execute("INSERT OR IGNORE INTO reader_sources(id,url,title,site,added) VALUES(?1,?1,?2,?3,?4)", params![url, title, site, at])? > 0)
+    let id = name(url).unwrap_or_else(|| url.to_owned());
+    Ok(db.execute("INSERT OR IGNORE INTO reader_sources(id,url,title,site,added) VALUES(?1,?2,?3,?4,?5)", params![id, url, title, site, at])? > 0)
 }
 
 pub(crate) fn keep(db: &Connection, source: &str, keep: bool) -> Result<()> {
-    db.execute("UPDATE reader_sources SET keep=? WHERE id=?", params![keep, source])?;
+    db.execute("UPDATE reader_sources SET keep=?1 WHERE id=?2 OR url=?2", params![keep, source])?;
     Ok(())
 }
 
@@ -176,7 +181,6 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         }
         Request::Put { source, posts, at } => return Ok(json!(put(db, &source, &posts, at)?)),
         Request::Failed { source, at } => {
-            known(db, &source, at)?;
             // `checked` stays zero until the first success, which decides what counts as new.
             db.execute("UPDATE reader_sources SET failed=failed+1, checked=CASE WHEN checked=0 THEN 0 ELSE ? END WHERE id=?", params![at, source])?;
         }
@@ -191,7 +195,6 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             db.execute("UPDATE reader_posts SET read=1 WHERE read=0 AND at<=?1 AND (?2 IS NULL OR source=?2)", params![until, source])?;
         }
         Request::Visit { source, at } => {
-            known(db, &source, at)?;
             db.execute("UPDATE reader_sources SET opened=?, visits=visits+1 WHERE id=?", params![at, source])?;
         }
         Request::Summaries { rows } => {
@@ -209,10 +212,7 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             }
             tx.commit()?;
         }
-        Request::Keep { source, keep: value, at } => {
-            known(db, &source, at)?;
-            keep(db, &source, value)?;
-        }
+        Request::Keep { source, keep: value } => keep(db, &source, value)?,
         Request::Score { source, score } => {
             db.execute("UPDATE reader_sources SET score=? WHERE id=?", params![score.to_string(), source])?;
         }
@@ -334,6 +334,9 @@ mod tests {
     fn keeps_posts_by_source_with_reading_and_summaries() {
         let mut db = store();
         let now = 100 * DAY;
+        for url in ["https://x.com/A", "https://x.com/b"] {
+            send(&mut db, json!({"action":"subscribe","url":url,"title":"","at":1})).unwrap();
+        }
         let put = json!({"action":"put","source":"x:a","at":now,"posts":[post("1", now - 10 * DAY), post("2", now - DAY)]});
         // Of a new source only the last two days are new.
         assert_eq!(send(&mut db, put.clone()).unwrap(), 1);
@@ -365,22 +368,26 @@ mod tests {
     #[test]
     fn counts_visits_and_failures_and_removes_a_source_with_its_posts() {
         let mut db = store();
+        // Nothing comes in without a subscription.
+        assert_eq!(send(&mut db, json!({"action":"put","source":"x:a","at":DAY,"posts":[post("1", 1)]})).unwrap(), 0);
+        assert_eq!(send(&mut db, json!({"action":"open"})).unwrap()["sources"], json!([]));
+        assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://x.com/A","title":"Name","at":5})).unwrap(), true);
+        assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://x.com/a","title":"Name","at":5})).unwrap(), false);
         send(&mut db, json!({"action":"failed","source":"x:a","at":5})).unwrap();
         send(&mut db, json!({"action":"put","source":"x:a","at":DAY,"posts":(0..120).map(|i| post(&i.to_string(), i)).collect::<Vec<_>>()})).unwrap();
         for at in [7, 8] {
             send(&mut db, json!({"action":"visit","source":"x:a","at":at})).unwrap();
         }
-        send(&mut db, json!({"action":"keep","source":"x:a","keep":true,"at":1})).unwrap();
+        send(&mut db, json!({"action":"keep","source":"x:a","keep":true})).unwrap();
         send(&mut db, json!({"action":"score","source":"x:a","score":{"score":70}})).unwrap();
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"A","at":9})).unwrap(), true);
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"B","at":9})).unwrap(), false);
         assert!(send(&mut db, json!({"action":"subscribe","url":"file:///etc/passwd","title":"","at":9})).is_err());
-        assert!(send(&mut db, json!({"action":"visit","source":"other","at":9})).is_err());
         let open = send(&mut db, json!({"action":"open"})).unwrap();
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
         assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(100), &json!(119)));
         assert_eq!((&row["keep"], &row["score"]["score"]), (&json!(true), &json!(70)));
-        assert_eq!(feeds(&db).unwrap().len(), 1);
+        assert_eq!(feeds(&db).unwrap().len(), 2);
         send(&mut db, json!({"action":"remove","sources":["x:a"]})).unwrap();
         assert_eq!(db.query_row("SELECT count(*) FROM reader_posts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     }

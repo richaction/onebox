@@ -3,7 +3,7 @@ import { arrange, needsSummary, suggestedFeeds, type Order, type Post as ReaderP
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { Rich } from './RichText'
-import { FollowingNotice, showSubscriptionReview } from './SubscriptionReview'
+import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
 import './dailyNews.css'
 import './reader.css'
 
@@ -47,7 +47,7 @@ function Post(props: { post: ReaderPost; author?: Source; fresh: boolean; busy: 
   </article>
 }
 
-function AddFeed(props: { reader: Reader; done: (id?: string) => void }) {
+function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   let field!: HTMLInputElement
   const [busy, setBusy] = createSignal('')
@@ -67,9 +67,9 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void }) {
   }
   return <section class="reader-add">
     <h2>{t('Add a subscription')}</h2>
-    <p>{t('Paste the address of a blog or of an RSS feed.')}</p>
+    <p>{t('Paste the address of a blog or an RSS feed, or an X account such as @name.')}</p>
     <form onSubmit={event => { event.preventDefault(); void add(field.value) }}>
-      <input ref={field} type="text" inputmode="url" spellcheck={false} autocomplete="off" placeholder="https://" aria-label={t('Address')} />
+      <input ref={field} type="text" inputmode="url" spellcheck={false} autocomplete="off" placeholder={t('https:// or @name')} aria-label={t('Address')} />
       <button type="submit" class="ob-button ob-button-primary" disabled={!!busy()}>{busy() ? t('Looking for the feed…') : t('Subscribe')}</button>
       <button type="button" class="ob-button" onClick={() => props.done()}>{t('Cancel')}</button>
     </form>
@@ -78,16 +78,20 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void }) {
     <ul class="reader-suggestions"><For each={suggestedFeeds}>{feed => <li><span>{feed.title}</span>
       <button type="button" class="ob-button" disabled={!!busy() || have(feed.url)} onClick={() => void add(feed.url)}>
         {have(feed.url) ? t('Subscribed') : busy() === feed.url ? t('Adding…') : t('Subscribe')}</button></li>}</For></ul>
-    <Show when={!reader.x.list()}><Connect reader={reader} /></Show>
+    <Show when={reader.x.list()} fallback={<Connect reader={reader} />}>
+      <h3>{t('From whom you follow on X')}</h3>
+      <p>{t('Following is not subscribing. Choose the ones you want to read here.')}</p>
+      <button type="button" class="ob-button" onClick={() => showFollowedOnX(reader, props.open)}>{t('Choose from {0} accounts…', number(reader.followed().length))}</button>
+    </Show>
   </section>
 }
 
 function Connect(props: { reader: Reader }) {
   const x = untrack(() => props.reader.x)
   return <div class="x-connect">
-    <h3>{t('Posts of the accounts you follow')}</h3>
-    <p>{t('Onebox reads whom you follow from your own X page, once and only when you ask. Their posts then come from a public service, without your account.')}</p>
-    <Show when={x.work()} fallback={<button type="button" class="ob-button ob-button-primary" onClick={() => void x.connect()}>{t('Read my following list')}</button>}>
+    <h3>{t('From whom you follow on X')}</h3>
+    <p>{t('Onebox can read whom you follow from your own X page, once and only when you ask, so that you can choose from the list. Posts come from a public service, without your account.')}</p>
+    <Show when={x.work()} fallback={<button type="button" class="ob-button ob-button-primary" onClick={() => void x.sync()}>{t('Read my following list')}</button>}>
       {work => <p role="status">{t('Reading your following list: {0}', number(work().done))}</p>}
     </Show>
     <FollowingNotice reader={props.reader} />
@@ -163,8 +167,8 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
       </div>
       <div class="reader-tools">
         <button type="button" disabled={busy()} onClick={() => void reader.refresh(source().id)}>{busy() ? t('Updating…') : t('Refresh')}</button>
-        <button type="button" aria-pressed={source().keep ? 'true' : 'false'} onClick={() => void reader.keep(source(), !source().keep)}>{source().keep ? t('Undo keep') : t('Keep')}</button>
-        <Show when={source().url}><button type="button" onClick={() => { const { id } = source(); show(); void reader.unsubscribe([id]) }}>{t('Unsubscribe')}</button></Show>
+        <button type="button" aria-pressed={source().keep ? 'true' : 'false'} onClick={() => void reader.keep(source().id, !source().keep)}>{source().keep ? t('Undo keep') : t('Keep')}</button>
+        <button type="button" onClick={() => { const { id } = source(); show(); void reader.unsubscribe([id]) }}>{t('Unsubscribe')}</button>
       </div>
     </header>
   }
@@ -177,7 +181,7 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
       </button>
       <strong>{t('Subscriptions')}</strong>
       <span class="reader-heading-tools">
-        <button type="button" onClick={() => showSubscriptionReview(reader, props.open)}>{reader.x.work()?.kind === 'scores' ? t('Scoring {0}/{1}', reader.x.work()!.done, reader.x.work()!.total ?? 0) : t('Scores and clean-up')}</button>
+        <button type="button" onClick={() => showSubscriptionReview(reader, props.open)}>{t('Scores and clean-up')}</button>
         <button type="button" onClick={() => setAdding(true)}>{t('＋ Subscribe')}</button>
       </span>
     </header>
@@ -213,7 +217,7 @@ export default function ReaderPanel(props: { reader: Reader; back: () => void; o
             <button type="button" class="ob-button ob-button-primary" onClick={review}>{t('Clean up')}</button>
             <button type="button" class="ob-button" onClick={() => reader.cleanupSeen()}>{t('Remind me next week')}</button>
           </div>}</Show>
-          <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} done={id => { setAdding(false); if (id) show(id) }} />}>
+          <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} done={id => { setAdding(false); if (id) show(id) }} />}>
             <Show when={current()} fallback={<header class="reader-account"><h2>{t('Latest from everyone')}</h2>
               <div class="reader-tools"><button type="button" disabled={!reader.unread()} onClick={() => void reader.markAll()}>{t('Mark all as read')}</button></div></header>}>
               {source => <Tools source={source()} />}

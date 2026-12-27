@@ -1,4 +1,4 @@
-// Subscriptions, read account by account: feeds, and the accounts the reader follows on X.
+// Subscriptions, read account by account: feeds, and X accounts the reader chose.
 import { chinese, clean, type Timeline, type XMedia } from './xBrief'
 import { advise, type Advice, type Following, type WeekScore } from './xFollowing'
 
@@ -15,11 +15,13 @@ export type NewPost = { key: string; url: string; title: string; text: string; a
 export type Summary = { text: string; points?: string[] }
 export type Post = NewPost & { id: number; source: string; read: boolean; summary?: Summary | null }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
-export type SourceRow = { id: string; url?: string | null; title?: string | null; site?: string | null; added: number; checked: number; failed: number
+export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
   opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null }
 export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
+/** The handle in `@name` or the address of an X profile. */
+export const xHandle = (text: string) => /^(?:@|(?:https?:\/\/)?(?:www\.)?(?:x|twitter)\.com\/@?)(\w{1,15})\/?(?:[?#].*)?$/i.exec(text.trim())?.[1]
 export const feedUrl = (url: string) => {
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim())
@@ -38,27 +40,29 @@ export function postsOf({ handle, posts }: Timeline): NewPost[] {
   })
 }
 
-/** Joins what is stored with the X following list. Accounts no longer followed are left out. */
-export function sourcesOf(rows: readonly SourceRow[], following: Following | undefined, now: number): Source[] {
-  const known = new Map(rows.map(row => [row.id, row]))
-  const scores = new Map(following?.scores.map(row => [row.handle.toLowerCase(), row]))
-  const none = { added: now, checked: 0, failed: 0, visits: 0, keep: false, total: 0, unread: 0 }
-  const settle = (row: SourceRow, more: Pick<Source, 'name' | 'page'> & Partial<Source>): Source => {
+const none = { checked: 0, failed: 0, visits: 0, keep: false, total: 0, unread: 0 }
+
+/** The subscriptions, with a suggestion for each. */
+export function sourcesOf(rows: readonly SourceRow[], now: number): Source[] {
+  return rows.map(row => {
+    const handle = row.id.startsWith('x:') ? row.url.split('/')[3] : undefined
     const ignored = row.total > 9 && now - row.added > neglected && now - (row.opened ?? 0) > neglected
     let advice = advise({ handle: row.id, keep: row.keep }, row.score ?? undefined, now)
     // Good posts that nobody opens are worth a question, and weak ones an answer.
     if (ignored && !row.keep) advice = advice === 'keep' ? 'consider' : advice === 'remove' || (row.score?.score ?? 100) < 60 ? 'remove' : advice
-    return { ...row, ...more, advice, ignored }
-  }
-  return [
-    ...(following?.accounts ?? []).map(account => {
-      const id = xId(account.handle)
-      const row = known.get(id)
-      return settle({ ...none, ...row, id, keep: !!account.keep, score: scores.get(account.handle.toLowerCase()) },
-        { name: account.name || account.handle, handle: account.handle, description: account.description, followers: account.followers, page: 'https://x.com/' + account.handle })
-    }),
-    ...rows.filter(row => row.url).map(row => settle(row, { name: row.title || new URL(row.url!).hostname, page: row.site || row.url! })),
-  ]
+    return { ...row, ...(handle && { handle }), name: row.title || handle || new URL(row.url).hostname, page: row.site || row.url, advice, ignored }
+  })
+}
+
+/** Whom the reader follows on X. They are candidates for a subscription, and nothing of theirs is read. */
+export const followedOf = (list: Following | undefined, now: number): Source[] => {
+  const scores = new Map(list?.scores.map(row => [row.handle.toLowerCase(), row]))
+  return (list?.accounts ?? []).map(account => {
+    const score = scores.get(account.handle.toLowerCase())
+    const page = 'https://x.com/' + account.handle
+    return { ...none, id: xId(account.handle), url: page, page, added: now, keep: !!account.keep, score, handle: account.handle, name: account.name || account.handle,
+      description: account.description, followers: account.followers, advice: advise(account, score, now), ignored: false }
+  })
 }
 
 /** What to look at next, the longest waiting first. Sources that keep failing are asked less and less often. */
@@ -79,6 +83,10 @@ export function arrange(sources: readonly Source[], order: Order, words: string,
   return sources.filter(row => needle ? (row.name + ' @' + (row.handle ?? '') + ' ' + (row.url ?? '')).toLowerCase().includes(needle) : !onlyUnread || row.unread || row.id === open)
     .sort((a, b) => (order === 'score' ? +!!b.unread - +!!a.unread || (b.score?.score ?? 50) - (a.score?.score ?? 50) : 0) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
 }
+
+/** What was stored of a source, in the shape the scores are made from. */
+export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ handle: row.handle ?? row.id, name: row.name, followers: row.followers,
+  posts: posts.map(post => ({ id: post.key, at: post.at, text: [post.title, post.text].filter(Boolean).join('. '), likes: post.data.likes, reposts: post.data.reposts, quote: post.data.quote })) })
 
 /** The accounts to ask about in the regular clean-up. */
 export const cleanup = (sources: readonly Source[]) => sources.filter(row => row.advice === 'remove')
