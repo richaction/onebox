@@ -1,5 +1,5 @@
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
-import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { arrange, mentions, moved, opening, readingTime, recognize, suggestedFeeds, thin, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
@@ -35,7 +35,6 @@ const ago = (at: number) => {
     : minutes < 7 * 24 * 60 ? relative.format(-Math.round(minutes / 1440), 'day') : day.format(at)
 }
 const drawings = {
-  refresh: 'M13.2 6.3A5.6 5.6 0 0 0 3 5.2M2.8 9.7A5.6 5.6 0 0 0 13 10.8M3 2.4v2.9h2.9M13 13.6v-2.9h-2.9',
   note: 'M4 2.6h8v11l-4-2.8-4 2.8Z',
   talk: 'M2.6 3.4h10.8v7.4H7.6l-3 2.6v-2.6h-2Z',
   spark: 'M7 2.6c.5 3 1.5 4 4.4 4.5C8.500 7.600 7.500 8.600 7 11.600 6.500 8.600 5.500 7.600 2.600 7.100 5.500 6.600 6.500 5.600 7 2.600ZM12.200 10.200c.2 1.100.6 1.500 1.700 1.700-1.100.2-1.500.6-1.700 1.700-.2-1.100-.6-1.500-1.700-1.700 1.100-.2 1.500-.6 1.700-1.700Z',
@@ -147,9 +146,9 @@ function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost
   </article>
 }
 
-function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose: () => void }) {
+function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose: () => void; menu: (event: MouseEvent) => void }) {
   const picture = () => props.post.data.media?.[0]?.image
-  return <button type="button" class="reader-entry" data-post={props.post.id} data-read={props.post.read ? '' : undefined} aria-current={props.chosen ? 'true' : undefined} onClick={() => props.choose()}>
+  return <button type="button" class="reader-entry" data-post={props.post.id} data-read={props.post.read ? '' : undefined} aria-current={props.chosen ? 'true' : undefined} onClick={() => props.choose()} onContextMenu={event => { event.preventDefault(); props.menu(event) }}>
     <Show when={!props.post.read}><i class="reader-new" role="img" aria-label={t('New')} /></Show>
     <Show when={props.source}>{source => <Icon source={source()} />}</Show>
     <span class="reader-entry-text">
@@ -399,7 +398,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const stream = () => !!current()?.handle
   const article = createMemo(() => stream() || adding() ? undefined : posts().find(post => post.id === opened()))
   const listed = createMemo(() => arrange(reader.sources()))
-  const [menuAt, setMenuAt] = createSignal<{ id: string; x: number; y: number }>()
+  const [menuAt, setMenuAt] = createSignal<{ id: string; post?: ReaderPost; x: number; y: number }>()
   /** A row being dragged, and the one it would go before. An empty name is the end. */
   const [drag, setDrag] = createSignal<{ id: string; before: string }>()
   let accounts!: HTMLDivElement
@@ -457,6 +456,27 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       check: text => ({ value: text.trim().length <= 100 ? text.trim() : undefined, hint: own ? t('Leave it empty for its own name: {0}', own) : t('Leave it empty for its own name.') }) })
     if (answer !== undefined && answer !== name) await reader.rename(id, answer === own ? '' : answer).catch(() => { setNotice(t('Could not save')) })
   }
+  const [discarded, setDiscarded] = createSignal<ReaderPost>()
+  let undoing: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(undoing))
+  function discard(post: ReaderPost) {
+    if (untrack(opened) === post.id) setOpened(undefined)
+    setPosts(rows => rows.filter(row => row.id !== post.id))
+    setDiscarded(post)
+    clearTimeout(undoing)
+    undoing = setTimeout(() => { setDiscarded(undefined) }, 6000)
+    void reader.discard(post.id).catch(() => { setDiscarded(undefined); setNotice(t('Could not delete')); void load(untrack(chosen), Math.max(page, untrack(posts).length), false) })
+  }
+  function undo() {
+    const post = untrack(discarded)
+    clearTimeout(undoing)
+    setDiscarded(undefined)
+    if (post) void reader.discard(post.id, false)
+  }
+  const postActions = (post: ReaderPost): ContextAction[] => [
+    { label: t('Refresh'), run: () => refresh(chosen()) },
+    { label: t('Delete'), separator: true, run: () => discard(post) },
+  ]
   /** For one source, or without a name for all of them. */
   const actions = (id: string): ContextAction[] => {
     if (!id) return [{ label: t('Refresh'), run: () => refresh() }, ...(reader.unread() ? [{ label: t('Mark all as read'), run: () => markAll() }] : [])]
@@ -540,6 +560,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const keys = (event: KeyboardEvent) => {
     if (stream() || adding() || event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input, select, textarea, dialog')) return
     const arrows = scroller.contains(event.target as Node)
+    const gone = arrows && (event.key === 'Backspace' || event.key === 'Delete') ? posts().find(post => post.id === opened()) : undefined
+    if (gone) { event.preventDefault(); return discard(gone) }
     const by = event.key === 'j' || (arrows && event.key === 'ArrowDown') ? 1 : event.key === 'k' || (arrows && event.key === 'ArrowUp') ? -1 : 0
     if (!by) return
     event.preventDefault()
@@ -568,7 +590,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       </div>
     </header>
   }
-  const refreshing = () => chosen() ? reader.refreshing().has(chosen()!) : reader.refreshing().size > 0
   const refresh = (id?: string) => { void (id ? reader.refresh(id) : reader.refreshAll()) }
   function markAll(id?: string) {
     setPosts(rows => rows.map(row => !id || row.source === id ? { ...row, read: true } : row))
@@ -592,7 +613,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </span>
       }}</Show>
       <span class="reader-heading-tools">
-        <Show when={!adding() && reader.sources().length}><button type="button" class="reader-tool" title={current() ? t('Refresh {0}', current()!.name) : t('Refresh all')} data-busy={refreshing() ? '' : undefined} disabled={refreshing()} onClick={() => refresh(chosen())}><Glyph name="refresh" /><span>{t('Refresh')}</span></button></Show>
         <button type="button" onClick={() => setAdding(true)}>{t('＋ Subscribe')}</button>
       </span>
     </header>
@@ -617,8 +637,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </div>
       </nav>
       <div class="reader-divider"><PanelDivider label={t('Resize the list of subscriptions')} onResizing={resizing('list')} onResizeBy={resize('list')} /></div>
-      <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? t('Latest from everyone')} actions={untrack(() => actions(at.id))}
-        close={restore => { setMenuAt(undefined); if (restore) accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`)?.focus() }} />}</Show>
+      <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={at.post ? titleOf(at.post) : names().get(at.id)?.name ?? t('Latest from everyone')} actions={untrack(() => at.post ? postActions(at.post) : actions(at.id))}
+        close={restore => { setMenuAt(undefined); if (restore) (at.post ? scroller.querySelector<HTMLElement>(`[data-post="${at.post.id}"]`) : accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`))?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller} onScroll={() => void extend()}>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>
@@ -630,7 +650,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} done={id => { setAdding(false); if (id) show(id) }} />}>
             <Show when={stream()} fallback={<>
               <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
-              <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} />}</For>
+              <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} menu={event => setMenuAt({ id: '', post: post(), x: event.clientX, y: event.clientY })} />}</For>
             </>}>
             <Show when={current()}>{source => <Tools source={source()} />}</Show>
             <div class="reader-summaries">
@@ -647,6 +667,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           </Show>
         </div>
       </div>
+      <Show when={discarded()}><div class="reader-undo" role="status"><span>{t('Deleted')}</span><button type="button" onClick={undo}>{t('Undo')}</button></div></Show>
       <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>

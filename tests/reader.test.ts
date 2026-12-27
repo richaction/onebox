@@ -133,13 +133,13 @@ it('asks GPT only about posts that need it, and takes over nothing else', () => 
 /** The database, in memory. */
 function fakeStore(saved?: Following) {
   const rows = new Map<string, SourceRow>()
-  const posts: Post[] = []
+  const posts: (Post & { gone?: boolean })[] = []
   const source = (id: string) => rows.get(id) ?? row(id)
   const count = () => [...rows.values()].map(item => { const own = posts.filter(post => post.source === item.id); return { ...item, total: own.length, unread: own.filter(post => !post.read).length, latest: Math.max(0, ...own.map(post => post.at)) } })
   const fake: Partial<Record<keyof typeof readerStore, unknown>> = {
     enabled: () => true,
     open: async () => ({ sources: count(), following: saved ?? null }),
-    posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !id || post.source === id).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post, rich: /<(?:a href|img |blockquote)/.test(post.html ?? '') })),
+    posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !post.gone && (!id || post.source === id)).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post, rich: /<(?:a href|img |blockquote)/.test(post.html ?? '') })),
     put: async (id: string, fresh: NewPost[], at: number) => {
       if (!rows.has(id)) return 0
       for (const post of fresh) if (!posts.some(old => old.source === id && old.key === post.key)) posts.push({ ...post, id: posts.length + 1, source: id, read: false })
@@ -150,6 +150,7 @@ function fakeStore(saved?: Following) {
     readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    discard: async (ids: number[], gone: boolean) => { for (const post of posts) if (ids.includes(post.id)) post.gone = gone },
     rename: async (id: string, name: string) => { source(id).alias = name || null },
     order: async (ids: string[]) => { for (const item of rows.values()) { const at = ids.indexOf(item.id); item.position = at < 0 ? null : at } },
     note: async (id: number, path: string | null) => { posts.find(post => post.id === id)!.note = path },
@@ -536,13 +537,15 @@ it('keeps the articles of each source apart, with more of them and while another
   expect(feed.mock.calls.slice(before).map(call => call[0])).toEqual(['https://b.example/feed'])
   await new Promise(resolve => setTimeout(resolve, 10))
   expect(titles().filter(title => !title.startsWith('a '))).toEqual([])
-  // The button in the bar updates what is shown: one source, or all of them.
-  expect(host.querySelector<HTMLElement>('.reader-heading-tools .reader-tool')!.title).toBe('刷新 源a')
+  // The menu of an article updates what is shown, here all of them.
   account('全部最新')
-  const button = () => host.querySelector<HTMLElement>('.reader-heading-tools .reader-tool')!
-  await vi.waitFor(() => expect(button().title).toBe('刷新全部'))
+  await vi.waitFor(() => expect(titles()).toHaveLength(30))
   const calls = feed.mock.calls.length
-  afterUiEvent(() => button().click())
+  const menuOf = (node: Element, label: string) => {
+    afterUiEvent(() => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    afterUiEvent(() => [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent === label)!.click())
+  }
+  menuOf(host.querySelector('.reader-entry')!, '刷新')
   await vi.waitFor(() => expect(feed.mock.calls.slice(calls).map(call => call[0]).sort()).toEqual(['https://a.example/feed', 'https://b.example/feed']))
   afterUiEvent(() => host.querySelector('.reader-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   afterUiEvent(() => [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent === '全部标为已读')!.click())
@@ -550,6 +553,16 @@ it('keeps the articles of each source apart, with more of them and while another
   account('源b')
   await vi.waitFor(() => expect(titles()).toHaveLength(30))
   expect(titles().every(title => title.startsWith('b '))).toBe(true)
+  // Thrown away, it stays away when the feed is read again, unless it is taken back.
+  const first = titles()[0]
+  menuOf(host.querySelector('.reader-entry')!, '删除')
+  expect(titles()).not.toContain(first)
+  await reader().refresh('https://b.example/feed')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(titles()).not.toContain(first)
+  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-undo button')!.click())
+  await vi.waitFor(() => expect(titles()[0]).toBe(first))
+  expect(host.querySelector('.reader-undo')).toBeNull()
 })
 
 it('takes over a list from another computer, and adds nothing twice', async () => {

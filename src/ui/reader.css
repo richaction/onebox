@@ -9,7 +9,7 @@
 .reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }
 .reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
-.reader-columns { display: flex; flex: 1; min-height: 0; }
+.reader-columns { position: relative; display: flex; flex: 1; min-height: 0; }
 .reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
 .reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; }
@@ -78,7 +78,6 @@
 .reader-tool > svg { display: block; }
 /* The name of a button that shows only its sign. */
 .reader-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.reader-tool[data-busy] > svg { animation: research-spin 1s linear infinite; }
 .reader .reader-entry { position: relative; display: flex; gap: 9px; width: 100%; padding: 12px 14px 12px 18px; border: 0; border-radius: 0; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 84px; }
 .reader .reader-entry:hover { background: var(--ob-bg-hover); }
 .reader .reader-entry[aria-current] { background: var(--ob-bg-active); }
@@ -211,3 +210,5 @@
 .reader-ask .reader-leave { color: light-dark(#b3261e, #ff9c94); }
 .daily-body .reader-end { margin: 18px 16px 8px; font-size: 12px; line-height: 1.6; text-align: center; color: var(--ob-text-secondary); }
 .reader-transfer > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.reader-undo { position: absolute; inset: auto auto 18px 50%; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border: 1px solid var(--ob-border); border-radius: 9px; background: var(--ob-bg-overlay); box-shadow: var(--ob-shadow-menu); font-size: 13px; transform: translateX(-50%); }
+.reader .reader-undo button { padding: 4px 9px; font-weight: 600; }

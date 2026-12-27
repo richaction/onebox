@@ -42,6 +42,7 @@ export const readerStore = {
   visit: (source: string, at: number) => send({ action: 'visit', source, at }),
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
   full: (id: number, text: string, html: string) => send({ action: 'full', id, text, html }),
+  discard: (ids: number[], gone: boolean) => send({ action: 'discard', ids, gone }),
   html: (id: number) => send<string>({ action: 'html', id }),
   note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
@@ -262,6 +263,12 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     fetching, closed,
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
+    /** Throws a post away for good, or brings it back. */
+    async discard(id: number, gone = true) {
+      await readerStore.discard([id], gone)
+      await reload()
+      changed()
+    },
     /** Remembers where a post was saved, or that the note is gone. */
     async noted(id: number, path: string | null) {
       await readerStore.note(id, path)

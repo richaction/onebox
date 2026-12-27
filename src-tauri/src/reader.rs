@@ -44,6 +44,10 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         // Due at once, so that the subscriptions already here get their icon.
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN icon TEXT; UPDATE reader_sources SET checked=1 WHERE checked>1")?;
     }
+    // Thrown away by the reader. The row stays, or the next look at the feed would bring the post back.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name='gone'")?.exists([])? {
+        db.execute_batch("ALTER TABLE reader_posts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
+    }
     // Where the reader put it. Without one a source stands where its newest post puts it.
     if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='position'")?.exists([])? {
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN position INTEGER")?;
@@ -88,6 +92,8 @@ pub enum Request {
     Summaries { rows: Vec<Summary> },
     Full { id: i64, text: String, html: String },
     Html { id: i64 },
+    /// Throws posts away, or brings them back.
+    Discard { ids: Vec<i64>, gone: bool },
     Note { id: i64, path: Option<String> },
     Subscribe { url: String, title: String, site: Option<String>, at: i64 },
     Remove { sources: Vec<String> },
@@ -140,7 +146,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
     db.prepare(
         "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,s.score,
             count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon, s.position, s.alias
-         FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id GROUP BY s.id",
+         FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id AND p.gone=0 GROUP BY s.id",
     )?
     .query_map([], |r| {
         let score = r.get::<_, Option<String>>(10)?.map(decode).transpose()?;
@@ -192,7 +198,7 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
     match request {
         Request::Open => return Ok(json!({"sources": sources(db)?, "following": following(db)?})),
         Request::Posts { source, unread, before, limit } => {
-            let mut filter = String::from("1");
+            let mut filter = String::from("gone=0");
             let mut values: Vec<Sql> = Vec::new();
             for (test, value) in [("source=?", source.map(Sql::from)), ("at<?", before.map(Sql::from))] {
                 if let Some(value) = value {
@@ -243,6 +249,13 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             let tx = db.transaction()?;
             for row in rows {
                 tx.prepare_cached("UPDATE reader_posts SET summary=? WHERE id=?")?.execute(params![row.summary.to_string(), row.id])?;
+            }
+            tx.commit()?;
+        }
+        Request::Discard { ids, gone } => {
+            let tx = db.transaction()?;
+            for id in ids {
+                tx.prepare_cached("UPDATE reader_posts SET gone=? WHERE id=?")?.execute(params![gone, id])?;
             }
             tx.commit()?;
         }
@@ -536,6 +549,17 @@ mod tests {
         assert_eq!(send(&mut db, json!({"action":"html","id":row["id"]})).unwrap(), "<p>whole</p>");
         send(&mut db, json!({"action":"note","id":row["id"],"path":"/notes/a.md"})).unwrap();
         assert_eq!(first(&mut db)["note"], "/notes/a.md");
+        // What was thrown away does not come back with the feed, but can be brought back.
+        let gone = first(&mut db);
+        let count = |db: &mut Connection| list(db, json!({"action":"posts","source":"x:a","unread":false,"limit":9})).len();
+        let before = count(&mut db);
+        send(&mut db, json!({"action":"discard","ids":[gone["id"]],"gone":true})).unwrap();
+        assert_eq!(send(&mut db, json!({"action":"put","source":"x:a","at":now + 5,"posts":[post("2", now - DAY)]})).unwrap(), 0);
+        assert_eq!(count(&mut db), before - 1);
+        let open = send(&mut db, json!({"action":"open"})).unwrap();
+        assert_eq!(open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap()["total"], json!(before - 1));
+        send(&mut db, json!({"action":"discard","ids":[gone["id"]],"gone":false})).unwrap();
+        assert_eq!(count(&mut db), before);
         send(&mut db, json!({"action":"readAll","source":"x:a","until":now})).unwrap();
         assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9"]);
     }
