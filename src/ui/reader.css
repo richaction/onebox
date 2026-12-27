@@ -209,3 +209,4 @@
 .reader-ask input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; font-size: 14px; }
 .reader-ask p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); overflow-wrap: anywhere; }
 .reader-ask .reader-leave { color: light-dark(#b3261e, #ff9c94); }
+.daily-body .reader-end { margin: 18px 16px 8px; font-size: 12px; line-height: 1.6; text-align: center; color: var(--ob-text-secondary); }

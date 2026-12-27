@@ -522,9 +522,11 @@ it('keeps the articles of each source apart, with more of them and while another
   account('源a')
   await vi.waitFor(() => expect(titles()).toHaveLength(30))
   expect(titles().every(title => title.startsWith('a '))).toBe(true)
+  expect(host.querySelector('.reader-end')).toBeNull()
   // Older ones follow by themselves near the end of the list.
   afterUiEvent(() => host.querySelector('.reader-posts')!.dispatchEvent(new Event('scroll')))
   await vi.waitFor(() => expect(titles()).toHaveLength(45))
+  expect(host.querySelector('.reader-end')?.textContent).toContain('已显示全部 45 篇')
   expect(titles().every(title => title.startsWith('a '))).toBe(true)
   const before = feed.mock.calls.length
   await reader().refresh('https://b.example/feed')

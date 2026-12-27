@@ -609,6 +609,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             </Show>
             <Show when={!posts().length && !loading()}><p>{current()?.failed ? t('Could not be read lately. The account may be private, or the feed has moved.') : current()?.checked === 0 || !chosen() ? t('Posts are being fetched. They appear here one account after the other.') : t('No posts.')}</p></Show>
             <Show when={more()}><button type="button" class="ob-button" onClick={() => void load(chosen(), posts().length + page, false)}>{t('Show more')}</button></Show>
+            <Show when={posts().length && !more() && !loading()}><p class="reader-end">{posts().length < 500 ? t('All {0} articles are shown. New ones are added as they appear.', number(posts().length)) : t('The newest {0} are shown.', number(posts().length))}</p></Show>
           </Show>
         </div>
       </div>

@@ -1208,6 +1208,8 @@ export const zhCN = {
   'The article could not be read here.': '这里读不到全文。',
   'Refresh {0}': '刷新 {0}',
   'Refresh all': '刷新全部',
+  'All {0} articles are shown. New ones are added as they appear.': '已显示全部 {0} 篇，有新文章会自动加进来',
+  'The newest {0} are shown.': '已显示最新 {0} 篇',
   'Order by latest update': '恢复按更新排序',
   'Address or name': '链接或账号',
   'Looking it up…': '正在查找…',
