@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { articleNote, noteFile, noteMarkdown, noteTitle } from '../src/core/articleNote'
 import type { Post } from '../src/core/reader'
-import { articlePage, saveArticle } from '../src/io/articleNotes'
+import { saveArticle } from '../src/io/articleNotes'
+import { readerSource, readerStore } from '../src/io/reader'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace } from '../src/io/tauri'
 
 const post = (more: Partial<Post> = {}): Post => ({ id: 1, source: 'https://blog.example/feed', key: '1', url: 'https://blog.example/one', title: 'Notes 1.6', text: 'Short', at: Date.UTC(2026, 11, 20, 4), data: {}, read: true, ...more })
@@ -48,7 +49,8 @@ it('names files so that every disk takes them', () => {
 })
 
 it('saves the text first and the pictures after, never over an existing note or an edit', async () => {
-  vi.spyOn(articlePage, 'read').mockResolvedValue({ url: 'https://blog.example/one', html: '<p>The text itself</p><img src="/a.png"><img src="/gone.png">' })
+  vi.spyOn(readerStore, 'html').mockResolvedValue('')
+  vi.spyOn(readerSource, 'article').mockResolvedValue({ text: '', html: '<p>The text itself</p><img src="/a.png"><img src="/gone.png">' })
   vi.spyOn(desktopDocuments, 'version').mockImplementation(async path => path.endsWith('Notes 1.6.md') ? 'old' : null)
   const create = vi.spyOn(desktopWorkspace, 'create').mockImplementation(async (_root, folder, name, directory) => {
     if (directory) throw '这里已有同名文件或文件夹'

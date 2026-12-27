@@ -13,11 +13,14 @@ export const cleanupEvery = 7 * day
 export type PostData = { media?: XMedia[]; quote?: { handle?: string; text: string }; likes?: number; reposts?: number
   /** Where the post is discussed, when the feed gives nothing else. */
   comments?: string }
-export type NewPost = { key: string; url: string; title: string; text: string; at: number; data: PostData }
+/** `html` is the text with its structure, for posts that have one. */
+export type NewPost = { html?: string; key: string; url: string; title: string; text: string; at: number; data: PostData }
 export type Summary = { text: string; points?: string[] }
 export type Post = NewPost & { id: number; source: string; read: boolean; summary?: Summary | null
   /** The text was read from the article itself, not from the feed. */
   whole?: boolean
+  /** The feed gave it with links or pictures, as it does with whole posts and not with teasers. */
+  rich?: boolean
   /** Where it was saved as a note. */
   note?: string | null }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
@@ -134,9 +137,23 @@ export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ 
 /** The accounts to ask about in the regular clean-up. */
 export const cleanup = (sources: readonly Source[]) => sources.filter(row => row.advice === 'remove')
 
+/** The line WeChat puts above an article: 原创 name 2026-12-26 11:30 place. */
+export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
+/** The beginning of a post for a list, without its title and marks. */
+export function opening(post: Post, most = 160) {
+  const text = (post.summary?.text ?? post.text).replace(/^#{1,6} /gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(byline, '')
+  return (post.title && text.startsWith(post.title) ? text.slice(post.title.length).trim() : text).slice(0, most)
+}
+/** Minutes to read a text: 400 Chinese characters or 220 words each. */
+export function readingTime(text: string) {
+  const characters = text.match(/\p{Script=Han}/gu)?.length ?? 0
+  const words = text.replace(/\p{Script=Han}/gu, ' ').match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+  return Math.max(1, Math.round(characters / 400 + words / 220))
+}
+
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
 export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
-  && (post.text.length < 200 || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
+  && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
 
 /** Up to three articles from the beginning, middle and end of the time looked at. */
 export function sampleOf(posts: readonly Post[], since: number) {

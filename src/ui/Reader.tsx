@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { arrange, mentions, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
+import { createEffect, createMemo, createSignal, flush, For, Show, untrack } from 'solid-js'
+import { arrange, mentions, opening, readingTime, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
+import { articleBody, plainBody } from './articleBody'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
@@ -15,6 +16,14 @@ const saved = (key: string) => { try { return localStorage.getItem(key) } catch 
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* Session only. */ } }
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const number = (value: number) => value.toLocaleString(locale)
+const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' })
+const day = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
+const ago = (at: number) => {
+  const minutes = Math.round((Date.now() - at) / 60000)
+  return minutes < 60 ? relative.format(-Math.max(0, minutes), 'minute') : minutes < 24 * 60 ? relative.format(-Math.round(minutes / 60), 'hour')
+    : minutes < 7 * 24 * 60 ? relative.format(-Math.round(minutes / 1440), 'day') : day.format(at)
+}
+const titleOf = (post: ReaderPost) => post.title || opening(post, 90)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
 /** One post as it was published, with a summary above it when there is one. */
@@ -85,6 +94,69 @@ function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost
         <Show when={post().data.comments}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show>
         <Show when={props.save}><SaveNote reader={props.reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show></div>
     </div>
+  </article>
+}
+
+function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose: () => void }) {
+  const picture = () => props.post.data.media?.[0]?.image
+  const text = () => props.post.title ? opening(props.post) : ''
+  return <button type="button" class="reader-entry" data-post={props.post.id} data-read={props.post.read ? '' : undefined} aria-current={props.chosen ? 'true' : undefined} onClick={() => props.choose()}>
+    <span class="reader-entry-text">
+      <small><Show when={!props.post.read}><i class="reader-new" role="img" aria-label={t('New')} /></Show>
+        <Show when={props.source}>{source => <><b>{source().name}</b> · </>}</Show>{ago(props.post.at)}</small>
+      <strong>{titleOf(props.post)}</strong>
+      <Show when={text()}><span>{text()}</span></Show>
+    </span>
+    <Show when={picture()}>{image => <img src={image()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={event => { event.currentTarget.hidden = true }} />}</Show>
+  </button>
+}
+
+/** One article to read: as it was laid out by its author, and in the type of Onebox. */
+function Article(props: Notes & { reader: Reader; post: ReaderPost; source?: Source; back: () => void; summarize: () => void; step: (by: number) => void; show: (id: string) => void; open: (url: string) => void }) {
+  const reader = untrack(() => props.reader)
+  const post = () => props.post
+  let page!: HTMLDivElement
+  const reading = () => reader.fetching().has(post().id)
+  const link = (event: MouseEvent) => { event.preventDefault(); props.open(post().url) }
+  createEffect(() => ({ id: post().id, text: post().text, title: post().title }), ({ id, text, title }) => {
+    let current = true
+    void reader.html(id).then(html => {
+      if (!current) return
+      const made = html ? articleBody(html, title, url => props.open(url)) : undefined
+      // Structure without words is worth less than the plain text.
+      if (made && (made.body.textContent!.trim().length >= Math.min(80, text.length / 2) || !text)) {
+        page.replaceChildren(made.body)
+        void made.highlight()
+      } else page.replaceChildren(plainBody(text))
+    })
+    return () => { current = false }
+  })
+  return <article class="reader-page" data-post={post().id}>
+    <div class="reader-bar">
+      <button type="button" class="reader-back" onClick={() => props.back()}>‹ {t('Articles')}</button>
+      <button type="button" title={t('Previous article (K)')} aria-label={t('Previous article (K)')} onClick={() => props.step(-1)}>↑</button>
+      <button type="button" title={t('Next article (J)')} aria-label={t('Next article (J)')} onClick={() => props.step(1)}>↓</button>
+      <span />
+      <Show when={reader.needsSummary(post()) || reader.summarizing().has(post().id)}><button type="button" disabled={reader.summarizing().has(post().id)} onClick={() => props.summarize()}>
+        {reader.summarizing().has(post().id) ? t('Summarizing…') : t('Summarize with GPT')}</button></Show>
+      <Show when={props.save}><SaveNote reader={reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show>
+      <Show when={post().data.comments}>{url => <a href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show>
+      <a href={post().url} onClick={link}>{t('Original')} ↗</a>
+    </div>
+    <header>
+      <h1><a href={post().url} onClick={link}>{titleOf(post())}</a></h1>
+      <p><Show when={props.source}>{source => <><button type="button" onClick={() => props.show(source().id)}>{source().name}</button> · </>}</Show>
+        {moment.format(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></p>
+    </header>
+    <Show when={post().summary}>{summary => <section class="reader-summary" aria-label={t('Summary by GPT')}>
+      <h2>✨ {t('Summary by GPT')}</h2>
+      <p><Rich text={summary().text} /></p>
+      <Show when={summary().points?.length}><ul><For each={summary().points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
+    </section>}</Show>
+    <div class="reader-prose" ref={page} />
+    <Show when={reading()}><div class="daily-expected" role="status" aria-label={t('Reading the article…')}><i /><i /><i /><i /></div></Show>
+    <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here. Open the original.')}</span>
+      <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
   </article>
 }
 
@@ -187,6 +259,10 @@ function Connect(props: { reader: Reader }) {
 export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   let scroller!: HTMLDivElement
+  let pane!: HTMLDivElement
+  let menu!: HTMLDetailsElement
+  /** The article that is open. X accounts are read as a stream instead. */
+  const [opened, setOpened] = createSignal<number>()
   const [chosen, setChosen] = createSignal<string>()
   const [picked, setPicked] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
@@ -201,6 +277,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const [fresh, setFresh] = createSignal<ReadonlySet<number>>(new Set())
   const names = createMemo(() => new Map(reader.sources().map(row => [row.id, row])))
   const current = () => chosen() === undefined ? undefined : names().get(chosen()!)
+  const stream = () => !!current()?.handle
+  const article = createMemo(() => stream() || adding() ? undefined : posts().find(post => post.id === opened()))
   const listed = createMemo(() => arrange(reader.sources(), order(), words(), !everyone(), chosen()))
   let task = 0
 
@@ -214,8 +292,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       setMore(rows.length >= count && count < (source ? 100 : 200))
       const unread = rows.filter(post => !post.read)
       if (unread.length) setFresh(old => new Set([...old, ...unread.map(post => post.id)]))
-      // Opening an account is reading it. The mixed list is only for a look around.
-      if (source) await reader.markRead(unread)
+      // Opening an account on X is reading it. Articles are read one by one.
+      if (source?.startsWith('x:')) await reader.markRead(unread)
       if (source && first && reader.auto()) void write(rows)
     } catch { if (id === task) setNotice(t('Could not read the saved posts.')) }
     finally { if (id === task) setLoading(false) }
@@ -227,6 +305,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     setFresh(new Set<number>())
     setNotice('')
     setPosts([])
+    setOpened(undefined)
     scroller.scrollTop = 0
     void load(source, page, true)
     if (source) void reader.visit(source)
@@ -234,6 +313,30 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   async function write(rows: readonly ReaderPost[]) {
     const result = await reader.summarize(rows.filter(reader.needsSummary))
     if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('GPT could not write the summaries. Try again later.'))
+  }
+  function choose(post: ReaderPost) {
+    setOpened(post.id)
+    pane.scrollTop = 0
+    setPosts(rows => rows.map(row => row.id === post.id ? { ...row, read: true } : row))
+    void reader.markRead([post])
+    // One article the reader wants to read, from its own page. No GPT is involved.
+    if (thin(post) && !reader.closed().has(post.id)) void reader.readWhole(post)
+  }
+  function step(by: number) {
+    const rows = posts()
+    const next = rows[Math.max(0, Math.min(rows.length - 1, rows.findIndex(post => post.id === opened()) + by))]
+    if (!next || next.id === opened()) return
+    choose(next)
+    flush()
+    scroller.querySelector(`[data-post="${next.id}"]`)?.scrollIntoView({ block: 'nearest' })
+  }
+  const keys = (event: KeyboardEvent) => {
+    if (stream() || adding() || event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input, select, textarea, dialog')) return
+    const arrows = scroller.contains(event.target as Node)
+    const by = event.key === 'j' || (arrows && event.key === 'ArrowDown') ? 1 : event.key === 'k' || (arrows && event.key === 'ArrowUp') ? -1 : 0
+    if (!by) return
+    event.preventDefault()
+    step(by)
   }
   createEffect(() => reader.changes(), () => { void load(untrack(chosen), Math.max(page, untrack(posts).length), false) })
   const open = (url: string) => props.open(url)
@@ -258,9 +361,28 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       </div>
     </header>
   }
-  return <section class="source-panel daily-news reader" aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
+  const pick = (run: () => void) => () => { menu.open = false; run() }
+  const Heading = () => <header class="reader-entries-heading">
+    <div><h2>{current()?.name ?? t('Latest from everyone')}</h2>
+      <Show when={current()}>{source => <p title={source().score?.reason || source().description || undefined}><b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b> {source().score?.reason || source().description || t('Not scored')}</p>}</Show></div>
+    <button type="button" title={t('Mark all as read')} aria-label={t('Mark all as read')} disabled={!(current()?.unread ?? reader.unread())} onClick={() => { setPosts(rows => rows.map(row => ({ ...row, read: true }))); void reader.markAll(chosen()) }}>✓</button>
+    <details ref={menu} class="reader-more" onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false }}>
+      <summary aria-label={t('More')}>⋯</summary>
+      <div>
+        <Show when={current()}>{source => <>
+          <button type="button" disabled={reader.refreshing().has(source().id)} onClick={pick(() => void reader.refresh(source().id))}>{t('Refresh')}</button>
+          <button type="button" onClick={pick(() => open(source().page))}>{t('Open the website')} ↗</button>
+          <button type="button" onClick={pick(() => void reader.keep(source().id, !source().keep))}>{source().keep ? t('Undo keep') : t('Keep')}</button>
+          <button type="button" onClick={pick(() => { const { id } = source(); show(); void reader.unsubscribe([id]) })}>{t('Unsubscribe')}</button>
+        </>}</Show>
+        <Show when={waiting()}><button type="button" disabled={!!reader.summarizing().size} onClick={pick(() => { setNotice(''); void write(posts()) })}>{t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
+        <label><input type="checkbox" checked={reader.auto()} onChange={event => reader.setAuto(event.currentTarget.checked)} />{t('Always when I open an account')}</label>
+      </div>
+    </details>
+  </header>
+  return <section class="source-panel daily-news reader" onKeyDown={keys} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
-      <button type="button" onClick={() => { if ((picked() || adding()) && scroller.offsetParent && getComputedStyle(scroller.previousElementSibling!).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
+      <button type="button" onClick={() => { if (article() && getComputedStyle(scroller).display === 'none') setOpened(undefined); else if ((picked() || adding()) && getComputedStyle(scroller.previousElementSibling!).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M10.5 3 5.5 8l5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -304,10 +426,12 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <button type="button" class="ob-button" onClick={() => reader.cleanupSeen()}>{t('Remind me next week')}</button>
           </div>}</Show>
           <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} done={id => { setAdding(false); if (id) show(id) }} />}>
-            <Show when={current()} fallback={<header class="reader-account"><h2>{t('Latest from everyone')}</h2>
-              <div class="reader-tools"><button type="button" disabled={!reader.unread()} onClick={() => void reader.markAll()}>{t('Mark all as read')}</button></div></header>}>
-              {source => <Tools source={source()} />}
-            </Show>
+            <Show when={stream()} fallback={<>
+              <Heading />
+              <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
+              <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={chosen() ? undefined : names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} />}</For>
+            </>}>
+            <Show when={current()}>{source => <Tools source={source()} />}</Show>
             <div class="reader-summaries">
               <Show when={waiting() || reader.summarizing().size}><button type="button" disabled={!!reader.summarizing().size} onClick={() => { setNotice(''); void write(posts()) }}>
                 {reader.summarizing().size ? t('Summarizing…') : t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
@@ -316,10 +440,16 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
             <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
               busy={reader.summarizing().has(post().id)} show={show} open={open} />}</For>
+            </Show>
             <Show when={!posts().length && !loading()}><p>{current()?.failed ? t('Could not be read lately. The account may be private, or the feed has moved.') : current()?.checked === 0 || !chosen() ? t('Posts are being fetched. They appear here one account after the other.') : t('No posts.')}</p></Show>
             <Show when={more()}><button type="button" class="ob-button" onClick={() => void load(chosen(), posts().length + page, false)}>{t('Show more')}</button></Show>
           </Show>
         </div>
+      </div>
+      <div class="reader-reading" ref={pane}>
+        <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
+          <Article reader={reader} post={post()} source={names().get(post().source)} back={() => setOpened(undefined)} step={step} show={show} open={open}
+            summarize={() => { setNotice(''); void write([post()]) }} save={props.save} openNote={props.openNote} />}</Show>
       </div>
     </div>
   </section>

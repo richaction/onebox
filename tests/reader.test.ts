@@ -40,7 +40,8 @@ it('knows which feed posts lack their article, and shows GPT fair excerpts of fe
   const post = (id: number, text: string, more: Partial<Post> = {}): Post => ({ id, source: blog, key: '' + id, url: 'https://blog.example/' + id, title: 'T', text, at: now - hour, data: {}, read: false, ...more })
   const of = (text: string, more = {}) => thin(post(1, text, { source: blog, ...more }))
   expect([of(''), of('short'), of(text + ' Read more »'), of(text + '…')]).toEqual([true, true, true, true])
-  expect([of(text), of('', { whole: true }), of('short', { source: 'x:a' })]).toEqual([false, false, false])
+  expect([of(text), of('', { whole: true }), of('short', { source: 'x:a' }), of('A short post.', { rich: true })]).toEqual([false, false, false, false])
+  expect(of('Beginning… Read more', { rich: true })).toBe(true)
   const long = 'a'.repeat(5000) + 'm'.repeat(5000) + 'z'.repeat(5000)
   expect(excerpt(long, 400)).toMatch(/^a{200} \[…\] m{100} \[…\] z{100}$/)
   expect(excerpt('whole  text', 400)).toBe('whole text')
@@ -114,7 +115,7 @@ function fakeStore(saved?: Following) {
   const fake: Partial<Record<keyof typeof readerStore, unknown>> = {
     enabled: () => true,
     open: async () => ({ sources: count(), following: saved ?? null }),
-    posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !id || post.source === id).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post })),
+    posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !id || post.source === id).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post, rich: /<(?:a href|img |blockquote)/.test(post.html ?? '') })),
     put: async (id: string, fresh: NewPost[], at: number) => {
       if (!rows.has(id)) return 0
       for (const post of fresh) if (!posts.some(old => old.source === id && old.key === post.key)) posts.push({ ...post, id: posts.length + 1, source: id, read: false })
@@ -126,7 +127,8 @@ function fakeStore(saved?: Following) {
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
     note: async (id: number, path: string | null) => { posts.find(post => post.id === id)!.note = path },
-    full: async (id: number, text: string) => { Object.assign(posts.find(post => post.id === id)!, { text, whole: true }) },
+    full: async (id: number, text: string, html: string) => { Object.assign(posts.find(post => post.id === id)!, { text, html, whole: true }) },
+    html: async (id: number) => posts.find(post => post.id === id)?.html ?? '',
     subscribe: async (feed: { url: string; title: string }) => {
       const id = feed.url.startsWith('https://x.com/') ? 'x:' + feed.url.split('/')[3].toLowerCase() : feed.url
       if (rows.has(id)) return false
@@ -169,10 +171,10 @@ function mount(saved?: Following, signedIn = true) {
     return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: Date.now() - 60 * day }] : handle === 'weak' ? [0, 1, 2].map(() => ({ likes: 0, text: 'gm' })) : Array.from({ length: 6 }, (_, i) => ({ at: Date.now() - (i + 1) * day + 2 * hour, likes: 90 }))))
   })
   const feed = vi.spyOn(readerSource, 'feed').mockImplementation(async () => ({ url: blog, title: '某博客', site: 'https://blog.example/',
-    posts: [{ key: 'one', url: 'https://blog.example/one', title: '第一篇', text: '正文', at: now - hour, data: {} }] }))
+    posts: [{ key: 'one', url: 'https://blog.example/one', title: '第一篇', text: '正文', html: '<p><strong>正文</strong> <a href="https://a.example/">链接</a></p>', at: now - hour, data: {} }] }))
   const article = vi.spyOn(readerSource, 'article').mockImplementation(async url => {
     if (url.includes('closed')) throw 'no text'
-    return 'The whole article. '.repeat(30)
+    return { text: 'The whole article. '.repeat(30), html: '<h2>Part</h2><p>' + 'The whole article. '.repeat(30) + '</p>' }
   })
   const author = vi.spyOn(xSource, 'author').mockImplementation(async ({ id, session }) => {
     if (id === '7') return 'Renamed'
@@ -263,7 +265,7 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   submit('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-add [role=alert]')?.textContent).toContain('没有找到 RSS'))
   submit('blog.example')
-  await vi.waitFor(() => expect(host.querySelector('.x-post h3')?.textContent).toBe('第一篇'))
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
   expect(feed).toHaveBeenLastCalledWith('https://blog.example/')
   press('＋ 添加订阅')
   submit('@Strong')
@@ -390,23 +392,38 @@ it('scores all feeds with one request, by their articles and not by likes', asyn
   expect(start.mock.calls.every(call => call[4]?.purpose === 'feeds')).toBe(true)
 })
 
-it('reads the whole article on request, and summarizes many with one request', async () => {
-  const { host, reader, start, feed, article, press } = mount()
+it('lists articles, and reads one with its structure where it is chosen', async () => {
+  const { host, reader, start, feed, article, press, store, open } = mount()
   await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))
   feed.mockResolvedValueOnce({ url: blog, title: 'HN', site: null, posts: ['a', 'b', 'closed'].map((key, i) => ({ key, url: 'https://a.example/' + key, title: 'Story ' + key, text: '', at: now - i * hour, data: { comments: 'https://hn.example/' + key } })) })
   await reader().subscribe('blog.example')
-  await vi.waitFor(() => expect(host.querySelectorAll('article.x-post')).toHaveLength(3))
+  const entries = () => [...host.querySelectorAll<HTMLElement>('.reader-entry')]
+  await vi.waitFor(() => expect(entries().map(node => node.querySelector('strong')!.textContent)).toEqual(['Story a', 'Story b', 'Story closed']))
+  const page = () => host.querySelector('.reader-page')!
+  expect(page()).toBeNull()
   expect(article).not.toHaveBeenCalled()
-  const row = (name: string) => [...host.querySelectorAll<HTMLElement>('article.x-post')].find(node => node.textContent!.includes('Story ' + name))!
-  expect(row('a').textContent).toContain('讨论')
-  press('读取全文', row('a'))
-  await vi.waitFor(() => expect(row('a').querySelector('.x-post-text')?.textContent).toContain('The whole article.'))
-  expect(row('a').querySelector('.reader-whole')).toBeNull()
-  press('读取全文', row('closed'))
-  await vi.waitFor(() => expect(row('closed').textContent).toContain('这里读不到全文'))
+  // Looking at the list reads nothing.
+  expect(store.posts.some(post => post.read)).toBe(false)
+  afterUiEvent(() => entries()[0].click())
+  await vi.waitFor(() => expect(page().querySelector('.reader-prose h2')?.textContent).toBe('Part'))
+  expect(page().querySelector('h1')!.textContent).toBe('Story a')
+  expect(entries()[0].getAttribute('aria-current')).toBe('true')
+  await vi.waitFor(() => expect(store.posts.map(post => post.read)).toEqual([true, false, false]))
+  afterUiEvent(() => [...page().querySelectorAll('a')].find(link => link.textContent!.startsWith('讨论'))!.click())
+  expect(open).toHaveBeenLastCalledWith('https://hn.example/a')
+  // On to the next ones by key.
+  const key = (name: string) => afterUiEvent(() => page().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })))
+  key('j')
+  await vi.waitFor(() => expect(page().querySelector('h1')!.textContent).toBe('Story b'))
+  key('j')
+  await vi.waitFor(() => expect(page().textContent).toContain('这里读不到全文'))
+  key('j')
+  expect(page().querySelector('h1')!.textContent).toBe('Story closed')
+  key('k')
+  await vi.waitFor(() => expect(page().querySelector('.reader-prose h2')).toBeTruthy())
   expect(start).not.toHaveBeenCalled()
   press('用 GPT 总结 2 条')
-  await vi.waitFor(() => expect(host.querySelectorAll('.x-post-summary')).toHaveLength(2))
+  await vi.waitFor(() => expect(page().querySelector('.reader-summary')?.textContent).toContain('摘要'))
   expect(start).toHaveBeenCalledTimes(1)
   expect(article).toHaveBeenCalledTimes(3)
 })
@@ -415,8 +432,10 @@ it('saves an article as a note, opens it, and offers to save it again once it is
   const { host, reader, save, openNote, press, start } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   await reader().subscribe('blog.example')
-  await vi.waitFor(() => expect(host.querySelector('article.x-post')).toBeTruthy())
-  const row = () => host.querySelector('article.x-post')!
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
+  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  const row = () => host.querySelector('.reader-page')!
+  await vi.waitFor(() => expect(row().querySelector('.reader-prose strong')?.textContent).toBe('正文'))
   save.mockResolvedValueOnce(undefined)
   press('存为笔记', row())
   await vi.waitFor(() => expect(row().textContent).toContain('请先打开一个工作区'))

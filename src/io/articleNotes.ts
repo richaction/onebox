@@ -1,18 +1,18 @@
-import { articleNote, noteFile, noteMarkdown, noteTitle, remoteImages, withImages, type ArticlePage } from '../core/articleNote'
-import { thin, type Post, type Source } from '../core/reader'
+import { articleNote, noteFile, noteMarkdown, noteTitle, remoteImages, withImages } from '../core/articleNote'
+import type { Post, Source } from '../core/reader'
 import { t } from '../i18n'
-import { invoke } from './invoke'
+import { readerSource, readerStore } from './reader'
 import { desktopAttachments, desktopDocuments, desktopWorkspace } from './tauri'
 
-export const articlePage = { read: (url: string, key: string, feed?: string) => invoke<ArticlePage>('reader_page', { url, key, feed }) }
 const mostImages = 30
 const parallel = 3
 
 /** Saves one post as a note of its own, below `root`. No AI is involved. Resolves as soon as the text is safe; the pictures follow. */
 export async function saveArticle(post: Post, source: Source | undefined, root: string) {
-  const page = post.source.startsWith('x:') ? undefined : await articlePage.read(post.url, post.key, post.whole || thin(post) ? undefined : post.source).catch(() => undefined)
+  const html = await readerStore.html(post.id).catch(() => '')
+    || (post.source.startsWith('x:') ? '' : await readerSource.article(post.url).then(page => page.html).catch(() => ''))
   const date = new Date(post.at).toLocaleDateString('sv')
-  const doc = articleNote(post, source, date, t('Original'), page)
+  const doc = articleNote(post, source, date, t('Original'), html ? { url: post.url, html } : undefined)
   const name = t('Saved articles')
   const folder = `${root.replace(/\/$/, '')}/${name}`
   // It is there from the second article on.

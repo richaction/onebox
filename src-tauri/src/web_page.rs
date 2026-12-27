@@ -129,16 +129,57 @@ fn main_content(doc: &Document) -> Selection<'_> {
     } else if main.exists() { main.first() } else { body }
 }
 
-/// Blocking. The article on a page as HTML, for a note that keeps its headings, links and pictures.
-pub(crate) fn article_html(href: &str) -> Result<(String, String), String> {
+/// What an article needs of its HTML: its structure, with addresses that work anywhere. The interface
+/// builds the page from known elements again, so this only keeps the stored text small.
+pub(crate) fn slim(html: &str, base: &Url) -> String {
+    let doc = Document::from(html);
+    doc.select("script, style, noscript, template, svg, form, button, input, select, textarea, nav, aside, footer, object, embed, link, meta, [aria-hidden='true'], [hidden]").remove();
+    for node in doc.select("body *").nodes() {
+        let tag = node.node_name().map(|name| name.to_string()).unwrap_or_default();
+        let mut late = None;
+        for attribute in node.attrs() {
+            let name = attribute.name.local.to_string();
+            let value = attribute.value.to_string();
+            let kept = match (tag.as_str(), name.as_str()) {
+                ("a", "href") | ("img" | "video" | "source" | "iframe", "src") | ("video", "poster") => base.join(value.trim()).ok()
+                    .filter(|url| matches!(url.scheme(), "https" | "http" | "mailto")).map(String::from),
+                ("img", "alt" | "width" | "height") | ("td" | "th", "colspan" | "rowspan") | ("ol", "start") => Some(value.clone()),
+                // Only the language of code.
+                ("pre" | "code", "class") => value.split_whitespace().find(|name| name.starts_with("language-") || name.starts_with("lang-")).map(str::to_owned),
+                _ => None,
+            };
+            // Pictures that load late keep their address elsewhere.
+            if tag == "img" && matches!(name.as_str(), "data-src" | "data-original") { late = base.join(value.trim()).ok().or(late) }
+            match kept {
+                Some(kept) if kept == value => {}
+                Some(kept) => node.set_attr(&name, &kept),
+                None => node.remove_attr(&name),
+            }
+        }
+        if let Some(late) = late.filter(|url| matches!(url.scheme(), "https" | "http")) { node.set_attr("src", late.as_str()) }
+    }
+    let html = doc.select("body").inner_html().trim().to_string();
+    // Nobody reads that much, and every article is kept in the database.
+    if html.len() > 600_000 { String::new() } else { html }
+}
+
+/// Blocking. The article on a page, as text and with its structure.
+pub(crate) fn read_article(href: &str) -> Result<(String, String), String> {
     let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;
-    let discussion = url.host_str() == Some("news.ycombinator.com");
-    if discussion || body.starts_with(b"%PDF") || body.iter().take(1024).any(|byte| *byte == 0) {
+    if body.starts_with(b"%PDF") || body.iter().take(1024).any(|byte| *byte == 0) {
         return Err("网页没有可读的正文".into());
     }
-    let doc = Document::from(String::from_utf8_lossy(&body).as_ref());
-    doc.select("script, style, noscript, template, svg, iframe, form, button, input, nav, aside, footer, [aria-hidden='true'], [hidden]").remove();
-    Ok((url.to_string(), main_content(&doc).html().to_string()))
+    let html = String::from_utf8_lossy(&body);
+    if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
+        return Ok((crate::research::discussion(&html).1, String::new()));
+    }
+    let text = page_text(&html).1;
+    if text.is_empty() {
+        return Err("网页没有可读的正文".into());
+    }
+    let doc = Document::from(html.as_ref());
+    doc.select("script, style, noscript, template").remove();
+    Ok((text, slim(&main_content(&doc).html(), &url)))
 }
 
 /// Visible text in reading order: headings marked with #, one block per line, no scripts, menus or
@@ -320,10 +361,6 @@ pub(crate) fn read_page(href: &str) -> Result<PageText, String> {
 }
 
 impl PageText {
-    pub(crate) fn into_text(self) -> String {
-        self.text
-    }
-
     /// What the AI receives from the tool.
     pub(crate) fn for_model(&self) -> String {
         format!("Title: {}\nURL: {}\n\n{}", self.title, self.url, self.text.chars().take(TEXT_LIMIT).collect::<String>())
@@ -354,6 +391,18 @@ mod tests {
         assert_eq!(media[3].url, "https://example.org/demo.mp4");
         assert_eq!(media[3].animated, Some(true));
         assert_eq!(media[3].poster.as_deref(), Some("https://example.org/cover.jpg"));
+    }
+
+    #[test]
+    fn keeps_the_structure_of_an_article_and_nothing_else() {
+        let base = Url::parse("https://a.example/post/").unwrap();
+        let html = r#"<section style="x" onclick="y()"><p class="z">Hi <a href="../b" target="_blank">b</a><a href="javascript:x()">c</a></p><script>x()</script>
+            <img data-src="/late.png" src="data:image/gif;base64,x" alt="A" onerror="x()"><pre class="hl language-rust x"><code>fn</code></pre><td colspan="2">t</td></section>"#;
+        let slim = slim(html, &base);
+        assert!(slim.contains(r#"<p>Hi <a href="https://a.example/b">b</a><a>c</a></p>"#), "{slim}");
+        assert!(slim.contains(r#"src="https://a.example/late.png""#) && slim.contains(r#"alt="A""#), "{slim}");
+        assert!(slim.contains(r#"<pre class="language-rust">"#), "{slim}");
+        for gone in ["style", "onclick", "onerror", "script", "javascript", "data:", "target"] { assert!(!slim.contains(gone), "{gone}: {slim}") }
     }
 
     #[test]

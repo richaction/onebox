@@ -53,8 +53,115 @@
 .reader-mentions .x-score { flex: none; min-width: 24px; font-size: 12px; text-align: center; }
 .reader-suggestions { margin: 0; padding: 0; list-style: none; }
 .reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
-/* Too narrow for two columns: first the accounts, then what the chosen one wrote. */
+/* Three levels: whom to read, what they wrote, and the article. */
+.reader-reading { display: none; flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+.reader[data-view=articles] .reader-posts { flex: none; width: 316px; border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
+.reader[data-view=articles] .reader-posts > .daily-body { max-width: none; padding: 0 8px 24px; }
+.reader[data-view=articles] .reader-reading { display: block; }
+.reader[data-view=articles] .reader-list { width: 216px; }
+.reader-entries-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 2px; margin: 0 -8px 4px; padding: 9px 8px 8px 18px; background: var(--ob-bg); border-bottom: 1px solid var(--ob-border); }
+.reader-entries-heading > div { flex: 1; min-width: 0; }
+.reader-entries-heading :is(h2, p) { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
+.reader-entries-heading h2 { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.daily-body .reader-entries-heading p { font-size: 12px; line-height: 1.5; color: var(--ob-text-secondary); }
+.reader-entries-heading .x-score { font-size: 12px; }
+.reader-entries-heading :is(button, summary) { width: 28px; height: 28px; padding: 0; border-radius: 6px; font-size: 15px; line-height: 28px; text-align: center; color: var(--ob-text-secondary); cursor: pointer; list-style: none; }
+.reader-entries-heading summary::-webkit-details-marker { display: none; }
+.reader-entries-heading :is(button:enabled, summary):hover, .reader-more[open] > summary { background: var(--ob-bg-hover); color: var(--ob-text); }
+.reader-entries-heading > button:disabled { opacity: .4; cursor: default; }
+.reader-more { position: relative; }
+.reader-more > div { position: absolute; inset: 32px 0 auto auto; display: grid; width: max-content; max-width: 260px; padding: 5px; border: 1px solid var(--ob-border); border-radius: 9px; background: var(--ob-bg-overlay); box-shadow: var(--ob-shadow-menu); }
+.reader-more > div :is(button, label) { display: flex; align-items: center; gap: 7px; width: auto; height: auto; padding: 6px 10px; font-size: 13px; line-height: 1.5; text-align: start; color: var(--ob-text); cursor: pointer; }
+.reader .reader-entry { display: flex; gap: 12px; width: 100%; padding: 11px 10px 12px; border: 0; border-radius: 8px; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 104px; }
+.reader .reader-entry:hover { background: var(--ob-bg-hover); }
+.reader .reader-entry[aria-current] { background: var(--ob-bg-active); }
+.reader-entry-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reader-entry small { display: block; overflow: hidden; font-size: 11px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
+.reader-entry small b { font-weight: 600; }
+.reader-entry :is(strong, .reader-entry-text > span) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.reader-entry strong { margin: 2px 0 3px; font-size: 14px; font-weight: 600; line-height: 1.45; }
+.reader-entry .reader-entry-text > span { font-size: 12.5px; line-height: 1.55; color: var(--ob-text-secondary); }
+.reader-entry[data-read]:not([aria-current]) strong { font-weight: 500; color: var(--ob-text-secondary); }
+.reader-entry > img { flex: none; width: 64px; height: 64px; margin-top: 4px; border-radius: 7px; object-fit: cover; background: var(--ob-bg-hover); }
+.reader-entry > img[hidden] { display: none; }
+.reader-empty { display: grid; place-content: center; height: 100%; margin: 0; font-size: 14px; color: var(--ob-text-secondary); }
+
+/* The article. */
+.reader-page { max-width: 688px; margin: 0 auto; padding: 0 clamp(20px, 4cqw, 40px) 96px; }
+.reader-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-inline: -10px; padding: 9px 0; background: var(--ob-bg); font-size: 13px; color: var(--ob-text-secondary); }
+.reader-bar > span:not([role]) { flex: 1; }
+.reader .reader-bar :is(button, a) { display: inline-flex; align-items: center; margin: 0; padding: 4px 9px; border-radius: 6px; font-size: 13px; line-height: 20px; color: var(--ob-text-secondary); text-decoration: none; white-space: nowrap; }
+.reader .reader-bar :is(button:enabled, a):hover { background: var(--ob-bg-hover); color: var(--ob-text); }
+.reader .reader-bar .reader-back { display: none; }
+.reader-page > header { margin: 22px 0 30px; }
+.reader-page > header h1 { margin: 0; font-size: 30px; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
+.reader-page > header h1 a { color: inherit; text-decoration: none; }
+.reader-page > header p { margin: 12px 0 0; font-size: 13px; color: var(--ob-text-secondary); }
+.reader .reader-page > header button { padding: 0; font: inherit; font-weight: 600; color: var(--ob-text); }
+.reader .reader-page > header button:hover { background: none; text-decoration: underline; }
+.reader-summary { margin: 0 0 32px; padding: 14px 18px; border: 1px solid var(--ob-border); border-radius: 12px; background: var(--ob-bg-sidebar); font-size: 15px; line-height: 1.75; user-select: text; }
+.reader-summary h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--ob-text-secondary); }
+.reader-summary p { margin: 0; }
+.reader-summary ul { margin: 6px 0 0; padding-inline-start: 1.3em; }
+
+.reader-prose { font-size: 17px; line-height: 1.85; color: var(--ob-text); overflow-wrap: anywhere; text-autospace: normal; user-select: text; }
+.reader-prose > :first-child { margin-top: 0; }
+.reader-prose :where(p, ul, ol, dl, blockquote, .reader-code, .reader-table, figure, details) { margin: 0 0 1.25em; }
+.reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.9em 0 .7em; font-weight: 650; line-height: 1.45; letter-spacing: -.005em; }
+.reader-prose h2 { font-size: 1.41em; }
+.reader-prose h3 { font-size: 1.2em; }
+.reader-prose h4 { font-size: 1.06em; }
+.reader-prose :is(h5, h6) { font-size: 1em; }
+.reader-prose :is(h2, h3, h4) + :is(h3, h4, h5) { margin-top: .8em; }
+.reader-prose a { color: inherit; text-decoration: underline; text-decoration-color: var(--ob-border); text-decoration-thickness: 1.5px; text-underline-offset: .22em; cursor: pointer; }
+.reader-prose a:hover { text-decoration-color: currentColor; }
+.reader-prose :is(strong, b) { font-weight: 650; }
+.reader-prose :is(ul, ol) { padding-inline-start: 1.5em; }
+.reader-prose li { margin: .4em 0; }
+.reader-prose li::marker { color: var(--ob-text-secondary); }
+.reader-prose li > :is(p, ul, ol) { margin: .4em 0; }
+.reader-prose dt { font-weight: 650; }
+.reader-prose dd { margin: 0 0 .7em 1.2em; }
+.reader-prose blockquote { padding-inline-start: 1.1em; border-inline-start: 3px solid var(--ob-border); color: var(--ob-text-secondary); }
+.reader-prose :is(blockquote, details, td, th, li) > :last-child { margin-bottom: 0; }
+.reader-prose hr { height: 1px; margin: 2.4em 0; border: 0; background: var(--ob-border); }
+.reader-prose figure { margin-block: 1.7em; text-align: center; }
+.reader-prose figure + figure { margin-top: -.8em; }
+.reader-prose :is(img, video) { max-width: 100%; height: auto; border-radius: 9px; }
+.reader-prose figure :is(img, video) { display: block; max-height: 78vh; margin: 0 auto; }
+.reader-prose p img { vertical-align: middle; }
+.reader-prose figcaption { margin-top: 10px; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
+.reader .reader-prose .reader-zoom { display: block; max-width: 100%; margin: 0 auto; padding: 0; border-radius: 9px; background: none; cursor: zoom-in; }
+.reader .reader-prose p .reader-zoom { display: inline-block; }
+.reader-prose :is(code, kbd) { padding: .15em .4em; border-radius: 5px; background: var(--ob-bg-hover); font-family: var(--ob-font-mono, ui-monospace, monospace); font-size: .85em; }
+.reader-code { position: relative; }
+.reader-code pre { margin: 0; padding: 15px 18px; overflow-x: auto; border-radius: 10px; background: var(--ob-bg-sidebar); font-size: 13.5px; line-height: 1.65; tab-size: 2; }
+.reader-code pre code { padding: 0; background: none; font-size: 1em; white-space: pre; overflow-wrap: normal; }
+.reader .reader-code .reader-copy { position: absolute; inset: 7px 7px auto auto; padding: 3px 9px; background: var(--ob-bg); font-size: 12px; color: var(--ob-text-secondary); opacity: 0; transition: opacity .15s; }
+.reader-code:hover .reader-copy, .reader-copy:focus-visible { opacity: 1; }
+.reader-code [data-tone=comment] { color: var(--ob-code-comment); }
+.reader-code [data-tone=keyword] { color: var(--ob-code-keyword); }
+.reader-code [data-tone=string] { color: var(--ob-code-string); }
+.reader-code [data-tone=number] { color: var(--ob-code-number); }
+.reader-code [data-tone=name] { color: var(--ob-code-name); }
+.reader-code [data-tone=meta] { color: var(--ob-code-meta); }
+.reader-code [data-tone=addition] { color: var(--ob-code-addition); }
+.reader-code [data-tone=deletion] { color: var(--ob-code-deletion); }
+.reader-table { overflow-x: auto; }
+.reader-table table { min-width: 100%; border-collapse: collapse; font-size: 14.5px; line-height: 1.6; }
+.reader-table :is(td, th) { padding: 8px 12px; border: 1px solid var(--ob-border); text-align: start; vertical-align: top; }
+.reader-table th { background: var(--ob-bg-sidebar); font-weight: 600; }
+.reader-prose .reader-embed { display: inline-block; padding: 10px 16px; border: 1px solid var(--ob-border); border-radius: 9px; text-decoration: none; }
+.reader-prose mark { background: light-dark(#fff0ae, #5b461e); color: inherit; }
+
+/* No room for three: the article takes the place of the list it was chosen from. */
+@container (width < 940px) {
+  .reader[data-view=articles] .reader-posts { flex: 1; width: auto; border: 0; }
+  .reader[data-view=articles]:not([data-reading]) .reader-reading, .reader[data-reading] .reader-posts { display: none; }
+  .reader .reader-bar .reader-back { display: inline-flex; }
+}
+/* Too narrow for two columns: first the accounts, then what the chosen one wrote, then the article. */
 @container (width < 640px) {
-  .reader:not([data-picked]) .reader-posts, .reader[data-picked] .reader-list { display: none; }
-  .reader-list { width: 100%; border: 0; }
+  .reader:not([data-picked]) :is(.reader-posts, .reader-reading), .reader[data-picked] .reader-list { display: none; }
+  .reader[data-view] .reader-list { width: 100%; border: 0; }
 }

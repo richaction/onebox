@@ -192,7 +192,6 @@ pub fn run() {
             reader::reader_store,
             reader::reader_feed,
             reader::reader_article,
-            reader::reader_page,
             news_backup::news_backup,
             news_backup::news_restore,
             ai::ai_account,

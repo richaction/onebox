@@ -26,7 +26,7 @@ const feedsAtOnce = 8
 export type Feed = { url: string; title: string; site?: string | null; posts: NewPost[] }
 export const readerSource = {
   feed: (url: string) => invoke<Feed>('reader_feed', { url }),
-  article: (url: string) => invoke<string>('reader_article', { url }),
+  article: (url: string) => invoke<{ text: string; html: string }>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
 export const readerStore = {
@@ -39,7 +39,8 @@ export const readerStore = {
   readAll: (source: string | undefined, until: number) => send({ action: 'readAll', source, until }),
   visit: (source: string, at: number) => send({ action: 'visit', source, at }),
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
-  full: (id: number, text: string) => send({ action: 'full', id, text }),
+  full: (id: number, text: string, html: string) => send({ action: 'full', id, text, html }),
+  html: (id: number) => send<string>({ action: 'html', id }),
   note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
@@ -139,10 +140,11 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         setFetching(ids => new Set([...ids, post.id]))
         flush()
         try {
-          const text = (await readerSource.article(post.url)).trim()
+          const page = await readerSource.article(post.url)
+          const text = page.text.trim()
           // A sign-in page or a cookie notice says less than an article.
           if (text.length < Math.max(200, post.text.length)) throw new Error('No article')
-          await readerStore.full(post.id, text)
+          await readerStore.full(post.id, text, page.html)
           done[i] = { ...post, text, whole: true }
           setClosed(ids => without(ids, post.id))
         } catch { if (!disposed) setClosed(ids => new Set([...ids, post.id])) }
@@ -252,6 +254,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
     fetching, closed,
+    /** The text of a post with its structure, or nothing when only plain text is there. */
+    html: (id: number) => readerStore.html(id).catch(() => ''),
     /** Remembers where a post was saved, or that the note is gone. */
     async noted(id: number, path: string | null) {
       await readerStore.note(id, path)
