@@ -12,32 +12,21 @@ const parallel = 5
 const batch = 40
 const passes = 2
 const retryAfter = 30 * 60000
-/** At most so many at a time. X restricts accounts that unfollow in bulk. */
-export const unfollowLimit = 20
-
-type Answer = { done?: true; already?: true; missing?: true; failed?: true }
-// The only two actions that use the reader's own X session, and only on the reader's request.
+// The only thing that uses the reader's own X session, and only on the reader's request. Nothing is ever changed on X.
 export const xAccount = {
   following: (progress: (count: number) => void) => invoke<{ me: string; total?: number; accounts: Followed[] }>('x_following', { updates: new Channel<number>(progress) }),
-  unfollow: (handle: string) => invoke<Answer>('x_unfollow', { handle }),
-  /** A pause a person would make, too. */
-  pause: () => new Promise<void>(resolve => setTimeout(resolve, 4000 + Math.random() * 4000)),
 }
 
-type Work = { kind: 'list' | 'scores' | 'unfollow'; done: number; total?: number }
-export type Leaving = 'waiting' | 'working' | 'done' | 'missing' | 'failed'
+type Work = { kind: 'list' | 'scores'; done: number; total?: number }
 export type XFollowing = ReturnType<typeof createXFollowing>
 
 export function createXFollowing(session: ReturnType<typeof createAiSession>, connect: {
   timeline: (handle: string, days?: number) => Promise<string>
   store: (list: Following) => Promise<void>
-  /** An account the reader left on X should not come back through the picks. */
-  left: (handle: string) => void
 }) {
   const [list, setList] = createSignal<Following>()
   const [work, setWork] = createSignal<Work>()
   const [problem, setProblem] = createSignal<string>()
-  const [leaving, setLeaving] = createSignal<Record<string, Leaving>>({})
   let disposed = false
   let stopped = false
   let changes: Promise<unknown> = Promise.resolve()
@@ -168,39 +157,10 @@ export function createXFollowing(session: ReturnType<typeof createAiSession>, co
     if (current && !untrack(work) && session.state() === 'ready' && unjudged(current).length && Date.now() - judgedAt >= retryAfter) void complete()
   }
 
-  /** Leaves the chosen accounts on X, one after the other, and stops at the first sign of trouble. */
-  function unfollow(handles: readonly string[]) {
-    const chosen = handles.slice(0, unfollowLimit)
-    setLeaving(Object.fromEntries(chosen.map(handle => [key(handle), 'waiting' as const])))
-    const mark = (handle: string, state: Leaving) => { setLeaving(rows => ({ ...rows, [key(handle)]: state })); flush() }
-    return run('unfollow', chosen.length, async step => {
-      for (const [i, handle] of chosen.entries()) {
-        if (disposed || stopped) return
-        if (i) await xAccount.pause()
-        if (disposed || stopped) return
-        mark(handle, 'working')
-        const answer = await xAccount.unfollow(handle).catch(error => { mark(handle, 'failed'); throw error })
-        if (disposed) return
-        if (answer.done) {
-          mark(handle, 'done')
-          await change(list => ({ ...list, accounts: list.accounts.filter(row => key(row.handle) !== key(handle)),
-            scores: list.scores.filter(row => key(row.handle) !== key(handle)), ...(list.total && { total: list.total - 1 }) }))
-          connect.left(handle)
-        } else if (answer.missing) mark(handle, 'missing')
-        else {
-          mark(handle, 'failed')
-          throw new Error('x-unfollow-failed')
-        }
-        step(i + 1)
-      }
-    }).finally(() => { if (!disposed) setLeaving(rows => Object.fromEntries(Object.entries(rows).filter(([, state]) => state !== 'waiting' && state !== 'working'))) })
-  }
-
   onCleanup(() => { disposed = true })
 
-  return { list, work, problem, leaving, sync, rate, tend, unfollow,
+  return { list, work, problem, sync, rate, tend,
     load: (saved: Following | null | undefined) => { if (saved) setList(saved) },
     stop: () => { stopped = true },
-    keep: (handle: string, keep: boolean) => void change(list => ({ ...list, accounts: list.accounts.map(row =>
-      key(row.handle) === key(handle) ? { ...row, keep: keep || undefined } : row) })) }
+  }
 }

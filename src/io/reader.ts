@@ -48,7 +48,7 @@ const store = (key: string, value: string) => { try { localStorage.setItem(key, 
 export type Reader = ReturnType<typeof createReader>
 
 /** Fetches the subscriptions a few at a time, whether or not the reader is open. GPT is only asked for summaries on request, and once a week for the scores. */
-export function createReader(session: ReturnType<typeof createAiSession>, dropPick: (handle: string) => void) {
+export function createReader(session: ReturnType<typeof createAiSession>) {
   const [rows, setRows] = createSignal<SourceRow[]>([])
   const [failed, setFailed] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal<ReadonlySet<string>>(new Set())
@@ -64,7 +64,6 @@ export function createReader(session: ReturnType<typeof createAiSession>, dropPi
   const x = createXFollowing(session, {
     timeline: xSource.timeline,
     store: async list => { if (xStore.enabled()) await xStore.following(list).catch(() => { setFailed(true) }) },
-    left: dropPick,
   })
   const sources = createMemo(() => sourcesOf(rows(), now()))
   const followed = createMemo(() => followedOf(x.list(), now()))

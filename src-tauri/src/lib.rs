@@ -261,7 +261,6 @@ pub fn run() {
             browser::browser_close,
             browser::site_search,
             browser::x_following,
-            browser::x_unfollow,
             source_store::source_store,
             browser::site_results,
             browser::site_detail,

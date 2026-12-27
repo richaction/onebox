@@ -8,7 +8,7 @@ import { ai, type AiEvent } from '../src/io/ai'
 import { createAiSession } from '../src/io/aiSession'
 import { createReader, readerSource, readerStore, type Reader } from '../src/io/reader'
 import { xSource, xStore } from '../src/io/xBrief'
-import { unfollowLimit, xAccount } from '../src/io/xFollowing'
+import { xAccount } from '../src/io/xFollowing'
 import ReaderPanel from '../src/ui/Reader'
 import { showFollowedOnX } from '../src/ui/SubscriptionReview'
 import { afterUiEvent } from './uiEvents'
@@ -134,14 +134,11 @@ function mount(saved?: Following, signedIn = true) {
     progress(2)
     return { me: 'me', total: 4, accounts: ['strong', 'weak', 'quiet', 'private'].map(handle => ({ handle, name: 'Name ' + handle })) }
   })
-  vi.spyOn(xAccount, 'pause').mockResolvedValue()
-  const unfollow = vi.spyOn(xAccount, 'unfollow').mockResolvedValue({ done: true })
   const host = document.body.appendChild(document.createElement('div'))
   const open = vi.fn()
-  const dropPick = vi.fn()
   let reader!: Reader
   dispose = render(() => {
-    reader = createReader(createAiSession(), dropPick)
+    reader = createReader(createAiSession())
     return createComponent(ReaderPanel, { reader, back() {}, open })
   }, host)
   const press = (label: string, root: ParentNode = host) => {
@@ -152,7 +149,7 @@ function mount(saved?: Following, signedIn = true) {
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
   const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, start, stored, timeline, feed, following, unfollow, dropPick, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, start, stored, timeline, feed, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
 }
 
 it('reads whom the reader follows only as a list to choose from, and posts only of the chosen', async () => {
@@ -175,7 +172,7 @@ it('reads whom the reader follows only as a list to choose from, and posts only 
   // The good ones are offered first.
   expect(dialog().querySelector('.follow-list strong')?.textContent).toBe('Name strong')
   press('订阅', item('Name strong'))
-  await vi.waitFor(() => expect(item('Name strong').querySelector('button')?.textContent).toBe('已订阅'))
+  await vi.waitFor(() => expect(item('Name strong').querySelector('button')?.textContent).toBe('取消订阅'))
   await vi.waitFor(() => expect(store.posts).toHaveLength(6))
   expect([...store.rows.keys()]).toEqual(['x:strong'])
   expect(reader().sources()).toMatchObject([{ name: 'Name strong', score: { score: expect.any(Number) } }])
@@ -203,7 +200,7 @@ it('reads whom the reader follows only as a list to choose from, and posts only 
 })
 
 it('subscribes by address or handle, and unsubscribes with the posts and without touching X', async () => {
-  const { host, feed, press, reader, store, unfollow, timeline } = mount()
+  const { host, feed, press, reader, store, timeline } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   const submit = (address: string) => {
     const form = host.querySelector<HTMLFormElement>('.reader-add form')!
@@ -224,7 +221,6 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   press('取消订阅', host.querySelector('.reader-tools')!)
   await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['某博客']))
   expect(store.posts.map(post => post.source)).toEqual([blog])
-  expect(unfollow).not.toHaveBeenCalled()
 })
 
 it('says when X needs a sign-in, and works without ChatGPT', async () => {
@@ -243,7 +239,7 @@ it('says when X needs a sign-in, and works without ChatGPT', async () => {
 })
 
 it('scores subscriptions every week from what is stored, and reminds once a week to clean up', async () => {
-  const { host, reader, unfollow, press, dialog, item, store, timeline } = mount()
+  const { host, reader, press, dialog, item, store, timeline } = mount()
   await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))
   for (const address of ['@strong', '@weak', '@quiet', 'blog.example']) await reader().subscribe(address)
   const reads = timeline.mock.calls.length
@@ -260,8 +256,6 @@ it('scores subscriptions every week from what is stored, and reminds once a week
   press('评分与清理')
   const names = () => [...dialog().querySelectorAll('.follow-list a strong')].map(node => node.textContent)
   expect(names()).toEqual(['Name quiet', 'Name weak'])
-  // It is about subscriptions here. X has its own window.
-  expect(dialog().textContent).not.toContain('在 X 取消关注')
   expect(dialog().querySelectorAll('input:checked')).toHaveLength(0)
   afterUiEvent(() => item('Name weak').querySelector('input')!.click())
   press('退订 1 个', dialog())
@@ -270,44 +264,23 @@ it('scores subscriptions every week from what is stored, and reminds once a week
   afterUiEvent(() => dialog().querySelector<HTMLElement>('.follow-leave')!.click())
   await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['Name strong', 'Name quiet', '某博客']))
   expect(store.posts.some(post => post.source === 'x:weak')).toBe(false)
-  expect(unfollow).not.toHaveBeenCalled()
   dialog().close()
 })
 
-it('leaves accounts on X only when picked and confirmed in the window about X', async () => {
-  const { reader, unfollow, dropPick, press, dialog, item } = mount(list(['strong', 'weak'], { scores: [{ handle: 'strong', at: now, state: 'scored', score: 90 }, { handle: 'weak', at: now, state: 'scored', score: 10, posts: 5, quality: 5 }] }))
+it('only subscribes and unsubscribes in the list of whom the reader follows', async () => {
+  const { reader, press, dialog, item } = mount(list(['strong', 'weak'], { scores: [{ handle: 'strong', at: now, state: 'scored', score: 90 }, { handle: 'weak', at: now, state: 'scored', score: 10, posts: 5, quality: 5 }] }))
   await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
-  await reader().subscribe('@weak')
   showFollowedOnX(reader(), vi.fn())
-  press('建议移除', dialog())
-  afterUiEvent(() => item('Name weak').querySelector('input')!.click())
-  press('在 X 取消关注 1 个', dialog())
-  expect(dialog().querySelector('.follow-confirm')?.textContent).toContain('@weak')
-  expect(unfollow).not.toHaveBeenCalled()
-  press('取消', dialog().querySelector('footer')!)
-  expect(dialog().querySelector('.follow-confirm')).toBeNull()
-  press('在 X 取消关注 1 个', dialog())
-  afterUiEvent(() => dialog().querySelector<HTMLElement>('.follow-leave')!.click())
-  await vi.waitFor(() => expect(reader().x.list()?.accounts.map(account => account.handle)).toEqual(['strong']))
-  expect(unfollow.mock.calls.flat()).toEqual(['weak'])
-  expect(dropPick).toHaveBeenCalledWith('weak')
-  // The subscription is a matter of its own.
-  expect(reader().sources().map(source => source.handle)).toEqual(['weak'])
+  expect(dialog().querySelector('input')).toBeNull()
+  expect(dialog().textContent).not.toMatch(/取消关注|建议移除/u)
+  press('得分低', dialog())
+  press('订阅', item('Name weak'))
+  await vi.waitFor(() => expect(reader().sources().map(source => source.handle)).toEqual(['weak']))
+  await vi.waitFor(() => expect(item('Name weak').querySelector('button')?.textContent).toBe('取消订阅'))
+  press('取消订阅', item('Name weak'))
+  await vi.waitFor(() => expect(reader().sources()).toEqual([]))
+  // Still followed, and still there to choose.
+  expect(item('Name weak').querySelector('button')?.textContent).toBe('订阅')
+  expect(reader().x.list()?.accounts).toHaveLength(2)
   dialog().close()
-})
-
-it('stops at the first doubt and keeps the account, and never leaves many at once', async () => {
-  const many = Array.from({ length: 30 }, (_, i) => 'a' + i)
-  const { reader, unfollow } = mount(list(many, { scores: many.map(handle => ({ handle, at: now, state: 'quiet' as const })) }))
-  await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
-  await vi.waitFor(() => expect(reader().x.work()).toBeUndefined())
-  unfollow.mockResolvedValueOnce({ done: true }).mockResolvedValueOnce({ failed: true })
-  await reader().x.unfollow(many)
-  expect(unfollow).toHaveBeenCalledTimes(2)
-  expect(reader().x.problem()).toBe('x-unfollow-failed')
-  expect(reader().x.leaving()).toEqual({ a0: 'done', a1: 'failed' })
-  expect(reader().x.list()!.accounts).toHaveLength(29)
-  unfollow.mockClear()
-  await reader().x.unfollow(many.slice(1))
-  expect(unfollow).toHaveBeenCalledTimes(unfollowLimit)
 })

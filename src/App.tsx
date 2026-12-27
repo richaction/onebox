@@ -112,7 +112,7 @@ export default function App() {
   const desktop = isTauri()
   const news = desktop ? createDailyNews() : undefined
   const xBriefs = news ? createXBriefs(news.session) : undefined
-  const reader = news ? createReader(news.session, handle => xBriefs?.drop(handle)) : undefined
+  const reader = news ? createReader(news.session) : undefined
   const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)

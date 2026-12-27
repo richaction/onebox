@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Timeline } from '../src/core/xBrief'
 import { advise, judgeLater, scoresDue, scoreWeek, unread, updateFollowing, type Following } from '../src/core/xFollowing'
 import followingScript from '../src-tauri/src/x-following.js?raw'
-import unfollowScript from '../src-tauri/src/x-unfollow.js?raw'
 
 const now = new Date(2026, 11, 25, 9).getTime()
 const hour = 3600000
@@ -80,7 +79,7 @@ const page = (url: string, html: string) => {
   document.body.innerHTML = html
 }
 const run = (script: string) => { const raw = (0, eval)(script) as string | null; return raw && JSON.parse(raw) }
-const reset = () => { Object.assign(window, { __oneboxFollowing: undefined, __oneboxUnfollowing: undefined, __oneboxUnfollow: undefined }) }
+const reset = () => { Object.assign(window, { __oneboxFollowing: undefined }) }
 const nav = '<nav><a href="/home">主页</a><a href="/explore">搜索</a><a href="/notifications">通知</a><a href="/me_1">个人资料</a></nav>'
 const cell = (handle: string) => `<li><div role="link"><a href="/${handle}"><div dir="auto">Name ${handle}</div></a><a href="/${handle}"><span dir="ltr">@${handle}</span></a>
   <button aria-label="取消关注 @${handle}"><span>正在关注</span></button><p dir="auto">About ${handle}</p></div></li>`
@@ -105,55 +104,5 @@ it('collects the reader\'s own following list to its end, and no suggested accou
     for (let i = 0; i < 25 && !last?.done; i++) last = run(followingScript)
     expect(last).toMatchObject({ done: true, me: 'me_1', count: 3, total: 1234 })
     expect(last.accounts[0]).toEqual({ handle: 'one', name: 'Name one', description: 'About one' })
-  } finally { reset(); page('http://localhost:3000/', '') }
-})
-
-it('unfollows with X\'s own buttons, only the one account, and only when it is sure', () => {
-  const button = (label: string, text: string) => `<button aria-label="${label}">${text}</button>`
-  const start = (html: string) => { reset(); page('https://x.com/Weak', `<main>${html}<ul>${cell('other')}</ul></main>`); Object.assign(window, { __oneboxUnfollow: 'weak' }) }
-  const steps = (count: number) => { let last; for (let i = 0; i < count && !last; i++) last = run(unfollowScript); return last }
-  const profile = () => document.querySelector<HTMLElement>('main > button')!
-  const become = (label: string, text: string) => { profile().setAttribute('aria-label', label); profile().textContent = text }
-  try {
-    // With a confirmation, whose cancel button begins with the same words.
-    start(button('取消关注 @Weak', '正在关注'))
-    const others = vi.fn()
-    document.querySelector('li button')!.addEventListener('click', others)
-    const cancel = vi.fn()
-    profile().addEventListener('click', () => {
-      document.body.insertAdjacentHTML('beforeend', '<div role="dialog"><button>取消</button><button>取消关注</button></div>')
-      const [no, yes] = document.querySelectorAll<HTMLElement>('[role=dialog] button')
-      no.addEventListener('click', cancel)
-      yes.addEventListener('click', () => { document.querySelector('[role=dialog]')!.remove(); become('关注 @Weak', '关注') })
-    })
-    expect(steps(40)).toEqual({ done: true })
-    expect(cancel).not.toHaveBeenCalled()
-    expect(others).not.toHaveBeenCalled()
-
-    // Without one, in English.
-    start(button('Unfollow @Weak', 'Following'))
-    profile().addEventListener('click', () => become('Follow @Weak', 'Follow'))
-    expect(steps(40)).toEqual({ done: true })
-
-    // X takes the change back: not done.
-    start(button('Unfollow @Weak', 'Following'))
-    profile().addEventListener('click', () => become('Follow @Weak', 'Follow'))
-    expect(steps(8)).toBeFalsy()
-    become('Unfollow @Weak', 'Following')
-    expect(steps(80)).toEqual({ failed: true })
-
-    // Never pressed: already left, an unknown confirmation, or the page of someone else.
-    const pressed = vi.fn()
-    start(button('Follow @Weak', 'Follow'))
-    profile().addEventListener('click', pressed)
-    expect(steps(40)).toEqual({ done: true, already: true })
-    start(button('Unfollow @Weak', 'Following'))
-    profile().addEventListener('click', () => document.body.insertAdjacentHTML('beforeend', '<div role="dialog"><button>Something else</button></div>'))
-    document.body.addEventListener('click', event => { if ((event.target as Element).textContent === 'Something else') pressed() })
-    expect(steps(80)).toEqual({ failed: true })
-    start(button('Unfollow @Weakling', 'Following'))
-    profile().addEventListener('click', pressed)
-    expect(steps(30)).toBeFalsy()
-    expect(pressed).not.toHaveBeenCalled()
   } finally { reset(); page('http://localhost:3000/', '') }
 })
