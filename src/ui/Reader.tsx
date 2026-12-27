@@ -2,7 +2,9 @@ import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, un
 import { arrange, mentions, opening, readingTime, recognize, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
+import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
+import { createDialog, dialogButton } from './dialogKit'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
@@ -55,10 +57,40 @@ const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high
 
 /** One post as it was published, with a summary above it when there is one. */
 type Notes = {
-  /** Saves a post as a note and resolves to its path, or to nothing when no workspace is open. */
-  save?: (post: ReaderPost, source?: Source) => Promise<string | undefined>
+  /** Saves a post as a note. `pictures` resolves to how many could not be copied. */
+  save?: (post: ReaderPost, source: Source | undefined, name: string) => Promise<{ path: string; pictures: Promise<number> }>
+  /** Where notes go today, or nothing when no workspace is open. */
+  noteFolder?: () => string | undefined
   /** Opens a saved note. Resolves to false when it is not there any more. */
   openNote?: (path: string) => Promise<boolean>
+}
+
+/** Asks what a note is to be called. Resolves to nothing when the reader changes their mind. */
+function askName(initial: string, folder: string) {
+  return new Promise<string | undefined>(resolve => {
+    let name: string | undefined
+    const { dialog, body, footer } = createDialog({ className: 'reader-name', title: t('Save as a note'), onClose: () => dialog.close() })
+    const field = document.createElement('input')
+    field.type = 'text'
+    field.value = initial
+    field.spellcheck = false
+    field.setAttribute('aria-label', t('Name'))
+    const place = document.createElement('p')
+    const form = document.createElement('form')
+    form.append(field, place)
+    body.append(form)
+    const save = dialogButton(t('Save'), () => form.requestSubmit(), 'primary')
+    footer.append(dialogButton(t('Cancel'), () => dialog.close()), save)
+    const show = () => { const clean = noteName(field.value); place.textContent = `${folder}/${clean || '…'}.md`; save.disabled = !clean }
+    field.oninput = show
+    show()
+    form.onsubmit = event => { event.preventDefault(); if (!noteName(field.value)) return; name = noteName(field.value); dialog.close() }
+    dialog.onclose = () => { dialog.remove(); resolve(name) }
+    document.body.append(dialog)
+    dialog.showModal()
+    field.focus()
+    field.select()
+  })
 }
 
 function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderPost; source?: Source }) {
@@ -67,12 +99,19 @@ function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderP
   const label = () => saving() ? t('Saving…') : props.post.note ? t('Open the note') : t('Save as a note')
   async function save() {
     const post = props.post
-    setSaving(true)
+    const folder = props.noteFolder?.()
     setIssue('')
+    if (!folder) return setIssue(t('Open a workspace first'))
+    const name = await askName(noteName(noteTitle(post, props.source?.name ?? '')), folder)
+    if (!name) return
+    setSaving(true)
     try {
-      const path = await props.save!(post, props.source)
-      if (path) await props.reader.noted(post.id, path)
-      else setIssue(t('Open a workspace first'))
+      const { path, pictures } = await props.save!(post, props.source, name)
+      await props.reader.noted(post.id, path)
+      setSaving(false)
+      setIssue(t('Saved. Copying the pictures…'))
+      const missed = await pictures.catch(() => -1)
+      setIssue(missed > 0 ? t('{0} pictures could not be copied and stay on the web.', missed) : missed < 0 ? t('The pictures could not be copied and stay on the web.') : '')
     } catch { setIssue(t('Could not save')) } finally { setSaving(false) }
   }
   async function open() {
@@ -120,7 +159,7 @@ function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost
       <Show when={post().data.quote}>{quote => <blockquote class="x-original">{quote().handle && <strong>@{quote().handle} </strong>}{quote().text}</blockquote>}</Show>
       <div class="daily-meta"><a class="daily-source" href={post().url} onClick={link}>{t('Original post')} ↗</a>
         <Show when={post().data.comments}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Discussion')} ↗</a>}</Show>
-        <Show when={props.save}><SaveNote reader={props.reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show></div>
+        <Show when={props.save}><SaveNote reader={props.reader} post={post()} source={props.source} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show></div>
     </div>
   </article>
 }
@@ -191,7 +230,7 @@ function Article(props: Notes & { reader: Reader; post: ReaderPost; source?: Sou
       <button type="button" class="reader-tool" title={t('Next article (J)')} onClick={() => props.step(1)}><Glyph name="down" /><span>{t('Next article (J)')}</span></button>
       <i />
       <Show when={reader.needsSummary(post()) && !reader.summarizing().has(post().id)}><button type="button" class="reader-tool" title={t('Summarize with GPT')} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
-      <Show when={props.save}><SaveNote icon reader={reader} post={post()} source={props.source} save={props.save} openNote={props.openNote} /></Show>
+      <Show when={props.save}><SaveNote icon reader={reader} post={post()} source={props.source} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show>
       <Show when={post().data.comments}>{url => <a class="reader-tool" title={t('Discussion')} href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}><Glyph name="talk" /><span>{t('Discussion')}</span></a>}</Show>
       <a class="reader-tool" title={t('Original')} href={post().url} onClick={link}><Glyph name="original" /><span>{t('Original')}</span></a>
     </div>
@@ -511,7 +550,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
                 {reader.summarizing().size ? t('Summarizing…') : t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
             </div>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
-            <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
+            <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
               busy={reader.summarizing().has(post().id)} show={show} open={open} />}</For>
             </Show>
             <Show when={!posts().length && !loading()}><p>{current()?.failed ? t('Could not be read lately. The account may be private, or the feed has moved.') : current()?.checked === 0 || !chosen() ? t('Posts are being fetched. They appear here one account after the other.') : t('No posts.')}</p></Show>
@@ -522,7 +561,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
           <Article reader={reader} post={post()} source={names().get(post().source)} back={() => setOpened(undefined)} step={step} show={show} open={open}
-            summarize={() => { setNotice(''); void write([post()]) }} save={props.save} openNote={props.openNote} />}</Show>
+            summarize={() => { setNotice(''); void write([post()]) }} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} />}</Show>
       </div>
     </div>
   </section>

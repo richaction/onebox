@@ -3,11 +3,13 @@ use std::{fs, io::Write, path::{Path, PathBuf}};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_fs::FsExt;
 
-fn filename(date: &str, keyword: &str) -> Result<String, String> {
+fn valid_date(date: &str) -> bool {
+    date.len() == 10 && date.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })
+}
+
+fn stem(date: &str, keyword: &str) -> Result<String, String> {
     let keyword = keyword.trim();
-    if keyword.is_empty() || date.len() != 10 || !date.bytes().enumerate().all(|(i, c)| {
-        if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() }
-    }) {
+    if keyword.is_empty() || !valid_date(date) {
         return Err("无效的搜索日期或关键词".into());
     }
     let mut stem: String = keyword.chars().take(48).map(|ch| {
@@ -18,7 +20,7 @@ fn filename(date: &str, keyword: &str) -> Result<String, String> {
         stem.push('-');
         stem.push_str(&crate::fs::content_version(keyword.as_bytes())[..8]);
     }
-    Ok(format!("{date}_{stem}.md"))
+    Ok(stem)
 }
 
 fn inbox(root: &Path, name: &str) -> Result<PathBuf, String> {
@@ -46,9 +48,48 @@ fn inbox(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// Everything put into the Inbox lies in the folder of its day: `Inbox/2026-12-27/name.md`, with its pictures in `assets` beside it.
+fn day(inbox: &Path, date: &str) -> Result<PathBuf, String> {
+    let folder = inbox.join(date);
+    match fs::create_dir(&folder) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    if !folder.symlink_metadata().map_err(|e| e.to_string())?.is_dir() {
+        return Err("日期文件夹不是普通文件夹".into());
+    }
+    Ok(folder)
+}
+
+/// A new note in the folder of the day. An existing one is never touched: the new one gets a number.
+fn create(root: &Path, date: &str, name: &str, content: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if !valid_date(date) || name.is_empty() || name.starts_with('.') || name.chars().count() > 120
+        || name.chars().any(|ch| ch.is_control() || "\\/:*?\"<>|".contains(ch)) {
+        return Err("请输入有效的名称".into());
+    }
+    let folder = day(&inbox(root, "")?, date)?;
+    for copy in 1..100 {
+        let path = folder.join(if copy == 1 { format!("{name}.md") } else { format!("{name} {copy}.md") });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("同名笔记太多".into())
+}
+
 fn append(root: &Path, date: &str, keyword: &str, content: &str) -> Result<PathBuf, String> {
-    let name = filename(date, keyword)?;
-    let path = inbox(root, &name)?.join(name);
+    let stem = stem(date, keyword)?;
+    // Notes begun before the days had folders go on where they are.
+    let before = format!("{date}_{stem}.md");
+    let folder = inbox(root, &before)?;
+    let path = if folder.join(&before).symlink_metadata().is_ok() { folder.join(before) } else { day(&folder, date)?.join(format!("{stem}.md")) };
     if let Ok(info) = path.symlink_metadata() {
         if !info.is_file() { return Err("目标不是普通文件".into()) }
     }
@@ -65,6 +106,21 @@ fn append(root: &Path, date: &str, keyword: &str, content: &str) -> Result<PathB
     let separator = if file.metadata().map_err(|e| e.to_string())?.len() == 0 { "" } else { "\n\n" };
     file.write_all(format!("{separator}{}\n", content.trim_end()).as_bytes()).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+#[tauri::command]
+pub(crate) async fn create_inbox_note(app: AppHandle, root: String, date: String, name: String, content: String) -> Result<PathBuf, String> {
+    let settings = workspace_preference(&app)?;
+    tokio::task::spawn_blocking(move || {
+        let _guard = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
+        let root = selected_path(&app, root)?;
+        if !active_roots(&settings)?.contains(&root) || root.canonicalize().ok().as_ref() != Some(&root) {
+            return Err("工作区已变更".into());
+        }
+        let path = create(&root, &date, &name, &content)?;
+        app.fs_scope().allow_file(&path).map_err(|e| e.to_string())?;
+        Ok(path)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -108,14 +164,14 @@ mod tests {
         assert_eq!(fs::metadata(&prepared).unwrap().len(), 0);
         let first = write("2026-12-20", " Rattle ", "X post");
         assert_eq!(write("2026-12-20", "Rattle", ""), first);
-        assert_eq!(first, dir.path().join("Inbox/2026-12-20_Rattle.md"));
+        assert_eq!(first, dir.path().join("Inbox/2026-12-20/Rattle.md"));
         assert_eq!(first, write("2026-12-20", "Rattle", "知乎"));
         assert_eq!(fs::read_to_string(&first).unwrap(), "X post\n\n\n知乎\n");
         assert_ne!(first, write("2026-12-21", "Rattle", "new day"));
         assert_ne!(first, write("2026-12-20", "notes", "another topic"));
-        assert_ne!(filename("2026-12-20", "a/b"), filename("2026-12-20", "a:b"));
-        assert_eq!(write("2026-12-20", "../文件", "ok").parent(), Some(dir.path().join("Inbox").as_path()));
-        assert!(filename("../../x.md", "topic").is_err());
+        assert_ne!(stem("2026-12-20", "a/b"), stem("2026-12-20", "a:b"));
+        assert_eq!(write("2026-12-20", "../文件", "ok").parent(), Some(dir.path().join("Inbox/2026-12-20").as_path()));
+        assert!(stem("../../x.md", "topic").is_err());
     }
 
     #[test]
@@ -124,17 +180,27 @@ mod tests {
         let root = dir.path().join("Inbox");
         fs::create_dir(&root).unwrap();
         let write = |topic| append(&root, "2026-12-21", topic, "clip").unwrap();
-        assert_eq!(write("new"), root.join("2026-12-21_new.md"));
+        assert_eq!(write("new"), root.join("2026-12-21/new.md"));
         assert!(!root.join("Inbox").exists());
         fs::create_dir(root.join("Inbox")).unwrap();
         let existing = root.join("Inbox/2026-12-21_old.md");
         fs::write(&existing, "original").unwrap();
         assert_eq!(write("old"), existing);
         assert!(fs::read_to_string(&existing).unwrap().starts_with("original"));
-        assert_eq!(write("another"), root.join("2026-12-21_another.md"));
+        assert_eq!(write("another"), root.join("2026-12-21/another.md"));
         let direct = root.join("2026-12-21_old.md");
         fs::write(&direct, "preferred").unwrap();
         assert_eq!(write("old"), direct);
+    }
+
+    #[test]
+    fn creates_notes_of_the_day_and_never_replaces_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name| create(dir.path(), "2026-12-27", name, "text");
+        assert_eq!(write("Dav1d 1.6").unwrap(), dir.path().join("Inbox/2026-12-27/Dav1d 1.6.md"));
+        assert_eq!(write("Dav1d 1.6").unwrap(), dir.path().join("Inbox/2026-12-27/Dav1d 1.6 2.md"));
+        for bad in ["", " ", "../x", "a/b", ".hidden", "a\nb"] { assert!(write(bad).is_err(), "{bad:?}") }
+        assert!(create(dir.path(), "../2026-12", "x", "").is_err());
     }
 
     #[cfg(unix)]

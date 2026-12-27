@@ -1,6 +1,6 @@
 // Turns an article into a note of its own: the title, who wrote it and where, and the text as it was published.
 import { DOMParser as NodeParser, type Node } from '@tiptap/pm/model'
-import type { Post, Source } from './reader'
+import { byline, type Post, type Source } from './reader'
 import { serializeMarkdown, serializeMarkdownForFile } from './markdown'
 import { schema } from './schema'
 
@@ -14,17 +14,21 @@ export function noteTitle(post: Post, author: string) {
   return (text || author).slice(0, 120)
 }
 
-/** A name that every file system takes, always with its own ending: a title may well contain a dot. */
-export function noteFile(title: string, copy = 1) {
-  const name = flat(title.replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ')).replace(/^\.+/, '').slice(0, 60).replace(/[.\s]+$/, '') || 'note'
-  return `${name}${copy > 1 ? ' ' + copy : ''}.md`
+/** A name that every file system takes. */
+export function noteName(title: string) {
+  return flat(title.replace(/[\\/:*?"<>|\p{Cc}]/gu, ' ')).replace(/^\.+/, '').slice(0, 60).replace(/[.\s]+$/, '')
 }
 
 /** Leaves only what belongs to the text, with addresses that work outside of the page. */
 function tidy(html: string, base: string, title: string) {
   const body = new DOMParser().parseFromString(html, 'text/html').body
   const address = (value: string | null, schemes: RegExp) => {
-    try { const url = new URL(value ?? '', base); return schemes.test(url.protocol) ? url.href : undefined } catch { return undefined }
+    try {
+      let url = new URL(value ?? '', base)
+      // See `direct` in web_page.rs. Articles stored before it came still have the proxy in them.
+      const original = url.hostname === 'wechat2rss.xlab.app' && url.pathname.endsWith('-proxy/') && url.searchParams.get('u')
+      if (original) url = new URL(original)
+      return schemes.test(url.protocol) ? url.href : undefined } catch { return undefined }
   }
   for (const image of body.querySelectorAll('img')) {
     // Pictures that load late keep their address elsewhere.
@@ -46,6 +50,8 @@ function tidy(html: string, base: string, title: string) {
   }
   // The note has its title already.
   for (const heading of body.querySelectorAll('h1, h2')) if (flat(heading.textContent ?? '').toLowerCase() === flat(title).toLowerCase()) heading.remove()
+  // Who wrote it and when stands above already.
+  for (const line of [...body.querySelectorAll('p')].slice(0, 2)) if (!flat(line.textContent ?? '').replace(byline, '') && !line.querySelector('img')) line.remove()
   return body
 }
 

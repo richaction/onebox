@@ -129,6 +129,13 @@ fn main_content(doc: &Document) -> Selection<'_> {
     } else if main.exists() { main.first() } else { body }
 }
 
+/// Feeds made from WeChat lead through a proxy that turns programs away. The original address is part of its own.
+pub(crate) fn direct(url: Url) -> Url {
+    if url.host_str() != Some("wechat2rss.xlab.app") || !url.path().ends_with("-proxy/") { return url }
+    url.query_pairs().find(|(name, _)| name == "u").and_then(|(_, original)| Url::parse(&original).ok())
+        .filter(|original| matches!(original.scheme(), "https" | "http")).unwrap_or(url)
+}
+
 /// What an article needs of its HTML: its structure, with addresses that work anywhere. The interface
 /// builds the page from known elements again, so this only keeps the stored text small.
 pub(crate) fn slim(html: &str, base: &Url) -> String {
@@ -141,7 +148,7 @@ pub(crate) fn slim(html: &str, base: &Url) -> String {
             let name = attribute.name.local.to_string();
             let value = attribute.value.to_string();
             let kept = match (tag.as_str(), name.as_str()) {
-                ("a", "href") | ("img" | "video" | "source" | "iframe", "src") | ("video", "poster") => base.join(value.trim()).ok()
+                ("a", "href") | ("img" | "video" | "source" | "iframe", "src") | ("video", "poster") => base.join(value.trim()).ok().map(direct)
                     .filter(|url| matches!(url.scheme(), "https" | "http" | "mailto")).map(String::from),
                 ("img", "alt" | "width" | "height") | ("td" | "th", "colspan" | "rowspan") | ("ol", "start") => Some(value.clone()),
                 // Only the language of code.
@@ -149,7 +156,7 @@ pub(crate) fn slim(html: &str, base: &Url) -> String {
                 _ => None,
             };
             // Pictures that load late keep their address elsewhere.
-            if tag == "img" && matches!(name.as_str(), "data-src" | "data-original") { late = base.join(value.trim()).ok().or(late) }
+            if tag == "img" && matches!(name.as_str(), "data-src" | "data-original") { late = base.join(value.trim()).ok().map(direct).or(late) }
             match kept {
                 Some(kept) if kept == value => {}
                 Some(kept) => node.set_attr(&name, &kept),
@@ -397,10 +404,11 @@ mod tests {
     fn keeps_the_structure_of_an_article_and_nothing_else() {
         let base = Url::parse("https://a.example/post/").unwrap();
         let html = r#"<section style="x" onclick="y()"><p class="z">Hi <a href="../b" target="_blank">b</a><a href="javascript:x()">c</a></p><script>x()</script>
-            <img data-src="/late.png" src="data:image/gif;base64,x" alt="A" onerror="x()"><pre class="hl language-rust x"><code>fn</code></pre><td colspan="2">t</td></section>"#;
+            <img src="https://wechat2rss.xlab.app/img-proxy/?k=1&u=https%3A%2F%2Fmmbiz.qpic.cn%2Fa%2F0%3Fwx_fmt%3Dpng"><img data-src="/late.png" src="data:image/gif;base64,x" alt="A" onerror="x()"><pre class="hl language-rust x"><code>fn</code></pre><td colspan="2">t</td></section>"#;
         let slim = slim(html, &base);
         assert!(slim.contains(r#"<p>Hi <a href="https://a.example/b">b</a><a>c</a></p>"#), "{slim}");
         assert!(slim.contains(r#"src="https://a.example/late.png""#) && slim.contains(r#"alt="A""#), "{slim}");
+        assert!(slim.contains(r#"src="https://mmbiz.qpic.cn/a/0?wx_fmt=png""#), "{slim}");
         assert!(slim.contains(r#"<pre class="language-rust">"#), "{slim}");
         for gone in ["style", "onclick", "onerror", "script", "javascript", "data:", "target"] { assert!(!slim.contains(gone), "{gone}: {slim}") }
     }

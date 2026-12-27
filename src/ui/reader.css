@@ -210,3 +210,7 @@
   .reader:not([data-picked]) :is(.reader-posts, .reader-reading), .reader[data-picked] .reader-list { display: none; }
   .reader[data-view] .reader-list { width: 100%; border: 0; }
 }
+
+.reader-name form { display: grid; gap: 8px; }
+.reader-name input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; font-size: 14px; }
+.reader-name p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); overflow-wrap: anywhere; }

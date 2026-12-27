@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { articleNote, noteFile, noteMarkdown, noteTitle } from '../src/core/articleNote'
+import { articleNote, noteName, noteMarkdown, noteTitle } from '../src/core/articleNote'
 import type { Post } from '../src/core/reader'
-import { saveArticle } from '../src/io/articleNotes'
+import { inbox, saveArticle } from '../src/io/articleNotes'
 import { readerSource, readerStore } from '../src/io/reader'
-import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace } from '../src/io/tauri'
+import { ChangedOnDisk, desktopAttachments, desktopDocuments } from '../src/io/tauri'
 
 const post = (more: Partial<Post> = {}): Post => ({ id: 1, source: 'https://blog.example/feed', key: '1', url: 'https://blog.example/one', title: 'Notes 1.6', text: 'Short', at: Date.UTC(2026, 11, 20, 4), data: {}, read: true, ...more })
 const blog = { name: 'Blog' }
@@ -41,34 +41,37 @@ it('uses the text it has when the page shows less', () => {
 })
 
 it('names files so that every disk takes them', () => {
-  expect(noteFile('Dav1d 1.6.0 Concorde')).toBe('Dav1d 1.6.0 Concorde.md')
-  expect(noteFile('a/b: "c"?\n', 2)).toBe('a b c 2.md')
-  expect(noteFile('..')).toBe('note.md')
-  expect(noteFile('长'.repeat(90))).toBe('长'.repeat(60) + '.md')
+  expect(noteName('Dav1d 1.6.0 Concorde')).toBe('Dav1d 1.6.0 Concorde')
+  expect(noteName('a/b: "c"?\n')).toBe('a b c')
+  expect(noteName('..')).toBe('')
+  expect(noteName('长'.repeat(90))).toBe('长'.repeat(60))
   expect(noteTitle(post({ title: '', text: 'https://t.co/x' }), 'Name')).toBe('Name')
 })
 
-it('saves the text first and the pictures after, never over an existing note or an edit', async () => {
+it('keeps the originals behind the proxy of WeChat feeds, and not who wrote it twice', () => {
+  const text = write(post(), '<p>某某 2026-12-26 23:11 美国</p><p>The text itself</p><img src="https://wechat2rss.xlab.app/img-proxy/?k=1&u=https%3A%2F%2Fmmbiz.qpic.cn%2Fa%2F0%3Fwx_fmt%3Dpng"><p><a href="https://wechat2rss.xlab.app/link-proxy/?k=1&u=https%3A%2F%2Fmp.weixin.qq.com%2Fs">more</a></p>')
+  expect(text).toContain('原文](https://blog.example/one)\n\nThe text itself\n\n![](https://mmbiz.qpic.cn/a/0?wx_fmt=png)\n\n[more](https://mp.weixin.qq.com/s)')
+})
+
+it('saves the text first and the pictures after, and never over an edit', async () => {
   vi.spyOn(readerStore, 'html').mockResolvedValue('')
   vi.spyOn(readerSource, 'article').mockResolvedValue({ text: '', html: '<p>The text itself</p><img src="/a.png"><img src="/gone.png">' })
-  vi.spyOn(desktopDocuments, 'version').mockImplementation(async path => path.endsWith('Notes 1.6.md') ? 'old' : null)
-  const create = vi.spyOn(desktopWorkspace, 'create').mockImplementation(async (_root, folder, name, directory) => {
-    if (directory) throw '这里已有同名文件或文件夹'
-    return { path: folder + '/' + name } as never
-  })
-  const save = vi.spyOn(desktopDocuments, 'write').mockResolvedValueOnce('v1').mockResolvedValueOnce('v2')
+  vi.spyOn(desktopDocuments, 'version').mockResolvedValue('v1')
+  const create = vi.spyOn(inbox, 'create').mockImplementation(async (root, date, name) => `${root}/${date}/${name}.md`)
+  const save = vi.spyOn(desktopDocuments, 'write').mockResolvedValueOnce('v2')
   vi.spyOn(desktopAttachments, 'downloadImages').mockImplementation(async (_path, url) => {
     if (url.includes('gone')) throw 'no'
     return [{ href: 'assets/a.png', name: 'a.png' }] as never
   })
-  const { path, pictures } = await saveArticle(post(), blog as never, '/notes/inbox')
-  expect(path).toBe('/notes/inbox/收藏文章/Notes 1.6 2.md')
-  expect(create).toHaveBeenLastCalledWith('/notes/inbox', '/notes/inbox/收藏文章', 'Notes 1.6 2.md', false)
-  await pictures
-  expect(save.mock.calls[0][1]).toContain('![](https://blog.example/a.png)')
-  expect(save.mock.calls[1]).toEqual([path, expect.stringContaining('![](assets/a.png)'), 'v1'])
-  expect(save.mock.calls[1][1]).toContain('![](https://blog.example/gone.png)')
+  const day = new Date().toLocaleDateString('sv')
+  const { path, pictures } = await saveArticle(post(), blog as never, '/notes/Inbox', '我的名字')
+  expect(path).toBe(`/notes/Inbox/${day}/我的名字.md`)
+  expect(create.mock.calls[0][3]).toContain('![](https://blog.example/a.png)')
+  expect(await pictures).toBe(1)
+  expect(save.mock.calls[0]).toEqual([path, expect.stringContaining('![](assets/a.png)'), 'v1'])
+  expect(save.mock.calls[0][1]).toContain('![](https://blog.example/gone.png)')
   // Someone is already writing in it.
-  save.mockResolvedValueOnce('v1').mockRejectedValueOnce(new ChangedOnDisk())
-  await (await saveArticle(post(), blog as never, '/notes')).pictures
+  save.mockRejectedValueOnce(new ChangedOnDisk())
+  await expect((await saveArticle(post(), blog as never, '/notes', 'x')).pictures).rejects.toBeInstanceOf(ChangedOnDisk)
+  expect([inbox.folder('/a/Inbox'), inbox.folder('/a/Reader')]).toEqual([`Inbox/${day}`, `Reader/Inbox/${day}`])
 })

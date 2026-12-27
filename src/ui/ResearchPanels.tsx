@@ -11,6 +11,7 @@ type Props = Omit<ComponentProps<typeof SourceSearch>, 'onClose' | 'visible' | '
   xBriefs?: XBriefs
   reader?: Reader
   saveArticle?: ComponentProps<typeof ReaderPanel>['save']
+  noteFolder?: ComponentProps<typeof ReaderPanel>['noteFolder']
   openNote?: ComponentProps<typeof ReaderPanel>['openNote']
 }
 
@@ -25,7 +26,7 @@ export default function ResearchPanels(props: Props) {
         open={url => props.onExternal?.(url)} explore={nav.search} />
     }</Show>
     <Show when={nav.view() === 'reader' && props.reader}>{reader =>
-      <ReaderPanel reader={reader()} save={props.saveArticle} openNote={props.openNote} back={nav.close} open={url => props.onExternal?.(url)} />
+      <ReaderPanel reader={reader()} save={props.saveArticle} noteFolder={props.noteFolder} openNote={props.openNote} back={nav.close} open={url => props.onExternal?.(url)} />
     }</Show>
   </>
 }

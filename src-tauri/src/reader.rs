@@ -294,7 +294,7 @@ fn pictures(html: &str, base: &Url) -> Vec<Value> {
         if ["width", "height"].iter().any(|side| image.attr(side).and_then(|value| value.parse::<u32>().ok()).is_some_and(|size| size < 40)) {
             return None;
         }
-        let url = base.join(&image.attr("src")?).ok().filter(|url| url.scheme() == "https" && url.as_str().len() <= 2000)?;
+        let url = base.join(&image.attr("src")?).ok().map(crate::web_page::direct).filter(|url| url.scheme() == "https" && url.as_str().len() <= 2000)?;
         Some(json!({"image": url.as_str()}))
     }).take(4).collect()
 }

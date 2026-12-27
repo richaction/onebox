@@ -209,12 +209,13 @@ function mount(saved?: Following, signedIn = true) {
   })
   const host = document.body.appendChild(document.createElement('div'))
   const open = vi.fn()
-  const save = vi.fn(async (): Promise<string | undefined> => '/notes/a.md')
+  const save = vi.fn(async () => ({ path: '/notes/a.md', pictures: Promise.resolve(2) }))
+  const noteFolder = vi.fn((): string | undefined => 'Inbox/2026-12-25')
   const openNote = vi.fn(async () => true)
   let reader!: Reader
   dispose = render(() => {
     reader = createReader(createAiSession())
-    return createComponent(ReaderPanel, { reader, back() {}, open, save, openNote })
+    return createComponent(ReaderPanel, { reader, back() {}, open, save, noteFolder, openNote })
   }, host)
   const press = (label: string, root: ParentNode = host) => {
     const button = [...root.querySelectorAll('button')].find(node => node.textContent!.trim().startsWith(label))
@@ -224,7 +225,7 @@ function mount(saved?: Following, signedIn = true) {
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
   const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, save, openNote, start, stored, timeline, feed, article, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, save, noteFolder, openNote, start, stored, timeline, feed, article, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
 }
 
 it('reads whom the reader follows only as a list to choose from, and posts only of the chosen', async () => {
@@ -450,19 +451,31 @@ it('lists articles, and reads one with its structure where it is chosen', async 
 })
 
 it('saves an article as a note, opens it, and offers to save it again once it is gone', async () => {
-  const { host, reader, save, openNote, press, start } = mount()
+  const { host, reader, save, noteFolder, openNote, press, start } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   await reader().subscribe('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
   afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
   const row = () => host.querySelector('.reader-page')!
   await vi.waitFor(() => expect(row().querySelector('.reader-prose strong')?.textContent).toBe('正文'))
-  save.mockResolvedValueOnce(undefined)
+  noteFolder.mockReturnValueOnce(undefined)
   press('存为笔记', row())
   await vi.waitFor(() => expect(row().textContent).toContain('请先打开一个工作区'))
+  const ask = () => document.querySelector<HTMLDialogElement>('dialog.reader-name')!
   press('存为笔记', row())
+  press('取消', ask())
+  await vi.waitFor(() => expect(ask()).toBeNull())
+  expect(save).not.toHaveBeenCalled()
+  press('存为笔记', row())
+  const field = ask().querySelector('input')!
+  expect([field.value, ask().querySelector('form p')!.textContent]).toEqual(['第一篇', 'Inbox/2026-12-25/第一篇.md'])
+  field.value = '我的: 名字'
+  field.dispatchEvent(new Event('input'))
+  expect(ask().querySelector('form p')!.textContent).toBe('Inbox/2026-12-25/我的 名字.md')
+  press('保存', ask())
   await vi.waitFor(() => expect(row().textContent).toContain('打开笔记'))
-  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: '第一篇' }), expect.objectContaining({ name: '某博客' }))
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ title: '第一篇' }), expect.objectContaining({ name: '某博客' }), '我的 名字')
+  await vi.waitFor(() => expect(row().textContent).toContain('有 2 张图片没有下载到'))
   press('打开笔记', row())
   await vi.waitFor(() => expect(openNote).toHaveBeenCalledWith('/notes/a.md'))
   openNote.mockResolvedValueOnce(false)
