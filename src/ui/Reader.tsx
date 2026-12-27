@@ -564,7 +564,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </details>
     </Show>
   </header>
-  return <section class="source-panel daily-news reader" onKeyDown={keys} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
+  return <section class="source-panel daily-news reader" onKeyDown={keys}
+    onContextMenu={event => { if (!(event.target as Element).closest('.reader-prose, .reader-summary, .x-post, input')) event.preventDefault() }} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
       <button type="button" onClick={() => { if (article() && getComputedStyle(scroller).display === 'none') setOpened(undefined); else if ((picked() || adding()) && getComputedStyle(sidebar).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">

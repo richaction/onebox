@@ -1,4 +1,9 @@
 .reader { container: reader / inline-size; }
+/* Lists and bars are controls, not text: a right click must not mark a word in them. Only what is there to be read can be selected. */
+.reader { -webkit-user-select: none; user-select: none; }
+.reader :is(.reader-prose, .reader-summary, .reader-page > header h1, .x-post-text, .x-post-summary, .x-original, input) { -webkit-user-select: text; user-select: text; }
+.reader-prose :is(button, .reader-copy) { -webkit-user-select: none; user-select: none; }
+.reader :is(.reader-icon, .reader-entry) img { -webkit-user-drag: none; }
 .reader-heading-tools { display: flex; gap: 4px; margin-inline-start: auto; }
 .reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }

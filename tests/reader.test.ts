@@ -436,6 +436,10 @@ it('lists articles, and reads one with its structure where it is chosen', async 
   expect(article).not.toHaveBeenCalled()
   // Looking at the list reads nothing.
   expect(store.posts.some(post => post.read)).toBe(false)
+  // No menu of a web page on the list.
+  const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+  entries()[0].dispatchEvent(menu)
+  expect(menu.defaultPrevented).toBe(true)
   afterUiEvent(() => entries()[0].click())
   await vi.waitFor(() => expect(page().querySelector('.reader-prose h2')?.textContent).toBe('Part'))
   expect(page().querySelector('h1')!.textContent).toBe('Story a')
