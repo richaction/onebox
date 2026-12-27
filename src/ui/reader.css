@@ -4,8 +4,8 @@
 .reader :is(.reader-prose, .reader-summary, .reader-page > header h1, .x-post-text, .x-post-summary, .x-original, input) { -webkit-user-select: text; user-select: text; }
 .reader-prose :is(button, .reader-copy) { -webkit-user-select: none; user-select: none; }
 .reader :is(.reader-icon, .reader-entry) img { -webkit-user-drag: none; }
-.reader-heading-tools { display: flex; gap: 4px; margin-inline-start: auto; }
-.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.reader-heading-tools { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:not(.reader-tool) { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }
 .reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
@@ -73,23 +73,12 @@
 .reader-icon img { object-fit: cover; background: #fff; }
 .reader-icon i { color: #fff; font-size: calc(var(--size) * .56); font-style: normal; font-weight: 600; line-height: 1; }
 .reader .reader-tool { display: inline-grid; place-content: center; box-sizing: border-box; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); cursor: pointer; list-style: none; }
-.reader .reader-tool:hover:not(:disabled), .reader-more[open] > summary.reader-tool { background: var(--ob-bg-hover); color: var(--ob-text); }
+.reader .reader-tool:hover:not(:disabled) { background: var(--ob-bg-hover); color: var(--ob-text); }
 .reader .reader-tool:disabled { opacity: .4; cursor: default; }
 .reader-tool > svg { display: block; }
 /* The name of a button that shows only its sign. */
 .reader-tool > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .reader-tool[data-busy] > svg { animation: research-spin 1s linear infinite; }
-.reader-tool::-webkit-details-marker { display: none; }
-.reader-entries-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 2px; min-height: 52px; box-sizing: border-box; padding: 6px 8px 6px 18px; background: var(--ob-bg); border-bottom: 1px solid var(--ob-border); }
-.reader-entries-heading > .reader-icon { margin-inline-end: 9px; }
-.reader-entries-heading > div { flex: 1; min-width: 0; }
-.reader-entries-heading :is(h2, p) { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
-.reader-entries-heading h2 { font-size: 15px; font-weight: 600; line-height: 1.4; }
-.daily-body .reader-entries-heading p { font-size: 12px; line-height: 1.5; color: var(--ob-text-secondary); }
-.reader-entries-heading .x-score { font-size: 12px; }
-.reader-more { position: relative; }
-.reader-more > div { position: absolute; inset: 34px 0 auto auto; display: grid; width: max-content; max-width: 260px; padding: 5px; border: 1px solid var(--ob-border); border-radius: 9px; background: var(--ob-bg-overlay); box-shadow: var(--ob-shadow-menu); }
-.reader-more > div button { padding: 6px 10px; font-size: 13px; line-height: 1.5; text-align: start; color: var(--ob-text); }
 .reader .reader-entry { position: relative; display: flex; gap: 9px; width: 100%; padding: 12px 14px 12px 18px; border: 0; border-radius: 0; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 84px; }
 .reader .reader-entry:hover { background: var(--ob-bg-hover); }
 .reader .reader-entry[aria-current] { background: var(--ob-bg-active); }

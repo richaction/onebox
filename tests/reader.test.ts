@@ -532,12 +532,13 @@ it('keeps the articles of each source apart, with more of them and while another
   expect(feed.mock.calls.slice(before).map(call => call[0])).toEqual(['https://b.example/feed'])
   await new Promise(resolve => setTimeout(resolve, 10))
   expect(titles().filter(title => !title.startsWith('a '))).toEqual([])
-  // The list of everything has one button, which updates all of them.
+  // The button in the bar updates what is shown: one source, or all of them.
+  expect(host.querySelector<HTMLElement>('.reader-heading-tools .reader-tool')!.title).toBe('刷新 源a')
   account('全部最新')
-  const tools = () => [...host.querySelectorAll('.reader-entries-heading :is(button, summary)')].map(node => node.textContent)
-  await vi.waitFor(() => expect(tools()).toEqual(['刷新']))
+  const button = () => host.querySelector<HTMLElement>('.reader-heading-tools .reader-tool')!
+  await vi.waitFor(() => expect(button().title).toBe('刷新全部'))
   const calls = feed.mock.calls.length
-  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entries-heading button')!.click())
+  afterUiEvent(() => button().click())
   await vi.waitFor(() => expect(feed.mock.calls.slice(calls).map(call => call[0]).sort()).toEqual(['https://a.example/feed', 'https://b.example/feed']))
   afterUiEvent(() => host.querySelector('.reader-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   afterUiEvent(() => [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent === '全部标为已读')!.click())

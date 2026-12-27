@@ -34,8 +34,6 @@ const ago = (at: number) => {
 }
 const drawings = {
   refresh: 'M13.2 6.3A5.6 5.6 0 0 0 3 5.2M2.8 9.7A5.6 5.6 0 0 0 13 10.8M3 2.4v2.9h2.9M13 13.6v-2.9h-2.9',
-  done: 'M8 13.8A5.8 5.8 0 1 0 8 2.2a5.8 5.8 0 0 0 0 11.6ZM5.5 8.2l1.8 1.7 3.2-3.6',
-  more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
   note: 'M4 2.6h8v11l-4-2.8-4 2.8Z',
   talk: 'M2.6 3.4h10.8v7.4H7.6l-3 2.6v-2.6h-2Z',
   spark: 'M7 2.6c.5 3 1.5 4 4.4 4.5C8.500 7.600 7.500 8.600 7 11.600 6.500 8.600 5.500 7.600 2.600 7.100 5.500 6.600 6.500 5.600 7 2.600ZM12.200 10.200c.2 1.100.6 1.500 1.700 1.700-1.100.2-1.500.6-1.700 1.700-.2-1.100-.6-1.500-1.700-1.700 1.100-.2 1.500-.6 1.700-1.700Z',
@@ -43,7 +41,7 @@ const drawings = {
   time: 'M8 13.800A5.800 5.800 0 1 0 8 2.200a5.800 5.800 0 0 0 0 11.600ZM8 4.900V8l2.100 1.400',
 }
 const Glyph = (props: { name: keyof typeof drawings; filled?: boolean }) =>
-  <svg width="16" height="16" viewBox="0 0 16 16" fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width={props.name === 'more' ? '2' : '1.3'} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={drawings[props.name]} /></svg>
+  <svg width="16" height="16" viewBox="0 0 16 16" fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={drawings[props.name]} /></svg>
 
 /** The picture of a source, or the first letter of its name. */
 function Icon(props: { source: Source }) {
@@ -348,7 +346,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   let sidebar!: HTMLElement
   let scroller!: HTMLDivElement
   let pane!: HTMLDivElement
-  let menu!: HTMLDetailsElement
   /** The article that is open. X accounts are read as a stream instead. */
   const [opened, setOpened] = createSignal<number>()
   const [chosen, setChosen] = createSignal<string>()
@@ -432,6 +429,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       ...(source.unread ? [{ label: t('Mark all as read'), run: () => markAll(id) }] : []),
       { label: t('Refresh'), run: () => void reader.refresh(id) },
       { label: t('Rename'), run: () => void rename(source) },
+      { label: source.keep ? t('Undo keep') : t('Keep'), run: () => void reader.keep(id, !source.keep) },
+      ...(chosen() === id && waiting() ? [{ label: t('Summarize {0} posts with GPT', Math.min(12, waiting())), run: () => { setNotice(''); void write(posts()) } }] : []),
       ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : []),
       { label: t('Unsubscribe'), separator: true, run: () => void leave(source) },
     ]
@@ -535,33 +534,12 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       </div>
     </header>
   }
-  const pick = (run: () => void) => () => { menu.open = false; run() }
   const refreshing = () => chosen() ? reader.refreshing().has(chosen()!) : reader.refreshing().size > 0
   const refresh = (id?: string) => { void (id ? reader.refresh(id) : reader.refreshAll()) }
   function markAll(id?: string) {
     setPosts(rows => rows.map(row => !id || row.source === id ? { ...row, read: true } : row))
     void reader.markAll(id)
   }
-  const Heading = () => <header class="reader-entries-heading">
-    <Show when={current()}>{source => <Icon source={source()} />}</Show>
-    <div><h2>{current()?.name ?? t('Latest from everyone')}</h2>
-      <Show when={current()}>{source => <p title={source().score?.reason || source().description || undefined}><b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b> {source().score?.reason || source().description || t('Not scored')}</p>}</Show></div>
-    <button type="button" class="reader-tool" title={t('Refresh')} data-busy={refreshing() ? '' : undefined} disabled={refreshing()} onClick={() => refresh(chosen())}><Glyph name="refresh" /><span>{t('Refresh')}</span></button>
-    <Show when={current()}>
-    <button type="button" class="reader-tool" title={t('Mark all as read')} disabled={!current()?.unread} onClick={() => markAll(chosen())}><Glyph name="done" /><span>{t('Mark all as read')}</span></button>
-    <details ref={menu} class="reader-more" onFocusOut={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) event.currentTarget.open = false }}>
-      <summary class="reader-tool" title={t('More')}><Glyph name="more" /><span>{t('More')}</span></summary>
-      <div>
-        <Show when={current()}>{source => <>
-          <button type="button" onClick={pick(() => void rename(source()))}>{t('Rename')}</button>
-          <button type="button" onClick={pick(() => void reader.keep(source().id, !source().keep))}>{source().keep ? t('Undo keep') : t('Keep')}</button>
-          <button type="button" onClick={pick(() => void leave(source()))}>{t('Unsubscribe')}</button>
-        </>}</Show>
-        <Show when={waiting()}><button type="button" disabled={!!reader.summarizing().size} onClick={pick(() => { setNotice(''); void write(posts()) })}>{t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
-      </div>
-    </details>
-    </Show>
-  </header>
   return <section class="source-panel daily-news reader" onKeyDown={keys}
     onContextMenu={event => { if (!(event.target as Element).closest('.reader-prose, .reader-summary, .x-post, input')) event.preventDefault() }} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
@@ -580,6 +558,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </span>
       }}</Show>
       <span class="reader-heading-tools">
+        <Show when={!adding() && reader.sources().length}><button type="button" class="reader-tool" title={current() ? t('Refresh {0}', current()!.name) : t('Refresh all')} data-busy={refreshing() ? '' : undefined} disabled={refreshing()} onClick={() => refresh(chosen())}><Glyph name="refresh" /><span>{t('Refresh')}</span></button></Show>
         <button type="button" onClick={() => setAdding(true)}>{t('＋ Subscribe')}</button>
       </span>
     </header>
@@ -616,7 +595,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           </div>}</Show>
           <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} done={id => { setAdding(false); if (id) show(id) }} />}>
             <Show when={stream()} fallback={<>
-              <Heading />
               <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
               <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} />}</For>
             </>}>
