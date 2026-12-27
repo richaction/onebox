@@ -5,6 +5,7 @@ import type { Advice } from '../core/xFollowing'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { createDialog } from './dialogKit'
+import { confirmUnsubscribe } from './readerDialogs'
 import { SignInPrompt, signInSite } from './SiteLogin'
 
 const date = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
@@ -65,7 +66,7 @@ function Review(props: { reader: Reader; x: boolean; open: (url: string) => void
   const [adding, setAdding] = createSignal<ReadonlySet<string>>(new Set())
   const [problem, setProblem] = createSignal('')
   const toggle = async (row: Source) => {
-    if (subscribed().has(row.id)) return void reader.unsubscribe([row.id])
+    if (subscribed().has(row.id)) return await confirmUnsubscribe(row.name) ? reader.unsubscribe([row.id]) : undefined
     setAdding(ids => new Set([...ids, row.id]))
     setProblem('')
     try { await reader.subscribe(row.page) } catch { setProblem(t('Could not subscribe to {0}. Try again.', row.name)) }

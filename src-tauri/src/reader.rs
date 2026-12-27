@@ -48,6 +48,10 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='position'")?.exists([])? {
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN position INTEGER")?;
     }
+    // What the reader calls it.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='alias'")?.exists([])? {
+        db.execute_batch("ALTER TABLE reader_sources ADD COLUMN alias TEXT")?;
+    }
     Ok(())
 }
 
@@ -89,6 +93,8 @@ pub enum Request {
     Remove { sources: Vec<String> },
     /// The order the reader wants, or none to go by the newest posts again.
     Order { sources: Vec<String> },
+    /// An empty name gives a source its own one back.
+    Rename { source: String, name: String },
     Keep { source: String, keep: bool },
     Score { source: String, score: Value },
 }
@@ -133,7 +139,7 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
 fn sources(db: &Connection) -> Result<Vec<Value>> {
     db.prepare(
         "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,s.score,
-            count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon, s.position
+            count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon, s.position, s.alias
          FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id GROUP BY s.id",
     )?
     .query_map([], |r| {
@@ -144,7 +150,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
             "failed": r.get::<_, i64>(6)?, "opened": r.get::<_, Option<i64>>(7)?, "visits": r.get::<_, i64>(8)?,
             "keep": r.get::<_, bool>(9)?, "score": score, "total": r.get::<_, i64>(11)?, "unread": r.get::<_, i64>(12)?,
             "latest": r.get::<_, Option<i64>>(13)?, "icon": r.get::<_, Option<String>>(14)?,
-            "position": r.get::<_, Option<i64>>(15)?,
+            "position": r.get::<_, Option<i64>>(15)?, "alias": r.get::<_, Option<String>>(16)?,
         }))
     })?
     .collect()
@@ -152,7 +158,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
 
 /// The subscribed feeds, for a backup.
 pub(crate) fn feeds(db: &Connection) -> Result<Vec<Value>> {
-    db.prepare("SELECT url,title,site,added,keep FROM reader_sources ORDER BY added,id")?
+    db.prepare("SELECT url,coalesce(alias,title),site,added,keep FROM reader_sources ORDER BY added,id")?
         .query_map([], |r| {
             Ok(json!({"url": r.get::<_, String>(0)?, "title": r.get::<_, Option<String>>(1)?.unwrap_or_default(),
                 "site": r.get::<_, Option<String>>(2)?, "added": r.get::<_, i64>(3)?, "keep": r.get::<_, bool>(4)?}))
@@ -256,6 +262,13 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 tx.execute("DELETE FROM reader_sources WHERE id=?", [source])?;
             }
             tx.commit()?;
+        }
+        Request::Rename { source, name } => {
+            let name = name.trim();
+            if name.chars().count() > 100 {
+                return Err(invalid());
+            }
+            db.execute("UPDATE reader_sources SET alias=nullif(?,'') WHERE id=?", params![name, source])?;
         }
         Request::Order { sources } => {
             let tx = db.transaction()?;
@@ -554,6 +567,11 @@ mod tests {
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
         assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(KEPT), &json!(KEPT + 19)));
         assert_eq!((&row["keep"], &row["score"]["score"]), (&json!(true), &json!(70)));
+        let named = |db: &mut Connection| send(db, json!({"action":"open"})).unwrap()["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap()["alias"].clone();
+        send(&mut db, json!({"action":"rename","source":"x:a","name":" My name "})).unwrap();
+        assert_eq!((named(&mut db), feeds(&db).unwrap()[0]["title"].clone()), (json!("My name"), json!("My name")));
+        send(&mut db, json!({"action":"rename","source":"x:a","name":" "})).unwrap();
+        assert_eq!(named(&mut db), Value::Null);
         let places = |db: &mut Connection| {
             let open = send(db, json!({"action":"open"})).unwrap();
             ["x:a", "https://a.org/feed"].map(|id| open["sources"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap()["position"].clone())

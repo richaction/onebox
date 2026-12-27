@@ -152,6 +152,7 @@ function fakeStore(saved?: Following) {
     readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    rename: async (id: string, name: string) => { source(id).alias = name || null },
     order: async (ids: string[]) => { for (const item of rows.values()) { const at = ids.indexOf(item.id); item.position = at < 0 ? null : at } },
     note: async (id: number, path: string | null) => { posts.find(post => post.id === id)!.note = path },
     full: async (id: number, text: string, html: string) => { Object.assign(posts.find(post => post.id === id)!, { text, html, whole: true }) },
@@ -170,6 +171,7 @@ function fakeStore(saved?: Following) {
   return { rows, posts }
 }
 
+const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
 const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
 function mount(saved?: Following, signedIn = true) {
   let emit!: (event: AiEvent) => void
@@ -301,6 +303,8 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   expect(timeline).toHaveBeenCalledWith('Strong')
   await vi.waitFor(() => expect(host.querySelector('.reader-account h2')?.textContent).toContain('@Strong'))
   press('取消订阅', host.querySelector('.reader-tools')!)
+  expect(document.querySelector('dialog.reader-ask')!.textContent).toContain('取消订阅「Name Strong」？')
+  sure()
   await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['某博客']))
   expect(store.posts.map(post => post.source)).toEqual([blog])
 })
@@ -457,7 +461,7 @@ it('lists articles, and reads one with its structure where it is chosen', async 
 })
 
 it('puts subscriptions in an order by hand, and unsubscribes from the menu of a row', async () => {
-  const { host, reader, feed, store } = mount()
+  const { host, reader, feed, store, press } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   feed.mockImplementation(async url => { const name = new URL(url).hostname.split('.')[0]
     return { url: `https://${name}.example/feed`, title: name, site: null, posts: [{ key: 'k', url: `https://${name}.example/a`, title: name, text: 'x', at: now - 'abc'.indexOf(name) * hour, data: {} }] } })
@@ -484,9 +488,52 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
     afterUiEvent(() => menu().find(button => button.textContent === label)!.click())
   }
   choose(1, '取消订阅')
+  // Only after it is confirmed.
+  press('取消', document.querySelector('dialog.reader-ask')!)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  expect(order()).toEqual(['c', 'a', 'b'])
+  const rename = async (name: string) => {
+    choose(0, '重命名')
+    const box = document.querySelector<HTMLDialogElement>('dialog.reader-ask')!
+    const field = box.querySelector('input')!
+    expect(box.textContent).toContain('留空则恢复原名：c')
+    field.value = name
+    field.dispatchEvent(new Event('input'))
+    press('保存', box)
+    await vi.waitFor(() => expect(order()[0]).toBe(name || 'c'))
+  }
+  await rename('我的名字')
+  await rename('')
+  choose(1, '取消订阅')
+  sure()
   await vi.waitFor(() => expect(order()).toEqual(['c', 'b']))
   choose(0, '恢复按更新排序')
   await vi.waitFor(() => expect(order()).toEqual(['b', 'c']))
+})
+
+it('keeps the articles of each source apart, with more of them and while another one is updated', async () => {
+  const { host, reader, feed, account } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  feed.mockImplementation(async url => { const name = new URL(url).hostname.split('.')[0]
+    return { url: `https://${name}.example/feed`, title: '源' + name, site: null, posts: Array.from({ length: 45 }, (_, i) => ({ key: '' + i, url: `https://${name}.example/${i}`, title: `${name} ${i}`, text: 'x', at: now - i * hour, data: {} })) } })
+  for (const name of ['a', 'b']) await reader().subscribe(name + '.example')
+  const titles = () => [...host.querySelectorAll('.reader-entry strong')].map(node => node.textContent!)
+  account('源a')
+  await vi.waitFor(() => expect(titles()).toHaveLength(30))
+  expect(titles().every(title => title.startsWith('a '))).toBe(true)
+  // Older ones follow by themselves near the end of the list.
+  afterUiEvent(() => host.querySelector('.reader-posts')!.dispatchEvent(new Event('scroll')))
+  await vi.waitFor(() => expect(titles()).toHaveLength(45))
+  expect(titles().every(title => title.startsWith('a '))).toBe(true)
+  const before = feed.mock.calls.length
+  await reader().refresh('https://b.example/feed')
+  // Only the one that was asked for is fetched, and what is shown stays.
+  expect(feed.mock.calls.slice(before).map(call => call[0])).toEqual(['https://b.example/feed'])
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(titles().filter(title => !title.startsWith('a '))).toEqual([])
+  account('源b')
+  await vi.waitFor(() => expect(titles()).toHaveLength(30))
+  expect(titles().every(title => title.startsWith('b '))).toBe(true)
 })
 
 it('makes the columns wider and remembers it', async () => {
@@ -516,7 +563,7 @@ it('saves an article as a note, opens it, and offers to save it again once it is
   noteFolder.mockReturnValueOnce(undefined)
   press('存为笔记', row())
   await vi.waitFor(() => expect(row().textContent).toContain('请先打开一个工作区'))
-  const ask = () => document.querySelector<HTMLDialogElement>('dialog.reader-name')!
+  const ask = () => document.querySelector<HTMLDialogElement>('dialog.reader-ask')!
   press('存为笔记', row())
   press('取消', ask())
   await vi.waitFor(() => expect(ask()).toBeNull())
@@ -550,6 +597,7 @@ it('only subscribes and unsubscribes in the list of whom the reader follows', as
   await vi.waitFor(() => expect(reader().sources().map(source => source.handle)).toEqual(['weak']))
   await vi.waitFor(() => expect(item('Name weak').querySelector('button')?.textContent).toBe('取消订阅'))
   press('取消订阅', item('Name weak'))
+  sure()
   await vi.waitFor(() => expect(reader().sources()).toEqual([]))
   // Still followed, and still there to choose.
   expect(item('Name weak').querySelector('button')?.textContent).toBe('订阅')

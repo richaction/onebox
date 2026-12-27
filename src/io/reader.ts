@@ -44,6 +44,7 @@ export const readerStore = {
   html: (id: number) => send<string>({ action: 'html', id }),
   note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
+  rename: (source: string, name: string) => send({ action: 'rename', source, name }),
   order: (sources: string[]) => send({ action: 'order', sources }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
   keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
@@ -181,7 +182,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         await readerStore.score(row.id, score)
       }
       const shown = feeds.filter(feed => feed.sample.length)
-      const rated = shown.length ? readJudgements(await structuredTurn('feeds', JSON.stringify({ feeds: feedInput(shown.map(({ row, posts, sample }) => ({ name: row.name, titles: posts.map(post => post.title), sample }))) }),
+      const rated = shown.length ? readJudgements(await structuredTurn('feeds', JSON.stringify({ feeds: feedInput(shown.map(({ row, posts, sample }) => ({ name: row.title || row.name, titles: posts.map(post => post.title), sample }))) }),
         await preferredModel(), AbortSignal.timeout(240000)), shown.map(({ row }) => ({ handle: row.id }))) : new Map()
       for (const { row, posts } of feeds) await readerStore.score(row.id, scoreFeed(timelineOf(row, posts), at, feedSpan, rated.get(row.id.toLowerCase())))
     } catch (error) { session.report(error) }
@@ -316,6 +317,11 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       await reload()
       changed()
       return { id: feed.url, title: feed.title, added }
+    },
+    /** Gives a source a name of the reader's own, or with an empty one its own name back. */
+    async rename(id: string, name: string) {
+      await readerStore.rename(id, name)
+      await reload()
     },
     /** Keeps the order made by hand. An empty one goes by the latest update again. */
     async order(ids: string[]) {

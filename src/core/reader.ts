@@ -30,7 +30,9 @@ export type SourceRow = { id: string; url: string; title?: string | null; site?:
   /** The address of a picture, or empty when there is none. */
   icon?: string | null
   /** Where the reader put it by hand. */
-  position?: number | null }
+  position?: number | null
+  /** What the reader calls it. */
+  alias?: string | null }
 export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
@@ -114,7 +116,7 @@ export function sourcesOf(rows: readonly SourceRow[], now: number): Source[] {
     let advice = advise({ handle: row.id, keep: row.keep }, row.score ?? undefined, now)
     // Good posts that nobody opens are worth a question, and weak ones an answer.
     if (ignored && !row.keep) advice = advice === 'keep' ? 'consider' : advice === 'remove' || (row.score?.score ?? 100) < 60 ? 'remove' : advice
-    return { ...row, ...(handle && { handle }), name: row.title || handle || new URL(row.url).hostname, page: row.site || row.url, advice, ignored }
+    return { ...row, ...(handle && { handle }), name: row.alias || row.title || handle || new URL(row.url).hostname, page: row.site || row.url, advice, ignored }
   })
 }
 

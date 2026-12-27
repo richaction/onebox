@@ -5,7 +5,7 @@ import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
 import ContextMenu, { type ContextAction } from './ContextMenu'
-import { createDialog, dialogButton } from './dialogKit'
+import { askText, confirmUnsubscribe } from './readerDialogs'
 import PanelDivider from './PanelDivider'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
@@ -72,33 +72,11 @@ type Notes = {
   openNote?: (path: string) => Promise<boolean>
 }
 
-/** Asks what a note is to be called. Resolves to nothing when the reader changes their mind. */
-function askName(initial: string, folder: string) {
-  return new Promise<string | undefined>(resolve => {
-    let name: string | undefined
-    const { dialog, body, footer } = createDialog({ className: 'reader-name', title: t('Save as a note'), onClose: () => dialog.close() })
-    const field = document.createElement('input')
-    field.type = 'text'
-    field.value = initial
-    field.spellcheck = false
-    field.setAttribute('aria-label', t('Name'))
-    const place = document.createElement('p')
-    const form = document.createElement('form')
-    form.append(field, place)
-    body.append(form)
-    const save = dialogButton(t('Save'), () => form.requestSubmit(), 'primary')
-    footer.append(dialogButton(t('Cancel'), () => dialog.close()), save)
-    const show = () => { const clean = noteName(field.value); place.textContent = `${folder}/${clean || '…'}.md`; save.disabled = !clean }
-    field.oninput = show
-    show()
-    form.onsubmit = event => { event.preventDefault(); if (!noteName(field.value)) return; name = noteName(field.value); dialog.close() }
-    dialog.onclose = () => { dialog.remove(); resolve(name) }
-    document.body.append(dialog)
-    dialog.showModal()
-    field.focus()
-    field.select()
-  })
-}
+/** Asks what a note is to be called. */
+const askName = (initial: string, folder: string) => askText({ title: t('Save as a note'), label: t('Name'), initial, check: text => {
+  const name = noteName(text)
+  return { value: name || undefined, hint: `${folder}/${name || '…'}.md` }
+} })
 
 function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderPost; source?: Source }) {
   const [saving, setSaving] = createSignal(false)
@@ -447,15 +425,26 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     if (at < 0 || at > ids.length) return
     void reader.order(moved(reader.sources(), id, ids[at]))
   }
+  async function leave({ id, name }: Source) {
+    if (!await confirmUnsubscribe(name)) return
+    if (chosen() === id) show()
+    await reader.unsubscribe([id])
+  }
+  async function rename({ id, name, title, alias }: Source) {
+    const own = title || (alias ? '' : name)
+    const answer = await askText({ title: t('Rename'), label: t('Name'), initial: name, placeholder: own,
+      check: text => ({ value: text.trim().length <= 100 ? text.trim() : undefined, hint: own ? t('Leave it empty for its own name: {0}', own) : t('Leave it empty for its own name.') }) })
+    if (answer !== undefined && answer !== name) await reader.rename(id, answer === own ? '' : answer).catch(() => { setNotice(t('Could not save')) })
+  }
   const actions = (id: string): ContextAction[] => {
     const source = names().get(id)
     if (!source) return []
     return [
       ...(source.unread ? [{ label: t('Mark all as read'), run: () => { if (chosen() === id || !chosen()) setPosts(rows => rows.map(row => row.source === id ? { ...row, read: true } : row)); void reader.markAll(id) } }] : []),
       { label: t('Refresh'), run: () => void reader.refresh(id) },
-      { label: t('Open the website'), run: () => props.open(source.page) },
+      { label: t('Rename'), run: () => void rename(source) },
       ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : []),
-      { label: t('Unsubscribe'), separator: true, run: () => { if (chosen() === id) show(); void reader.unsubscribe([id]) } },
+      { label: t('Unsubscribe'), separator: true, run: () => void leave(source) },
     ]
   }
   const width = (column: Column) => { const { key, least, most } = columns[column]; const value = Number(saved(key)); return value >= least && value <= most ? value : undefined }
@@ -486,6 +475,13 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       if (source?.startsWith('x:')) await reader.markRead(unread)
     } catch { if (id === task) setNotice(t('Could not read the saved posts.')) }
     finally { if (id === task) setLoading(false) }
+  }
+  /** Shows older posts of the same source as the end of the list comes near. They are read from this computer, nothing is fetched. */
+  let extending = false
+  async function extend() {
+    if (extending || !untrack(more) || untrack(loading) || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 900) return
+    extending = true
+    try { await load(untrack(chosen), untrack(posts).length + page, false) } finally { extending = false }
   }
   function show(source?: string) {
     setAdding(false)
@@ -546,7 +542,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-tools">
         <button type="button" disabled={busy()} onClick={() => void reader.refresh(source().id)}>{busy() ? t('Updating…') : t('Refresh')}</button>
         <button type="button" aria-pressed={source().keep ? 'true' : 'false'} onClick={() => void reader.keep(source().id, !source().keep)}>{source().keep ? t('Undo keep') : t('Keep')}</button>
-        <button type="button" onClick={() => { const { id } = source(); show(); void reader.unsubscribe([id]) }}>{t('Unsubscribe')}</button>
+        <button type="button" onClick={() => void leave(source())}>{t('Unsubscribe')}</button>
       </div>
     </header>
   }
@@ -561,9 +557,9 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <summary class="reader-tool" title={t('More')}><Glyph name="more" /><span>{t('More')}</span></summary>
       <div>
         <Show when={current()}>{source => <>
-          <button type="button" onClick={pick(() => open(source().page))}>{t('Open the website')} ↗</button>
+          <button type="button" onClick={pick(() => void rename(source()))}>{t('Rename')}</button>
           <button type="button" onClick={pick(() => void reader.keep(source().id, !source().keep))}>{source().keep ? t('Undo keep') : t('Keep')}</button>
-          <button type="button" onClick={pick(() => { const { id } = source(); show(); void reader.unsubscribe([id]) })}>{t('Unsubscribe')}</button>
+          <button type="button" onClick={pick(() => void leave(source()))}>{t('Unsubscribe')}</button>
         </>}</Show>
         <Show when={waiting()}><button type="button" disabled={!!reader.summarizing().size} onClick={pick(() => { setNotice(''); void write(posts()) })}>{t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
       </div>
@@ -607,7 +603,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-divider"><PanelDivider label={t('Resize the list of subscriptions')} onResizing={resizing('list')} onResizeBy={resize('list')} /></div>
       <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? ''} actions={untrack(() => actions(at.id))}
         close={restore => { setMenuAt(undefined); if (restore) accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`)?.focus() }} />}</Show>
-      <div class="daily-scroll reader-posts" ref={scroller}>
+      <div class="daily-scroll reader-posts" ref={scroller} onScroll={() => void extend()}>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>
           <Show when={reader.cleanupDue()}>{count => <div class="reader-cleanup" role="status">
