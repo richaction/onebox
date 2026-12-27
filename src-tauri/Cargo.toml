@@ -21,6 +21,7 @@ crc32fast = "1"
 flate2 = "1"
 hex = "0.4"
 dom_query = "0.30"
+dom_smoothie = "0.20"
 onebox-video = { path = "../crates/onebox-video" }
 open = "5"
 percent-encoding = "2"

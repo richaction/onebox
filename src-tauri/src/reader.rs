@@ -620,11 +620,17 @@ mod tests {
     #[ignore]
     fn live_articles() {
         let feed = fetch("https://news.ycombinator.com/rss", None).unwrap();
-        for post in feed.posts.iter().take(12) {
+        let more = ["https://www.cls.cn/detail/2573767", "https://xueqiu.com/7123126150/422451953"];
+        for url in more.into_iter().chain(feed.posts.iter().take(14).map(|post| post.url.as_str())) {
             let started = std::time::Instant::now();
-            let text = crate::web_page::read_article(&post.url).map(|(text, _)| text);
-            println!("{:?} {:?} {} {}", started.elapsed(), text.as_ref().map(|text| text.chars().count()), post.title,
-                text.as_deref().unwrap_or_default().chars().take(90).collect::<String>().replace('\n', " / "));
+            match crate::web_page::read_article(url) {
+                Ok((text, html)) => {
+                    let line = |text: String| text.replace('\n', " / ");
+                    println!("{:?} {} chars, html {} | {url}\n    {} … {}", started.elapsed(), text.chars().count(), html.len(), line(text.chars().take(110).collect()),
+                        line(text.chars().rev().take(90).collect::<Vec<_>>().into_iter().rev().collect()));
+                }
+                Err(error) => println!("{error} | {url}"),
+            }
         }
     }
 

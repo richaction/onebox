@@ -180,13 +180,28 @@ pub(crate) fn read_article(href: &str) -> Result<(String, String), String> {
     if url.host_str() == Some("news.ycombinator.com") && url.path() == "/item" {
         return Ok((crate::research::discussion(&html).1, String::new()));
     }
-    let text = page_text(&html).1;
-    if text.is_empty() {
-        return Err("网页没有可读的正文".into());
-    }
-    let doc = Document::from(html.as_ref());
+    let content = story(&html, &url).ok_or("网页没有可读的正文")?;
+    Ok((page_text(&format!("<article>{content}</article>")).1, slim(&content, &url)))
+}
+
+/// The HTML of the story alone, found like the reader view of a browser does it: by where the text is, not by
+/// names for menus and footers. Nothing when the page has no text without its scripts.
+fn story(html: &str, url: &Url) -> Option<String> {
+    let doc = Document::from(html);
     doc.select("script, style, noscript, template").remove();
-    Ok((text, slim(&main_content(&doc).html(), &url)))
+    let named = doc.select("#js_content");
+    if named.exists() { return Some(named.html().to_string()) }
+    let readable = |text: &str| {
+        let size = text.split_whitespace().map(|word| word.chars().count()).sum::<usize>();
+        // A page that only asks for scripts or a check of the visitor.
+        size >= 80 && (size >= 400 || !["javascript", "JavaScript", "验证码", "访问过于频繁"].iter().any(|word| text.contains(word)))
+    };
+    let marked = doc.select("article, main, [role='main']").exists().then(|| main_content(&doc)).filter(|part| readable(&part.text())).map(|part| part.html().to_string());
+    let config = dom_smoothie::Config { keep_classes: true, ..Default::default() };
+    dom_smoothie::Readability::with_document(doc, Some(url.as_str()), Some(config)).ok()
+        .and_then(|mut page| page.parse().ok()).filter(|found| readable(&found.text_content)).map(|found| found.content.to_string())
+        // The page says itself where its text is.
+        .or(marked)
 }
 
 /// Visible text in reading order: headings marked with #, one block per line, no scripts, menus or
@@ -411,6 +426,19 @@ mod tests {
         assert!(slim.contains(r#"src="https://mmbiz.qpic.cn/a/0?wx_fmt=png""#), "{slim}");
         assert!(slim.contains(r#"<pre class="language-rust">"#), "{slim}");
         for gone in ["style", "onclick", "onerror", "script", "javascript", "data:", "target"] { assert!(!slim.contains(gone), "{gone}: {slim}") }
+    }
+
+    #[test]
+    fn finds_the_story_among_menus_codes_and_the_imprint() {
+        let url = Url::parse("https://news.example/detail/1").unwrap();
+        let story_text = "<p>法新社26日援引公开飞行数据报道，美军从全美多地调遣至少22架空军加油机，向东南部集结，外界的猜测持续升温。</p>".repeat(8);
+        let page = format!(r#"<html><body><noscript><h1>请开启javascript</h1></noscript><div class="top"><a href="/a">关于我们</a><a href="/b">网站声明</a></div>
+            <div class="nav"><h3>首页</h3><h3>电报</h3><h3>话题</h3></div><div class="detail"><div class="content">{story_text}<p><img src="/map.png"></p></div></div>
+            <div class="side"><img src="/qr.png"><a href="/app">扫描二维码下载</a></div><div class="foot"><a href="/x">友情链接</a> ©2026 版权所有 沪ICP备1号</div></body></html>"#);
+        let found = story(&page, &url).unwrap();
+        assert!(found.contains("法新社26日") && found.contains("map.png"), "{found}");
+        for gone in ["javascript", "首页", "电报", "关于我们", "qr.png", "二维码", "版权所有"] { assert!(!found.contains(gone), "{gone}: {found}") }
+        assert!(story("<body><h1>请开启 JavaScript 以便继续访问本网站的全部内容和服务</h1><p>很抱歉，当前没有启用 javascript，网站无法正常访问。请开启以便继续访问。请在浏览器设置中打开它，然后刷新这个页面，再继续浏览本站内容，谢谢您的配合与理解。</p></body>", &url).is_none());
     }
 
     #[test]
