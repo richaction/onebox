@@ -164,7 +164,13 @@ export const cleanup = (sources: readonly Source[]) => sources.filter(row => row
 /** The line WeChat puts above an article: 原创 name 2026-12-26 11:30 place. */
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
 /** A line that only leads to the original. Feeds made from WeChat end with one. */
-export const leadsAway = /^(?:跳转微信打开|阅读原文|查看原文|原文链接)$/
+export const leadsAway = /^(?:跳转微信打开|阅读原文|查看原文|原文链接|阅读完整话题|\d+ 个帖子 - \d+ 位参与者)$/
+export type Comment = { number: number; name: string; avatar?: string | null; at: string; likes: number; to?: number | null; html: string }
+/** `total` can be more than were read, `read` is when. */
+export type Comments = { total: number; rows: Comment[]; read: number }
+/** Whether an address is a topic of a Discourse forum, such as LINUX DO. */
+export const isTopic = (url: string) => /^https?:\/\/[^/]+(?:\/[^/]+)*\/t\/(?:[^/]+\/)?\d{1,11}(?:[/?#]|$)/.test(url)
+
 /** The beginning of a post for a list, without its title and marks. */
 export function opening(post: Post, most = 160) {
   const text = (post.summary?.text ?? post.text).replace(/^#{1,6} /gm, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().replace(byline, '').replace(/^[（(]本文作者为[^）)]{1,60}[）)]\s*/, '')
@@ -204,6 +210,14 @@ export function feedInput(feeds: readonly { name: string; titles: readonly strin
 
 /** Whether a summary says more than the post itself at a glance. */
 export const needsSummary = (post: Post) => !post.summary && (thin(post) || post.text.length > 280 || (post.text.length > 60 && !chinese(post.text)))
+
+/** A topic with the answers most people liked, for GPT: they often say more than the question. */
+export function withComments(post: Post, comments: Comments | null): Post {
+  if (!comments?.rows.length) return post
+  const best = [...comments.rows].sort((a, b) => b.likes - a.likes || a.number - b.number).slice(0, 25).sort((a, b) => a.number - b.number)
+  const plain = (html: string) => html.replace(/<blockquote>[^]*?<\/blockquote>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&(?:amp|lt|gt|quot|nbsp|#39);/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240)
+  return { ...post, text: post.text + '\n\n回复（按楼层，括号内为点赞数）：\n' + best.map(row => `${row.number}. (${row.likes}) ${plain(row.html)}`).join('\n') }
+}
 
 const inputBudget = 26000
 /** Posts for one request, whole where they fit. */

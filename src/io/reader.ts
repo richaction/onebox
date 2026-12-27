@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary } from '../core/reader'
+import { cleanup, cleanupEvery, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
 import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
@@ -28,6 +28,7 @@ const feedsAtOnce = 8
 export type Feed = { url: string; title: string; site?: string | null; icon?: string | null; posts: NewPost[] }
 export const readerSource = {
   feed: (url: string, icon: boolean, hub?: string) => invoke<Feed>('reader_feed', { url, icon, hub }),
+  comments: (url: string) => invoke<Omit<Comments, 'read'>>('reader_comments', { url }),
   article: (url: string) => invoke<{ text: string; html: string }>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
@@ -43,6 +44,8 @@ export const readerStore = {
   summaries: (rows: { id: number; summary: Summary }[]) => send({ action: 'summaries', rows }),
   full: (id: number, text: string, html: string) => send({ action: 'full', id, text, html }),
   discard: (ids: number[], gone: boolean) => send({ action: 'discard', ids, gone }),
+  comments: (id: number) => send<Comments | null>({ action: 'comments', id }),
+  saveComments: (id: number, comments: Comments) => send({ action: 'saveComments', id, comments }),
   html: (id: number) => send<string>({ action: 'html', id }),
   note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
@@ -222,7 +225,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       // A title alone is nothing to summarize.
       const ready = (await complete(open)).filter(post => !thin(post) || post.text.length > 60)
       if (!ready.length) return 'closed' as const
-      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(ready) }), await preferredModel(), AbortSignal.timeout(240000)), ready)
+      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(await Promise.all(ready.map(async post => isTopic(post.url) ? withComments(post, await readerStore.comments(post.id).catch(() => null)) : post))) }), await preferredModel(), AbortSignal.timeout(240000)), ready)
       if (!found) throw new Error('Invalid summaries')
       await readerStore.summaries([...found].map(([id, summary]) => ({ id, summary })))
       changed()
@@ -263,6 +266,19 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     fetching, closed,
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
+    /** What others answered to a topic of a forum: at once what is stored, and what is new when that is some minutes old. */
+    async comments(post: Pick<Post, 'id' | 'url'>, show: (comments: Comments) => void) {
+      if (!isTopic(post.url)) return
+      const known = await readerStore.comments(post.id).catch(() => null)
+      if (known) show(known)
+      if (known && Date.now() - known.read < 10 * 60000) return
+      const read = await readerSource.comments(post.url)
+      const comments = { ...read, read: Date.now() }
+      // A shorter answer means that later pages were refused this time.
+      if (known && known.rows.length > comments.rows.length) return
+      show(comments)
+      await readerStore.saveComments(post.id, comments).catch(() => {})
+    },
     /** Throws a post away for good, or brings it back. */
     async discard(id: number, gone = true) {
       await readerStore.discard([id], gone)

@@ -20,7 +20,9 @@ const today = () => new Date().toLocaleDateString('sv')
 export async function saveArticle(post: Post, source: Source | undefined, root: string, name: string) {
   const html = await readerStore.html(post.id).catch(() => '')
     || (post.source.startsWith('x:') ? '' : await readerSource.article(post.url).then(page => page.html).catch(() => ''))
-  const doc = articleNote(post, source, new Date(post.at).toLocaleDateString('sv'), t('Original'), html ? { url: post.url, html } : undefined)
+  const comments = await readerStore.comments(post.id).catch(() => null)
+  const doc = articleNote(post, source, new Date(post.at).toLocaleDateString('sv'), t('Original'), html ? { url: post.url, html } : undefined,
+    comments ? { title: t('Comments'), comments } : undefined)
   const path = await inbox.create(root, today(), name, noteMarkdown(doc))
   return { path, pictures: keepImages(path, doc) }
 }

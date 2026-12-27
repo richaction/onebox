@@ -1,7 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { arrange, dueSources, excerpt, moved, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -150,6 +150,8 @@ function fakeStore(saved?: Following) {
     readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    comments: async () => null,
+    saveComments: async () => {},
     discard: async (ids: number[], gone: boolean) => { for (const post of posts) if (ids.includes(post.id)) post.gone = gone },
     rename: async (id: string, name: string) => { source(id).alias = name || null },
     order: async (ids: string[]) => { for (const item of rows.values()) { const at = ids.indexOf(item.id); item.position = at < 0 ? null : at } },
@@ -576,6 +578,32 @@ it('takes over a list from another computer, and adds nothing twice', async () =
   expect(reader().sources().find(source => source.name === 'c')?.position).toBe(0)
   expect(reader().list()).toContain('xmlUrl="https://d.example/feed"')
   await expect(reader().take('nothing')).rejects.toThrow('no-opml')
+})
+
+it('shows what others answered below the topic of a forum', async () => {
+  expect(['https://linux.do/t/topic/42', 'https://f.example/t/some-words/42/7', 'https://f.example/t/words', 'https://blog.example/42'].map(isTopic)).toEqual([true, true, false, false])
+  const { host, reader, feed } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  feed.mockResolvedValueOnce({ url: blog, title: 'LINUX DO', site: null, posts: [{ key: 't', url: 'https://linux.do/t/topic/42', title: '瓶子质量这么好吗:distorted_face:', text: '正文'.repeat(200),
+    html: `<p>${'正文'.repeat(200)}</p><p><small>65 个帖子 - 37 位参与者</small></p><p><a href="https://linux.do/t/topic/42">阅读完整话题</a></p>`, at: now, data: {} }] })
+  const comments = { total: 64, rows: [{ number: 2, name: '甲', at: new Date(now).toISOString(), likes: 5, html: '<p>同意 <img src="https://a.b/s.png" alt=":smile:" width="20"></p>' }, { number: 3, name: '乙', at: new Date(now).toISOString(), likes: 0, to: 2, html: '<p>不同意</p>' }] }
+  const read = vi.spyOn(readerSource, 'comments').mockResolvedValue(comments)
+  const save = vi.spyOn(readerStore, 'saveComments')
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('瓶子质量这么好吗'))
+  // Nothing is asked of the forum before the topic is opened.
+  expect(read).not.toHaveBeenCalled()
+  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-comments li')).toHaveLength(2))
+  const list = host.querySelector('.reader-comments')!
+  expect(list.querySelector('h2')!.textContent).toBe('评论 64')
+  expect(list.querySelectorAll('.reader-comment-by')[0].textContent).toContain('5 赞')
+  expect(list.querySelectorAll('.reader-comment-by')[1].textContent).toContain('回复 甲')
+  expect(list.querySelector('.reader-emoji')).toBeTruthy()
+  expect(host.querySelector('.reader-page > .reader-prose')!.textContent).not.toMatch(/参与者|完整话题/u)
+  expect(save).toHaveBeenCalledWith(1, { ...comments, read: Date.now() })
+  const text = withComments({ text: '问题' } as Post, { ...comments, read: 1 }).text
+  expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
 })
 
 it('makes the columns wider and remembers it', async () => {

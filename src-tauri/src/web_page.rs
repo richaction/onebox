@@ -170,6 +170,13 @@ pub(crate) fn slim(html: &str, base: &Url) -> String {
     if html.len() > 600_000 { String::new() } else { html }
 }
 
+/// One post of a Discourse forum. Quotes are part of what is said there; names of picture files are not.
+pub(crate) fn forum_html(html: &str, base: &Url) -> String {
+    let doc = Document::from(html);
+    doc.select(".lightbox-wrapper .meta, .quote .quote-controls, .quote .title img, img.avatar").remove();
+    slim(&doc.select("body").inner_html().replace("<aside", "<div").replace("</aside>", "</div>"), base)
+}
+
 /// Blocking. The article on a page, as text and with its structure.
 pub(crate) fn read_article(href: &str) -> Result<(String, String), String> {
     let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;

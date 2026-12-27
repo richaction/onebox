@@ -55,6 +55,7 @@ it('keeps the originals behind the proxy of WeChat feeds, and not who wrote it t
 
 it('saves the text first and the pictures after, and never over an edit', async () => {
   vi.spyOn(readerStore, 'html').mockResolvedValue('')
+  vi.spyOn(readerStore, 'comments').mockResolvedValue({ total: 1, read: 1, rows: [{ number: 2, name: '某人', at: '', likes: 3, html: '<p>说得<strong>对</strong></p>' }] })
   vi.spyOn(readerSource, 'article').mockResolvedValue({ text: '', html: '<p>The text itself</p><img src="/a.png"><img src="/gone.png">' })
   vi.spyOn(desktopDocuments, 'version').mockResolvedValue('v1')
   const create = vi.spyOn(inbox, 'create').mockImplementation(async (root, date, name) => `${root}/${date}/${name}.md`)
@@ -67,6 +68,7 @@ it('saves the text first and the pictures after, and never over an edit', async 
   const { path, pictures } = await saveArticle(post(), blog as never, '/notes/Inbox', '我的名字')
   expect(path).toBe(`/notes/Inbox/${day}/我的名字.md`)
   expect(create.mock.calls[0][3]).toContain('![](https://blog.example/a.png)')
+  expect(create.mock.calls[0][3]).toContain('## 评论\n\n**某人** · 👍 3\n\n> 说得**对**')
   expect(await pictures).toBe(1)
   expect(save.mock.calls[0]).toEqual([path, expect.stringContaining('![](assets/a.png)'), 'v1'])
   expect(save.mock.calls[0][1]).toContain('![](https://blog.example/gone.png)')

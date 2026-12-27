@@ -28,6 +28,14 @@ export function articleBody(html: string, title: string, open: (url: string) => 
 
   function image(from: Element) {
     const src = address(from.getAttribute('src'), /^https:$/)
+    // :smile: and its like are part of the sentence.
+    if (src && /^:[\w+-]+:$/.test(from.getAttribute('alt') ?? '')) {
+      const emoji = make('img', 'reader-emoji')
+      emoji.alt = from.getAttribute('alt')!
+      emoji.referrerPolicy = 'no-referrer'
+      emoji.src = src
+      return emoji
+    }
     if (!src || ['width', 'height'].some(side => { const size = Number(from.getAttribute(side)); return size > 0 && size < 40 })) return
     // Whoever wrote it is named above. Their portrait would open as the largest picture.
     if (/\bavatar\b|头像/i.test(from.getAttribute('alt') ?? '') || /gravatar\.com|[/_-]avatars?[/_.-]/i.test(src)) return
@@ -76,9 +84,10 @@ export function articleBody(html: string, title: string, open: (url: string) => 
       while (run.length && isBreak(run[0])) run.shift()
       while (run.length && isBreak(run.at(-1))) run.pop()
       if (hasContent(run)) {
-        const pictures = run.filter(node => node instanceof HTMLImageElement)
+        const isPicture = (node: Node): node is HTMLImageElement => node instanceof HTMLImageElement && node.className !== 'reader-emoji'
+        const pictures = run.filter(isPicture)
         // Pictures alone in a paragraph stand by themselves.
-        if (pictures.length && run.every(node => node instanceof HTMLImageElement || !flat(node.textContent))) out.push(...pictures.map(picture => make('figure', '', picture)))
+        if (pictures.length && run.every(node => isPicture(node) || (!(node instanceof HTMLImageElement) && !flat(node.textContent)))) out.push(...pictures.map(picture => make('figure', '', picture)))
         else out.push(make('p', '', ...run))
       }
       run = []

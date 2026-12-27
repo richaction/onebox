@@ -1,6 +1,6 @@
 // Turns an article into a note of its own: the title, who wrote it and where, and the text as it was published.
 import { DOMParser as NodeParser, type Node } from '@tiptap/pm/model'
-import { byline, leadsAway, type Post, type Source } from './reader'
+import { byline, leadsAway, type Comments, type Post, type Source } from './reader'
 import { serializeMarkdown, serializeMarkdownForFile } from './markdown'
 import { schema } from './schema'
 
@@ -72,8 +72,10 @@ const fromText = (text: string) => text.split(/\n+/).filter(line => line.trim())
   return heading ? nodes.heading.create({ level: heading[1].length }, schema.text(heading[2])) : paragraph(line.trim())
 })
 
+const paragraphOf = (name: string, likes: number) => nodes.paragraph.create(null, [schema.text(name, [marks.bold.create()]), ...(likes ? [schema.text(` · 👍 ${likes}`)] : [])])
+
 export type ArticlePage = { url: string; html: string }
-export function articleNote(post: Post, source: Pick<Source, 'name' | 'handle'> | undefined, date: string, link: string, page?: ArticlePage): Node {
+export function articleNote(post: Post, source: Pick<Source, 'name' | 'handle'> | undefined, date: string, link: string, page?: ArticlePage, answers?: { title: string; comments: Comments }): Node {
   const author = source ? source.name + (source.handle ? ` (@${source.handle})` : '') : new URL(post.url).hostname
   const title = noteTitle(post, author)
   let content = page ? fromHtml(page.html, page.url, title) : []
@@ -88,6 +90,10 @@ export function articleNote(post: Post, source: Pick<Source, 'name' | 'handle'> 
     nodes.heading.create({ level: 1 }, schema.text(title)),
     nodes.blockquote.create(null, nodes.paragraph.create(null, [schema.text(`${author} · ${date} · `), schema.text(link, [marks.link.create({ href: post.url })])])),
     ...content,
+    ...(answers?.comments.rows.length ? [nodes.heading.create({ level: 2 }, schema.text(answers.title)), ...answers.comments.rows.flatMap(row => {
+      const said = fromHtml(row.html, post.url, '')
+      return said.length ? [paragraphOf(row.name, row.likes), nodes.blockquote.create(null, said)] : []
+    })] : []),
   ])
 }
 

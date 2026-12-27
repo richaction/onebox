@@ -44,6 +44,10 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         // Due at once, so that the subscriptions already here get their icon.
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN icon TEXT; UPDATE reader_sources SET checked=1 WHERE checked>1")?;
     }
+    // What others answered, for posts of a forum.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name='comments'")?.exists([])? {
+        db.execute_batch("ALTER TABLE reader_posts ADD COLUMN comments TEXT")?;
+    }
     // Thrown away by the reader. The row stays, or the next look at the feed would bring the post back.
     if !db.prepare("SELECT 1 FROM pragma_table_info('reader_posts') WHERE name='gone'")?.exists([])? {
         db.execute_batch("ALTER TABLE reader_posts ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
@@ -92,6 +96,8 @@ pub enum Request {
     Summaries { rows: Vec<Summary> },
     Full { id: i64, text: String, html: String },
     Html { id: i64 },
+    Comments { id: i64 },
+    SaveComments { id: i64, comments: Value },
     /// Throws posts away, or brings them back.
     Discard { ids: Vec<i64>, gone: bool },
     Note { id: i64, path: Option<String> },
@@ -258,6 +264,12 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
                 tx.prepare_cached("UPDATE reader_posts SET gone=? WHERE id=?")?.execute(params![gone, id])?;
             }
             tx.commit()?;
+        }
+        Request::Comments { id } => {
+            return db.query_row("SELECT comments FROM reader_posts WHERE id=?", [id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().map_or(Ok(Value::Null), decode);
+        }
+        Request::SaveComments { id, comments } => {
+            db.execute("UPDATE reader_posts SET comments=? WHERE id=?", params![comments.to_string(), id])?;
         }
         Request::Html { id } => {
             return Ok(json!(db.query_row("SELECT html FROM reader_posts WHERE id=?", [id], |r| r.get::<_, Option<String>>(0)).optional()?.flatten().unwrap_or_default()));
@@ -473,6 +485,93 @@ pub async fn reader_feed(webview: Webview, url: String, icon: bool, hub: Option<
 }
 
 #[derive(Serialize)]
+pub struct Comment {
+    number: u64,
+    name: String,
+    avatar: Option<String>,
+    at: String,
+    likes: u64,
+    /// The number of the comment this one answers.
+    to: Option<u64>,
+    html: String,
+}
+
+#[derive(Serialize)]
+pub struct Comments {
+    /// How many there are, which can be more than were read.
+    total: u64,
+    rows: Vec<Comment>,
+}
+
+/// Topics of forums that run on Discourse, such as LINUX DO: `/t/words/123`.
+fn topic(address: &str) -> Option<Url> {
+    let mut url = Url::parse(address).ok().filter(|url| matches!(url.scheme(), "https" | "http"))?;
+    let parts: Vec<_> = url.path_segments()?.filter(|part| !part.is_empty()).map(str::to_owned).collect();
+    let at = parts.iter().position(|part| part == "t")?;
+    let id = parts.iter().skip(at + 1).take(2).position(|part| part.len() < 12 && part.bytes().all(|byte| byte.is_ascii_digit()))?;
+    let path = parts[..=at + 1 + id].join("/");
+    url.set_path(&format!("/{path}.json"));
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
+fn comments_of(page: &Value, base: &Url) -> Vec<Comment> {
+    page["post_stream"]["posts"].as_array().into_iter().flatten().filter_map(|post| {
+        let number = post["post_number"].as_u64()?;
+        // The first is the topic itself. Other types are notes such as "closed this topic".
+        if number < 2 || post["post_type"].as_u64() != Some(1) || post["hidden"] == true { return None }
+        let html = crate::web_page::forum_html(post["cooked"].as_str()?, base);
+        if html.is_empty() { return None }
+        let name = [&post["name"], &post["username"]].into_iter().find_map(|name| name.as_str().map(str::trim).filter(|name| !name.is_empty()))?;
+        let avatar = post["avatar_template"].as_str().and_then(|path| secure(&base.join(&path.replace("{size}", "64")).ok()?));
+        let likes = post["actions_summary"].as_array().into_iter().flatten().find(|action| action["id"] == 2).and_then(|action| action["count"].as_u64()).unwrap_or(0);
+        Some(Comment { number, name: name.chars().take(60).collect(), avatar, at: post["created_at"].as_str().unwrap_or_default().to_owned(),
+            likes: likes.max(post["reaction_users_count"].as_u64().unwrap_or(0)), to: post["reply_to_post_number"].as_u64().filter(|to| *to > 1), html })
+    }).collect()
+}
+
+/// So many pages of twenty are read, one after the other.
+const COMMENT_PAGES: u32 = 5;
+
+fn fetch_comments(address: &str) -> std::result::Result<Comments, String> {
+    let url = topic(address).ok_or("no-comments")?;
+    let mut rows: Vec<Comment> = Vec::new();
+    let mut total = 0;
+    for page in 1..=COMMENT_PAGES {
+        let mut next = url.clone();
+        if page > 1 {
+            next.set_query(Some(&format!("page={page}")));
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        let read = crate::web_page::download_feed(next.as_str()).and_then(|(_, bytes)| serde_json::from_slice::<Value>(&bytes).map_err(|_| "no-comments".to_owned()));
+        let page_of = match read {
+            Ok(page_of) if page_of["post_stream"]["posts"].is_array() => page_of,
+            // What came before is still worth showing.
+            _ if page > 1 => break,
+            Ok(_) => return Err("no-comments".into()),
+            Err(error) => return Err(error),
+        };
+        total = page_of["posts_count"].as_u64().unwrap_or(1).saturating_sub(1);
+        let before = rows.len();
+        for row in comments_of(&page_of, &url) {
+            if !rows.iter().any(|known| known.number == row.number) { rows.push(row) }
+        }
+        if u64::from(page) * 20 > total || (page > 1 && rows.len() == before) { break }
+    }
+    Ok(Comments { total: total.max(rows.len() as u64), rows })
+}
+
+/// What others answered to a topic of a forum.
+#[tauri::command]
+pub async fn reader_comments(webview: Webview, url: String) -> std::result::Result<Comments, String> {
+    if webview.label() != "main" {
+        return Err("Unknown window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || fetch_comments(&url)).await.map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
 pub struct Article {
     text: String,
     html: String,
@@ -656,6 +755,36 @@ mod tests {
                 Err(error) => println!("{error} | {url}"),
             }
         }
+    }
+
+    #[test]
+    fn reads_the_answers_of_a_forum_topic() {
+        assert_eq!(topic("https://linux.do/t/topic/3438562?u=me#x").unwrap().as_str(), "https://linux.do/t/topic/3438562.json");
+        assert_eq!(topic("https://forum.example/t/some-words/42/7").unwrap().as_str(), "https://forum.example/t/some-words/42.json");
+        assert_eq!(topic("https://a.example/talk/t/42").unwrap().as_str(), "https://a.example/talk/t/42.json");
+        for other in ["https://a.example/t/words", "https://a.example/post/42", "file:///t/words/42"] { assert!(topic(other).is_none(), "{other}") }
+        let base = Url::parse("https://linux.do/t/topic/1.json").unwrap();
+        let page = json!({"post_stream":{"posts":[
+            {"post_number":1,"post_type":1,"name":"A","cooked":"<p>topic</p>"},
+            {"post_number":2,"post_type":1,"name":"","username":"zlex","avatar_template":"/user_avatar/x/{size}/1.png","created_at":"2026-12-27T05:37:27Z","reaction_users_count":3,
+             "actions_summary":[{"id":2,"count":2}],"reply_to_post_number":1,
+             "cooked":"<aside class=\"quote\"><div class=\"title\"><img class=\"avatar\" src=\"/a.png\">A:</div><blockquote><p>q</p></blockquote></aside><p>Yes <img src=\"/smile.png\" class=\"emoji\" alt=\":smile:\" width=\"20\" height=\"20\"></p><div class=\"lightbox-wrapper\"><a href=\"/big.png\"><img src=\"/s.png\"><div class=\"meta\"><span>image 690×474</span></div></a></div>"},
+            {"post_number":3,"post_type":3,"name":"M","cooked":"<p>closed</p>"},
+            {"post_number":4,"post_type":1,"name":"H","hidden":true,"cooked":"<p>spam</p>"},
+            {"post_number":5,"post_type":1,"name":"B","reply_to_post_number":2,"cooked":"<p>No</p>"}]}});
+        let rows = comments_of(&page, &base);
+        assert_eq!(rows.iter().map(|row| (row.number, row.name.as_str(), row.likes, row.to)).collect::<Vec<_>>(), [(2, "zlex", 3, None), (5, "B", 0, Some(2))]);
+        assert_eq!(rows[0].avatar.as_deref(), Some("https://linux.do/user_avatar/x/64/1.png"));
+        assert!(rows[0].html.contains("<blockquote><p>q</p></blockquote>") && rows[0].html.contains(r#"alt=":smile:""#) && rows[0].html.contains("/s.png"), "{}", rows[0].html);
+        for gone in ["690×474", "/a.png"] { assert!(!rows[0].html.contains(gone), "{gone}") }
+    }
+
+    /// `cargo test -- --ignored --nocapture live_comments`
+    #[test]
+    #[ignore]
+    fn live_comments() {
+        let found = fetch_comments("https://linux.do/t/topic/3438562").unwrap();
+        println!("{} of {}, last {}", found.rows.len(), found.total, found.rows.last().unwrap().html);
     }
 
     /// `cargo test -- --ignored --nocapture live_feeds`

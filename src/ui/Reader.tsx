@@ -1,6 +1,6 @@
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { arrange, mentions, moved, opening, readingTime, recognize, suggestedFeeds, thin, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, moved, opening, readingTime, recognize, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
@@ -56,7 +56,7 @@ function Icon(props: { source: Source }) {
   </span>
 }
 
-const titleOf = (post: ReaderPost) => post.title || opening(post, 90)
+const titleOf = (post: ReaderPost) => post.title.replace(/:[a-z][\w+-]*:/g, '').trim() || opening(post, 90)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
 /** One post as it was published, with a summary above it when there is one. */
@@ -160,6 +160,35 @@ function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose
   </button>
 }
 
+function Answer(props: { comment: Comment; to?: string; open: (url: string) => void }) {
+  let page!: HTMLDivElement
+  const [broken, setBroken] = createSignal(false)
+  createEffect(() => props.comment.html, html => {
+    const made = articleBody(html, '', url => props.open(url))
+    page.replaceChildren(made.body)
+    void made.highlight()
+  })
+  return <li id={`reader-comment-${props.comment.number}`}>
+    <span class="reader-icon" aria-hidden="true"><Show when={!broken() && props.comment.avatar} fallback={<i style={{ background: 'var(--ob-text-secondary)' }}>{[...props.comment.name][0]?.toUpperCase()}</i>}>
+      {avatar => <img src={avatar()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show></span>
+    <div>
+      <p class="reader-comment-by"><b>{props.comment.name}</b><span>{ago(Date.parse(props.comment.at))}</span>
+        <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
+        <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p>
+      <div class="reader-prose" ref={page} />
+    </div>
+  </li>
+}
+
+function Answers(props: { comments: Comments; open: (url: string) => void }) {
+  const names = createMemo(() => new Map(props.comments.rows.map(row => [row.number, row.name])))
+  return <section class="reader-comments" aria-label={t('Comments')}>
+    <h2>{t('Comments')} <small>{number(props.comments.total)}</small></h2>
+    <ol><For each={props.comments.rows} keyed={row => row.number}>{row => <Answer comment={row()} to={row().to ? names().get(row().to!) : undefined} open={props.open} />}</For></ol>
+    <Show when={props.comments.total > props.comments.rows.length}><p class="reader-end">{t('The first {0} are shown.', number(props.comments.rows.length))}</p></Show>
+  </section>
+}
+
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
 function Article(props: { reader: Reader; post: ReaderPost; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
@@ -204,6 +233,15 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     })
     return () => { current = false }
   })
+  const [comments, setComments] = createSignal<Comments>()
+  const [asking, setAsking] = createSignal(false)
+  createEffect(() => post().id, () => {
+    let current = true
+    setComments(undefined)
+    setAsking(isTopic(untrack(post).url))
+    void reader.comments(untrack(post), found => { if (current) { setComments(found); setAsking(false) } }).catch(() => {}).finally(() => { if (current) setAsking(false) })
+    return () => { current = false }
+  })
   return <article class="reader-page" data-post={post().id}>
     <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
       <Show when={heads().length > 1}><nav aria-label={t('Contents')}><For each={heads()}>{(head, index) =>
@@ -230,6 +268,8 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
+    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} open={props.open} />}</Show>
+    <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
 }
 
