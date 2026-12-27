@@ -1,7 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { arrange, dueSources, excerpt, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { arrange, dueSources, excerpt, moved, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -112,9 +112,14 @@ it('looks at everyone in turn, and less often at what keeps failing', () => {
   expect(dueSources(sources, now, 1)).toHaveLength(1)
   const score = (value: number) => ({ score: { handle: '', at: 1, state: 'scored' as const, score: value } })
   const rows = sourcesOf([row('x:a', { unread: 0, latest: 9 }), row('x:b', { unread: 2, latest: 5, ...score(30) }), row('x:c', { unread: 1, latest: 7, ...score(90) })], now)
-  expect(arrange(rows, 'score', '', true).map(source => source.handle)).toEqual(['c', 'b'])
-  expect(arrange(rows, 'latest', '', false).map(source => source.handle)).toEqual(['a', 'c', 'b'])
-  expect(arrange(rows, 'score', '@A', true).map(source => source.handle)).toEqual(['a'])
+  // The latest updated first, until the reader makes an order. A new one then comes on top.
+  expect(arrange(rows).map(source => source.handle)).toEqual(['a', 'c', 'b'])
+  expect(arrange(rows, true).map(source => source.handle)).toEqual(['c', 'b'])
+  expect(arrange(rows, true, 'x:a').map(source => source.handle)).toEqual(['a', 'c', 'b'])
+  expect(moved(rows, 'x:b', 'x:a')).toEqual(['x:b', 'x:a', 'x:c'])
+  expect(moved(rows, 'x:a')).toEqual(['x:c', 'x:b', 'x:a'])
+  const placed = rows.map(source => ({ ...source, position: { a: 1, b: 0 }[source.handle!] }))
+  expect(arrange(placed).map(source => source.handle)).toEqual(['c', 'b', 'a'])
 })
 
 it('asks GPT only about posts that need it, and takes over nothing else', () => {
@@ -147,6 +152,7 @@ function fakeStore(saved?: Following) {
     readAll: async (id?: string) => { for (const post of posts) if (!id || post.source === id) post.read = true },
     visit: async (id: string, at: number) => { Object.assign(source(id), { opened: at, visits: source(id).visits + 1 }) },
     summaries: async (found: { id: number; summary: Post['summary'] }[]) => { for (const { id, summary } of found) posts.find(post => post.id === id)!.summary = summary },
+    order: async (ids: string[]) => { for (const item of rows.values()) { const at = ids.indexOf(item.id); item.position = at < 0 ? null : at } },
     note: async (id: number, path: string | null) => { posts.find(post => post.id === id)!.note = path },
     full: async (id: number, text: string, html: string) => { Object.assign(posts.find(post => post.id === id)!, { text, html, whole: true }) },
     html: async (id: number) => posts.find(post => post.id === id)?.html ?? '',
@@ -373,7 +379,7 @@ it('scores subscriptions every week from what is stored, and reminds once a week
   expect(reader().sources().find(source => source.handle === 'weak')?.score).toMatchObject({ quality: 5, reason: '理由' })
   await vi.waitFor(() => expect(host.querySelector('.reader-cleanup')?.textContent).toContain('有 2 个账号'))
   // The reminder is the only way there. Looking counts as reminded.
-  press('清理', host.querySelector('.reader-cleanup')!)
+  press('去清理', host.querySelector('.reader-cleanup')!)
   expect(host.querySelector('.reader-cleanup')).toBeNull()
   expect(reader().cleanupDue()).toBe(0)
   const names = () => [...dialog().querySelectorAll('.follow-list a strong')].map(node => node.textContent)
@@ -448,6 +454,39 @@ it('lists articles, and reads one with its structure where it is chosen', async 
   await vi.waitFor(() => expect(page().querySelector('.reader-summary')?.textContent).toContain('摘要'))
   expect(start).toHaveBeenCalledTimes(1)
   expect(article).toHaveBeenCalledTimes(3)
+})
+
+it('puts subscriptions in an order by hand, and unsubscribes from the menu of a row', async () => {
+  const { host, reader, feed, store } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  feed.mockImplementation(async url => { const name = new URL(url).hostname.split('.')[0]
+    return { url: `https://${name}.example/feed`, title: name, site: null, posts: [{ key: 'k', url: `https://${name}.example/a`, title: name, text: 'x', at: now - 'abc'.indexOf(name) * hour, data: {} }] } })
+  for (const name of ['a', 'b', 'c']) await reader().subscribe(name + '.example')
+  const rows = () => [...host.querySelectorAll<HTMLElement>('.reader-row[data-source]')]
+  const order = () => rows().map(row => row.querySelector('strong')!.textContent)
+  await vi.waitFor(() => expect(order()).toEqual(['a', 'b', 'c']))
+  for (const [i, row] of rows().entries()) vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: i * 34, height: 34 } as DOMRect)
+  const pointer = (type: string, y: number, target: EventTarget = window) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, { clientY: y, button: 0, bubbles: true, cancelable: true })))
+  const last = rows()[2]
+  pointer('pointerdown', 80, last)
+  pointer('pointermove', 5)
+  expect([last.dataset.dragged, rows()[0].dataset.before]).toEqual(['', ''])
+  pointer('pointerup', 5)
+  const showing = host.querySelector('.reader-row[aria-current]')
+  afterUiEvent(() => last.click())
+  // Letting go does not open it.
+  expect(host.querySelector('.reader-row[aria-current]')).toBe(showing)
+  await vi.waitFor(() => expect(order()).toEqual(['c', 'a', 'b']))
+  await vi.waitFor(() => expect(store.rows.get('https://c.example/feed')!.position).toBe(0))
+  const menu = () => [...document.querySelectorAll<HTMLButtonElement>('.daily-menu button')]
+  const choose = (row: number, label: string) => {
+    afterUiEvent(() => rows()[row].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    afterUiEvent(() => menu().find(button => button.textContent === label)!.click())
+  }
+  choose(1, '取消订阅')
+  await vi.waitFor(() => expect(order()).toEqual(['c', 'b']))
+  choose(0, '恢复按更新排序')
+  await vi.waitFor(() => expect(order()).toEqual(['b', 'c']))
 })
 
 it('saves an article as a note, opens it, and offers to save it again once it is gone', async () => {

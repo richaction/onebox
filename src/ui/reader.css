@@ -6,13 +6,16 @@
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
 .reader-columns { display: flex; flex: 1; min-height: 0; }
 .reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: 264px; padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
-.reader-list input { box-sizing: border-box; width: 100%; padding: 6px 9px; background: var(--ob-bg); color: var(--ob-text); border: 1px solid var(--ob-border); border-radius: 7px; font: inherit; font-size: 13px; }
-.reader-filter { display: flex; align-items: center; gap: 2px; margin: 8px 0 6px; }
+.reader-filter { display: flex; align-items: center; gap: 2px; margin: 2px 0 8px; }
 .reader-filter button { padding: 3px 10px; border: 0; border-radius: 6px; background: none; color: var(--ob-text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
 .reader-filter button[aria-pressed=true] { background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
-.reader-filter select { margin-inline-start: auto; border: 0; background: none; color: var(--ob-text-secondary); font: inherit; font-size: 12px; }
 .reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 34px; }
+.reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; }
+.reader-row { position: relative; -webkit-user-drag: none; }
+.reader-accounts[data-dragging], .reader-accounts[data-dragging] * { cursor: grabbing; }
+.reader-row[data-dragged] { opacity: .45; }
+.reader-row[data-before]::before, .reader-accounts[data-end] > .reader-row:last-of-type::after { content: ''; position: absolute; inset: -1px 6px auto; height: 2px; border-radius: 1px; background: var(--ob-accent); }
+.reader-accounts[data-end] > .reader-row:last-of-type::after { inset: auto 6px -1px; }
 .reader-row:hover { background: var(--ob-bg-hover); }
 .reader-row[aria-current] { background: var(--ob-bg-active); }
 .reader-row > span:not(.reader-icon) { flex: 1; min-width: 0; }

@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js'
-import { arrange, mentions, opening, readingTime, recognize, suggestedFeeds, thin, type Order, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, moved, opening, readingTime, recognize, suggestedFeeds, thin, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
+import ContextMenu, { type ContextAction } from './ContextMenu'
 import { createDialog, dialogButton } from './dialogKit'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
@@ -12,7 +13,6 @@ import './dailyNews.css'
 import './reader.css'
 
 const page = 30
-const orderKey = 'onebox.reader.order'
 const allKey = 'onebox.reader.all'
 const saved = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* Session only. */ } }
@@ -380,8 +380,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const [chosen, setChosen] = createSignal<string>()
   const [picked, setPicked] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
-  const [words, setWords] = createSignal('')
-  const [order, setOrder] = createSignal<Order>(saved(orderKey) === 'latest' ? 'latest' : 'score')
   const [everyone, setEveryone] = createSignal(saved(allKey) === '1')
   const [posts, setPosts] = createSignal<ReaderPost[]>([])
   const [more, setMore] = createSignal(false)
@@ -393,7 +391,65 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const current = () => chosen() === undefined ? undefined : names().get(chosen()!)
   const stream = () => !!current()?.handle
   const article = createMemo(() => stream() || adding() ? undefined : posts().find(post => post.id === opened()))
-  const listed = createMemo(() => arrange(reader.sources(), order(), words(), !everyone(), chosen()))
+  const listed = createMemo(() => arrange(reader.sources(), !everyone(), chosen()))
+  const [menuAt, setMenuAt] = createSignal<{ id: string; x: number; y: number }>()
+  /** A row being dragged, and the one it would go before. An empty name is the end. */
+  const [drag, setDrag] = createSignal<{ id: string; before: string }>()
+  let accounts!: HTMLDivElement
+  let settledDrag = false
+  function grab(event: PointerEvent, id: string) {
+    settledDrag = false
+    if (event.button || event.ctrlKey || reader.sources().length < 2) return
+    const start = event.clientY
+    const rows = () => [...accounts.querySelectorAll<HTMLElement>('[data-source]')]
+    const move = (event: PointerEvent) => {
+      if (!untrack(drag) && Math.abs(event.clientY - start) < 5) return
+      event.preventDefault()
+      const next = rows().find(row => { const { top, height } = row.getBoundingClientRect(); return event.clientY < top + height / 2 })
+      setDrag({ id, before: next?.dataset.source ?? '' })
+      flush()
+    }
+    const end = (event?: Event) => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('blur', end)
+      window.removeEventListener('keydown', cancel, true)
+      const made = untrack(drag)
+      setDrag(undefined)
+      flush()
+      if (!made) return
+      // Letting go also clicks the row, which should not open it.
+      settledDrag = true
+      if (event?.type === 'pointerup' && made.before !== id) void reader.order(moved(untrack(reader.sources), id, made.before || undefined))
+    }
+    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); end() } }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('blur', end)
+    window.addEventListener('keydown', cancel, true)
+  }
+  /** Moves a row by one place, for the keyboard. */
+  function nudge(event: KeyboardEvent, id: string) {
+    if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+    event.preventDefault()
+    const ids = arrange(reader.sources()).map(row => row.id)
+    const at = ids.indexOf(id) + (event.key === 'ArrowUp' ? -1 : 2)
+    if (at < 0 || at > ids.length) return
+    void reader.order(moved(reader.sources(), id, ids[at]))
+  }
+  const actions = (id: string): ContextAction[] => {
+    const source = names().get(id)
+    if (!source) return []
+    return [
+      ...(source.unread ? [{ label: t('Mark all as read'), run: () => { if (chosen() === id || !chosen()) setPosts(rows => rows.map(row => row.source === id ? { ...row, read: true } : row)); void reader.markAll(id) } }] : []),
+      { label: t('Refresh'), run: () => void reader.refresh(id) },
+      { label: t('Open the website'), run: () => props.open(source.page) },
+      ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : []),
+      { label: t('Unsubscribe'), separator: true, run: () => { if (chosen() === id) show(); void reader.unsubscribe([id]) } },
+    ]
+  }
   let task = 0
 
   async function load(source: string | undefined, count: number, first: boolean) {
@@ -507,28 +563,29 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </header>
     <div class="reader-columns">
       <nav class="reader-list" aria-label={t('Accounts')}>
-        <input type="search" value={words()} placeholder={t('Find an account')} aria-label={t('Find an account')} onInput={event => setWords(event.currentTarget.value)} />
         <div class="reader-filter">
-          <button type="button" aria-pressed={everyone() ? 'false' : 'true'} onClick={() => { setEveryone(false); remember(allKey, '0') }}>{t('Unread')}</button>
           <button type="button" aria-pressed={everyone() ? 'true' : 'false'} onClick={() => { setEveryone(true); remember(allKey, '1') }}>{t('All')}</button>
-          <select aria-label={t('Order')} value={order()} onChange={event => { const next = event.currentTarget.value as Order; setOrder(next); remember(orderKey, next) }}>
-            <option value="score">{t('By score')}</option><option value="latest">{t('By time')}</option>
-          </select>
+          <button type="button" aria-pressed={everyone() ? 'false' : 'true'} onClick={() => { setEveryone(false); remember(allKey, '0') }}>{t('Unread')}</button>
         </div>
-        <div class="reader-accounts">
+        <div class="reader-accounts" ref={accounts} data-dragging={drag() ? '' : undefined} data-end={drag()?.before === '' ? '' : undefined}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}>
             <span><strong>{t('Latest from everyone')}</strong></span><Show when={reader.unread()}><em>{number(reader.unread())}</em></Show>
           </button>
           <For each={listed()} keyed={row => row.id}>{row => (
-            <button type="button" class="reader-row" title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
+            <button type="button" class="reader-row" data-source={row().id} data-dragged={drag()?.id === row().id ? '' : undefined} data-before={drag()?.before === row().id ? '' : undefined}
+              onPointerDown={event => grab(event, row().id)} onKeyDown={event => nudge(event, row().id)}
+              onContextMenu={event => { event.preventDefault(); setMenuAt({ id: row().id, x: event.clientX, y: event.clientY }) }}
+              title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => { if (settledDrag) settledDrag = false; else show(row().id) }}>
               <Icon source={row()} />
               <span><strong>{row().name}</strong></span>
               <Show when={row().unread}><em>{number(row().unread)}</em></Show>
             </button>
           )}</For>
-          <Show when={!listed().length}><p class="daily-info">{words() ? t('No account with this name.') : reader.sources().length ? t('All read.') : t('No subscriptions yet.')}</p></Show>
+          <Show when={!listed().length}><p class="daily-info">{reader.sources().length ? t('All read.') : t('No subscriptions yet.')}</p></Show>
         </div>
       </nav>
+      <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? ''} actions={untrack(() => actions(at.id))}
+        close={restore => { setMenuAt(undefined); if (restore) accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`)?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller}>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>

@@ -45,6 +45,10 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         // Due at once, so that the subscriptions already here get their icon.
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN icon TEXT; UPDATE reader_sources SET checked=1 WHERE checked>1")?;
     }
+    // Where the reader put it. Without one a source stands where its newest post puts it.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='position'")?.exists([])? {
+        db.execute_batch("ALTER TABLE reader_sources ADD COLUMN position INTEGER")?;
+    }
     Ok(())
 }
 
@@ -84,6 +88,8 @@ pub enum Request {
     Note { id: i64, path: Option<String> },
     Subscribe { url: String, title: String, site: Option<String>, at: i64 },
     Remove { sources: Vec<String> },
+    /// The order the reader wants, or none to go by the newest posts again.
+    Order { sources: Vec<String> },
     Keep { source: String, keep: bool },
     Score { source: String, score: Value },
 }
@@ -130,7 +136,7 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
 fn sources(db: &Connection) -> Result<Vec<Value>> {
     db.prepare(
         "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,s.score,
-            count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon
+            count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon, s.position
          FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id GROUP BY s.id",
     )?
     .query_map([], |r| {
@@ -141,6 +147,7 @@ fn sources(db: &Connection) -> Result<Vec<Value>> {
             "failed": r.get::<_, i64>(6)?, "opened": r.get::<_, Option<i64>>(7)?, "visits": r.get::<_, i64>(8)?,
             "keep": r.get::<_, bool>(9)?, "score": score, "total": r.get::<_, i64>(11)?, "unread": r.get::<_, i64>(12)?,
             "latest": r.get::<_, Option<i64>>(13)?, "icon": r.get::<_, Option<String>>(14)?,
+            "position": r.get::<_, Option<i64>>(15)?,
         }))
     })?
     .collect()
@@ -250,6 +257,14 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             let tx = db.transaction()?;
             for source in sources {
                 tx.execute("DELETE FROM reader_sources WHERE id=?", [source])?;
+            }
+            tx.commit()?;
+        }
+        Request::Order { sources } => {
+            let tx = db.transaction()?;
+            tx.execute("UPDATE reader_sources SET position=NULL", [])?;
+            for (position, source) in sources.iter().enumerate() {
+                tx.prepare_cached("UPDATE reader_sources SET position=? WHERE id=?")?.execute(params![position as i64, source])?;
             }
             tx.commit()?;
         }
@@ -540,6 +555,14 @@ mod tests {
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
         assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(100), &json!(119)));
         assert_eq!((&row["keep"], &row["score"]["score"]), (&json!(true), &json!(70)));
+        let places = |db: &mut Connection| {
+            let open = send(db, json!({"action":"open"})).unwrap();
+            ["x:a", "https://a.org/feed"].map(|id| open["sources"].as_array().unwrap().iter().find(|row| row["id"] == id).unwrap()["position"].clone())
+        };
+        send(&mut db, json!({"action":"order","sources":["https://a.org/feed","x:a","gone"]})).unwrap();
+        assert_eq!(places(&mut db), [json!(1), json!(0)]);
+        send(&mut db, json!({"action":"order","sources":[]})).unwrap();
+        assert_eq!(places(&mut db), [Value::Null, Value::Null]);
         assert_eq!(feeds(&db).unwrap().len(), 2);
         send(&mut db, json!({"action":"remove","sources":["x:a"]})).unwrap();
         assert_eq!(db.query_row("SELECT count(*) FROM reader_posts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);

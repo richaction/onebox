@@ -28,7 +28,9 @@ export type Post = NewPost & { id: number; source: string; read: boolean; summar
 export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
   opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null
   /** The address of a picture, or empty when there is none. */
-  icon?: string | null }
+  icon?: string | null
+  /** Where the reader put it by hand. */
+  position?: number | null }
 export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
@@ -138,12 +140,17 @@ export function dueSources(sources: readonly Source[], now: number, most: number
   return sources.filter(row => now - row.checked >= wait(row)).sort((a, b) => a.checked - b.checked).slice(0, most)
 }
 
-export type Order = 'score' | 'latest'
-/** Accounts with something new first, then by what they are worth or by time. */
-export function arrange(sources: readonly Source[], order: Order, words: string, onlyUnread: boolean, open?: string) {
-  const needle = words.trim().toLowerCase()
-  return sources.filter(row => needle ? (row.name + ' @' + (row.handle ?? '') + ' ' + (row.url ?? '')).toLowerCase().includes(needle) : !onlyUnread || row.unread || row.id === open)
-    .sort((a, b) => (order === 'score' ? +!!b.unread - +!!a.unread || (b.score?.score ?? 50) - (a.score?.score ?? 50) : 0) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
+/** In the order the reader made. What has no place in it, like a new subscription, comes first, the latest updated on top. */
+export function arrange(sources: readonly Source[], onlyUnread = false, open?: string) {
+  return sources.filter(row => !onlyUnread || row.unread || row.id === open)
+    .sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
+}
+/** The whole order after one source was put before another, or at the end. */
+export function moved(sources: readonly Source[], id: string, before?: string) {
+  const ids = arrange(sources).map(row => row.id).filter(other => other !== id)
+  const at = before === undefined ? -1 : ids.indexOf(before)
+  ids.splice(at < 0 ? ids.length : at, 0, id)
+  return ids
 }
 
 /** What was stored of a source, in the shape the scores are made from. */

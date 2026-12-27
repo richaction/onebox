@@ -44,6 +44,7 @@ export const readerStore = {
   html: (id: number) => send<string>({ action: 'html', id }),
   note: (id: number, path: string | null) => send({ action: 'note', id, path }),
   subscribe: (feed: { url: string; title: string; site?: string | null }, at: number) => send<boolean>({ action: 'subscribe', ...feed, at }),
+  order: (sources: string[]) => send({ action: 'order', sources }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
   keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
   score: (source: string, score: WeekScore) => send({ action: 'score', source, score }),
@@ -315,6 +316,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       await reload()
       changed()
       return { id: feed.url, title: feed.title, added }
+    },
+    /** Keeps the order made by hand. An empty one goes by the latest update again. */
+    async order(ids: string[]) {
+      setRows(old => old.map(row => { const at = ids.indexOf(row.id); return { ...row, position: at < 0 ? null : at } }))
+      flush()
+      await readerStore.order(ids).catch(() => { setFailed(true) })
+      await reload()
     },
     /** Ends subscriptions in Onebox. Nothing changes on X. */
     unsubscribe: forget,
