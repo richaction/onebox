@@ -489,6 +489,22 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
   await vi.waitFor(() => expect(order()).toEqual(['b', 'c']))
 })
 
+it('makes the columns wider and remembers it', async () => {
+  const { host, reader } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
+  const [list, entries] = host.querySelectorAll<HTMLElement>('.reader-divider [role=separator]')
+  vi.spyOn(host.querySelector('.reader-list')!, 'getBoundingClientRect').mockReturnValue({ width: 208 } as DOMRect)
+  vi.spyOn(host.querySelector('.reader-posts')!, 'getBoundingClientRect').mockReturnValue({ width: 555 } as DOMRect)
+  const press = (node: HTMLElement, key: string) => afterUiEvent(() => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+  press(list, 'ArrowRight')
+  press(entries, 'ArrowRight')
+  const style = host.querySelector<HTMLElement>('.reader-columns')!.style
+  expect([style.getPropertyValue('--reader-list'), style.getPropertyValue('--reader-entries')]).toEqual(['224px', '560px'])
+  expect([localStorage.getItem('onebox.reader.list-width'), localStorage.getItem('onebox.reader.entries-width')]).toEqual(['224', '560'])
+})
+
 it('saves an article as a note, opens it, and offers to save it again once it is gone', async () => {
   const { host, reader, save, noteFolder, openNote, press, start } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())

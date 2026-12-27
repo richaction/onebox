@@ -5,7 +5,7 @@
 .reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
 .reader-columns { display: flex; flex: 1; min-height: 0; }
-.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: 264px; padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
+.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
 .reader-filter { display: flex; align-items: center; gap: 2px; margin: 2px 0 8px; }
 .reader-filter button { padding: 3px 10px; border: 0; border-radius: 6px; background: none; color: var(--ob-text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
 .reader-filter button[aria-pressed=true] { background: var(--ob-bg-active); color: var(--ob-text); font-weight: 600; }
@@ -56,12 +56,16 @@
 .reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
 /* Three levels: whom to read, what they wrote, and the article. */
 .reader-reading { display: none; flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; container: reading / inline-size; }
-.reader[data-view=articles] .reader-posts { flex: none; width: 324px; border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
+.reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
 .reader[data-view=articles] .reader-posts > .daily-body { max-width: none; padding: 0 0 24px; }
 .reader[data-view=articles] .reader-posts :is(.daily-info, .reader-cleanup) { margin-inline: 16px; }
 .reader[data-view=articles] .reader-reading { display: block; }
-.reader[data-view=articles] .reader-list { width: 208px; }
-@container reader (width >= 1180px) { .reader[data-view=articles] .reader-posts { width: 368px; } }
+.reader[data-view=articles] .reader-list { width: var(--reader-list, 208px); }
+.reader-divider { position: relative; z-index: 3; flex: none; width: 0; }
+.reader-divider .panel-divider { inset-inline-start: -5px; width: 10px; }
+.reader-divider .panel-divider::after { inset-inline: 4px auto; }
+.reader:not([data-view=articles]) .reader-divider-articles { display: none; }
+@container reader (width >= 1180px) { .reader[data-view=articles] .reader-posts { --entries: 368px; } }
 .reader-icon { --size: 24px; flex: none; display: inline-block; width: var(--size); height: var(--size); overflow: hidden; border-radius: calc(var(--size) * .24); }
 .reader-icon > * { display: grid; place-content: center; width: 100%; height: 100%; }
 .reader-icon img { object-fit: cover; background: #fff; }
@@ -203,11 +207,13 @@
 @container reader (width < 960px) {
   .reader[data-view=articles] .reader-posts { flex: 1; width: auto; border: 0; }
   .reader[data-view=articles]:not([data-reading]) .reader-reading, .reader[data-reading] .reader-posts { display: none; }
+  .reader-divider-articles { display: none; }
   .reader .reader-bar .reader-back { display: inline-flex; }
 }
 /* Too narrow for two columns: first the accounts, then what the chosen one wrote, then the article. */
 @container reader (width < 640px) {
   .reader:not([data-picked]) :is(.reader-posts, .reader-reading), .reader[data-picked] .reader-list { display: none; }
+  .reader-divider { display: none; }
   .reader[data-view] .reader-list { width: 100%; border: 0; }
 }
 

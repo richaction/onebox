@@ -6,6 +6,7 @@ import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { createDialog, dialogButton } from './dialogKit'
+import PanelDivider from './PanelDivider'
 import { Rich } from './RichText'
 import { SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
@@ -14,6 +15,12 @@ import './reader.css'
 
 const page = 30
 const allKey = 'onebox.reader.all'
+/** The columns the reader can make wider or narrower, in pixels. */
+const columns = {
+  list: { key: 'onebox.reader.list-width', least: 150, most: 360 },
+  entries: { key: 'onebox.reader.entries-width', least: 250, most: 560 },
+}
+type Column = keyof typeof columns
 const saved = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* Session only. */ } }
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -372,6 +379,7 @@ function Connect(props: { reader: Reader }) {
 
 export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
+  let sidebar!: HTMLElement
   let scroller!: HTMLDivElement
   let pane!: HTMLDivElement
   let menu!: HTMLDetailsElement
@@ -450,6 +458,18 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       { label: t('Unsubscribe'), separator: true, run: () => { if (chosen() === id) show(); void reader.unsubscribe([id]) } },
     ]
   }
+  const width = (column: Column) => { const { key, least, most } = columns[column]; const value = Number(saved(key)); return value >= least && value <= most ? value : undefined }
+  const [widths, setWidths] = createSignal<{ [column in Column]?: number }>({ list: width('list'), entries: width('entries') })
+  let from = 0
+  const resizing = (column: Column) => (on: boolean) => {
+    if (on) from = (column === 'list' ? sidebar : scroller).getBoundingClientRect().width
+    else { const value = untrack(widths)[column]; if (value) remember(columns[column].key, String(value)) }
+  }
+  const resize = (column: Column) => (delta: number) => {
+    const { least, most } = columns[column]
+    setWidths(old => ({ ...old, [column]: Math.round(Math.max(least, Math.min(most, from - delta))) }))
+    flush()
+  }
   let task = 0
 
   async function load(source: string | undefined, count: number, first: boolean) {
@@ -459,7 +479,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       const rows = (await reader.posts({ source, unread: false, limit: count })).filter(post => source || names().has(post.source))
       if (id !== task) return
       setPosts(rows)
-      setMore(rows.length >= count && count < (source ? 100 : 200))
+      setMore(rows.length >= count && count < 500)
       const unread = rows.filter(post => !post.read)
       if (unread.length) setFresh(old => new Set([...old, ...unread.map(post => post.id)]))
       // Opening an account on X is reading it. Articles are read one by one.
@@ -551,7 +571,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   </header>
   return <section class="source-panel daily-news reader" onKeyDown={keys} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
-      <button type="button" onClick={() => { if (article() && getComputedStyle(scroller).display === 'none') setOpened(undefined); else if ((picked() || adding()) && getComputedStyle(scroller.previousElementSibling!).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
+      <button type="button" onClick={() => { if (article() && getComputedStyle(scroller).display === 'none') setOpened(undefined); else if ((picked() || adding()) && getComputedStyle(sidebar).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M10.5 3 5.5 8l5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
@@ -561,8 +581,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         <button type="button" onClick={() => setAdding(true)}>{t('＋ Subscribe')}</button>
       </span>
     </header>
-    <div class="reader-columns">
-      <nav class="reader-list" aria-label={t('Accounts')}>
+    <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': widths().entries && `${widths().entries}px` }}>
+      <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
         <div class="reader-filter">
           <button type="button" aria-pressed={everyone() ? 'true' : 'false'} onClick={() => { setEveryone(true); remember(allKey, '1') }}>{t('All')}</button>
           <button type="button" aria-pressed={everyone() ? 'false' : 'true'} onClick={() => { setEveryone(false); remember(allKey, '0') }}>{t('Unread')}</button>
@@ -584,6 +604,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <Show when={!listed().length}><p class="daily-info">{reader.sources().length ? t('All read.') : t('No subscriptions yet.')}</p></Show>
         </div>
       </nav>
+      <div class="reader-divider"><PanelDivider label={t('Resize the list of subscriptions')} onResizing={resizing('list')} onResizeBy={resize('list')} /></div>
       <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={names().get(at.id)?.name ?? ''} actions={untrack(() => actions(at.id))}
         close={restore => { setMenuAt(undefined); if (restore) accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`)?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller}>
@@ -614,6 +635,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           </Show>
         </div>
       </div>
+      <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
           <Article reader={reader} post={post()} source={names().get(post().source)} back={() => setOpened(undefined)} step={step} show={show} open={open}

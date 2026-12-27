@@ -1206,6 +1206,8 @@ export const zhCN = {
   '{0} pictures could not be copied and stay on the web.': '有 {0} 张图片没有下载到，仍使用网络图片。',
   'The pictures could not be copied and stay on the web.': '图片没有下载到，仍使用网络图片。',
   'Name': '名称',
+  'Resize the list of subscriptions': '调整订阅列表宽度',
+  'Resize the list of articles': '调整文章列表宽度',
   'Order by latest update': '恢复按更新排序',
   'Address or name': '链接或账号',
   'Looking it up…': '正在查找…',

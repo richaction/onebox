@@ -9,8 +9,7 @@ use serde_json::{json, Value};
 use tauri::{Manager, Url, Webview};
 
 /// Posts kept of one source. Older ones have been read, or will not be any more.
-const KEPT: i64 = 100;
-const DAY: i64 = 86_400_000;
+const KEPT: i64 = 500;
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -103,26 +102,24 @@ pub struct Summary {
 fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usize> {
     let tx = db.transaction()?;
     // Removed while its posts were on their way.
-    let Some(checked) = tx.query_row("SELECT checked FROM reader_sources WHERE id=?", [source], |r| r.get::<_, i64>(0)).optional()? else {
+    if !tx.prepare("SELECT 1 FROM reader_sources WHERE id=?")?.exists([source])? {
         return Ok(0);
-    };
+    }
     let mut fresh = 0;
     for post in posts {
         if post.key.is_empty() || !(post.url.starts_with("https://") || post.url.starts_with("http://")) {
             continue;
         }
-        // A new subscription does not begin with a pile of old posts to work through.
-        let read = checked == 0 && post.at < at - 2 * DAY;
         // Counts and corrections follow the original. What was read stays read, and a summary stays with its text.
         let added = tx.prepare_cached(
             "INSERT INTO reader_posts(source,key,url,title,text,at,data,read,html) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,key) DO NOTHING",
-        )?.execute(params![source, post.key, post.url, post.title, post.text, post.at, post.data.to_string(), read, post.html])?;
+        )?.execute(params![source, post.key, post.url, post.title, post.text, post.at, post.data.to_string(), false, post.html])?;
         if added == 0 {
             tx.prepare_cached(
                 "UPDATE reader_posts SET summary=CASE WHEN text=?4 THEN summary END, html=CASE WHEN text=?4 AND full IS NOT NULL THEN html ELSE ?7 END, full=CASE WHEN text=?4 THEN full END, url=?2, title=?3, text=?4, data=?5 WHERE source=?1 AND key=?6",
             )?.execute(params![source, post.url, post.title, post.text, post.data.to_string(), post.key, post.html])?;
         }
-        fresh += added * usize::from(!read);
+        fresh += added;
     }
     tx.execute(
         "DELETE FROM reader_posts WHERE source=?1 AND id NOT IN (SELECT id FROM reader_posts WHERE source=?1 ORDER BY at DESC, id DESC LIMIT ?2)",
@@ -200,7 +197,7 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             if unread {
                 filter += " AND read=0";
             }
-            values.push(Sql::from(i64::from(limit.min(200))));
+            values.push(Sql::from(i64::from(limit.min(500))));
             let rows = db
                 .prepare(&format!("SELECT id,source,key,url,title,coalesce(full,text),at,data,summary,read,full IS NOT NULL,note,
                     coalesce(html LIKE '%<a href%' OR html LIKE '%<img %' OR html LIKE '%<blockquote%',0) FROM reader_posts WHERE {filter} ORDER BY at DESC, id DESC LIMIT ?"))?
@@ -469,6 +466,8 @@ pub async fn reader_article(webview: Webview, url: String) -> std::result::Resul
 mod tests {
     use super::*;
 
+    const DAY: i64 = 86_400_000;
+
     fn store() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         crate::news_store::initialize(&db).unwrap();
@@ -489,15 +488,15 @@ mod tests {
             send(&mut db, json!({"action":"subscribe","url":url,"title":"","at":1})).unwrap();
         }
         let put = json!({"action":"put","source":"x:a","at":now,"posts":[post("1", now - 10 * DAY), post("2", now - DAY)]});
-        // Of a new source only the last two days are new.
-        assert_eq!(send(&mut db, put.clone()).unwrap(), 1);
+        // Everything of a new source is new.
+        assert_eq!(send(&mut db, put.clone()).unwrap(), 2);
         assert_eq!(send(&mut db, put).unwrap(), 0);
         assert_eq!(send(&mut db, json!({"action":"put","source":"x:a","at":now + 1,"posts":[post("3", now - 5 * DAY)]})).unwrap(), 1);
         send(&mut db, json!({"action":"put","source":"x:b","at":now,"posts":[post("9", now)]})).unwrap();
         let list = |db: &mut Connection, request: Value| send(db, request).unwrap().as_array().unwrap().iter()
             .map(|row| row["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(list(&mut db, json!({"action":"posts","source":"x:a","unread":false,"limit":9})), ["2", "3", "1"]);
-        assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9", "2", "3"]);
+        assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9", "2", "3", "1"]);
         assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"before":now,"limit":1})), ["2"]);
         let id = send(&mut db, json!({"action":"posts","source":"x:a","unread":false,"limit":1})).unwrap()[0]["id"].clone();
         send(&mut db, json!({"action":"summaries","rows":[{"id":id,"summary":{"text":"摘要"}}]})).unwrap();
@@ -537,7 +536,7 @@ mod tests {
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://x.com/A","title":"Name","at":5})).unwrap(), true);
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://x.com/a","title":"Name","at":5})).unwrap(), false);
         send(&mut db, json!({"action":"failed","source":"x:a","at":5})).unwrap();
-        send(&mut db, json!({"action":"put","source":"x:a","at":DAY,"posts":(0..120).map(|i| post(&i.to_string(), i)).collect::<Vec<_>>()})).unwrap();
+        send(&mut db, json!({"action":"put","source":"x:a","at":DAY,"posts":(0..KEPT + 20).map(|i| post(&i.to_string(), i)).collect::<Vec<_>>()})).unwrap();
         for at in [7, 8] {
             send(&mut db, json!({"action":"visit","source":"x:a","at":at})).unwrap();
         }
@@ -553,7 +552,7 @@ mod tests {
         send(&mut db, json!({"action":"remove","sources":["rsshub://cls/depth/1000"]})).unwrap();
         let open = send(&mut db, json!({"action":"open"})).unwrap();
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
-        assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(100), &json!(119)));
+        assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(KEPT), &json!(KEPT + 19)));
         assert_eq!((&row["keep"], &row["score"]["score"]), (&json!(true), &json!(70)));
         let places = |db: &mut Connection| {
             let open = send(db, json!({"action":"open"})).unwrap();
