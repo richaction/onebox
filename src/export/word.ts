@@ -6,11 +6,11 @@ import {
   type IParagraphOptions, type INumberingOptions, type ParagraphChild,
 } from 'docx'
 import { listMarkerCharacters } from '../core/listLayout'
-import { exportFont } from './fonts'
 import { richLanguage } from '../core/richBlock'
 import type { ExportDocument } from './document'
 
-const font = { ascii: 'Noto Sans SC', hAnsi: 'Noto Sans SC', eastAsia: 'Noto Sans SC' }
+// Fonts that come with Word on Windows and macOS. Other programs use their own instead.
+const font = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: 'Microsoft YaHei' }
 const headingLevels = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3,
   HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6]
 const children = (n: DocNode) => Array.from({ length: n.childCount }, (_, i) => n.child(i))
@@ -237,12 +237,7 @@ export async function exportWord(doc: DocNode, { body, title }: ExportDocument) 
   const headings = Object.fromEntries([45, 36, 30, 27, 24, 23].map((size, i) => ['heading' + (i + 1), {
     run: { font, size, bold: true, color: '37352F' }, paragraph: { keepNext: true, spacing: { before: headingSpace, after: headingSpace, line: Math.round(size * 10 * ratio('heading-leading')), lineRule: 'exact' } },
   }]))
-  const text = body.textContent ?? ''
-  const regular = await exportFont(text, 400)
-  const bold = await exportFont(text, 700)
-  // docx types these as Node Buffers. The browser packer accepts Uint8Array bytes.
-  type FontBytes = NonNullable<ConstructorParameters<typeof Document>[0]['fonts']>[number]['data']
-  return Packer.toBlob(new Document({ title, fonts: [{ name: 'Noto Sans SC', data: regular as FontBytes, bold: bold as FontBytes }], creator: 'Onebox', footnotes: notes, numbering: { config: lists },
+  return Packer.toBlob(new Document({ title, creator: 'Onebox', footnotes: notes, numbering: { config: lists },
     styles: { default: { document: { run: { font, size: 24, color: '37352F', language: { value: 'en-US', eastAsia: 'zh-CN' } },
       paragraph: { spacing: { after: paragraphSpace, line: bodyLine, lineRule: 'exact' } } }, ...headings }, paragraphStyles: [
         { id: 'MDTableHeader', name: 'Markdown Table Header', basedOn: 'Normal', run: { bold: true, size: 21 } },

@@ -2,7 +2,7 @@
 @page { size: A4; margin: 16mm 0; }
 * { box-sizing: border-box; }
 html { color-scheme: light; }
-body { margin: 0; color: #37352f; background: white; font: 16px/1.55 'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif; line-break: strict; text-autospace: normal; }
+body { margin: 0; color: #37352f; background: white; font: 16px/1.55 'PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif; line-break: strict; text-autospace: normal; }
 code, pre { text-autospace: no-autospace; }
 body { padding-inline: 40px; }
 article { max-width: var(--md-content-width); margin: auto; padding-block: 16px 48px; overflow-wrap: break-word; }
@@ -29,7 +29,7 @@ blockquote > :first-child { margin-top: 0; } blockquote > :last-child { margin-b
 blockquote blockquote { border-inline-start: 2px solid #afb2a9; background: transparent; padding-block: .3em; }
 blockquote[data-quote-variant='note'] { background: #f7f6f3; border-color: #2383e2; }
 a { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
-code { font: .9em/1.5 ui-monospace,monospace,'Noto Sans SC'; color: #eb5757; background: #edeceb; border-radius: 3px; padding: .2em .4em; }
+code { font: .9em/1.5 ui-monospace,Menlo,Consolas,monospace,'PingFang SC','Microsoft YaHei'; color: #eb5757; background: #edeceb; border-radius: 3px; padding: .2em .4em; }
 pre { background: #f7f6f3; border: 1px solid transparent; border-radius: 8px;
   margin: calc(var(--md-code-block-inset) * 1rem) 0; padding: calc(var(--md-code-block-inset) * 1rem) calc(var(--md-code-padding) * 1rem);
   font: .875rem/1.6 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;

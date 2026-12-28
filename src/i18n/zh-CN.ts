@@ -291,7 +291,6 @@ export const zhCN = {
   'Could not export image · ': '无法导出图片：',
   'Task completion': '任务完成状态',
   ' chart export failed': ' 图表导出失败',
-  'Could not load export fonts': '导出字库载入失败',
   'Mint': '摸鱼绿',
   'Tutorials and tool lists': '教程与工具清单',
   'Sspai': '少数派',

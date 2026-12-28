@@ -29,6 +29,17 @@ function servePreviewScripts(): Plugin {
   }
 }
 
+// KaTeX lists every font again as WOFF and TTF, for browsers older than any this app runs in.
+function trimFormulaFonts(): Plugin {
+  return {
+    name: 'onebox-trim-formula-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (/\/katex\/dist\/katex(?:\.min)?\.css(?:\?|$)/u.test(id)) return { code: code.replace(/,\s*url\([^)]+\.(?:woff|ttf)\)\s*format\([^)]+\)/gu, ''), map: null }
+    },
+  }
+}
+
 function trimPreviewAssets(): Plugin {
   let previewAssets: string
   return {
@@ -71,7 +82,7 @@ function trimPreviewAssets(): Plugin {
 
 export default defineConfig({
   plugins: [
-    solid(), developmentBridge(),
+    solid(), developmentBridge(), trimFormulaFonts(),
     fileViewerRenderers({
       inject: false,
       copyAssets: { publicDir: previewDir },
