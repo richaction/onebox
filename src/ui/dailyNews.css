@@ -20,7 +20,6 @@
 .daily-discussion .x-original { margin: 10px 0; white-space: pre-line; }
 .daily-meta .x-rating { display: inline-flex; gap: 4px; margin-inline-start: auto; }
 .daily-meta .x-rating button { padding: 3px 8px; font-size: 13px; }
-.x-brief-heading { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
 .x-score { flex: none; width: 34px; font-size: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .x-score[data-level=high] { color: light-dark(#1b7f4b, #6fd39e); }
 .x-score[data-level=low] { color: light-dark(#b3541e, #f0a36f); }

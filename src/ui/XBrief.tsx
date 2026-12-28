@@ -165,9 +165,6 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
     <Picks />
   </> }
   function Picks() { return <>
-    <Show when={current()}>{brief =>
-      <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}</div>
-    }</Show>
     <Show when={x.status() === 'failed'}>
       <div class="daily-info" role="status">{t('Latest brief unavailable.')} <button onClick={x.refresh}>{t('Retry')}</button></div>
     </Show>

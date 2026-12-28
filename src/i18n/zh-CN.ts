@@ -736,7 +736,6 @@ export const zhCN = {
   'Show less': '少推这类',
   'More from this account next time.': '以后会多选这个账号的内容。',
   'Less from this account next time.': '以后会少选这个账号的内容。',
-  'Past {0} hours · read {1} of {2} accounts': '过去 {0} 小时 · 已读取 {1} / {2} 个账号',
   'Preparing the first X brief. This takes a few minutes.': '正在整理第一期 X 热点，需要几分钟。',
   'Nothing new worth your time this round.': '这一期没有新的值得推荐的内容。',
   'Sign in to ChatGPT for summaries': '登录 ChatGPT 生成热点摘要',

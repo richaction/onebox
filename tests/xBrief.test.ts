@@ -111,13 +111,14 @@ const timelines = (...known: string[]) => vi.spyOn(xSource, 'timeline').mockImpl
   return JSON.stringify(line(handle, [{ id: '1' + handle.length }]))
 })
 
-it('shows the brief with its originals, and says how many accounts could be read', async () => {
+it('shows the brief with its originals, without the reading details', async () => {
   timelines('alice', 'bob')
   const { host, open, start, x } = mount()
   await vi.waitFor(() => expect(host.querySelector('article[data-x-post]')).toBeTruthy())
   expect(start.mock.calls[0][1]).not.toContain('user@example')
   expect(start.mock.calls[0][4]).toEqual({ purpose: 'posts' })
-  expect(host.textContent).toContain('已读取 2 / 3 个账号')
+  expect(x().latest()).toMatchObject({ read: 2, accounts: 3 })
+  expect(host.textContent).not.toContain('个账号')
   expect(host.querySelector('article strong')?.textContent).toBe('Rust')
   expect(host.querySelector('.x-original')).toBeNull()
   afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
