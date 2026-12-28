@@ -369,7 +369,8 @@ export function createEditor(opts: {
   const scrollRoot = opts.scrollRoot
   type SelectionPress = { event: MouseEvent; selection: Selection; nativeRange?: Range }
   type SelectionPointer = SelectionPress & { event: PointerEvent; received: number }
-  type Drag = { press?: SelectionPress; anchor?: TextSelection; recovered?: boolean }
+  // `text` is a single press on text, where the browser selects. It is watched in case that goes wrong.
+  type Drag = { press?: SelectionPress; text?: SelectionPress; anchor?: TextSelection; recovered?: boolean; waited?: boolean }
   let pointerDown: (Drag & { event: PointerEvent; mouseHeld?: boolean }) | undefined
   let mouseOnlyDrag: Drag | undefined
   let releasedTapPointer: number | undefined
@@ -425,6 +426,13 @@ export function createEditor(opts: {
     const target = event.target
     if (!(target instanceof Element) || !insideEditor(event) || !isCaretClick(view, event) ||
       (!canCollapseSelection(view, event) && !isGutterPress(view, event, scrollRoot) && !target.closest('li[data-checked]'))) return
+    return { event, selection: view.state.selection, nativeRange: nativeTextRange(view)?.cloneRange() }
+  }
+  const textPress = (event: MouseEvent): SelectionPress | undefined => {
+    const view = editor.view
+    const target = event.target
+    if (!(target instanceof Element) || event.detail > 1 || !insideLinkEditor(event) || !isCaretClick(view, event) ||
+      !target.closest('p,h1,h2,h3,h4,h5,h6,li') || target.closest('td,th,pre')) return
     return { event, selection: view.state.selection, nativeRange: nativeTextRange(view)?.cloneRange() }
   }
   const collapseTap = (press: SelectionPress, release: PointerEvent) => {
@@ -486,19 +494,22 @@ export function createEditor(opts: {
         (press && press.selection.eq(release.selection) && collapseTap(press, release.event))) event.preventDefault()
       return
     }
-    pointerDown = { event, press }
+    pointerDown = { event, press, text: textPress(event) }
   }
-  const extendTextDrag = (anchor: TextSelection, event: MouseEvent) => {
-    const view = editor.view
-    if (!view.editable || view.composing || anchor.$anchor.doc !== view.state.doc) return
-    // Past the left or right edge, a drag means "to the start (end) of the line", not the page middle
-    // that a tap in the padding resolves to; otherwise dragging leftwards past a short line selects nothing.
+  // Past the left or right edge, a drag means "from (to) the start or end of the line", not the page middle
+  // that a tap in the padding resolves to; otherwise dragging leftwards past a short line selects nothing.
+  const caretForDrag = (view: EditorView, event: MouseEvent) => {
     const bounds = view.dom.getBoundingClientRect()
     const style = getComputedStyle(view.dom)
     const start = bounds.left + (parseFloat(style.paddingLeft) || 0) + 1
     const end = bounds.right - (parseFloat(style.paddingRight) || 0) - 1
     const x = bounds.width > 2 && end > start ? Math.max(start, Math.min(end, event.clientX)) : event.clientX
-    const head = caretAtEditorPoint(view, x, event.clientY)
+    return caretAtEditorPoint(view, x, event.clientY)
+  }
+  const extendTextDrag = (anchor: TextSelection, event: MouseEvent) => {
+    const view = editor.view
+    if (!view.editable || view.composing || anchor.$anchor.doc !== view.state.doc) return
+    const head = caretForDrag(view, event)
     if (!(head instanceof TextSelection)) return
     const range = TextSelection.create(view.state.doc, anchor.anchor, head.head)
     if (!range.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(range).setMeta('pointer', true))
@@ -514,6 +525,10 @@ export function createEditor(opts: {
     releasedTapPointer = undefined
     const completed = down ?? mouseOnlyDrag
     mouseOnlyDrag = undefined
+    // A quick flick can end before the browser has selected anything.
+    if (completed && !completed.anchor && completed.text) moveTextDrag(completed, event, true)
+    // A drag that came back to where it began is still no tap.
+    if (completed?.waited) completed.press = completed.text = undefined
     if (completed?.anchor) {
       extendTextDrag(completed.anchor, event)
       return
@@ -522,7 +537,8 @@ export function createEditor(opts: {
       earlyRelease = undefined
       return
     }
-    const release = selectionPress(event) ?? ((linkAt(event.target) && insideLinkEditor(event)) || mediaGutterAt(editor.view, event)
+    // Also remembered for plain text: a press that arrives after this must not count as still held.
+    const release = selectionPress(event) ?? textPress(event) ?? ((linkAt(event.target) && insideLinkEditor(event)) || mediaGutterAt(editor.view, event)
       ? { event, selection: editor.state.selection } : undefined)
     earlyRelease = !completed && release ? { ...release, event, received: performance.now() } : undefined
     if (release && down?.press) collapseTap(down.press, event)
@@ -539,24 +555,39 @@ export function createEditor(opts: {
       mousePress.dragged = true
     }
   }
-  const moveTextDrag = (down: Drag, event: MouseEvent) => {
+  /** Whether the browser's selection starts where the pointer was pressed. */
+  const startsAt = (view: EditorView, anchor: TextSelection) => {
+    const native = view.dom.ownerDocument.getSelection()
+    if (!native?.anchorNode) return false
+    try { return Math.abs(view.posAtDOM(native.anchorNode, native.anchorOffset) - anchor.anchor) <= 1 }
+    catch { return false }
+  }
+  const moveTextDrag = (down: Drag, event: MouseEvent, last = false) => {
     if (down.anchor) {
       extendTextDrag(down.anchor, event)
       return
     }
-    const { press } = down
+    const press = down.press ?? down.text
     if (!press || !reachesDragThreshold(event.clientX - press.event.clientX, event.clientY - press.event.clientY)) return
-    down.press = undefined
     const view = editor.view
-    // Keep a native selection that has already grown. If WebKit leaves the
-    // caret collapsed, resolve the drag from where the pointer first pressed.
-    if (!view.editable || view.composing || press.selection.$from.doc !== view.state.doc ||
-      nativeRangeChanged(view, press.nativeRange) || (!view.state.selection.empty && !view.state.selection.eq(press.selection))) return
+    const settle = () => { down.press = down.text = undefined }
+    if (!view.editable || view.composing || press.selection.$from.doc !== view.state.doc) return settle()
     const { clientX, clientY } = press.event
-    const anchor = down.recovered || isGutterPress(view, press.event, scrollRoot)
-      ? caretAtEditorPoint(view, clientX, clientY)
-      : taskCaretAtPoint(view, clientX, clientY)
-    if (!(anchor instanceof TextSelection)) return
+    const ownAnchor = down.recovered || isGutterPress(view, press.event, scrollRoot)
+      ? caretForDrag(view, press.event) : taskCaretAtPoint(view, clientX, clientY)
+    const anchor = ownAnchor ?? (down.text && caretAtEditorPoint(view, clientX, clientY))
+    if (!(anchor instanceof TextSelection)) return settle()
+    if (nativeRangeChanged(view, press.nativeRange)) {
+      // Keep a native selection that has already grown, unless it starts in another place: pressed inside
+      // selected text, WebKit now and then begins only where the pointer has got to.
+      if (!down.text || startsAt(view, anchor)) return settle()
+    } else if (!view.state.selection.empty && !view.state.selection.eq(press.selection)) return settle()
+    else if (!ownAnchor && !down.waited && !last) {
+      // The browser selects after this event. Take over only when it has not done so by the next one.
+      down.waited = true
+      return
+    }
+    settle()
     down.anchor = anchor
     mousePress ??= { x: press.event.clientX, y: press.event.clientY, selection: press.selection,
       nativeRange: press.nativeRange, dragged: true }
@@ -577,7 +608,7 @@ export function createEditor(opts: {
         (target.closest('p,h1,h2,h3,h4,h5,h6,li') || target === scrollRoot || target === view.dom || target === view.dom.parentElement)) {
         latestEditorPress = event.timeStamp
         mousePress = undefined
-        pointerDown = { event, recovered: true, press: { event, selection: view.state.selection,
+        pointerDown = { event, recovered: true, text: textPress(event), press: { event, selection: view.state.selection,
           nativeRange: nativeTextRange(view)?.cloneRange() } }
       }
     }
@@ -624,7 +655,8 @@ export function createEditor(opts: {
     if (ownsInput(event) || mediaGutterAt(editor.view, event) || discardStaleMouseEvent(event)) return
     // A delayed compatibility press for a completed tap must not arm a hover drag.
     if (event.button === 0 && !pointerDown && event.timeStamp <= latestPointerRelease) return
-    if (pointerDown?.mouseHeld === false) pointerDown = undefined
+    // A second press means that the release of the first one was missed.
+    if (pointerDown?.mouseHeld === false || (pointerDown?.mouseHeld && event.timeStamp > pointerDown.event.timeStamp)) pointerDown = undefined
     mousePress = undefined
     mouseOnlyDrag = undefined
     const target = event.target as Element | null
@@ -632,10 +664,15 @@ export function createEditor(opts: {
     if (event.button === 0 && !target?.closest?.('[data-task-toggle]')) {
       latestEditorPress = event.timeStamp
       if (pointerDown && event.timeStamp >= pointerDown.event.timeStamp) pointerDown.mouseHeld = true
-      else if (!pointerDown) mouseOnlyDrag = { press: selectionPress(event) }
+      else if (!pointerDown) mouseOnlyDrag = { press: selectionPress(event), text: textPress(event) }
       mousePress = { x: event.clientX, y: event.clientY, selection: editor.state.selection,
         nativeRange: nativeTextRange(editor.view)?.cloneRange(), dragged: false }
     }
+  }
+  // Pressing selected text and pausing would drag the text itself away instead of selecting anew.
+  const keepSelecting = (event: DragEvent) => {
+    const down = pointerDown ?? mouseOnlyDrag
+    if ((down?.text || down?.anchor) && editor.view.state.selection instanceof TextSelection) event.preventDefault()
   }
   const discardStaleClick = (event: MouseEvent) => { if (event.detail > 0) discardStaleMouseEvent(event) }
   const cancelPointerTap = (event: PointerEvent) => {
@@ -683,6 +720,7 @@ export function createEditor(opts: {
       mousePress = undefined
       event.stopPropagation()
     }, listen)
+    editor.view.dom.addEventListener('dragstart', keepSelecting, listen)
     editor.view.dom.addEventListener('mouseover', track, listen)
     editor.view.dom.addEventListener('mousemove', track, listen)
     editor.view.dom.addEventListener('mouseleave', clear, listen)

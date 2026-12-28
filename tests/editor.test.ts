@@ -2176,6 +2176,83 @@ describe('createEditor', () => {
     expect(onUpdate).not.toHaveBeenCalled()
   })
 
+  describe('drags that the browser gets wrong', () => {
+    // Every 10px is one character, so the x of an event is its position in the text.
+    function setup() {
+      const { handle } = mount()
+      handle.loadMarkdown('abcdefghijklmnopqrstuvwxyz')
+      const view = handle.editor.view
+      const paragraph = view.dom.querySelector('p')!
+      vi.spyOn(view.dom, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 100))
+      vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: Math.max(1, Math.min(27, Math.round(left / 10))), inside: 0, affinity: 0 }))
+      const send = (type: string, x: number, timeStamp: number, target: Element = paragraph) => {
+        const held = type !== 'pointerup'
+        const event = new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, pointerId: 1,
+          button: type === 'pointermove' ? -1 : 0, buttons: held ? 1 : 0, clientX: x, clientY: 30 })
+        Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+        afterUiEvent(() => target.dispatchEvent(event))
+      }
+      const native = (from: number, to: number) => document.getSelection()!.setBaseAndExtent(paragraph.firstChild!, from - 1, paragraph.firstChild!, to - 1)
+      const selected = () => [view.state.selection.from, view.state.selection.to]
+      return { view, paragraph, send, native, selected }
+    }
+
+    it('selects by itself when the browser has not begun by the second movement', () => {
+      const { view, send, selected } = setup()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)))
+      send('pointerdown', 50, 100)
+      send('pointermove', 80, 101)
+      expect(selected()).toEqual([3, 3])
+      send('pointermove', 120, 102)
+      expect(selected()).toEqual([5, 12])
+      send('pointerup', 150, 103)
+      expect(selected()).toEqual([5, 15])
+    })
+
+    it('keeps a selection that begins at the press, and corrects one that begins elsewhere', () => {
+      const { view, send, native, selected } = setup()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2, 20)))
+      send('pointerdown', 50, 100)
+      native(5, 9)
+      send('pointermove', 90, 101)
+      send('pointermove', 100, 102)
+      expect(document.getSelection()!.toString()).toBe('efgh')
+      send('pointerup', 100, 103)
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2, 20)))
+      send('pointerdown', 50, 200)
+      native(11, 14)
+      send('pointermove', 140, 201)
+      expect(selected()).toEqual([5, 14])
+    })
+
+    it('does not drag selected text away', () => {
+      const { view, paragraph, send } = setup()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2, 20)))
+      send('pointerdown', 50, 100)
+      expect(paragraph.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))).toBe(false)
+    })
+
+    it('does not start from the previous tap when its release came first', () => {
+      const { view, send, selected } = setup()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)))
+      send('pointerup', 200, 101)
+      send('pointerdown', 200, 100)
+      // The next press shows up as a movement with the button held.
+      send('pointermove', 50, 300)
+      send('pointermove', 90, 301)
+      send('pointermove', 120, 302)
+      expect(selected()).toEqual([5, 12])
+    })
+
+    it('starts at the beginning of the line in the page margin', () => {
+      const { view, send, selected } = setup()
+      vi.mocked(view.dom.getBoundingClientRect).mockReturnValue(new DOMRect(10, 0, 400, 100))
+      send('pointerdown', 2, 100, scrollRoot!)
+      send('pointermove', 120, 101, scrollRoot!)
+      expect(selected()).toEqual([1, 12])
+    })
+  })
+
   it('continues from the blank space under a final code block without adding a second paragraph on repeat', () => {
     const { handle } = mount()
     const view = handle.editor.view
