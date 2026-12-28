@@ -171,6 +171,9 @@ export function applyGzh(article: HTMLElement, theme: WechatTheme, library: stri
       table.replaceWith(wrap)
       wrap.append(table)
     }
+    // Phones are too narrow for widths chosen on a page.
+    table.querySelector(':scope > colgroup')?.remove()
+    table.removeAttribute('data-column-widths')
     wrap.style.cssText = 'max-width:100%;overflow-x:auto'
     table.style.cssText = 'width:max-content;min-width:100%;max-width:none;border-collapse:collapse;table-layout:auto'
   }

@@ -7,6 +7,7 @@ import { isRelativeResource } from '../core/attachmentLinks'
 import { chartFenceSizing } from '../core/chartSizing'
 import { defaultImageWidth, imageWidthPercent } from '../core/markdownNodes'
 import { unwrapMermaidFence } from '../core/mermaidFence'
+import { htmlWidths, showColumnWidths } from '../core/tableColumns'
 import { diagram, getChartOption, richLanguage } from '../core/richBlock'
 
 const codeColors = {
@@ -91,7 +92,9 @@ export async function prepareExport(doc: DocNode, title: string, readImage: (hre
   }
   for (const table of body.querySelectorAll('table')) {
     table.removeAttribute('style')
-    table.querySelector('colgroup')?.remove()
+    const widths = htmlWidths(table)
+    showColumnWidths(table, widths)
+    if (widths) table.style.tableLayout = 'fixed'
     if (table.rows[0]?.querySelector('th')) table.createTHead().append(table.rows[0])
     const wrap = page.createElement('div')
     wrap.className = 'table-wrap'

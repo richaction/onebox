@@ -1,4 +1,5 @@
 import { t } from '../i18n'
+import { tableColumnLines } from './tableColumns'
 import { galleryImageCount, pairedGalleryTail } from './imageGallery'
 import { markedVideo, videoPreview } from './video'
 import { reportVideoShape } from './videoRows'
@@ -101,11 +102,11 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
       scroller.className = 'table-scroll'
       const table = dom as HTMLTableElement
       // Column geometry is CSS-driven. ProseMirror still owns and edits <tbody>.
-      table.querySelector(':scope > colgroup')?.remove()
       table.style.removeProperty('min-width')
       table.style.removeProperty('width')
       scroller.append(table)
       frame.append(scroller)
+      const lines = tableColumnLines(node, table, scroller, view, getPos)
       const updateEdge = () => {
         const remaining = scroller.scrollWidth - scroller.clientWidth - Math.abs(scroller.scrollLeft)
         frame.toggleAttribute('data-more-columns', remaining > 1)
@@ -118,6 +119,7 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         scroller.toggleAttribute('data-pin-first', pinFirst)
         const inset = pinFirst ? `${firstColumn}px` : '0px'
         if (scroller.style.scrollPaddingInlineStart !== inset) scroller.style.scrollPaddingInlineStart = inset
+        lines.place()
         updateEdge()
         if (scroller.hasAttribute('data-overflow') === overflowing) return
         scroller.toggleAttribute('data-overflow', overflowing)
@@ -139,9 +141,11 @@ export function createBlockPresentation(highlight: ReturnType<typeof createCodeH
         contentDOM,
         destroy() {
           size.disconnect()
+          lines.destroy()
           scroller.removeEventListener('scroll', updateEdge)
         },
         stopEvent(event) {
+          if (lines.owns(event.target)) return true
           if (event.target !== scroller || event.type !== 'keydown') return false
           const key = (event as KeyboardEvent).key
           if (key === 'ArrowLeft' || key === 'ArrowRight') {

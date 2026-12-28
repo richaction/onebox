@@ -2228,6 +2228,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .table-scroll {
+  position: relative;
   max-inline-size: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -2289,6 +2290,34 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   inset-inline-start: 0;
   box-shadow: 1px 0 var(--ob-table-border);
 }
+
+/* Widths the reader chose. Many columns still scroll instead of getting too narrow. */
+.ProseMirror table[data-column-widths] { table-layout: fixed; min-inline-size: calc(var(--table-columns) * 4.5rem); }
+.ProseMirror table[data-column-widths] :is(td, th) { min-inline-size: 0; max-inline-size: none; }
+
+.table-column-line {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0;
+  inline-size: 11px;
+  margin-inline-start: -6px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.table-column-line::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 4px;
+  inline-size: 2px;
+  background: var(--ob-accent);
+  opacity: 0;
+  transition: opacity .12s;
+  content: '';
+}
+.table-column-line:is(:hover, [data-dragging])::after { opacity: 1; }
+.ProseMirror[contenteditable='false'] .table-column-line { display: none; }
 
 .ProseMirror td > p,
 .ProseMirror th > p {

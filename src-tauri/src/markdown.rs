@@ -111,6 +111,15 @@ fn cell_alignment(table: &Frame, row: &Frame) -> Option<&'static str> {
     }
 }
 
+/// The widths of the columns in percent, kept as the lengths of the dashes below the header: a hundred in all.
+/// The same rule as in `tableColumns.ts`.
+fn column_widths(table: &str, columns: usize) -> Option<Vec<usize>> {
+    let line = table.lines().nth(1)?.trim_start_matches(|c: char| c.is_whitespace() || c == '>').trim_end();
+    let line = line.strip_prefix('|').unwrap_or(line);
+    let widths: Vec<_> = line.strip_suffix('|').unwrap_or(line).split('|').map(|cell| cell.matches('-').count()).collect();
+    (columns > 1 && widths.len() == columns && widths.iter().all(|width| *width >= 3) && widths.iter().sum::<usize>() == 100).then_some(widths)
+}
+
 struct Frame {
     node: Node,
     alignment: Vec<Alignment>,
@@ -244,7 +253,8 @@ fn parse_document(source: &str) -> (Vec<Node>, bool) {
                         Node::new("footnoteDefinition", json!({ "label": &*label }))
                     }
                     Tag::Table(alignment) => {
-                        let mut table = Frame::new(Node::plain("table"));
+                        let widths = column_widths(&source[range.clone()], alignment.len());
+                        let mut table = Frame::new(Node::new("table", json!({ "columnWidths": widths })));
                         table.alignment = alignment;
                         stack.push(table);
                         continue;
@@ -593,6 +603,18 @@ mod tests {
         assert_eq!(image.attrs["title"], "标题");
         assert_eq!(image.attrs["widthPercent"], 60);
         assert_eq!(blocks[0].content.len(), 1);
+    }
+
+    #[test]
+    fn reads_column_widths_from_the_line_below_the_header() {
+        let widths = |line: &str| parse_document(&format!("| a | b | c |\n{line}\n| 1 | 2 | 3 |\n")).0[0].attrs["columnWidths"].clone();
+        let dashes = |count| "-".repeat(count);
+        let line = format!("| {} | :{}: | {}: |", dashes(50), dashes(20), dashes(30));
+        assert_eq!(widths(&line), json!([50, 20, 30]));
+        assert_eq!(widths("| --- | :---: | ---: |"), Value::Null);
+        assert_eq!(widths(&format!("| {} | -- | - |", dashes(97))), Value::Null);
+        let quoted = parse_document(&format!("> | a | b |\n> | {} | {} |\n> | 1 | 2 |\n", dashes(40), dashes(60))).0;
+        assert_eq!(quoted[0].content[0].attrs["columnWidths"], json!([40, 60]));
     }
 
     #[test]

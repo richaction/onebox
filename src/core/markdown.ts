@@ -9,6 +9,7 @@ import {
   defaultMarkdownSerializer,
 } from 'prosemirror-markdown'
 import type { Node, Schema } from '@tiptap/pm/model'
+import { delimiterWidths, tableWidths } from './tableColumns'
 
 export type UnsupportedKind = 'footnote' | 'html'
 
@@ -150,7 +151,9 @@ tokenizer.core.ruler.push('onebox_softbreak_to_text', (state) => {
 })
 
 tokenizer.core.ruler.push('onebox_table_paragraphs', (state) => {
+  const lines = state.src.split('\n')
   state.tokens = state.tokens.flatMap((token) => {
+    if (token.type === 'table_open' && token.map) token.meta = { columnWidths: delimiterWidths(lines[token.map[0] + 1] ?? '') }
     if (token.type === 'th_open' || token.type === 'td_open') {
       return [token, new state.Token('paragraph_open', 'p', 1)]
     }
@@ -191,7 +194,7 @@ function buildParser(schema: Schema): MarkdownParser {
         widthPercent: tok.meta?.widthPercent ?? null,
       }),
     },
-    table: { block: 'table' },
+    table: { block: 'table', getAttrs: (tok) => ({ columnWidths: tok.meta?.columnWidths ?? null }) },
     thead: { ignore: true },
     tbody: { ignore: true },
     tr: { block: 'tableRow' },
@@ -271,9 +274,11 @@ const serializer = new MarkdownSerializer(
         state.write('| ' + cells.join(' | ') + ' |\n')
         if (index === 0) {
           const separators: string[] = []
-          header.forEach((cell) => {
+          const widths = tableWidths(node)
+          header.forEach((cell, _offset, column) => {
             const align = cell.attrs.align
-            separators.push(align === 'center' ? ':---:' : align === 'left' ? ':---' : align === 'right' ? '---:' : '---')
+            const dashes = '-'.repeat(widths?.[column] ?? 3)
+            separators.push((align === 'center' || align === 'left' ? ':' : '') + dashes + (align === 'center' || align === 'right' ? ':' : ''))
           })
           state.write('| ' + separators.join(' | ') + ' |\n')
         }

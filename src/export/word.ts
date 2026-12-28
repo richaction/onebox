@@ -7,6 +7,7 @@ import {
 } from 'docx'
 import { listMarkerCharacters } from '../core/listLayout'
 import { richLanguage } from '../core/richBlock'
+import { tableWidths } from '../core/tableColumns'
 import type { ExportDocument } from './document'
 
 // Fonts that come with Word on Windows and macOS. Other programs use their own instead.
@@ -133,7 +134,8 @@ export async function exportWord(doc: DocNode, { body, title }: ExportDocument) 
         return weight
       })
       const total = weights.reduce((sum, weight) => sum + weight, 0)
-      const columnWidths = weights.map(weight => Math.round(width * 15 * weight / total))
+      const columnWidths = tableWidths(n)?.map(percent => Math.round(width * 15 * percent / 100))
+        ?? weights.map(weight => Math.round(width * 15 * weight / total))
       for (const [rowIndex, row] of tableRows.entries()) {
         const cells: TableCell[] = []
         const header = row.firstChild?.type.name === 'tableHeader'

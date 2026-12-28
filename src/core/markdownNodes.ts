@@ -5,6 +5,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { Plugin } from '@tiptap/pm/state'
 import { tableEditingKey } from '@tiptap/pm/tables'
 import { mathSource } from './mathMarkdown'
+import { htmlWidths } from './tableColumns'
 import { trackTablePointerSelection } from './tablePointerSelection'
 
 export const MarkdownDocument = Node.create({
@@ -183,6 +184,16 @@ export const FootnoteDefinition = Node.create({
 
 export const markdownTableExtensions = [
   Table.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        columnWidths: {
+          default: null,
+          parseHTML: htmlWidths,
+          renderHTML: ({ columnWidths }) => columnWidths ? { 'data-column-widths': columnWidths.join(',') } : {},
+        },
+      }
+    },
     // The viewport plugin owns the top-level wrapper and its observer.
     addNodeView() { return null },
     addProseMirrorPlugins() {

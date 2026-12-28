@@ -124,6 +124,7 @@ export const zhCN = {
   'Delete table': '删除表格',
   'Duplicate block': '复制区块',
   'Delete block': '删除区块',
+  'Drag to change the column width, double-click to reset': '拖动调整列宽，双击恢复自动',
   'Horizontally scrollable table': '可横向滚动的表格',
   'Copy source': '复制源码',
   'Copy code': '复制代码',
