@@ -25,6 +25,7 @@ mod thumbnail;
 mod subtitles;
 mod web_preview;
 mod web_page;
+mod window_drag;
 mod workspace;
 mod workspace_links;
 
@@ -184,6 +185,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             title_bar_button_center,
             place_window,
+            window_drag::arm_window_drag,
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,

@@ -8,6 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import { desktopDir } from '@tauri-apps/api/path'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createWindowGrowth, within } from './core/windowGrowth'
+import { enableWindowDrag } from './core/windowDrag'
 import { moveWorkspaceMemory } from './core/workspaceMemory'
 import { dragAi, dragDocument, dragFirst, savedDocumentWidth, savedSideWidth, saveDocumentWidth, saveSideWidth, share, wechatWidth, type Columns, type Side } from './core/columns'
 import type { ResearchActivity } from './ui/Research'
@@ -306,6 +307,8 @@ export default function App() {
     }
     showSidebar(!sidebarVisible())
   }
+
+  if (mac) onSettled(() => enableWindowDrag(document, area => invoke('arm_window_drag', { area })))
 
   // The columns and who gives way when there is no room: see core/columns.ts.
   const windowGrowth = desktop ? createWindowGrowth(mac ? (x, width) => invoke('place_window', { x, width }) : undefined) : undefined
