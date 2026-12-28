@@ -6,7 +6,7 @@ import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer, partialAiRevision, conti
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
   applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
-  hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiRevisionPreview, undoAiRevision,
+  hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiDifferences, showAiRevisionPreview, undoAiRevision,
   aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream,
   type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
@@ -42,7 +42,9 @@ type Message = {
   previewHidden?: boolean
 }
 type Conversation = { id: number; messages: Message[]; draft: string; references: AiReference[]; updatedAt?: number }
-export type AiConversationHistory = { active: number; next: number; conversations: Conversation[] }
+export type AiConversationHistory = { active: number; next: number; conversations: Conversation[]
+  /** Where the answers are in the document, for when it is opened again. */
+  places?: AiPlaces }
 type Job = {
   index: number
   editor: Editor
@@ -141,6 +143,8 @@ export default function AiSidebar(props: {
   const [sourcePreview, setSourcePreview] = createSignal<AiReference>()
   const previewOwner = Symbol('sidebar-ai-preview')
   const [activePreview, setActivePreview] = createSignal<{ index: number; method: AiRevisionMethod; editor: Editor }>()
+  /** The message whose changes are drawn in the document. */
+  const [comparing, setComparing] = createSignal<{ index: number; editor: Editor }>()
   const [notice, setNotice] = createSignal('')
   const [working, setWorking] = createSignal(false)
   const [stopping, setStopping] = createSignal(false)
@@ -712,7 +716,26 @@ export default function AiSidebar(props: {
     return id == null ? undefined : message.request.references[id - 1]
   }
 
+  function closeDifferences() {
+    const shown = comparing()
+    if (!shown) return
+    setComparing(undefined)
+    clearAiRevisionPreview(shown.editor, previewOwner)
+  }
+
+  function viewDifferences(index: number) {
+    const editor = props.editor()
+    const change = messages[index]?.undo
+    if (!editor || !change) return
+    clearRevisionPreview()
+    if (showAiDifferences(editor, previewOwner, change, { restore: () => undo(index), close: closeDifferences })) {
+      setComparing({ index, editor })
+      setNotice('')
+    } else setNotice(t('This change is no longer in the document.'))
+  }
+
   function clearRevisionPreview() {
+    closeDifferences()
     const preview = activePreview()
     if (!preview) return
     setActivePreview(undefined)
@@ -795,6 +818,7 @@ export default function AiSidebar(props: {
   function undo(index: number) {
     const editor = props.editor()
     const change = messages[index]?.undo
+    closeDifferences()
     if (!editor || !change || !undoAiRevision(editor, change)) {
       setNotice(t('The applied text has changed. This suggestion can no longer be undone separately.'))
       return
@@ -819,6 +843,8 @@ export default function AiSidebar(props: {
   // The work goes on while another document is open. Its places are kept, and found again when this one is back.
   createEffect(() => props.editor(), (editor) => {
     if (!editor) return
+    places ??= props.history.places
+    props.history.places = undefined
     if (places) { returnAiPlaces(editor, places); places = undefined }
     let timer: ReturnType<typeof setTimeout> | undefined
     const deliver = () => {
@@ -834,11 +860,24 @@ export default function AiSidebar(props: {
     deliver()
     return () => {
       clearTimeout(timer)
-      if (job && !editor.isDestroyed) places = leaveAiPlaces(editor)
+      if (editor.isDestroyed) return
+      const written = [...messages, ...props.history.conversations.flatMap(({ messages }) => messages)].flatMap(({ undo }) => undo ? [undo.anchor] : [])
+      if (!job && !written.length) return
+      const left = leaveAiPlaces(editor, written)
+      if (job) places = left
+      props.history.places = left
     }
   })
   createEffect(() => [props.editor(), activePreview()] as const, ([editor, preview]) => {
     if (preview && preview.editor !== editor) untrack(clearRevisionPreview)
+  })
+  createEffect(() => [props.editor(), comparing()] as const, ([editor, shown]) => {
+    if (!shown) return
+    if (shown.editor !== editor) { untrack(closeDifferences); return }
+    // The reader went on writing in there. The differences can be opened again.
+    const validate = () => { if (comparing() === shown && !hasAiRevisionPreview(editor, previewOwner)) closeDifferences() }
+    editor.on('transaction', validate)
+    return () => { editor.off('transaction', validate) }
   })
   createEffect(activePreview, (preview) => {
     if (!preview) return
@@ -947,6 +986,7 @@ export default function AiSidebar(props: {
           event.currentTarget.querySelector<HTMLButtonElement>(`[data-ai-composer-menu="${menu()}"] > button`)?.focus({ preventScroll: true })
           setMenu(undefined)
         } else if (sourcePreview()) setSourcePreview(undefined)
+        else if (comparing()) closeDifferences()
         else if (activePreview()) hideRevisionPreview(activePreview()!.index)
         else props.onClose()
       }}>
@@ -1009,7 +1049,11 @@ export default function AiSidebar(props: {
                       <Show when={message().change}>
                         <div class="ai-change-title">
                           <span>{message().change === 'applied' ? t('Applied to document') : message().change === 'undone' ? t('Original restored') : t('Suggestion discarded')}</span>
-                          <Show when={message().undo}><button type="button" class="ai-subtle" onClick={() => undo(index)}>{t('Restore original')}</button></Show>
+                          <Show when={message().undo}>
+                            <button type="button" class="ai-subtle" aria-expanded={comparing()?.index === index ? 'true' : 'false'} disabled={working()}
+                              onClick={() => comparing()?.index === index ? closeDifferences() : viewDifferences(index)}>
+                              {comparing()?.index === index ? t('Hide changes') : t('View differences')}</button>
+                          </Show>
                         </div>
                       </Show>
                       <Show when={!message().change}>

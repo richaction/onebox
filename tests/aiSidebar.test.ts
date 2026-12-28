@@ -43,6 +43,13 @@ it.each([
   }), host)
   const action = (label: string) => Array.from(host.querySelectorAll('button'))
     .find((button) => button.getAttribute('aria-label') === label || button.textContent === label)
+  const restore = () => {
+    afterUiEvent(() => action('查看差异')!.click())
+    expect(page.querySelector('.editor-diff-added, .editor-diff-added-block')).not.toBeNull()
+    expect(handle.toMarkdown()).toBe(result)
+    afterUiEvent(() => [...page.querySelectorAll<HTMLElement>('.editor-diff-bar button')].find(button => button.textContent === '恢复原文')!.click())
+    expect(page.querySelector('.editor-diff-bar')).toBeNull()
+  }
   try {
     const input = host.querySelector<HTMLTextAreaElement>('[aria-label="向 AI 提问"]')!
     input.value = '改成 Onebox'
@@ -62,7 +69,7 @@ it.each([
     expect(onUpdate).toHaveBeenCalledOnce()
     expect(host.querySelector('.ai-change')?.textContent).toContain('已生成建议')
     expect(host.querySelector('.ai-change')?.textContent).toContain('已应用到文档')
-    afterUiEvent(() => action('恢复原文')!.click())
+    restore()
     expect(handle.toMarkdown()).toBe(markdown)
 
     // Taken back, it can still be compared and applied again.
@@ -83,7 +90,7 @@ it.each([
     afterUiEvent(() => action('显示差异')!.click())
     afterUiEvent(() => action('✓ 确认')!.click())
     expect(handle.toMarkdown()).toBe(result)
-    afterUiEvent(() => action('恢复原文')!.click())
+    restore()
     expect(handle.toMarkdown()).toBe(markdown)
     if (reference && kind === 'selection') {
       afterUiEvent(() => action('查看建议')!.click())
@@ -1020,5 +1027,36 @@ describe('while the answer is being written', () => {
     back(['新的开头', '第一段', '第二段改了'])
     complete(whole)
     expect(text()).toBe('新的开头\n\n第一段\n\n第二段改了')
+  })
+
+  it('shows the differences, closes them, and finds them again after another document and further writing', async () => {
+    const { host, page, handle, leave, back, complete, remount, text } = await begin(['第一段没有变', '这个产品的下载速度很快'])
+    complete(answer({ blocks: { from: 2, to: 2 }, placement: 'replace', reference: null, text: '这个产品的下载速度很慢\n\n补充一段' }))
+    const button = () => [...host.querySelectorAll<HTMLButtonElement>('.ai-change-title button')][0]
+    expect(button().textContent).toBe('查看差异')
+    afterUiEvent(() => button().click())
+    const inPage = (selector: string) => [...page.querySelectorAll(selector)].map(node => node.textContent)
+    expect(inPage('.editor-diff-removed')).toHaveLength(1)
+    expect(inPage('.editor-diff-added')).toHaveLength(1)
+    // Blocks out of view are drawn without their text.
+    expect(inPage('.editor-diff-added-block')).toHaveLength(1)
+    expect(button().textContent).toBe('隐藏差异')
+    afterUiEvent(() => button().click())
+    expect(page.querySelector('.editor-diff-bar, .editor-diff-added')).toBeNull()
+
+    leave()
+    remount()
+    back(['第一段没有变', '这个产品的下载速度很慢', '补充一段'])
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', handle.editor.state.doc.content.size - 1))
+    afterUiEvent(() => button().click())
+    expect(inPage('.editor-diff-added-block')).toHaveLength(1)
+    expect(page.querySelector('[data-kind=added]')?.getAttribute('title')).toBe('新增 7 字')
+    // Writing on closes them. They would no longer be right.
+    afterUiEvent(() => handle.editor.view.dispatch(handle.editor.state.tr.insertText('的', handle.editor.state.doc.content.size - 1)))
+    expect(page.querySelector('.editor-diff-bar')).toBeNull()
+    afterUiEvent(() => button().click())
+    afterUiEvent(() => [...page.querySelectorAll<HTMLElement>('.editor-diff-bar button')].find(node => node.textContent === '恢复原文')!.click())
+    expect(text()).toBe('第一段没有变\n\n这个产品的下载速度很快')
+    expect(host.querySelector('.ai-change')?.textContent).toContain('已恢复原文')
   })
 })

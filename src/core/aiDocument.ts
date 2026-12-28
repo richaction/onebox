@@ -5,8 +5,9 @@ import { DOMSerializer, Fragment, Slice, type Node as DocumentNode } from '@tipt
 import { diffArrays } from 'diff'
 import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { aiAnswerHtml } from './aiAnswer'
+import { comparePassage, type Comparison } from './aiCompare'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 
 type Anchor = { from: number; to: number; original: Slice }
@@ -24,6 +25,8 @@ type InlineSource = {
   draft?: DraftPreview
   /** Offers ✕ and ✓ below the preview. */
   decide?: (accepted: boolean) => void
+  /** What a finished answer changed, drawn over the text it wrote. */
+  compare?: Comparison & { id: number; anchor: number; restore: () => void; close: () => void; drawn?: { doc: DocumentNode; set: DecorationSet } }
 }
 const anchors = new PluginKey<ReadonlyMap<number, Anchor>>('onebox-ai-anchors')
 const inlineSource = new PluginKey<InlineSource | null>('onebox-ai-inline-source')
@@ -90,6 +93,7 @@ export function aiInlineSourcePlugin() {
     props: {
       decorations(state) {
         const source = this.getState(state)
+        if (source?.compare) return compareDecorations(state, source.compare)
         if (source?.draft) return draftDecorations(state, source.draft, source.decide)
         const anchor = resolveAnchor(state, source?.anchor)
         if (!anchor || anchor.from === anchor.to || !source?.changes) return DecorationSet.empty
@@ -137,6 +141,104 @@ function addedContent(position: number, nodes: DocumentNode[], block = false) {
     }
     return inserted
   }, { side: -1, ignoreSelection: true })
+}
+
+function removedContent(nodes: DocumentNode[], block: boolean) {
+  return (view: EditorView) => {
+    const document = view.dom.ownerDocument
+    const serializer = DOMSerializer.fromSchema(view.state.schema)
+    let removed: HTMLElement
+    if (block) {
+      const element = serializer.serializeNode(nodes[0], { document })
+      // Pictures of the removed text have no address here. Their name says enough.
+      removed = element instanceof HTMLElement && !element.matches('img, video, hr') ? element : document.createElement('p')
+      if (removed !== element) removed.textContent = nodes[0].attrs.alt || nodes[0].attrs.name || t('Image')
+      removed.classList.add('editor-diff-removed-block')
+    } else {
+      removed = document.createElement('del')
+      removed.className = 'editor-diff-removed'
+      removed.append(serializer.serializeFragment(Fragment.fromArray(nodes), { document }))
+    }
+    for (const media of removed.querySelectorAll('img, video, iframe')) media.replaceWith(media.getAttribute('alt') || t('Image'))
+    removed.contentEditable = 'false'
+    return removed
+  }
+}
+
+function compareDecorations(state: EditorState, compare: NonNullable<InlineSource['compare']>) {
+  if (compare.drawn?.doc === state.doc) return compare.drawn.set
+  const anchor = resolveAnchor(state, compare.anchor)
+  if (!anchor) return DecorationSet.empty
+  const { from } = anchor
+  const decorations = compare.marks.map((mark, index) => {
+    if (mark.kind === 'removed') {
+      return Decoration.widget(from + mark.at, removedContent(mark.nodes, mark.block),
+        { side: -1, ignoreSelection: true, key: `ai-diff-${compare.id}-${index}` })
+    }
+    return mark.kind === 'text' ? Decoration.inline(from + mark.from, from + mark.to, { class: 'editor-diff-added' })
+      : Decoration.node(from + mark.from, from + mark.to, { class: 'editor-diff-added-block' })
+  })
+  decorations.push(Decoration.widget(state.doc.content.size, view => compareBar(view, compare),
+    { side: 1, ignoreSelection: true, stopEvent: () => true, key: `ai-diff-${compare.id}-bar` }))
+  const set = DecorationSet.create(state.doc, decorations)
+  compare.drawn = { doc: state.doc, set }
+  return set
+}
+
+/** Stays at the bottom of the window while the differences are shown. */
+function compareBar(view: EditorView, compare: NonNullable<InlineSource['compare']>) {
+  const document = view.dom.ownerDocument
+  const bar = document.createElement('div')
+  bar.className = 'editor-diff-bar'
+  bar.contentEditable = 'false'
+  bar.setAttribute('role', 'toolbar')
+  bar.setAttribute('aria-label', t('Differences'))
+  const button = (label: string, run: () => void, sign?: string) => {
+    const element = document.createElement('button')
+    element.type = 'button'
+    element.textContent = sign ?? label
+    if (sign) { element.title = label; element.setAttribute('aria-label', label) }
+    element.onmousedown = event => event.preventDefault()
+    element.onclick = run
+    return element
+  }
+  const count = document.createElement('span')
+  count.className = 'editor-diff-count'
+  for (const [kind, sign, value] of [['added', '+', compare.added], ['removed', '−', compare.removed]] as const) {
+    if (!value) continue
+    const part = document.createElement('span')
+    part.dataset.kind = kind
+    part.textContent = sign + value
+    part.title = kind === 'added' ? t('{0} characters added', value) : t('{0} characters removed', value)
+    count.append(part)
+  }
+  bar.append(count)
+  if (compare.places.length > 1) {
+    let current = 0
+    const place = document.createElement('span')
+    place.className = 'editor-diff-place'
+    const go = (step: number) => {
+      current = (current + step + compare.places.length) % compare.places.length
+      place.textContent = `${current + 1} / ${compare.places.length}`
+      if (step) revealPlace(view, compare, current)
+    }
+    go(0)
+    bar.append(button(t('Previous difference'), () => go(-1), '↑'), place, button(t('Next difference'), () => go(1), '↓'))
+  }
+  const restore = button(t('Restore original'), compare.restore)
+  const done = button(t('Done'), compare.close)
+  done.className = 'editor-diff-done'
+  bar.append(restore, done)
+  return bar
+}
+
+function revealPlace(view: EditorView, compare: NonNullable<InlineSource['compare']>, index: number) {
+  const anchor = resolveAnchor(view.state, compare.anchor)
+  if (!anchor) return
+  const { node, offset } = view.domAtPos(Math.min(view.state.doc.content.size, anchor.from + compare.places[index]))
+  const child = node.childNodes[offset] ?? node
+  const element = child instanceof Element ? child : child.parentElement
+  element?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
 }
 
 function inlineTokens(content: Fragment) {
@@ -266,6 +368,11 @@ function track(tr: Transaction, from: number, to: number, id = ++nextAnchor) {
 function resolveAnchor(state: EditorState, id: number | undefined) {
   const range = id === undefined ? undefined : anchors.getState(state)?.get(id)
   if (range && state.doc.slice(range.from, range.to).eq(range.original)) return range
+}
+
+/** Where an answer was written, also after the reader went on editing it. */
+function writtenRange(state: EditorState, id: number) {
+  return anchors.getState(state)?.get(id)
 }
 
 function resolve(editor: Editor, id: number | undefined) {
@@ -610,9 +717,10 @@ export function showAiStream(editor: Editor, owner: symbol, markdown: string, me
 /** Where everything that the AI refers to was when its document was closed. */
 export type AiPlaces = { doc: DocumentNode; ranges: { id: number; from: number; to: number }[] }
 
-export function leaveAiPlaces(editor: Editor): AiPlaces {
+/** `written` are the answers in the document. They count even if the reader changed them. */
+export function leaveAiPlaces(editor: Editor, written: readonly number[] = []): AiPlaces {
   const { state } = editor
-  return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => resolveAnchor(state, id) ? [{ id, from, to }] : []) }
+  return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => written.includes(id) || resolveAnchor(state, id) ? [{ id, from, to }] : []) }
 }
 
 /** Finds the places again in the document that was opened anew. Passages that changed meanwhile are left out. */
@@ -640,11 +748,31 @@ export function returnAiPlaces(editor: Editor, { doc: old, ranges }: AiPlaces) {
   editor.view.dispatch(tr.setMeta(anchors, { add } satisfies AnchorEdit).setMeta('addToHistory', false))
 }
 
+/** Draws what an answer changed into the document. Nothing is written until the reader restores the original. */
+export function showAiDifferences(editor: Editor, owner: symbol, undo: AiUndo, actions: { restore: () => void; close: () => void }) {
+  const { state } = editor
+  const range = writtenRange(state, undo.anchor)
+  if (!range || editor.isDestroyed) return false
+  const { from, to } = range
+  const start = state.doc.resolve(from)
+  const inline = start.sameParent(state.doc.resolve(to)) && start.parent.isTextblock
+  const compare = comparePassage(undo.original, state.doc.slice(from, to), inline)
+  if (!compare.marks.length) return false
+  const tr = state.tr
+  // From here on it is closed when the passage changes, because the differences would no longer be right.
+  track(tr, from, to, undo.anchor)
+  const source = { ...compare, id: ++nextDraftPreview, anchor: undo.anchor, ...actions }
+  editor.view.dispatch(tr.setMeta(inlineSource, { owner, compare: source } satisfies InlineSource).setMeta('addToHistory', false))
+  revealPlace(editor.view, source, 0)
+  return true
+}
+
 export function hasAiRevisionPreview(editor: Editor, owner: symbol) {
   if (editor.isDestroyed || !editor.isEditable) return false
   const { state } = editor
   const source = inlineSource.getState(state)
   if (!source || source.owner !== owner) return false
+  if (source.compare) return !!resolveAnchor(state, source.compare.anchor)
   const draft = source.draft
   return !!(draft ? revisionLocation(state, draft.method, draft.reference, draft.insertion) : resolveAnchor(state, source.anchor))
 }
