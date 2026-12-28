@@ -1052,7 +1052,8 @@ describe('while the answer is being written', () => {
 
     leave()
     remount()
-    back(['第一段没有变', '这个产品的下载速度很慢', '补充一段'])
+    // The file on disk differs a little inside of the answer.
+    back(['第一段没有变', '这个产品的下载速度 很慢', '补充一段'])
     handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', handle.editor.state.doc.content.size - 1))
     afterUiEvent(() => button().click())
     expect(inPage('.editor-diff-added-block')).toHaveLength(1)
@@ -1063,5 +1064,14 @@ describe('while the answer is being written', () => {
     afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.ai-change-title button')].find(node => node.textContent === '恢复原文')!.click())
     expect(text()).toBe('第一段没有变\n\n这个产品的下载速度很快')
     expect(host.querySelector('.ai-change')?.textContent).toContain('已恢复原文')
+  })
+
+  it('takes the button away quietly when the change is no longer in the document', async () => {
+    const { host, handle, complete, text } = await begin(['第一段'])
+    complete(answer({ blocks: { from: 1, to: 1 }, placement: 'below', reference: null, text: '补充' }))
+    handle.editor.commands.undo()
+    expect(text()).toBe('第一段')
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.ai-change-title button')!.click())
+    expect(host.querySelector('.ai-change-title button, .ai-notice')).toBeNull()
   })
 })

@@ -664,12 +664,12 @@ export function showAiStream(editor: Editor, owner: symbol, markdown: string, me
 }
 
 /** Where everything that the AI refers to was when its document was closed. */
-export type AiPlaces = { doc: DocumentNode; ranges: { id: number; from: number; to: number }[] }
+export type AiPlaces = { doc: DocumentNode; ranges: { id: number; from: number; to: number; written?: boolean }[] }
 
 /** `written` are the answers in the document. They count even if the reader changed them. */
 export function leaveAiPlaces(editor: Editor, written: readonly number[] = []): AiPlaces {
   const { state } = editor
-  return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => written.includes(id) || resolveAnchor(state, id) ? [{ id, from, to }] : []) }
+  return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => written.includes(id) || resolveAnchor(state, id) ? [{ id, from, to, written: written.includes(id) }] : []) }
 }
 
 /** Finds the places again in the document that was opened anew. Passages that changed meanwhile are left out. */
@@ -682,10 +682,12 @@ export function returnAiPlaces(editor: Editor, { doc: old, ranges }: AiPlaces) {
     const overlap = start - Math.min(end.a, end.b)
     if (overlap > 0) end = { a: end.a + overlap, b: end.b + overlap }
   }
-  const add = ranges.flatMap(({ id, from, to }): [number, Anchor][] => {
+  const add = ranges.flatMap(({ id, from, to, written }): [number, Anchor][] => {
     let range: { from: number; to: number } | undefined
     if (start === null || !end || to <= start) range = { from, to }
     else if (from >= end.a) range = { from: from + end.b - end.a, to: to + end.b - end.a }
+    // Saving can write an answer a little differently. It is still the same answer.
+    else if (written && from <= start && to >= end.a) range = { from, to: to + end.b - end.a }
     else if (from === to) {
       const pos = doc.resolve(Math.min(start, doc.content.size))
       const depth = blockDepth(pos)

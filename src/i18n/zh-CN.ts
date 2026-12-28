@@ -429,7 +429,6 @@ export const zhCN = {
   'Suggestion discarded': '已放弃建议',
   'Restore original': '恢复原文',
   'View differences': '查看差异',
-  'This change is no longer in the document.': '正文里已经没有这处修改了。',
   'Edit suggested Markdown': '编辑建议的 Markdown',
   '✓ Confirm': '✓ 确认',
   'Hide changes': '隐藏差异',

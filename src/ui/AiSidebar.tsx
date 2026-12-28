@@ -738,7 +738,11 @@ export default function AiSidebar(props: {
     if (showAiDifferences(editor, previewOwner, change)) {
       setComparing({ index, editor })
       setNotice('')
-    } else setNotice(t('This change is no longer in the document.'))
+    } else {
+      // Undone or deleted by the reader: there is nothing left to compare or restore.
+      updateMessage(index, { undo: undefined })
+      setNotice('')
+    }
   }
 
   function clearRevisionPreview() {
