@@ -344,7 +344,9 @@
 .ai-process-label { color: var(--ob-text); }
 .ai-message-user { padding: 8px 10px; background: var(--ob-bg-sidebar); border-radius: 7px; white-space: pre-wrap; }
 .ai-sent-references { margin-block-end: 6px; }
-.ai-source { max-width: 100%; color: var(--ai-accent); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.ai-source { max-width: 100%; color: var(--ob-text-secondary); text-align: start; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.ai-sidebar .ai-sent-references .ai-source { border-inline-start: 2px solid var(--ob-border); border-radius: 0; padding: 0 0 0 8px; background: none; }
+.ai-sidebar .ai-sent-references .ai-source:hover { color: var(--ob-text); }
 .ai-answer :is(p, ul, ol, pre, blockquote, h1, h2, h3, h4) { margin: 0 0 7px; }
 .ai-answer :is(h1, h2, h3) { font-size: 14px; }
 .ai-answer :is(ul, ol) { padding-inline-start: 21px; }
@@ -372,6 +374,7 @@
   padding: 8px 10px;
 }
 .ai-change > .ai-answer { margin-block-end: 5px; }
+.ai-change-title > span { flex: 1; }
 .ai-change-title {
   display: flex;
   align-items: center;

@@ -47,8 +47,8 @@ it.each([
     afterUiEvent(() => action('查看差异')!.click())
     expect(page.querySelector('.editor-diff-added, .editor-diff-added-block')).not.toBeNull()
     expect(handle.toMarkdown()).toBe(result)
-    afterUiEvent(() => [...page.querySelectorAll<HTMLElement>('.editor-diff-bar button')].find(button => button.textContent === '恢复原文')!.click())
-    expect(page.querySelector('.editor-diff-bar')).toBeNull()
+    afterUiEvent(() => action('恢复原文')!.click())
+    expect(page.querySelector('.editor-diff-added, .editor-diff-added-block, .editor-diff-removed')).toBeNull()
   }
   try {
     const input = host.querySelector<HTMLTextAreaElement>('[aria-label="向 AI 提问"]')!
@@ -606,6 +606,12 @@ it('follows the selection while it is open, and sends what is selected then', as
       item: { id: 'a', type: 'agentMessage', text: JSON.stringify({ answer: '好了', revision: { reference: 1, markdown: '文字', placement: 'replace' } }) } } })
     afterUiEvent(() => receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status: 'completed' } } }))
     expect(handle.toMarkdown().trim()).toBe('第一段文字\n\n第二段内容')
+    // The message shows what was selected. The composer lets go of it until something else is selected.
+    expect(host.querySelector('.ai-message-user .ai-source')?.textContent?.trim()).toBe('内容')
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(shown()).toEqual([])
+    select(1, 3)
+    await vi.waitFor(() => expect(shown()).toEqual(['第一']))
   } finally {
     dispose()
     handle.destroy()
@@ -1032,7 +1038,7 @@ describe('while the answer is being written', () => {
   it('shows the differences, closes them, and finds them again after another document and further writing', async () => {
     const { host, page, handle, leave, back, complete, remount, text } = await begin(['第一段没有变', '这个产品的下载速度很快'])
     complete(answer({ blocks: { from: 2, to: 2 }, placement: 'replace', reference: null, text: '这个产品的下载速度很慢\n\n补充一段' }))
-    const button = () => [...host.querySelectorAll<HTMLButtonElement>('.ai-change-title button')][0]
+    const button = () => [...host.querySelectorAll<HTMLButtonElement>('.ai-change-title button')].at(-1)!
     expect(button().textContent).toBe('查看差异')
     afterUiEvent(() => button().click())
     const inPage = (selector: string) => [...page.querySelectorAll(selector)].map(node => node.textContent)
@@ -1042,7 +1048,7 @@ describe('while the answer is being written', () => {
     expect(inPage('.editor-diff-added-block')).toHaveLength(1)
     expect(button().textContent).toBe('隐藏差异')
     afterUiEvent(() => button().click())
-    expect(page.querySelector('.editor-diff-bar, .editor-diff-added')).toBeNull()
+    expect(page.querySelector('.editor-diff-added')).toBeNull()
 
     leave()
     remount()
@@ -1050,12 +1056,11 @@ describe('while the answer is being written', () => {
     handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', handle.editor.state.doc.content.size - 1))
     afterUiEvent(() => button().click())
     expect(inPage('.editor-diff-added-block')).toHaveLength(1)
-    expect(page.querySelector('[data-kind=added]')?.getAttribute('title')).toBe('新增 7 字')
     // Writing on closes them. They would no longer be right.
     afterUiEvent(() => handle.editor.view.dispatch(handle.editor.state.tr.insertText('的', handle.editor.state.doc.content.size - 1)))
-    expect(page.querySelector('.editor-diff-bar')).toBeNull()
+    expect(page.querySelector('.editor-diff-added')).toBeNull()
     afterUiEvent(() => button().click())
-    afterUiEvent(() => [...page.querySelectorAll<HTMLElement>('.editor-diff-bar button')].find(node => node.textContent === '恢复原文')!.click())
+    afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.ai-change-title button')].find(node => node.textContent === '恢复原文')!.click())
     expect(text()).toBe('第一段没有变\n\n这个产品的下载速度很快')
     expect(host.querySelector('.ai-change')?.textContent).toContain('已恢复原文')
   })

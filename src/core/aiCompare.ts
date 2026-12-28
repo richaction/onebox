@@ -5,12 +5,10 @@ import { Fragment, type Node as DocumentNode, type Slice } from '@tiptap/pm/mode
 export type CompareMark =
   | { kind: 'text' | 'block'; from: number; to: number }
   | { kind: 'removed'; at: number; nodes: DocumentNode[]; block: boolean }
-export type Comparison = { marks: CompareMark[]; places: number[]; added: number; removed: number }
 
 type Token = { node: DocumentNode; text: string; size: number }
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const words = (text: string) => Array.from(segmenter.segment(text), part => part.segment)
-const letters = (text: string) => Array.from(text.replace(/\s/gu, '')).length
 const minor = /^[\s\p{P}]*$/u
 
 function tokens(content: Fragment): Token[] {
@@ -41,7 +39,7 @@ const alike = (before: DocumentNode, after: DocumentNode) => before.type === aft
   likeness(before.textContent, after.textContent) >= 0.35
 
 /** Compares a passage word by word where it was reworded, and block by block where it was not. */
-export function comparePassage(before: Slice, after: Slice, inline: boolean): Comparison {
+export function comparePassage(before: Slice, after: Slice, inline: boolean): CompareMark[] {
   const marks: CompareMark[] = []
 
   function compareText(old: Fragment, now: Fragment, start: number) {
@@ -155,19 +153,7 @@ export function comparePassage(before: Slice, after: Slice, inline: boolean): Co
   if (inline) compareText(before.content, after.content, 0)
   else compareBlocks(nodesOf(before.content), nodesOf(after.content), -after.openStart)
 
-  const places: number[] = []
-  let end = -Infinity
-  let added = 0
-  let removed = 0
-  for (const mark of marks) {
-    const from = mark.kind === 'removed' ? mark.at : mark.from
-    // Changes right beside each other are one place to look at.
-    if (from > end) places.push(from)
-    end = Math.max(end, mark.kind === 'removed' ? mark.at : mark.to)
-    if (mark.kind === 'removed') removed += mark.nodes.reduce((sum, node) => sum + letters(node.textContent), 0)
-    else added += letters(textIn(after, inline, mark.from, mark.to))
-  }
-  return { marks, places, added, removed }
+  return marks
 }
 
 function nodesOf(content: Fragment) {
@@ -181,9 +167,4 @@ function holdsLeaf(node: DocumentNode) {
   let found = false
   node.descendants(child => { found ||= child.isLeaf && !child.isText && child.type.name !== 'hardBreak' })
   return found
-}
-
-function textIn(slice: Slice, inline: boolean, from: number, to: number) {
-  const shift = inline ? 0 : slice.openStart
-  return slice.content.textBetween(from + shift, Math.min(slice.content.size, to + shift), ' ')
 }

@@ -3338,20 +3338,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .editor-diff-removed { margin-inline-end: 2px; }
 .ProseMirror .editor-diff-removed-block { user-select: text; }
 .ProseMirror :is(.editor-diff-removed, .editor-diff-removed-block) :is(a, code, strong) { color: inherit; }
-.editor-diff-bar {
-  position: sticky; z-index: 4; inset-block-end: 18px; display: flex; align-items: center; gap: 2px; inline-size: fit-content;
-  margin: 24px auto 0; padding: 5px; border: 1px solid var(--ob-border); border-radius: 11px; background: var(--ob-bg); color: var(--ob-text-secondary);
-  box-shadow: 0 6px 24px rgb(0 0 0 / .11), 0 1px 3px rgb(0 0 0 / .06); font: 13px/1 system-ui, sans-serif; white-space: nowrap;
-  user-select: none; -webkit-user-select: none;
-}
-.editor-diff-bar button { min-inline-size: 28px; block-size: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: var(--ob-text); font: inherit; cursor: pointer; }
-.editor-diff-bar button[title] { padding: 0; color: var(--ob-text-secondary); }
-.editor-diff-bar button:hover { background: var(--ob-bg-hover); }
-.editor-diff-bar .editor-diff-done { background: var(--ob-accent); color: white; }
-.editor-diff-bar .editor-diff-done:hover { background: var(--ob-accent); filter: brightness(1.08); }
-.editor-diff-count { display: flex; gap: 8px; padding-inline: 9px 8px; font-variant-numeric: tabular-nums; }
-.editor-diff-count [data-kind='added'] { color: var(--ob-accent); }
-.editor-diff-place { min-inline-size: 34px; text-align: center; font-variant-numeric: tabular-nums; }
 .editor-ai-decision { display: flex; justify-content: flex-end; gap: 6px; margin: 4px 0 10px; user-select: none; -webkit-user-select: none; }
 .editor-ai-decision button {
   inline-size: 34px; block-size: 28px; padding: 0; border: 1px solid var(--ob-border); border-radius: 7px;

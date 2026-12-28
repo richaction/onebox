@@ -82,7 +82,9 @@ function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) 
 }
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
-const excerpt = (text: string) => text.replace(/\s+/gu, ' ').slice(0, 70)
+/** The beginning of a passage without its Markdown signs. */
+const excerpt = (text: string) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1').replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gmu, '')
+  .replace(/\*\*|__|~~|`/gu, '').replace(/\s+/gu, ' ').trim().slice(0, 70)
 const NEW_CONVERSATION_READY = t('You can start a new conversation.')
 
 export default function AiSidebar(props: {
@@ -628,6 +630,11 @@ export default function AiSidebar(props: {
     setDraft('')
     setConversationUpdatedAt(Date.now())
     setReferences([])
+    // What was selected went along with this message. Only a new selection is attached to the next one.
+    sent = undefined
+    skipped = place(editor)
+    setFollowed(undefined)
+    keepAiSelection(editor, false)
     setSourcePreview(undefined)
     void generate(request, index + 1)
   }
@@ -728,7 +735,7 @@ export default function AiSidebar(props: {
     const change = messages[index]?.undo
     if (!editor || !change) return
     clearRevisionPreview()
-    if (showAiDifferences(editor, previewOwner, change, { restore: () => undo(index), close: closeDifferences })) {
+    if (showAiDifferences(editor, previewOwner, change)) {
       setComparing({ index, editor })
       setNotice('')
     } else setNotice(t('This change is no longer in the document.'))
@@ -827,13 +834,9 @@ export default function AiSidebar(props: {
     setNotice('')
   }
 
-  async function copy(text: string) {
-    try { await navigator.clipboard.writeText(text); setNotice(t('Copied.')) }
-    catch { setNotice(t('Copy failed.')) }
-  }
-
   createEffect(() => props.open, (open) => {
-    if (!open) { setMenu(undefined); return }
+    // Only the sidebar can restore the original or close the differences.
+    if (!open) { setMenu(undefined); untrack(closeDifferences); return }
     if (!initialized || untrack(accountError)) void untrack(refreshAccount)
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
@@ -911,6 +914,8 @@ export default function AiSidebar(props: {
     }
     const changed = ({ transaction }: { transaction: Transaction }) => {
       if (!transaction.selectionSet && !transaction.docChanged) return
+      // The answer or an edit moves the same selection. A new one starts over, also in the same place.
+      if (skipped) skipped = transaction.selectionSet && skipped !== place(editor) ? undefined : place(editor)
       clearTimeout(timer)
       // Wait for a drag to settle.
       timer = setTimeout(read, 120)
@@ -1050,6 +1055,9 @@ export default function AiSidebar(props: {
                         <div class="ai-change-title">
                           <span>{message().change === 'applied' ? t('Applied to document') : message().change === 'undone' ? t('Original restored') : t('Suggestion discarded')}</span>
                           <Show when={message().undo}>
+                            <Show when={comparing()?.index === index}>
+                              <button type="button" class="ai-subtle" onClick={() => undo(index)}>{t('Restore original')}</button>
+                            </Show>
                             <button type="button" class="ai-subtle" aria-expanded={comparing()?.index === index ? 'true' : 'false'} disabled={working()}
                               onClick={() => comparing()?.index === index ? closeDifferences() : viewDifferences(index)}>
                               {comparing()?.index === index ? t('Hide changes') : t('View differences')}</button>
@@ -1090,14 +1098,9 @@ export default function AiSidebar(props: {
                     </div>}
                   </Show>
                 </div>
-                <Show when={message().status !== 'working'}>
+                <Show when={message().status !== 'working' && (message().status === 'failed' || message().status === 'stopped' || message().error)}>
                   <div class="ai-row ai-reply-actions">
-                    <Show when={message().revision?.markdown || message().text}>
-                      {(body) => <button type="button" class="ai-subtle" onClick={() => void copy(body())}>{t('Copy response')}</button>}
-                    </Show>
-                    <Show when={message().status === 'failed' || message().status === 'stopped' || message().error}>
-                      <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
-                    </Show>
+                    <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
                   </div>
                 </Show>
               </>
@@ -1105,7 +1108,8 @@ export default function AiSidebar(props: {
               <Show when={message().request.references.length}>
                 <div class="ai-sent-references">
                   <For each={message().request.references}>{(ref, offset) =>
-                    <button type="button" class="ai-source" onClick={() => jump(ref)} title={excerpt(ref.text)}>[{offset() + 1}] {ref.label}</button>
+                    <button type="button" class="ai-source" onClick={() => jump(ref)} title={excerpt(ref.text)}>
+                      {message().request.references.length > 1 ? `[${offset() + 1}] ` : ''}{ref.page || ref.external ? ref.label : excerpt(ref.text)}</button>
                   }</For>
                 </div>
               </Show>

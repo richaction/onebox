@@ -7,7 +7,7 @@ import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Editor
 import { ReplaceStep } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { aiAnswerHtml } from './aiAnswer'
-import { comparePassage, type Comparison } from './aiCompare'
+import { comparePassage, type CompareMark } from './aiCompare'
 import { parseMarkdown, serializeMarkdown } from './markdown'
 
 type Anchor = { from: number; to: number; original: Slice }
@@ -26,7 +26,7 @@ type InlineSource = {
   /** Offers ✕ and ✓ below the preview. */
   decide?: (accepted: boolean) => void
   /** What a finished answer changed, drawn over the text it wrote. */
-  compare?: Comparison & { id: number; anchor: number; restore: () => void; close: () => void; drawn?: { doc: DocumentNode; set: DecorationSet } }
+  compare?: { marks: CompareMark[]; id: number; anchor: number; drawn?: { doc: DocumentNode; set: DecorationSet } }
 }
 const anchors = new PluginKey<ReadonlyMap<number, Anchor>>('onebox-ai-anchors')
 const inlineSource = new PluginKey<InlineSource | null>('onebox-ai-inline-source')
@@ -178,64 +178,13 @@ function compareDecorations(state: EditorState, compare: NonNullable<InlineSourc
     return mark.kind === 'text' ? Decoration.inline(from + mark.from, from + mark.to, { class: 'editor-diff-added' })
       : Decoration.node(from + mark.from, from + mark.to, { class: 'editor-diff-added-block' })
   })
-  decorations.push(Decoration.widget(state.doc.content.size, view => compareBar(view, compare),
-    { side: 1, ignoreSelection: true, stopEvent: () => true, key: `ai-diff-${compare.id}-bar` }))
   const set = DecorationSet.create(state.doc, decorations)
   compare.drawn = { doc: state.doc, set }
   return set
 }
 
-/** Stays at the bottom of the window while the differences are shown. */
-function compareBar(view: EditorView, compare: NonNullable<InlineSource['compare']>) {
-  const document = view.dom.ownerDocument
-  const bar = document.createElement('div')
-  bar.className = 'editor-diff-bar'
-  bar.contentEditable = 'false'
-  bar.setAttribute('role', 'toolbar')
-  bar.setAttribute('aria-label', t('Differences'))
-  const button = (label: string, run: () => void, sign?: string) => {
-    const element = document.createElement('button')
-    element.type = 'button'
-    element.textContent = sign ?? label
-    if (sign) { element.title = label; element.setAttribute('aria-label', label) }
-    element.onmousedown = event => event.preventDefault()
-    element.onclick = run
-    return element
-  }
-  const count = document.createElement('span')
-  count.className = 'editor-diff-count'
-  for (const [kind, sign, value] of [['added', '+', compare.added], ['removed', '−', compare.removed]] as const) {
-    if (!value) continue
-    const part = document.createElement('span')
-    part.dataset.kind = kind
-    part.textContent = sign + value
-    part.title = kind === 'added' ? t('{0} characters added', value) : t('{0} characters removed', value)
-    count.append(part)
-  }
-  bar.append(count)
-  if (compare.places.length > 1) {
-    let current = 0
-    const place = document.createElement('span')
-    place.className = 'editor-diff-place'
-    const go = (step: number) => {
-      current = (current + step + compare.places.length) % compare.places.length
-      place.textContent = `${current + 1} / ${compare.places.length}`
-      if (step) revealPlace(view, compare, current)
-    }
-    go(0)
-    bar.append(button(t('Previous difference'), () => go(-1), '↑'), place, button(t('Next difference'), () => go(1), '↓'))
-  }
-  const restore = button(t('Restore original'), compare.restore)
-  const done = button(t('Done'), compare.close)
-  done.className = 'editor-diff-done'
-  bar.append(restore, done)
-  return bar
-}
-
-function revealPlace(view: EditorView, compare: NonNullable<InlineSource['compare']>, index: number) {
-  const anchor = resolveAnchor(view.state, compare.anchor)
-  if (!anchor) return
-  const { node, offset } = view.domAtPos(Math.min(view.state.doc.content.size, anchor.from + compare.places[index]))
+function revealPlace(view: EditorView, position: number) {
+  const { node, offset } = view.domAtPos(Math.min(view.state.doc.content.size, position))
   const child = node.childNodes[offset] ?? node
   const element = child instanceof Element ? child : child.parentElement
   element?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
@@ -749,21 +698,22 @@ export function returnAiPlaces(editor: Editor, { doc: old, ranges }: AiPlaces) {
 }
 
 /** Draws what an answer changed into the document. Nothing is written until the reader restores the original. */
-export function showAiDifferences(editor: Editor, owner: symbol, undo: AiUndo, actions: { restore: () => void; close: () => void }) {
+export function showAiDifferences(editor: Editor, owner: symbol, undo: AiUndo) {
   const { state } = editor
   const range = writtenRange(state, undo.anchor)
   if (!range || editor.isDestroyed) return false
   const { from, to } = range
   const start = state.doc.resolve(from)
   const inline = start.sameParent(state.doc.resolve(to)) && start.parent.isTextblock
-  const compare = comparePassage(undo.original, state.doc.slice(from, to), inline)
-  if (!compare.marks.length) return false
+  const marks = comparePassage(undo.original, state.doc.slice(from, to), inline)
+  const first = marks[0]
+  if (!first) return false
   const tr = state.tr
   // From here on it is closed when the passage changes, because the differences would no longer be right.
   track(tr, from, to, undo.anchor)
-  const source = { ...compare, id: ++nextDraftPreview, anchor: undo.anchor, ...actions }
-  editor.view.dispatch(tr.setMeta(inlineSource, { owner, compare: source } satisfies InlineSource).setMeta('addToHistory', false))
-  revealPlace(editor.view, source, 0)
+  const compare = { marks, id: ++nextDraftPreview, anchor: undo.anchor }
+  editor.view.dispatch(tr.setMeta(inlineSource, { owner, compare } satisfies InlineSource).setMeta('addToHistory', false))
+  revealPlace(editor.view, from + (first.kind === 'removed' ? first.at : first.from))
   return true
 }
 
