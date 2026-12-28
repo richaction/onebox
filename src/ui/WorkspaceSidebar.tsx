@@ -94,6 +94,7 @@ export default function WorkspaceSidebar(props: {
   onRenameRoot?: (folder: string, name: string) => Promise<string | undefined>
   onOpenWorkspace: () => void
   onSearch?: (folder?: string) => void
+  onNewNote?: () => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   assetCheck?: AssetCheckActions
@@ -1288,6 +1289,15 @@ export default function WorkspaceSidebar(props: {
           <RootDropZone />
         </div>
       }>
+        <Show when={props.onNewNote}>
+          <button type="button" class="workspace-search workspace-new-note" data-activate-on-release onClick={() => props.onNewNote!()}>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 8.5V12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4.5A1.5 1.5 0 0 1 4 3h3.5" /><path d="M12.3 2.2a1.1 1.1 0 0 1 1.5 1.5L8.6 9l-2.1.6.6-2.1Z" />
+            </svg>
+            <span>{t('New note')}</span>
+            <kbd>{navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}</kbd>
+          </button>
+        </Show>
         <Show when={props.onSearch}>
           <button type="button" class="workspace-search" data-activate-on-release onClick={() => props.onSearch!()}>
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">

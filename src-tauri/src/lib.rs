@@ -285,6 +285,7 @@ pub fn run() {
             workspace::create_workspace_entry,
             workspace::source_notes::append_source_note,
             workspace::source_notes::create_inbox_note,
+            workspace::source_notes::discard_empty_note,
             workspace::trash_workspace_entry,
             workspace::asset_check::check_workspace_assets,
             workspace::asset_check::trash_unused_assets,

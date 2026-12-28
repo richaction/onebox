@@ -1099,6 +1099,8 @@ export const zhCN = {
   '{0} · Press ⌥⌘V in Finder to move': '{0} · 到 Finder 按 ⌥⌘V 移动',
   'Check assets…': '附件检查…',
   'New file…': '新建文件…',
+  'New note': '新建笔记',
+  'Add a folder to the workspace first.': '请先添加一个工作区文件夹。',
   'New folder…': '新建文件夹…',
   'Import files here…': '导入文件到此处…',
   'Paste': '粘贴',

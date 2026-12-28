@@ -84,6 +84,14 @@ fn create(root: &Path, date: &str, name: &str, content: &str) -> Result<PathBuf,
     Err("同名笔记太多".into())
 }
 
+/// Whether this is a note of the Inbox in which nothing was written.
+fn is_empty_note(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "md")
+        && path.parent().and_then(Path::file_name).and_then(|name| name.to_str()).is_some_and(valid_date)
+        && path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() < 256)
+        && fs::read_to_string(path).is_ok_and(|text| text.trim().is_empty())
+}
+
 fn append(root: &Path, date: &str, keyword: &str, content: &str) -> Result<PathBuf, String> {
     let stem = stem(date, keyword)?;
     // Notes begun before the days had folders go on where they are.
@@ -120,6 +128,27 @@ pub(crate) async fn create_inbox_note(app: AppHandle, root: String, date: String
         let path = create(&root, &date, &name, &content)?;
         app.fs_scope().allow_file(&path).map_err(|e| e.to_string())?;
         Ok(path)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Moves a note without any text to the Trash, and the folder of its day with it when that is empty now.
+#[tauri::command]
+pub(crate) async fn discard_empty_note(app: AppHandle, root: String, path: String) -> Result<bool, String> {
+    let settings = workspace_preference(&app)?;
+    tokio::task::spawn_blocking(move || {
+        let _guard = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
+        let root = selected_path(&app, root)?;
+        let path = selected_path(&app, path)?;
+        if !active_roots(&settings)?.contains(&root) || !path.starts_with(&root) {
+            return Err("工作区已变更".into());
+        }
+        if !is_empty_note(&path) {
+            return Ok(false);
+        }
+        trash::delete(&path).map_err(|e| e.to_string())?;
+        // Only succeeds for an empty folder.
+        let _ = path.parent().map(fs::remove_dir);
+        Ok(true)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -201,6 +230,20 @@ mod tests {
         assert_eq!(write("Dav1d 1.6").unwrap(), dir.path().join("Inbox/2026-12-27/Dav1d 1.6 2.md"));
         for bad in ["", " ", "../x", "a/b", ".hidden", "a\nb"] { assert!(write(bad).is_err(), "{bad:?}") }
         assert!(create(dir.path(), "../2026-12", "x", "").is_err());
+    }
+
+    #[test]
+    fn only_a_note_of_a_day_without_text_counts_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = create(dir.path(), "2026-12-28", "14-32", "").unwrap();
+        assert!(is_empty_note(&empty));
+        fs::write(&empty, " \n\n").unwrap();
+        assert!(is_empty_note(&empty));
+        fs::write(&empty, "![](assets/a.png)").unwrap();
+        assert!(!is_empty_note(&empty));
+        let own = dir.path().join("plan.md");
+        fs::write(&own, "").unwrap();
+        assert!(!is_empty_note(&own) && !is_empty_note(&dir.path().join("Inbox/2026-12-28/gone.md")));
     }
 
     #[cfg(unix)]

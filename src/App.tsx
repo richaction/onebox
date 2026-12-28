@@ -26,6 +26,7 @@ import { createXBriefs } from './io/xBrief'
 import { createReader } from './io/reader'
 import type { Post, Source } from './core/reader'
 import { inbox, saveArticle } from './io/articleNotes'
+import { quickNotes } from './io/quickNotes'
 import { downloadSourceBlocks, prepareSourceNote, sourceBlocks, type SourceDownload } from './core/sourceNotes'
 import { insertSourceClip, type SourceClip } from './core/sourceClips'
 import BrowserPanel, { type BrowserRequest } from './ui/BrowserPanel'
@@ -772,7 +773,33 @@ export default function App() {
     }
   }
 
+  /** Opens a document. A quick note that is left this way gets its name. */
   const readDocument = async (editor: EditorHandle, picked: string, reveal = true) => {
+    const opened = await loadDocument(editor, picked, reveal)
+    if (opened) await settleQuickNotes()
+    return opened
+  }
+
+  const settleQuickNotes = async () => {
+    for (const note of quickNotes.waiting(path())) {
+      const root = folderFor(note)
+      // The answer of the AI is on its way to this path.
+      if (!root || aiWorking().includes(note)) continue
+      try {
+        const result = await quickNotes.settle(root, note, path())
+        if (!result) continue
+        if (result.destination) {
+          const history = aiHistoryByDocument.get(note)
+          if (history) aiHistoryByDocument.set(result.destination, history)
+          relocateOpenPaths(note, result.destination, false, null)
+          if (workspaceReveal() === note) setWorkspaceReveal(undefined)
+        } else setLinkHistory(history => history.filter(link => link.source !== note && link.target !== note))
+        refreshWorkspace()
+      } catch (error) { console.warn('Quick note keeps its name', error) }
+    }
+  }
+
+  const loadDocument = async (editor: EditorHandle, picked: string, reveal: boolean) => {
     if (!openingPath || !reveal) cancelLoad = false
     if (!await flush() || cancelLoad) return false
     setLoading(true)
@@ -1303,6 +1330,31 @@ export default function App() {
     }, 'Could not load workspace')
   }
 
+  const newQuickNote = async () => {
+    if (document.querySelector('dialog[open]')) return
+    const root = noteRoot()
+    if (!root) { setFailure(t('Add a folder to the workspace first.')); return }
+    navigation.close()
+    const active = path()
+    const doc = handle?.editor.state.doc
+    const focus = () => requestAnimationFrame(() => handle?.editor.view.focus())
+    // Nothing is written in this one yet.
+    if (active && quickNotes.has(active) && !preview() && doc?.childCount === 1 && doc.firstChild!.type.name === 'paragraph' && !doc.firstChild!.content.size) {
+      focus()
+      return
+    }
+    const opened = await runFileAction(async editor => {
+      if (!await flush()) return false
+      const target = await quickNotes.create(root)
+      setPendingOpen(undefined)
+      setLinkHistory([])
+      setWorkspaceReveal(target)
+      refreshWorkspace()
+      return readDocument(editor, target)
+    }, 'Could not save')
+    if (opened) focus()
+  }
+
   const createWorkspaceEntry = async (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => {
     const current = workspace()
     if (!current || busy) throw new Error(t('Open a workspace and wait for the current operation to finish'))
@@ -1508,6 +1560,7 @@ export default function App() {
   /** After a rename on disk: every open path under `source` now lives under `destination`. */
   const relocateOpenPaths = (source: string, destination: string, directory: boolean, activeDocument: string | null) => {
     moveWorkspaceMemory(source, destination)
+    quickNotes.relocate(source, destination)
     const relocate = (path: string) => (path === source || (directory && inWorkspace(path, source)))
       ? destination + path.slice(source.length) : path
     setLinkHistory((history) => history.map((link) => ({
@@ -1579,6 +1632,8 @@ export default function App() {
         return false
       }
       const { destination, activeDocument, activeDocumentChanged } = result
+      // From here on the name is the reader's.
+      quickNotes.forget(entry.path)
       if (destination !== entry.path) {
         if (root) setWorkspaceRename({ source: entry.path, destination, name: nameOf(destination) })
         relocateOpenPaths(entry.path, destination, entry.directory, activeDocument)
@@ -1702,6 +1757,7 @@ export default function App() {
       if (!await flush()) throw new Error(t('Could not save the current document'))
       const result = await desktopWorkspace.move(root, entry.path, target, path())
       moveWorkspaceMemory(entry.path, result.destination)
+      quickNotes.relocate(entry.path, result.destination)
       setPreview((current) => {
         if (!current || (current.path !== entry.path && !(entry.directory && inWorkspace(current.path, entry.path)))) return current
         const destination = result.destination + current.path.slice(entry.path.length)
@@ -2153,6 +2209,11 @@ export default function App() {
   }
   const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || selectionFilePreviewOpen()) return
+    if (desktop && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === 'n') {
+      event.preventDefault()
+      if (!event.repeat) void newQuickNote()
+      return
+    }
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && !event.isComposing && event.key.toLowerCase() === 'f') {
       event.preventDefault()
       openNoteSearch()
@@ -2253,7 +2314,10 @@ export default function App() {
           } catch { /* Older development sessions may have no saved position. */ }
         }
       }).catch(() => { if (!disposed) setFailure(t('Could not load workspace')) }).finally(() => {
-        if (!disposed) setRestoringWorkspace(false)
+        if (disposed) return
+        setRestoringWorkspace(false)
+        // Notes that were open when the app was closed.
+        if (quickNotes.waiting(path()).length) void runFileAction(async () => { await settleQuickNotes(); return true }, 'Could not save')
       })
     }
     // Opening Research or the daily news does not have to wait for its code then.
@@ -2486,7 +2550,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
-      onSearch={desktop ? openNoteSearch : undefined}
+      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined}
       updates={updates}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={(target) => {
