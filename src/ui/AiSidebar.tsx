@@ -1126,8 +1126,8 @@ export default function AiSidebar(props: {
             <For each={attached()}>{(ref) =>
               <div class="ai-reference">
                 <button type="button" class="ai-reference-link" title={excerpt(ref.text)} onClick={() => jump(ref)}>
-                  <strong>{ref.label}{ref.shortened ? t(' (excerpt)') : ''}</strong>
-                  <span>{excerpt(ref.text)}</span>
+                  <Show when={ref.page || ref.external}><strong>{ref.label}</strong></Show>
+                  <span>{ref.shortened ? t(' (excerpt)').trim() + ' ' : ''}{excerpt(ref.text)}</span>
                 </button>
                 <button type="button" class="ai-subtle" aria-label={t('Remove reference {0}', ref.label)} onClick={() => detach(ref)}>×</button>
               </div>

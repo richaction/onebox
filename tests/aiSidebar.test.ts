@@ -123,9 +123,9 @@ it('replaces and clears the sidebar draft reference without changing its prompt'
   }), host)
   const references = () => [...host.querySelectorAll('.ai-reference-link')].map(item => item.textContent)
   try {
-    expect(references()).toEqual(['旧选区旧内容'])
+    expect(references()).toEqual(['旧内容'])
     afterUiEvent(() => setQuote({ label: '选中文字', text: '新内容' }))
-    expect(references()).toEqual(['选中文字新内容'])
+    expect(references()).toEqual(['新内容'])
     afterUiEvent(() => setQuote(null))
     expect(references()).toEqual([])
 
