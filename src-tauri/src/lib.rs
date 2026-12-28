@@ -15,7 +15,9 @@ mod md_images;
 mod news_backup;
 mod news_store;
 mod pdf;
+mod facts;
 mod reader;
+mod reader_sync;
 mod research;
 mod source_relevance;
 mod source_store;
@@ -195,6 +197,8 @@ pub fn run() {
             reader::reader_feed,
             reader::reader_article,
             reader::reader_comments,
+            reader_sync::reader_sync,
+            reader_sync::reader_sync_folder,
             news_backup::news_backup,
             news_backup::news_restore,
             ai::ai_account,

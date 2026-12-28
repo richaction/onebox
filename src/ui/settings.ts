@@ -4,6 +4,7 @@ import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { newsBackup, type BackupCount } from '../io/newsBackup'
+import { readerSync } from '../io/readerSync'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
@@ -179,8 +180,44 @@ function account(panel: HTMLElement, openAi?: () => void) {
 }
 
 const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
+/** Keeps the subscriptions of several computers the same through a folder of a cloud drive. */
+function syncRow(panel: HTMLElement) {
+  const hint = t('Choose a folder that your cloud drive copies, the same one on every computer. Subscriptions, what you have read, daily news and search results come together by themselves.')
+  const { row, detail } = setting(t('Sync computers'), hint)
+  detail.setAttribute('role', 'status')
+  const moment = (at: number) => new Date(at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const show = () => {
+    const { last, error } = readerSync.state()
+    detail.textContent = error ? t('Not synced: {0}', error) : !last ? hint
+      : t('Synced through {0}.', last.folder) + ' ' + (last.others.length
+        ? t('Other computers: {0}.', last.others.map(({ name, at }) => `${name} (${moment(at)})`).join(', '))
+        : t('No other computer yet. Choose the same folder there.'))
+    choose.textContent = last ? t('Change folder…') : t('Choose folder…')
+    stop.hidden = !last
+  }
+  const run = async (folder: string | null) => {
+    choose.disabled = stop.disabled = true
+    try { await readerSync.choose(folder) } catch { /* Shown below. */ }
+    finally { choose.disabled = stop.disabled = false }
+    show()
+  }
+  const choose = dialogButton('', async () => {
+    const folder = await open({ directory: true, multiple: false })
+    if (typeof folder === 'string') await run(folder)
+  })
+  const stop = dialogButton(t('Stop syncing'), () => void run(null))
+  const controls = document.createElement('div')
+  controls.className = 'language-controls'
+  controls.append(stop, choose)
+  row.append(controls)
+  panel.append(row)
+  show()
+  void readerSync.now().then(show)
+}
+
 function data(panel: HTMLElement, reload?: ApplyLanguage) {
-  const summary = ({ zhihu, x, accounts, sources }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs, {2} account records and {3} search results', zhihu, x, accounts, sources)
+  syncRow(panel)
+  const summary = ({ zhihu, x, accounts, sources, posts }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)
   const add = (label: string, description: string, action: string, run: () => Promise<string | undefined>) => {
     const { row, detail } = setting(label, description)
     detail.setAttribute('role', 'status')
@@ -200,7 +237,7 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
   }
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
-  add(t('Back up Onebox'), t('Saves daily news, X accounts, search results, research reports and settings to one file. Documents, AI chats and passwords are not included.'), t('Back up…'), async () => {
+  add(t('Back up Onebox'), t('Saves subscriptions, daily news, X accounts, search results, research reports and settings to one file. Documents, AI chats and passwords are not included.'), t('Back up…'), async () => {
     const path = await save({ defaultPath: `Onebox-${day}.onebox-backup`, filters: [backupFilter] })
     return path ? t('Backed up: {0}.', summary(await newsBackup.save(path))) : undefined
   })
@@ -214,11 +251,12 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
     } catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
     finally { dialog.inert = false }
   }, 'primary')
-  add(t('Restore a backup'), t('Adds what is missing here. Nothing on this computer is deleted.'), t('Restore…'), async () => {
+  add(t('Restore a backup'), t('Brings the data of two computers together. Where they differ, the later change counts. To make both the same, back up here afterwards and restore that on the other one.'), t('Restore…'), async () => {
     const path = await open({ multiple: false, filters: [backupFilter] })
     if (typeof path !== 'string') return
     const count = await newsBackup.restore(path)
-    const parts = [count.zhihu + count.x + count.accounts + count.sources && t('Restored: {0}.', summary(count)),
+    const parts = [count.zhihu + count.x + count.accounts + count.sources + count.posts && t('Restored: {0}.', summary(count)),
+      count.reading && t('Subscriptions and reading marks: {0} changes.', count.reading),
       count.reports && t('Research reports: {0}.', count.reports),
       count.settings && t('Settings: {0}. They apply after reloading, which clears AI chats.', count.settings)].filter(Boolean)
     if (count.settings && reload) panel.querySelector('.settings-row:last-child')!.append(apply)

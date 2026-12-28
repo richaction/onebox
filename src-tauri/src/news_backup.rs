@@ -2,7 +2,7 @@
 //! and what the window itself keeps: research reports and settings.
 //! Restoring merges: it adds what is missing and never drops what is already here.
 use crate::news_store::{accounts, connect, decode, documents, following, invalid, load, load_x, save_accounts, save_following, store, Account};
-use crate::source_store::{self, Library};
+use crate::{facts::{self, Fact}, reader::{self, Stored}, source_store::{self, Library}};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension, Result};
 use serde::Deserialize;
@@ -32,7 +32,8 @@ fn collect(db: &mut Connection) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     Ok(json!({"format":FORMAT,"version":1,"editions":editions,"xBriefs":briefs,"accounts":accounts(&tx)?,
         "xRecords":documents(&tx, "x_records", 0)?,"xReviews":documents(&tx, "x_reviews", 0)?,"xFollowing":following(&tx)?,
-        "feeds":crate::reader::feeds(&tx)?}))
+        // `feeds` is for versions of Onebox that do not know about the facts.
+        "feeds":reader::feeds(&tx)?,"facts":facts::all(&tx)?,"posts":reader::stored(&tx)?}))
 }
 
 fn stories(edition: &Value) -> impl Iterator<Item = &Value> {
@@ -100,7 +101,7 @@ fn valid_following(list: &Value) -> bool {
     }))
 }
 
-fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Result<Value> {
+pub(crate) fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Result<Value> {
     let list = |key: &str| backup[key].as_array().cloned().ok_or_else(invalid);
     let (editions, briefs) = (list("editions")?, list("xBriefs")?);
     if !editions.iter().all(valid_edition) || !briefs.iter().all(valid_brief) {
@@ -115,6 +116,14 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
     if !library.valid() {
         return Err(invalid());
     }
+    let facts: Vec<Fact> = match backup.get("facts") {
+        Some(value) => Vec::deserialize(value).map_err(|_| invalid())?,
+        None => reader::facts_of_feeds(&backup["feeds"])?,
+    };
+    let posts: Vec<Stored> = backup.get("posts").map_or(Ok(Vec::new()), Vec::deserialize).map_err(|_| invalid())?;
+    if !facts::valid(&facts) || !reader::valid_stored(&posts) {
+        return Err(invalid());
+    }
     // All or nothing: a file that fails halfway changes nothing.
     let tx = db.transaction()?;
     let found = sources.transaction()?;
@@ -123,7 +132,9 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
         let slot = edition["slot"].as_i64().ok_or_else(invalid)?;
         let known: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM editions WHERE slot=?)", [slot], |r| r.get(0))?;
         if known {
-            if finished(&load(&tx, slot)?) >= finished(&edition) {
+            // The fuller one. Of two that are as full, every computer takes the same.
+            let own = load(&tx, slot)?;
+            if (finished(&own), own.to_string()) >= (finished(&edition), edition.to_string()) {
                 continue;
             }
             tx.execute("DELETE FROM editions WHERE slot=?", [slot])?;
@@ -139,7 +150,7 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
             .optional()?
             .map(decode)
             .transpose()?;
-        if known.is_some_and(|old| count(&old) >= count(&brief)) {
+        if known.is_some_and(|old| (count(&old), old.to_string()) >= (count(&brief), brief.to_string())) {
             continue;
         }
         tx.execute("INSERT OR REPLACE INTO x_briefs VALUES(?,?)", params![slot, brief.to_string()])?;
@@ -149,7 +160,7 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
     for (key, table, time, body) in [("xRecords", "x_records", "slot", "accounts"), ("xReviews", "x_reviews", "at", "scores")] {
         for row in backup[key].as_array().into_iter().flatten() {
             let at = row[time].as_i64().filter(|_| row[body].is_object() || row[body].is_array()).ok_or_else(invalid)?;
-            tx.execute(&format!("INSERT OR IGNORE INTO {table} VALUES(?,?)"), params![at, row.to_string()])?;
+            tx.execute(&format!("INSERT INTO {table} VALUES(?,?) ON CONFLICT DO UPDATE SET data=excluded.data WHERE excluded.data>data"), params![at, row.to_string()])?;
         }
     }
     if let Some(list) = backup.get("xFollowing").filter(|list| !list.is_null()) {
@@ -157,39 +168,48 @@ fn merge(db: &mut Connection, sources: &mut Connection, backup: &Value) -> Resul
         // A list is a snapshot of the X account. The newer one is right.
         if following(&tx)?["at"].as_i64().is_none_or(|at| at < list["at"].as_i64().unwrap_or(0)) { save_following(&tx, list)?; }
     }
-    // Subscriptions only. Their posts come back from the feeds themselves.
-    for feed in backup["feeds"].as_array().into_iter().flatten() {
-        let url = feed["url"].as_str().ok_or_else(invalid)?;
-        if crate::reader::subscribe(&tx, url, feed["title"].as_str().unwrap_or_default(), feed["site"].as_str(), feed["added"].as_i64().unwrap_or(0))?
-            && feed["keep"] == true {
-            crate::reader::keep(&tx, url, true)?;
-        }
-    }
+    // First the subscriptions, then their posts, then what was read of them.
+    let before = facts::merge(&tx, &facts)?;
+    reader::follow_facts(&tx)?;
+    let fresh = reader::take_stored(&tx, &posts)?;
+    reader::follow_facts(&tx)?;
+    facts::forget_posts(&tx)?;
     let changed = save_accounts(&tx, people)?;
     let added = source_store::import(&found, library)?;
     found.commit()?;
     tx.commit()?;
-    Ok(json!({"zhihu":zhihu,"x":x,"accounts":changed,"sources":added}))
+    Ok(json!({"zhihu":zhihu,"x":x,"accounts":changed,"sources":added,"reading":before,"posts":fresh}))
 }
 
-fn write(db: &mut Connection, sources: &mut Connection, window: Value, path: &Path) -> Reply {
+/// Everything that goes into a backup.
+pub(crate) fn content(db: &mut Connection, sources: &mut Connection, window: Value) -> Reply {
     let mut backup = collect(db).map_err(|e| e.to_string())?;
     let library = source_store::export(sources).map_err(|e| e.to_string())?;
     backup["sources"] = serde_json::to_value(&library).map_err(|e| e.to_string())?;
     backup["window"] = window;
+    Ok(backup)
+}
+
+pub(crate) fn save(backup: &Value, path: &Path) -> std::result::Result<(), String> {
     // Replace an older backup only once the new one is complete.
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid path")?).map_err(|e| e.to_string())?;
+    let mut file = tempfile::Builder::new().prefix(".backup-").tempfile_in(path.parent().ok_or("Invalid path")?).map_err(|e| e.to_string())?;
     let mut gzip = GzEncoder::new(&mut file, Compression::default());
     gzip.write_all(backup.to_string().as_bytes())
         .and_then(|()| gzip.finish().map(|_| ()))
         .map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist(path).map_err(|e| e.to_string())?;
-    let count = |key: &str| backup[key].as_array().map_or(0, Vec::len);
-    Ok(json!({"zhihu":count("editions"),"x":count("xBriefs"),"accounts":count("accounts"),"sources":library.len()}))
+    file.persist(path).map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn read(path: &Path) -> Reply {
+fn write(db: &mut Connection, sources: &mut Connection, window: Value, path: &Path) -> Reply {
+    let backup = content(db, sources, window)?;
+    save(&backup, path)?;
+    let count = |key: &str| backup[key].as_array().map_or(0, Vec::len);
+    let found = backup["sources"]["posts"].as_array().map_or(0, Vec::len);
+    Ok(json!({"zhihu":count("editions"),"x":count("xBriefs"),"accounts":count("accounts"),"sources":found,"feeds":count("feeds"),"reading":0,"posts":count("posts")}))
+}
+
+pub(crate) fn read(path: &Path) -> Reply {
     let unreadable = || "这不是有效的 Onebox 备份文件，没有改动任何数据。".to_string();
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut text = String::new();
@@ -233,6 +253,9 @@ pub async fn news_restore(webview: Webview, path: String) -> Reply {
 mod tests {
     use super::*;
     use crate::news_store::{execute, initialize, Request};
+
+    fn counts(zhihu: u32, x: u32, accounts: u32, sources: u32) -> [u64; 4] { [zhihu, x, accounts, sources].map(u64::from) }
+    fn counted(reply: &Value) -> [u64; 4] { ["zhihu", "x", "accounts", "sources"].map(|key| reply[key].as_u64().unwrap()) }
 
     fn edition(slot: i64, analysis: Value) -> Value {
         json!({"slot":slot,"fetched":slot + 10,"missing":[],"stories":[{"heat":3,"update":false,"analysis":analysis,"listings":[
@@ -301,12 +324,12 @@ mod tests {
         let found = sources(vec![post(1, "全文", false, json!([["nsh", null], ["shell", "Native Shell"]])), post(2, "二", false, json!([["nsh", null]]))]);
         let mut library_here = library(found.clone());
         let window = json!({"onebox.theme":"dark"});
-        assert_eq!(write(&mut old, &mut library_here, window.clone(), &path).unwrap(), json!({"zhihu":2,"x":2,"accounts":2,"sources":2}));
+        assert_eq!(counted(&write(&mut old, &mut library_here, window.clone(), &path).unwrap()), counts(2, 2, 2, 2));
         assert_eq!(read(&path).unwrap()["window"], window);
         // An empty computer receives an exact copy.
         let mut empty = database(vec![], vec![], json!([]));
         let mut shelf = library(sources(vec![]));
-        assert_eq!(merge(&mut empty, &mut shelf, &read(&path).unwrap()).unwrap(), json!({"zhihu":2,"x":2,"accounts":2,"sources":2}));
+        assert_eq!(counted(&merge(&mut empty, &mut shelf, &read(&path).unwrap()).unwrap()), counts(2, 2, 2, 2));
         assert_eq!(exported(&mut shelf), found);
         let moved = execute(&mut empty, Request::XOpen).unwrap();
         assert_eq!((&moved["records"][0]["accounts"]["a"]["posts"], &moved["reviews"][0]["at"]), (&json!(1), &json!(4)));
@@ -321,7 +344,7 @@ mod tests {
         let mut own = sources(vec![post(1, "全", true, json!([["mine", null]])), post(2, "我的", false, json!([]))]);
         own["senses"][0][3] = json!("游戏");
         let mut shelf = library(own);
-        assert_eq!(merge(&mut used, &mut shelf, &read(&path).unwrap()).unwrap(), json!({"zhihu":1,"x":1,"accounts":1,"sources":1}));
+        assert_eq!(counted(&merge(&mut used, &mut shelf, &read(&path).unwrap()).unwrap()), counts(1, 1, 1, 1));
         let kept = exported(&mut shelf);
         assert_eq!((&kept["posts"][0]["excerpt"], &kept["posts"][0]["truncated"]), (&json!("全文"), &json!(false)));
         assert_eq!(kept["posts"][0]["searches"], json!([["mine", null], ["nsh", null], ["shell", "Native Shell"]]));

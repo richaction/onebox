@@ -10,15 +10,15 @@ vi.mock('@tauri-apps/plugin-dialog', () => dialogs)
 afterEach(() => { document.querySelector<HTMLButtonElement>('.ob-dialog-close')?.click(); vi.clearAllMocks() })
 
 it('backs up to a chosen file, and tells the panels once a restore changed the database', async () => {
-  invoke.mockImplementation(async (command: string) => command === 'news_backup' ? { zhihu: 6, x: 3, accounts: 2, sources: 116 }
-    : command === 'news_restore' ? { zhihu: 1, x: 0, accounts: 0, sources: 0, window: { 'onebox.theme': 'dark', 'onebox:workspace-order:/a': '[]' } } : { supported: false })
+  invoke.mockImplementation(async (command: string) => command === 'reader_sync' ? null : command === 'news_backup' ? { zhihu: 6, x: 3, accounts: 2, sources: 116, reading: 0, posts: 18 }
+    : command === 'news_restore' ? { zhihu: 1, x: 0, accounts: 0, sources: 0, reading: 3, posts: 0, window: { 'onebox.theme': 'dark', 'onebox:workspace-order:/a': '[]' } } : { supported: false })
   const reload = vi.fn()
   const off = onRestore(reload)
   const apply = vi.fn(async () => {})
   localStorage.removeItem('onebox.theme')
   void openSettings(undefined, apply)
   document.querySelector<HTMLButtonElement>('#settings-data')!.click()
-  const rows = [...document.querySelectorAll<HTMLElement>('#settings-data-panel .settings-row')]
+  const [, ...rows] = [...document.querySelectorAll<HTMLElement>('#settings-data-panel .settings-row')]
   const run = (row: number) => rows[row].querySelector('button')!.click()
   const status = (row: number) => rows[row].querySelector('[role=status]')!.textContent
 
@@ -29,7 +29,7 @@ it('backs up to a chosen file, and tells the panels once a restore changed the d
 
   dialogs.save.mockResolvedValueOnce('/tmp/a.onebox-backup')
   run(0)
-  await vi.waitFor(() => expect(status(0)).toContain('6 期知乎、3 期 X、2 条账号记录、116 条搜索资料'))
+  await vi.waitFor(() => expect(status(0)).toContain('6 期知乎、3 期 X、2 条账号记录、116 条搜索资料、18 篇订阅文章'))
   expect(invoke).toHaveBeenCalledWith('news_backup', { path: '/tmp/a.onebox-backup', window: expect.any(Object) })
   expect(dialogs.save.mock.calls[1][0].defaultPath).toMatch(/^Onebox-\d{4}-\d\d-\d\d\.onebox-backup$/)
   expect(reload).not.toHaveBeenCalled()
@@ -40,6 +40,7 @@ it('backs up to a chosen file, and tells the panels once a restore changed the d
   expect(reload).toHaveBeenCalledTimes(1)
   // Settings are read when the window loads.
   expect(status(1)).toContain('设置：1 项')
+  expect(status(1)).toContain('订阅和已读：3 处更新')
   expect(localStorage.getItem('onebox.theme')).toBe('dark')
   expect(localStorage.getItem('onebox:workspace-order:/a')).toBeNull()
   ;[...rows[1].querySelectorAll('button')].at(-1)!.click()

@@ -132,7 +132,8 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
             db.execute_batch(&format!("ALTER TABLE x_accounts ADD COLUMN \"{name}\" {kind}"))?;
         }
     }
-    crate::reader::initialize(db)
+    crate::reader::initialize(db)?;
+    crate::reader_sync::initialize(db)
 }
 
 /// The newest documents of one table, each under its time.
@@ -331,7 +332,8 @@ pub(crate) fn save_accounts(tx: &Transaction, accounts: Vec<Account>) -> Result<
                 handle=excluded.handle,following=excluded.following,weight=excluded.weight,
                 name=excluded.name,followers=excluded.followers,updated=excluded.updated,
                 \"by\"=excluded.\"by\",auto=excluded.auto,trial=excluded.trial
-                WHERE excluded.updated>=x_accounts.updated",
+                WHERE (excluded.updated,coalesce(excluded.following,-1),coalesce(excluded.weight,0),coalesce(excluded.name,''))
+                >(x_accounts.updated,coalesce(x_accounts.following,-1),coalesce(x_accounts.weight,0),coalesce(x_accounts.name,''))",
             )?
             .execute(params![row.handle, row.following, row.weight, row.name, row.followers, row.updated, row.by, row.auto, row.trial])?;
     }

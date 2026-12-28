@@ -536,10 +536,6 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    pub(crate) fn len(&self) -> usize {
-        self.posts.len()
-    }
-
     // The app opens these links, so a damaged or edited file must not bring in others.
     pub(crate) fn valid(&self) -> bool {
         let web = |url: &str| url.starts_with("https://") || url.starts_with("http://");

@@ -1,7 +1,7 @@
 //! Subscriptions, read account by account: RSS and Atom feeds, and X accounts the reader chose.
 //! X accounts are sources named `x:<handle>`, feeds are named by their address. Following someone on X
 //! is no subscription: a source exists only once the reader has subscribed to it.
-use crate::news_store::{connect, decode, following, invalid};
+use crate::{facts::{self, Fact}, news_store::{connect, decode, following, invalid}};
 use dom_query::Document;
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,165 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     if !db.prepare("SELECT 1 FROM pragma_table_info('reader_sources') WHERE name='alias'")?.exists([])? {
         db.execute_batch("ALTER TABLE reader_sources ADD COLUMN alias TEXT")?;
     }
+    if facts::initialize(db)? {
+        // What was decided before anybody took note of the time.
+        for source in db.prepare("SELECT id FROM reader_sources")?.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>>>()? {
+            note_source(db, &source, 0)?;
+        }
+        let order = ordered(db)?;
+        if !order.is_empty() { facts::set(db, "reader", "order", "", 0, &json!(order).to_string())? }
+        db.execute_batch("INSERT INTO facts SELECT 'post',source,'r:'||key,0,'1' FROM reader_posts WHERE read=1;
+            INSERT INTO facts SELECT 'post',source,'g:'||key,0,'1' FROM reader_posts WHERE gone=1;")?;
+    }
+    Ok(())
+}
+
+/// The facts of a source: `on`, `alias` and `keep`, and `info` with what is needed to subscribe to it.
+fn note_source(db: &Connection, id: &str, at: i64) -> Result<()> {
+    let (info, alias, keep) = db.query_row("SELECT url,coalesce(title,''),site,added,coalesce(alias,''),keep FROM reader_sources WHERE id=?", [id], |r| {
+        Ok((json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?]).to_string(), r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
+    })?;
+    facts::set(db, "feed", id, "on", at, "1")?;
+    facts::set(db, "feed", id, "info", at, &info)?;
+    if !alias.is_empty() { facts::set(db, "feed", id, "alias", at, &alias)? }
+    if keep { facts::set(db, "feed", id, "keep", at, "1")? }
+    Ok(())
+}
+
+fn ordered(db: &Connection) -> Result<Vec<String>> {
+    db.prepare("SELECT id FROM reader_sources WHERE position IS NOT NULL ORDER BY position,id")?.query_map([], |r| r.get(0))?.collect()
+}
+
+/// Makes the subscriptions and posts here what the facts say. Says whether anything changed.
+pub(crate) fn follow_facts(db: &Connection) -> Result<bool> {
+    let mut changed = 0;
+    let feeds = db.prepare("SELECT id,value FROM facts WHERE kind='feed' AND field='on'")?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>>>()?;
+    for (id, on) in feeds {
+        if on != "1" {
+            changed += db.execute("DELETE FROM reader_sources WHERE id=?", [&id])?;
+            continue;
+        }
+        let info = facts::get(db, "feed", &id, "info")?.and_then(|text| serde_json::from_str::<(String, String, Option<String>, i64)>(&text).ok());
+        let Some((url, title, site, added)) = info.filter(|info| address_id(&info.0) == id) else { continue };
+        // Checks the address, as for a subscription made by hand. A file of someone else's making gets no further.
+        if !insert(db, &url, &title, site.as_deref(), added).is_ok_and(|fresh| { changed += usize::from(fresh); true }) { continue }
+        let alias = facts::get(db, "feed", &id, "alias")?.map(|name| name.chars().take(100).collect::<String>()).filter(|name| !name.is_empty());
+        let keep = facts::get(db, "feed", &id, "keep")?.is_some_and(|value| value == "1");
+        changed += db.execute("UPDATE reader_sources SET title=?1,site=?2,added=?3,alias=?4,keep=?5 WHERE id=?6 AND (title IS NOT ?1 OR site IS NOT ?2 OR added IS NOT ?3 OR alias IS NOT ?4 OR keep IS NOT ?5)",
+            params![title, site, added, alias, keep, id])?;
+    }
+    if let Some(order) = facts::get(db, "reader", "order", "")?.and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok()) {
+        changed += place(db, &order)?;
+    }
+    for (letter, column) in [("r", "read"), ("g", "gone")] {
+        changed += db.execute(&format!("UPDATE reader_posts SET {column}=(f.value='1') FROM facts f WHERE f.kind='post' AND f.id=reader_posts.source AND f.field='{letter}:'||reader_posts.key AND reader_posts.{column}!=(f.value='1')"), [])?;
+    }
+    Ok(changed > 0)
+}
+
+/// Puts the sources in this order. Those that are not in it have none.
+fn place(db: &Connection, order: &[String]) -> Result<usize> {
+    let known = db.prepare("SELECT id FROM reader_sources")?.query_map([], |r| r.get(0))?.collect::<Result<std::collections::HashSet<String>>>()?;
+    let wanted: Vec<_> = order.iter().filter(|id| known.contains(*id)).cloned().collect();
+    if ordered(db)? == wanted { return Ok(0) }
+    db.execute("UPDATE reader_sources SET position=NULL", [])?;
+    for (position, id) in wanted.iter().enumerate() {
+        db.prepare_cached("UPDATE reader_sources SET position=? WHERE id=?")?.execute(params![position as i64, id])?;
+    }
+    Ok(1)
+}
+
+/// Notes something about posts, and does it.
+fn mark(db: &Connection, ids: &[i64], letter: &str, value: bool) -> Result<()> {
+    let at = facts::now(db)?;
+    let column = if letter == "r" { "read" } else { "gone" };
+    for id in ids {
+        let known = db.prepare_cached("SELECT source,key,read,gone FROM reader_posts WHERE id=?")?
+            .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(column)?))).optional()?;
+        let Some((source, key, _)) = known.filter(|(.., now)| *now != value) else { continue };
+        facts::set(db, "post", &source, &format!("{letter}:{key}"), at, if value { "1" } else { "0" })?;
+        db.prepare_cached(&format!("UPDATE reader_posts SET {column}=? WHERE id=?"))?.execute(params![value, id])?;
+    }
+    Ok(())
+}
+
+/// Changes a setting of a source. Whoever does that wants the subscription, even if it was ended elsewhere before.
+fn change(db: &Connection, source: &str, field: &str, value: &str) -> Result<()> {
+    if !db.prepare("SELECT 1 FROM reader_sources WHERE id=?")?.exists([source])? { return Ok(()) }
+    let at = facts::now(db)?;
+    facts::set(db, "feed", source, field, at, value)?;
+    facts::set(db, "feed", source, "on", at, "1")
+}
+
+/// A stored post, for a backup. Pictures are fetched from the web when they are needed.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub(crate) struct Stored {
+    source: String,
+    #[serde(flatten)]
+    post: Post,
+    full: Option<String>,
+    summary: Option<Value>,
+    comments: Option<Value>,
+}
+
+pub(crate) fn stored(db: &Connection) -> Result<Vec<Stored>> {
+    db.prepare("SELECT source,key,url,title,text,coalesce(html,''),at,data,\"full\",summary,comments FROM reader_posts ORDER BY source,key")?.query_map([], |r| {
+        Ok(Stored { source: r.get(0)?, post: Post { key: r.get(1)?, url: r.get(2)?, title: r.get(3)?, text: r.get(4)?, html: r.get(5)?, at: r.get(6)?, data: decode(r.get(7)?)? },
+            full: r.get(8)?, summary: r.get::<_, Option<String>>(9)?.map(decode).transpose()?, comments: r.get::<_, Option<String>>(10)?.map(decode).transpose()? })
+    })?.collect()
+}
+
+pub(crate) fn valid_stored(posts: &[Stored]) -> bool {
+    let web = |url: &str| url.len() <= 4000 && (url.starts_with("https://") || url.starts_with("http://"));
+    posts.iter().all(|Stored { post, summary, comments, .. }| !post.key.is_empty() && post.key.len() <= 4000 && web(&post.url)
+        && (post.data.is_object() || post.data.is_null()) && post.data["media"].as_array().into_iter().flatten().all(|media| media["image"].as_str().is_some_and(web))
+        && summary.as_ref().is_none_or(|summary| summary["text"].is_string()) && comments.as_ref().is_none_or(|comments| comments["rows"].is_array()))
+}
+
+/// Adds the posts of another computer. Of two versions both computers take the longer one, which a feed or a page gave
+/// more of. Says how many posts are new.
+pub(crate) fn take_stored(db: &Connection, posts: &[Stored]) -> Result<usize> {
+    let mut added = 0;
+    for Stored { source, post, full, summary, comments } in posts {
+        if !db.prepare_cached("SELECT 1 FROM reader_sources WHERE id=?")?.exists([source])? { continue }
+        let text = |value: &Option<Value>| value.as_ref().map(Value::to_string);
+        let (summary, comments, data) = (text(summary), text(comments), post.data.to_string());
+        if db.prepare_cached("INSERT INTO reader_posts(source,key,url,title,text,at,data,html,\"full\",summary,comments) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source,key) DO NOTHING")?
+            .execute(params![source, post.key, post.url, post.title, post.text, post.at, data, post.html, full, summary, comments])? > 0 {
+            added += 1;
+            continue;
+        }
+        for (column, value) in [("url", Some(&post.url)), ("title", Some(&post.title)), ("text", Some(&post.text)), ("data", Some(&data)), ("html", Some(&post.html)),
+            ("\"full\"", full.as_ref()), ("summary", summary.as_ref()), ("comments", comments.as_ref())] {
+            let Some(value) = value else { continue };
+            db.prepare_cached(&format!("UPDATE reader_posts SET {column}=?1 WHERE source=?2 AND key=?3 AND (length(?1),?1)>(length(coalesce({column},'')),coalesce({column},''))"))?
+                .execute(params![value, source, post.key])?;
+        }
+        db.prepare_cached("UPDATE reader_posts SET at=?1 WHERE source=?2 AND key=?3 AND at>?1")?.execute(params![post.at, source, post.key])?;
+    }
+    for source in posts.iter().map(|post| &post.source).collect::<std::collections::BTreeSet<_>>() { trim(db, source)? }
+    Ok(added)
+}
+
+/// The facts of a backup from before there were any: a list of subscriptions.
+pub(crate) fn facts_of_feeds(feeds: &Value) -> Result<Vec<Fact>> {
+    let mut found = Vec::new();
+    for feed in feeds.as_array().into_iter().flatten() {
+        let url = feed["url"].as_str().ok_or_else(invalid)?;
+        let fact = |field: &str, value: String| Fact("feed".into(), address_id(url), field.into(), 0, value);
+        found.push(fact("on", "1".into()));
+        found.push(fact("info", json!([url, feed["title"].as_str().unwrap_or_default(), feed["site"].as_str(), feed["added"].as_i64().unwrap_or(0)]).to_string()));
+        if feed["keep"] == true { found.push(fact("keep", "1".into())) }
+    }
+    Ok(found)
+}
+
+fn trim(db: &Connection, source: &str) -> Result<()> {
+    db.execute(
+        "DELETE FROM reader_posts WHERE source=?1 AND id NOT IN (SELECT id FROM reader_posts WHERE source=?1 ORDER BY at DESC, key DESC LIMIT ?2)",
+        params![source, KEPT],
+    )?;
     Ok(())
 }
 
@@ -129,9 +288,12 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
             continue;
         }
         // Counts and corrections follow the original. What was read stays read, and a summary stays with its text.
+        // It may have been read on another computer already.
         let added = tx.prepare_cached(
-            "INSERT INTO reader_posts(source,key,url,title,text,at,data,read,html) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,key) DO NOTHING",
-        )?.execute(params![source, post.key, post.url, post.title, post.text, post.at, post.data.to_string(), false, post.html])?;
+            "INSERT INTO reader_posts(source,key,url,title,text,at,data,html,read,gone) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,
+                coalesce((SELECT value='1' FROM facts WHERE kind='post' AND id=?1 AND field='r:'||?2),0),
+                coalesce((SELECT value='1' FROM facts WHERE kind='post' AND id=?1 AND field='g:'||?2),0)) ON CONFLICT(source,key) DO NOTHING",
+        )?.execute(params![source, post.key, post.url, post.title, post.text, post.at, post.data.to_string(), post.html])?;
         if added == 0 {
             tx.prepare_cached(
                 "UPDATE reader_posts SET summary=CASE WHEN text=?4 THEN summary END, html=CASE WHEN text=?4 AND full IS NOT NULL THEN html ELSE ?7 END, full=CASE WHEN text=?4 THEN full END, url=?2, title=?3, text=?4, data=?5 WHERE source=?1 AND key=?6",
@@ -139,10 +301,7 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
         }
         fresh += added;
     }
-    tx.execute(
-        "DELETE FROM reader_posts WHERE source=?1 AND id NOT IN (SELECT id FROM reader_posts WHERE source=?1 ORDER BY at DESC, id DESC LIMIT ?2)",
-        params![source, KEPT],
-    )?;
+    trim(&tx, source)?;
     tx.execute("UPDATE reader_sources SET checked=?, failed=0 WHERE id=?", params![at, source])?;
     tx.commit()?;
     Ok(fresh)
@@ -185,22 +344,29 @@ fn name(url: &str) -> Option<String> {
     (!handle.is_empty() && handle.len() <= 15 && handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then(|| format!("x:{}", handle.to_lowercase()))
 }
 
+/// What names the subscription to an address.
+pub(crate) fn address_id(url: &str) -> String {
+    name(url).unwrap_or_else(|| url.to_owned())
+}
+
+/// Subscribes, and takes note of it. False when the subscription is there already.
 pub(crate) fn subscribe(db: &Connection, url: &str, title: &str, site: Option<&str>, at: i64) -> Result<bool> {
+    let added = insert(db, url, title, site, at)?;
+    if added { note_source(db, &address_id(url), facts::now(db)?)? }
+    Ok(added)
+}
+
+fn insert(db: &Connection, url: &str, title: &str, site: Option<&str>, at: i64) -> Result<bool> {
     let web = |url: &str| url.len() <= 2000 && Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
     let hub = url.len() <= 2000 && route(url).is_some();
     if !(web(url) || hub) || title.chars().count() > 300 || site.is_some_and(|site| !web(site)) {
         return Err(invalid());
     }
-    let id = name(url).unwrap_or_else(|| url.to_owned());
+    let id = address_id(url);
     Ok(db.execute("INSERT OR IGNORE INTO reader_sources(id,url,title,site,added) VALUES(?1,?2,?3,?4,?5)", params![id, url, title, site, at])? > 0)
 }
 
-pub(crate) fn keep(db: &Connection, source: &str, keep: bool) -> Result<()> {
-    db.execute("UPDATE reader_sources SET keep=?1 WHERE id=?2 OR url=?2", params![keep, source])?;
-    Ok(())
-}
-
-fn execute(db: &mut Connection, request: Request) -> Result<Value> {
+pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
     match request {
         Request::Open => return Ok(json!({"sources": sources(db)?, "following": following(db)?})),
         Request::Posts { source, unread, before, limit } => {
@@ -240,13 +406,15 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         }
         Request::Read { ids } => {
             let tx = db.transaction()?;
-            for id in ids {
-                tx.prepare_cached("UPDATE reader_posts SET read=1 WHERE id=?")?.execute([id])?;
-            }
+            mark(&tx, &ids, "r", true)?;
             tx.commit()?;
         }
         Request::ReadAll { source, until } => {
-            db.execute("UPDATE reader_posts SET read=1 WHERE read=0 AND at<=?1 AND (?2 IS NULL OR source=?2)", params![until, source])?;
+            // Only what is here. Another computer may have posts that nobody has seen yet.
+            let tx = db.transaction()?;
+            let ids = tx.prepare("SELECT id FROM reader_posts WHERE read=0 AND at<=?1 AND (?2 IS NULL OR source=?2)")?.query_map(params![until, source], |r| r.get(0))?.collect::<Result<Vec<_>>>()?;
+            mark(&tx, &ids, "r", true)?;
+            tx.commit()?;
         }
         Request::Visit { source, at } => {
             db.execute("UPDATE reader_sources SET opened=?, visits=visits+1 WHERE id=?", params![at, source])?;
@@ -260,9 +428,7 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         }
         Request::Discard { ids, gone } => {
             let tx = db.transaction()?;
-            for id in ids {
-                tx.prepare_cached("UPDATE reader_posts SET gone=? WHERE id=?")?.execute(params![gone, id])?;
-            }
+            mark(&tx, &ids, "g", gone)?;
             tx.commit()?;
         }
         Request::Comments { id } => {
@@ -280,11 +446,17 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
         Request::Note { id, path } => {
             db.execute("UPDATE reader_posts SET note=? WHERE id=?", params![path, id])?;
         }
-        Request::Subscribe { url, title, site, at } => return Ok(json!(subscribe(db, &url, &title, site.as_deref(), at)?)),
+        Request::Subscribe { url, title, site, at } => {
+            let tx = db.transaction()?;
+            let added = subscribe(&tx, &url, &title, site.as_deref(), at)?;
+            tx.commit()?;
+            return Ok(json!(added));
+        }
         Request::Remove { sources } => {
             let tx = db.transaction()?;
+            let at = facts::now(&tx)?;
             for source in sources {
-                tx.execute("DELETE FROM reader_sources WHERE id=?", [source])?;
+                if tx.execute("DELETE FROM reader_sources WHERE id=?", [&source])? > 0 { facts::set(&tx, "feed", &source, "on", at, "0")? }
             }
             tx.commit()?;
         }
@@ -293,17 +465,23 @@ fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             if name.chars().count() > 100 {
                 return Err(invalid());
             }
-            db.execute("UPDATE reader_sources SET alias=nullif(?,'') WHERE id=?", params![name, source])?;
+            let tx = db.transaction()?;
+            tx.execute("UPDATE reader_sources SET alias=nullif(?,'') WHERE id=?", params![name, source])?;
+            change(&tx, &source, "alias", name)?;
+            tx.commit()?;
         }
         Request::Order { sources } => {
             let tx = db.transaction()?;
-            tx.execute("UPDATE reader_sources SET position=NULL", [])?;
-            for (position, source) in sources.iter().enumerate() {
-                tx.prepare_cached("UPDATE reader_sources SET position=? WHERE id=?")?.execute(params![position as i64, source])?;
-            }
+            facts::set(&tx, "reader", "order", "", facts::now(&tx)?, &json!(sources).to_string())?;
+            place(&tx, &sources)?;
             tx.commit()?;
         }
-        Request::Keep { source, keep: value } => keep(db, &source, value)?,
+        Request::Keep { source, keep } => {
+            let tx = db.transaction()?;
+            tx.execute("UPDATE reader_sources SET keep=? WHERE id=?", params![keep, source])?;
+            change(&tx, &source, "keep", if keep { "1" } else { "0" })?;
+            tx.commit()?;
+        }
         Request::Score { source, score } => {
             db.execute("UPDATE reader_sources SET score=? WHERE id=?", params![score.to_string(), source])?;
         }

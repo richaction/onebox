@@ -6,6 +6,8 @@ const messages: Record<string, string> = {
   '这不是有效的 Onebox 备份文件，没有改动任何数据。': 'This is not a valid Onebox backup. Nothing was changed.',
   '这个备份来自更新版本的 Onebox，请先升级。': 'This backup comes from a newer Onebox. Update first.',
   '备份内容不完整，没有改动任何数据。': 'The backup is incomplete. Nothing was changed.',
+  '找不到同步文件夹': 'The sync folder is missing',
+  '另一台电脑上的 Onebox 版本更新，请先升级这台': 'Another computer has a newer Onebox. Update this one first',
   'Codex 已断开，请重试。': 'Codex disconnected. Try again.',
   '找不到 Codex。请安装 ChatGPT 桌面版或官方 Codex CLI 后重试。': 'Install the ChatGPT desktop app or Codex CLI and try again.',
   'Codex 响应超时，请重试。': 'Codex timed out. Try again.',

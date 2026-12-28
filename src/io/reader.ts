@@ -8,6 +8,7 @@ import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
 import { onRestore } from './newsBackup'
+import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
 import { xSource, xStore } from './xBrief'
 import { createXFollowing } from './xFollowing'
@@ -105,6 +106,18 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     await readerStore.remove(ids).catch(() => { setFailed(true) })
     await reload()
     changed()
+    share()
+  }
+  /** Waits for the other computers' part only when there are any. */
+  const synced = async () => {
+    const done = readerSync.now()
+    if (readerSync.state().last) await done
+  }
+  /** Tells the other computers soon, with whatever else is done until then. */
+  let sharing: ReturnType<typeof setTimeout> | undefined
+  function share() {
+    clearTimeout(sharing)
+    sharing = setTimeout(() => { if (!disposed) void readerSync.now() }, 3000)
   }
 
   /** Whether a source is still subscribed to. It may have been removed while its posts were on their way. */
@@ -135,6 +148,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     await Promise.all(Array.from({ length: parallel }, async () => {
       for (let id; !disposed && (id = waiting.shift());) await look(id)
     }))
+    // What was read on another computer may have arrived only now.
+    await synced()
     await reload()
     changed()
   }
@@ -200,6 +215,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     running = true
     try {
       if (!ready && !await reload()) return
+      await synced()
+      if (disposed) return
       setNow(Date.now())
       flush()
       const due = dueSources(untrack(sources), Date.now(), perTick)
@@ -242,9 +259,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     queueMicrotask(run)
     const timer = setInterval(run, 60000)
     window.addEventListener('focus', run)
-    const offRestore = onRestore(() => { ready = false; void reload() })
+    const offRestore = onRestore(() => { ready = false; void reload().then(changed) })
     return () => {
       offRestore()
+      clearTimeout(sharing)
       clearInterval(timer)
       window.removeEventListener('focus', run)
     }
@@ -284,6 +302,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       await readerStore.discard([id], gone)
       await reload()
       changed()
+      share()
     },
     /** Remembers where a post was saved, or that the note is gone. */
     async noted(id: number, path: string | null) {
@@ -309,11 +328,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (!ids.length) return
       await readerStore.read(ids)
       await reload()
+      share()
     },
     async markAll(source?: string) {
       await readerStore.readAll(source, Date.now())
       await reload()
       changed()
+      share()
     },
     /** Subscribes to an X account, to the author of a post or article on X, or to the feed behind an address. */
     async subscribe(address: string) {
@@ -332,6 +353,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         await reload()
         if (added && known) void lookAt([xId(handle)])
         changed()
+        share()
         return { id: xId(handle), title, added }
       }
       const url = feedUrl(address)
@@ -341,12 +363,14 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (added) await readerStore.put(feed.url, feed.posts, Date.now(), feed.icon)
       await reload()
       changed()
+      share()
       return { id: feed.url, title: feed.title, added }
     },
     /** Gives a source a name of the reader's own, or with an empty one its own name back. */
     async rename(id: string, name: string) {
       await readerStore.rename(id, name)
       await reload()
+      share()
     },
     /** Keeps the order made by hand. An empty one goes by the latest update again. */
     async order(ids: string[]) {
@@ -354,6 +378,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       flush()
       await readerStore.order(ids).catch(() => { setFailed(true) })
       await reload()
+      share()
     },
     /** The list of subscriptions as a file for another computer or reader. */
     list: () => toOpml(untrack(sources), new Date()),
@@ -380,6 +405,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     async keep(id: string, keep: boolean) {
       await readerStore.keep(id, keep)
       await reload()
+      share()
     },
   }
 }
