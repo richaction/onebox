@@ -39,6 +39,19 @@ export function xPostLink(link: string): boolean {
   try { return /^(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/u.test(new URL(link).hostname) } catch { return false }
 }
 
+const youTubeHost = /^(?:(?:www|m|music)\.)?youtube\.com$/u
+
+/** A single YouTube video, not a channel or a playlist. */
+export function youTubeVideo(link: string): boolean {
+  try {
+    const url = new URL(link)
+    const id = url.hostname === 'youtu.be' ? url.pathname.slice(1)
+      : !youTubeHost.test(url.hostname) ? '' : url.pathname === '/watch' ? url.searchParams.get('v') ?? ''
+        : /^\/(?:shorts|live|embed)\/([^/]+)\/?$/u.exec(url.pathname)?.[1] ?? ''
+    return /^[\w-]{11}$/u.test(id)
+  } catch { return false }
+}
+
 /** A standalone status opens the article picker. Keep explicit photo/video URLs in their own pickers. */
 export function pastedArticleLink(text: string): string | undefined {
   const value = text.trim()

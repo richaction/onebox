@@ -27,10 +27,12 @@ fn run() -> Result<(), String> {
     };
     let media = download(text, Path::new(directory), &Console)?;
     let video = keep(media.video, media.extension)?;
+    // Without ffmpeg at hand the sound of a YouTube video stays a file of its own.
+    let audio = media.audio.map(|file| keep(file, "m4a")).transpose()?;
     let cover = media.cover.and_then(|(file, ext)| keep(file, ext).ok());
     println!(
         "{}",
-        serde_json::json!({"title":media.title,"video":video,"cover":cover})
+        serde_json::json!({"title":media.title,"video":video,"audio":audio,"cover":cover})
     );
     Ok(())
 }

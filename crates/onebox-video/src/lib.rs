@@ -5,6 +5,7 @@ pub mod images;
 #[cfg(target_os = "macos")]
 mod public_player;
 mod x;
+mod youtube;
 
 use curl::easy::{Easy, List};
 use serde_json::Value;
@@ -25,6 +26,8 @@ const MOBILE: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.3
 pub struct Media {
     pub animated_gif: bool,
     pub video: NamedTempFile,
+    /// Sound that came apart from the picture and still has to be joined to it.
+    pub audio: Option<NamedTempFile>,
     pub extension: &'static str,
     pub title: String,
     pub cover: Option<(NamedTempFile, &'static str)>,
@@ -89,11 +92,12 @@ fn request(
         return Err("仅支持公共 HTTPS 地址".into());
     }
     let host = url.host_str().ok_or("链接缺少域名")?;
-    // Only the fixed X metadata and media hosts may delegate DNS to a configured proxy.
+    // Only the fixed X and YouTube metadata and media hosts may delegate DNS to a configured proxy.
     let proxy = match host {
         "pbs.twimg.com"
         | "video.twimg.com"
         | "api.fxtwitter.com" => task.x_proxy(),
+        host if youtube::hosted(host) => task.x_proxy(),
         _ => None,
     };
     let mut easy = Easy::new();
@@ -521,6 +525,8 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
         Some(x::preview_cover(id, index, &mut file, task)?)
     } else if douyin(&url) {
         douyin_source(url, &mut file, task, false)?.0.cover
+    } else if let Some(id) = youtube::video(&url)? {
+        youtube::preview(&id, task)?
     } else {
         None
     };
@@ -529,6 +535,9 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
 
 pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
     let url = share_url(text)?;
+    if let Some(id) = youtube::video(&url)? {
+        return youtube::download(&id, dir, task);
+    }
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
     let mut referer = None;
@@ -599,6 +608,7 @@ pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String
     Ok(Media {
         animated_gif: source.animated_gif,
         video: file,
+        audio: None,
         extension,
         title: source.title,
         cover,
@@ -697,6 +707,12 @@ mod tests {
         )
         .unwrap();
         println!(
+            "cover address={} · cover file={} · separate sound={}",
+            video_cover(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap().is_some(),
+            media.cover.is_some(),
+            media.audio.is_some(),
+        );
+        println!(
             "{} · {} · animated={} · {} bytes",
             media.title,
             media.extension,
@@ -704,6 +720,9 @@ mod tests {
             media.video.as_file().metadata().unwrap().len()
         );
         if let Ok(path) = std::env::var("ONEBOX_TEST_VIDEO_OUTPUT") {
+            if let Some(audio) = media.audio {
+                audio.persist_noclobber(path.clone() + ".m4a").unwrap();
+            }
             media.video.persist_noclobber(path).unwrap();
         }
     }

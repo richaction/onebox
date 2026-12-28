@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { explicitXMedia, sharedHttpsLink } from './mediaLinks'
+import { explicitXMedia, sharedHttpsLink, youTubeVideo } from './mediaLinks'
 import type { JSONContent } from '@tiptap/core'
 import { closeHistory } from '@tiptap/pm/history'
 import type { Node } from '@tiptap/pm/model'
@@ -162,7 +162,7 @@ export function sharedVideoLink(text: string, automatic = false): string | undef
   const standalone = /^https:\/\/[^\s<>"]+$/iu.test(normalized)
   if ((url.hostname === 'v.douyin.com' || /^(?:www\.)?(?:ies)?douyin\.com$/.test(url.hostname) && /\/video\/\d+/.test(url.pathname)) &&
       (standalone || normalized.includes('复制打开抖音'))) return link
-  if (standalone && (explicitXMedia(url) === 'video' || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
+  if (standalone && (explicitXMedia(url) === 'video' || youTubeVideo(link) || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
 }
 
 export const OMITTED_VIDEO_CONTROLS = 'media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button'

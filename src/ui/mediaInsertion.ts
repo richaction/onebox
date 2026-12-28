@@ -9,7 +9,7 @@ import { desktopAttachments, type DownloadProgress } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
 import { blockInsertionRange, endOfDocument, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
-import { explicitXMedia, IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink } from '../core/mediaLinks'
+import { explicitXMedia, IMAGE_EXTENSIONS, sharedHttpsLink, xPhotoPost, xPostLink, youTubeVideo } from '../core/mediaLinks'
 import { VIDEO_EXTENSIONS, videoParagraph } from '../core/video'
 import { xArticleContent, xArticleImages } from '../core/xArticle'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
@@ -301,7 +301,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     dialog = picker
     const { field, input, setError } = dialogField({
       label: t('{0} URL', label), icon: 'link',
-      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X video URL, a direct video URL or Douyin share text'),
+      placeholder: isArticle ? 'https://x.com/…/status/…' : isImage ? t('Paste an image URL or X post link') : t('Paste an X, YouTube or direct video URL, or Douyin share text'),
     })
     const preview = isArticle ? undefined : imagePickerPreview(isImage ? t('Preview of image to insert') : t('Video cover'))
     const original = dialogButton(t('Insert original link'), () => {
@@ -388,7 +388,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           showType(t('Animated image'))
           return
         }
-        if (!xPostLink(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
+        if (!xPostLink(link) && !youTubeVideo(link) && !/(^|\.)(ies)?douyin\.com$/u.test(new URL(link).hostname)) return
         const active = () => id === probe && current === job && !input.disabled
         const failed = (message: string, detail = '') => {
           if (!active()) return

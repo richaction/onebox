@@ -90,6 +90,15 @@ it('accepts X posts in the video picker and recognizes video-specific links on a
   }
 })
 
+it('recognizes a single YouTube video pasted on its own', () => {
+  for (const url of ['https://youtu.be/WqsgEsKzm00', 'https://youtu.be/WqsgEsKzm00?si=abc', 'https://www.youtube.com/watch?v=WqsgEsKzm00&t=9s',
+    'https://m.youtube.com/watch?v=WqsgEsKzm00', 'https://www.youtube.com/shorts/WqsgEsKzm00', 'https://www.youtube.com/live/WqsgEsKzm00?feature=share']) {
+    expect(sharedVideoLink(' ' + url + '\n', true)).toBe(url)
+  }
+  for (const text of ['https://www.youtube.com/@Johnny_vlog', 'https://www.youtube.com/playlist?list=PL1', 'https://www.youtube.com/',
+    'https://youtube.com.evil.org/watch?v=WqsgEsKzm00', '看看 https://youtu.be/WqsgEsKzm00']) expect(sharedVideoLink(text, true)).toBeUndefined()
+})
+
 it('recognizes standalone X status URLs for articles without taking over text or media links', async () => {
   const { pastedArticleLink } = await import('../src/core/mediaLinks')
   for (const link of ['https://x.com/wfg8888/status/2134605481348092103', 'https://mobile.twitter.com/a/status/42?s=20',

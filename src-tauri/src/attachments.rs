@@ -1339,8 +1339,19 @@ pub(crate) async fn download_video(
         updates,
         move |document, scratch, task| {
             let media = with_x_session(&session, &text, task, || onebox_video::download(&text, scratch, task))?;
+            let joined = match &media.audio {
+                Some(audio) => {
+                    let path = scratch.join("joined.mp4");
+                    crate::convert::join(media.video.path(), audio.path(), &path)?;
+                    Some(checked_file(&path)?)
+                }
+                None => None,
+            };
             let base = task.destination(document)?;
-            let attachment = import(&base, media.video, &format!("video.{}", media.extension))?;
+            let attachment = match joined {
+                Some(file) => import(&base, file, "video.mp4")?,
+                None => import(&base, media.video, &format!("video.{}", media.extension))?,
+            };
             let poster = media
                 .cover
                 .and_then(|(file, ext)| import(&base, file, &format!("cover.{ext}")).ok())

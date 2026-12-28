@@ -287,6 +287,22 @@ pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: 
     Ok(())
 }
 
+/// Puts a picture and a sound that were published apart into one MP4, both unchanged.
+pub(crate) fn join(video: &Path, audio: &Path, output: &Path) -> Result<(), String> {
+    let ffmpeg = sidecar("ffmpeg").ok_or("缺少视频转换组件（ffmpeg），无法合并声音")?;
+    let made = Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-y", "-i"]).arg(video).arg("-i").arg(audio)
+        .args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-f", "mp4"]).arg(output)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("无法启动视频转换组件：{err}"))?;
+    if made.status.success() {
+        return Ok(());
+    }
+    let errors = String::from_utf8_lossy(&made.stderr);
+    Err(format!("视频转换失败：{}", errors.lines().last().unwrap_or("未知错误")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +451,29 @@ mod tests {
         let bytes = std::fs::read(&output).unwrap();
         assert_eq!(onebox_video::video_extension(&bytes[..64]), Some("mp4"));
         assert_eq!(codecs(&output), ["h264", "aac"]);
+    }
+
+    #[test]
+    fn joins_a_picture_and_a_sound_unchanged() {
+        let Some(ffmpeg) = built_sidecar() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let (video, audio, output) = (dir.path().join("v.mp4"), dir.path().join("a.m4a"), dir.path().join("out.mp4"));
+        if let (Ok(v), Ok(a)) = (std::env::var("ONEBOX_TEST_JOIN_VIDEO"), std::env::var("ONEBOX_TEST_JOIN_AUDIO")) {
+            std::fs::copy(v, &video).unwrap();
+            std::fs::copy(a, &audio).unwrap();
+        } else {
+            std::fs::write(dir.path().join("v.yuv"), vec![90u8; 64 * 64 * 3 / 2 * 25]).unwrap();
+            std::fs::write(dir.path().join("a.pcm"), vec![0u8; 88_200]).unwrap();
+            assert!(Command::new(&ffmpeg).current_dir(dir.path())
+                .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "64x64", "-r", "25", "-i", "v.yuv"])
+                .args(["-f", "s16le", "-ar", "44100", "-ac", "1", "-i", "a.pcm"])
+                .args(["-map", "0:v", "-c:v", "h264_videotoolbox", "-allow_sw", "1", "-b:v", "500k", "-f", "mp4", "v.mp4"])
+                .args(["-map", "1:a", "-c:a", "aac", "-f", "mp4", "a.m4a"]).status().unwrap().success());
+        }
+        join(&video, &audio, &output).unwrap();
+        let found = probe(&ffmpeg, &output).unwrap();
+        println!("{found:?}");
+        assert_eq!(found.streams.iter().map(|s| (s.codec.as_str(), s.video, s.audio)).collect::<Vec<_>>(), [("h264", true, false), ("aac", false, true)]);
+        assert!(join(&audio, &video, &output).is_err());
     }
 }

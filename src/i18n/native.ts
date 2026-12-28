@@ -225,6 +225,15 @@ const messages: Record<string, string> = {
   '这条 X 链接没有可下载的公开视频': 'No public video to download from this X link',
   'X 未提供可下载的 MP4 视频': 'No downloadable MP4 provided by X',
   'X 视频': 'X video',
+  'YouTube 视频': 'YouTube video',
+  '请使用单个 YouTube 视频的链接': 'Use the link of a single YouTube video',
+  '直播还没结束，结束后才能下载': 'This live stream can be downloaded once it has ended',
+  '这个 YouTube 视频没有可下载的版本，或超过 1 GB': 'This YouTube video has no downloadable version, or is larger than 1 GB',
+  'YouTube 拒绝了下载（HTTP 403），请稍后重试或更换代理节点': 'YouTube refused the download (HTTP 403). Try again later or switch the proxy node.',
+  'YouTube 返回的内容无法识别': 'YouTube sent an unreadable answer',
+  'YouTube 返回的内容不是视频': 'YouTube did not send a video',
+  'YouTube 没有返回视频内容': 'YouTube sent no video data',
+  '缺少视频转换组件（ffmpeg），无法合并声音': 'The video converter (ffmpeg) is missing, so the sound cannot be added',
 }
 
 const patterns: [RegExp, string, boolean?][] = [
@@ -263,6 +272,8 @@ const patterns: [RegExp, string, boolean?][] = [
   [/^无法解析(.+?)返回的数据$/u, 'Cannot parse data from {0}'],
   [/^请求失败 · (.+?)$/u, 'Request failed · {0}'],
   [/^连接失败，已试 (\d+) 次，请检查网络或更换代理节点（(.+?)）$/u, 'Could not connect after {0} attempts. Check your network or switch the proxy node ({1})'],
+  [/^YouTube 不提供这个视频：(.+?)$/u, 'YouTube does not offer this video: {0}'],
+  [/^连接 YouTube 失败，请检查网络或代理 · (.+?)$/u, 'Could not reach YouTube. Check your network or proxy · {0}'],
   [/^服务器返回 HTTP (.+?)$/u, 'Server returned HTTP {0}'],
   [/^已识别作品 (.+?)，公开作品页未提供可下载的视频$/u, 'Post {0} has no downloadable public video'],
 ]

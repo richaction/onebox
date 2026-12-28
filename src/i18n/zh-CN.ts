@@ -924,7 +924,7 @@ export const zhCN = {
   'Paste a public X Article or long post link to import its text and images.': '粘贴公开 X 文章或长帖链接，导入正文和配图。',
   'Paste a direct image URL, a public X post link or choose a local image': '粘贴图片直链或公开 X 图帖链接，或从本机选择图片',
   'Paste an image URL or X post link': '粘贴图片或 X 帖子链接',
-  'Paste an X video URL, a direct video URL or Douyin share text': '粘贴 X 视频链接、视频直链或抖音分享文案',
+  'Paste an X, YouTube or direct video URL, or Douyin share text': '粘贴 X、YouTube 视频链接、视频直链或抖音分享文案',
   'No HTTPS URL found. Check the link and try again.': '未识别到 HTTPS 链接，请检查后重试',
   'Paste a post link from x.com or twitter.com': '请粘贴 x.com 或 twitter.com 的帖子链接',
   'Looking for images in this post…': '正在识别帖子中的图片…',
