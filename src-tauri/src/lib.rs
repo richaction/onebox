@@ -240,6 +240,7 @@ pub fn run() {
             staging::commit_staged,
             staging::discard_staged,
             attachments::video_asset_path,
+            attachments::media_details,
             subtitle_plugins::subtitle_plugins,
             subtitle_plugins::hymt::translate_local,
             subtitle_plugins::check_subtitle_updates,

@@ -179,7 +179,14 @@ export type StageEvent =
 
 /** `step` is [done, total] when a multi-file job moves to its next file. */
 export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
+/** What is known about an image or video file. Sizes in pixels are as it is seen. */
+export interface MediaDetails {
+  name: string; path: string; bytes: number; created?: number | null; width?: number | null; height?: number | null
+  fps?: number | null; duration?: number | null; video?: string | null; audio?: string | null
+}
+
 export const desktopAttachments = {
+  mediaDetails: (document: string, { href, kind }: MediaResource) => invoke<MediaDetails>('media_details', { document, href, kind }),
   copyMedia: (document: string, { href, kind }: MediaResource) =>
     invoke<number>('copy_media_to_clipboard', { document, href, kind }),
   clipboardStamp: () => invoke<number>('clipboard_stamp'),

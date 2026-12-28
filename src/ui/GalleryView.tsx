@@ -17,6 +17,7 @@ import { showExpandedPreview } from '../core/expandedPreview'
 import type { MediaResource } from '../core/attachmentLinks'
 import { animationElement, motionToggle, toggleAnimation, videoParagraph, videoPreview } from '../core/video'
 import { createDialog, dialogButton, dialogField } from './dialogKit'
+import { clock } from './mediaDetails'
 
 type ImageItem = Extract<GalleryItem, { kind: 'image' }>
 type VideoItem = Extract<GalleryItem, { kind: 'video' }>
@@ -25,14 +26,6 @@ const sizeKey = 'onebox:gallery-size'
 const tileSizes: Readonly<Record<Size, number>> = { small: 120, medium: 180, large: 240 }
 /** Row heights for videos, which need more room than photos to be readable. */
 const videoHeights: Readonly<Record<Size, number>> = { small: 220, medium: 300, large: 400 }
-
-/** 0:07, 12:34 or 1:02:03. */
-function clock(seconds: number) {
-  const total = Math.max(1, Math.round(seconds))
-  const two = (n: number) => String(n).padStart(2, '0')
-  const minutes = Math.floor(total / 60)
-  return (minutes < 60 ? String(minutes) : Math.floor(minutes / 60) + ':' + two(minutes % 60)) + ':' + two(total % 60)
-}
 
 type Space = { width: number; gap: number }
 /** Follows a grid's inner width, which the rows are fitted to. */
@@ -104,6 +97,7 @@ export default function GalleryView(props: {
   onPasteFiles?: (files: File[]) => void
   onPasteLink: (url: string) => boolean
   onCopyMedia?: (media: MediaResource, node?: JSONContent) => Promise<boolean>
+  onMediaDetails?: (media: MediaResource) => void
   /** Leaves gallery mode; with a position, selects that image in the editor. */
   onExit: (pos?: number) => void
   /** A slot in the document title bar for the gallery controls. */
@@ -132,8 +126,9 @@ export default function GalleryView(props: {
   // The paragraph of a video or animation, or the image itself.
   const nodeOf = (item: ImageItem | VideoItem) =>
     props.view.state.doc.nodeAt(item.kind === 'image' && item.animation ? item.pos - 1 : item.pos) ?? undefined
-  const copy = (item: ImageItem | VideoItem) => props.onCopyMedia?.(item.kind === 'video' ? { kind: 'video', href: item.asset.href }
-    : { kind: item.animation ? 'video' : 'image', href: item.src }, nodeOf(item)?.toJSON())
+  const resourceOf = (item: ImageItem | VideoItem): MediaResource => item.kind === 'video' ? { kind: 'video', href: item.asset.href }
+    : { kind: item.animation ? 'video' : 'image', href: item.src }
+  const copy = (item: ImageItem | VideoItem) => props.onCopyMedia?.(resourceOf(item), nodeOf(item)?.toJSON())
   const cut = (item: ImageItem | VideoItem) => {
     const node = nodeOf(item)
     if (props.editable && node) void copy(item)?.then(ok => { if (ok && props.editable) removeMediaNode(props.view, node) })
@@ -437,7 +432,7 @@ export default function GalleryView(props: {
         data-key={tile.item().key} draggable={false}
         style={{ '--ratio': ratios()[tile.item().key] ?? 16 / 9, '--row-width': tile.width ? tile.width + 'px' : undefined }} aria-label={asset().caption ? asset().name : t('Video')}
         onContextMenu={event => {
-          if (!props.editable) return
+          if (!props.editable && !props.onCopyMedia && !props.onMediaDetails) return
           event.preventDefault()
           setMenu({ key: tile.item().key, x: event.clientX, y: event.clientY })
         }}>
@@ -535,6 +530,7 @@ export default function GalleryView(props: {
                   <button type="button" role="menuitem" class="block-menu-item" onClick={act(editCaption)}>{t('Edit caption')}</button>
                 </Show>
                 <button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onExit(target.animation ? target.pos - 1 : target.pos))}>{t('Reveal in editor')}</button>
+                <Show when={props.onMediaDetails}><button type="button" role="menuitem" class="block-menu-item" onClick={act(target => props.onMediaDetails?.(resourceOf(target)))}>{t('Properties')}</button></Show>
                 <Show when={props.editable}>
                   <button type="button" role="menuitem" class="block-menu-item" onClick={act(remove)}>{t('Delete')}</button>
                 </Show>
@@ -544,9 +540,10 @@ export default function GalleryView(props: {
                 return <>
                   <Show when={props.onCopyMedia}>
                     <button type="button" role="menuitem" class="block-menu-item" onClick={run(item => void copy(item))}>{t('Copy')}</button>
-                    <button type="button" role="menuitem" class="block-menu-item" onClick={run(cut)}>{t('Cut')}</button>
+                    <Show when={props.editable}><button type="button" role="menuitem" class="block-menu-item" onClick={run(cut)}>{t('Cut')}</button></Show>
                   </Show>
-                  <button type="button" role="menuitem" class="block-menu-item" onClick={run(item => removeMediaReference(props.view, item.pos))}>{t('Delete')}</button>
+                  <Show when={props.onMediaDetails}><button type="button" role="menuitem" class="block-menu-item" onClick={run(item => props.onMediaDetails?.(resourceOf(item)))}>{t('Properties')}</button></Show>
+                  <Show when={props.editable}><button type="button" role="menuitem" class="block-menu-item" onClick={run(item => removeMediaReference(props.view, item.pos))}>{t('Delete')}</button></Show>
                 </>
               }}</Show>
             </div>

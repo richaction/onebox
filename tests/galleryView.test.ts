@@ -15,7 +15,7 @@ afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); docume
 const album = '<!--onebox:gallery-->\n\n# 旅行\n\n![海](a.png)\n\n![山](b.png)\n\n![河](c.png)\n\n一段说明'
 
 function mount(markdown: string, slot?: HTMLElement,
-  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia' | 'readImage' | 'readThumbnail' | 'imageContext'> = {}) {
+  clipboard: Pick<Parameters<typeof EditorShell>[0], 'onInsertFiles' | 'onCopyMedia' | 'onMediaDetails' | 'readImage' | 'readThumbnail' | 'imageContext'> = {}) {
   const host = document.body.appendChild(document.createElement('div'))
   let handle!: EditorHandle
   let control: GalleryControl | undefined
@@ -638,4 +638,16 @@ it.each(['video', 'animation'])('keeps %s captions opt-in, editable and removabl
   expect(markdown()).toContain('[![我的文案](cover.jpg)](file.mp4 "onebox-' + mode + ' caption width=55")')
   await set('')
   expect(markdown()).toContain('[![](cover.jpg)](file.mp4 "onebox-' + mode + ' width=55")')
+})
+
+it('offers the properties of images and videos', async () => {
+  const details = vi.fn()
+  const { host, tiles } = mount(album + '\n\n[Clip](clip.mp4 "onebox-video")', undefined, { onMediaDetails: details })
+  await vi.waitFor(() => expect(host.querySelector('.gallery-video')).toBeTruthy())
+  for (const [target, media] of [[tiles()[0], { kind: 'image', href: 'a.png' }], [host.querySelector('.gallery-video')!, { kind: 'video', href: 'clip.mp4' }]] as const) {
+    afterUiEvent(() => target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    const button = [...document.querySelectorAll<HTMLButtonElement>('.gallery-menu button')].find(b => b.textContent === '属性')!
+    afterUiEvent(() => button.click())
+    expect(details.mock.lastCall![0]).toEqual(media)
+  }
 })

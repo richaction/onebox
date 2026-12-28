@@ -51,7 +51,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'copy-merged' | 'animation' | 'export' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'copy-merged' | 'animation' | 'export' | 'details' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -68,6 +68,7 @@ const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', med
 const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
 const cutMediaAction: Action = { label: t('Cut'), search: '', icon: 'cut', mediaAction: 'cut' }
 const exportVideoAction: Action = { label: t('Export'), search: '', icon: 'export', mediaAction: 'export' }
+const mediaDetailsAction: Action = { label: t('Properties'), search: '', icon: 'info', mediaAction: 'details' }
 const removeMediaAction: Action = { label: t('Delete'), search: '', icon: 'trash', mediaAction: 'remove' }
 const matchesQuery = (item: MenuItem, query: string) => {
   const keys = `${item.label} ${item.search} ${item.shortcut ?? ''}`.toLowerCase()
@@ -134,6 +135,7 @@ export default function EditorShell(props: {
   openResource?: LinkPreviewOptions['openResource']
   /** Copies the file, and with `node` how the document shows it. Resolves to whether it worked. */
   onCopyMedia?: (media: MediaResource, node?: JSONContent) => Promise<boolean>
+  onMediaDetails?: (media: MediaResource) => void
   onCopyPreview?: (kind: 'math' | 'mermaid' | 'echarts', snapshot: () => Promise<Blob>) => void
   readWebPreview?: LinkPreviewOptions['readWebPreview']
   sideBrowser?: boolean
@@ -251,6 +253,7 @@ export default function EditorShell(props: {
       actions.push(media.copyMerged ? { ...exportVideoAction, label: t('Merge and export') } : exportVideoAction)
       if (media.copyMerged) actions.push({ label: t('Merge and copy'), search: '', icon: 'copy', mediaAction: 'copy-merged' })
     }
+    if ((kind === 'image' || kind === 'video') && href && props.onMediaDetails) actions.push(mediaDetailsAction)
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
   }
@@ -496,6 +499,8 @@ export default function EditorShell(props: {
         if (pos !== undefined) toggleAnimation(editor.view, pos)
       } else if (item.mediaAction === 'export') {
         if (current.media.kind === 'video') current.media.exportVideo?.()
+      } else if (item.mediaAction === 'details') {
+        if (href && (kind === 'image' || kind === 'video')) props.onMediaDetails?.({ kind, href })
       } else if (item.mediaAction === 'open') {
         if (openPreview) openPreview()
         else if (href) props.openResource?.(href)
@@ -1027,6 +1032,7 @@ export default function EditorShell(props: {
             resolveVideo={props.resolveVideo}
             onAddVideo={props.resolveVideo && props.imageContext ? () => videoImport?.begin('end') : undefined}
             onCopyMedia={props.onCopyMedia}
+            onMediaDetails={props.onMediaDetails}
             onAddImage={props.imageContext ? addGalleryImage : undefined} onExit={exitGallery} toolbarHost={props.galleryTools} />
         )}</Show>
       </div>

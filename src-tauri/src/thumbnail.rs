@@ -51,6 +51,27 @@ pub(crate) fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
+/// Width and height in pixels as the picture is seen, after the turn a camera noted.
+#[cfg(target_os = "macos")]
+pub(crate) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    use objc2_core_foundation::{CFData, CFNumber, CFString, CFType};
+    use objc2_image_io::{kCGImagePropertyOrientation, kCGImagePropertyPixelHeight, kCGImagePropertyPixelWidth, CGImageSource};
+
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let source = CGImageSource::with_data(&CFData::from_bytes(bytes), None)?;
+        let properties = source.properties_at_index(0, None)?;
+        let properties = properties.cast_unchecked::<CFString, CFType>();
+        let number = |key: &CFString| properties.get(key)?.downcast::<CFNumber>().ok()?.as_f64();
+        let (width, height) = (number(kCGImagePropertyPixelWidth)? as u32, number(kCGImagePropertyPixelHeight)? as u32);
+        Some(if number(kCGImagePropertyOrientation).unwrap_or(1.) >= 5. { (height, width) } else { (width, height) })
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn dimensions(_bytes: &[u8]) -> Option<(u32, u32)> {
+    None
+}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn thumbnail(_bytes: &[u8]) -> Option<Vec<u8>> {
     None
@@ -58,7 +79,7 @@ pub(crate) fn thumbnail(_bytes: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::thumbnail;
+    use super::{dimensions, thumbnail};
 
     fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -77,6 +98,8 @@ mod tests {
         assert_eq!(thumbnail(&png(900, 2600, 255)), None);
         assert_eq!(thumbnail(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
         assert_eq!(thumbnail(b""), None);
+        assert_eq!(dimensions(&png(900, 260, 255)), Some((900, 260)));
+        assert_eq!(dimensions(b""), None);
     }
 
     /// `ONEBOX_PHOTOS=<folder> cargo test --release -- --ignored --nocapture times_photos`

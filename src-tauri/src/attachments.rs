@@ -519,6 +519,59 @@ pub(crate) async fn copy_media_to_clipboard(
     }
 }
 
+#[derive(Serialize)]
+pub(crate) struct MediaDetails {
+    name: String,
+    path: PathBuf,
+    bytes: u64,
+    /// Milliseconds since 1970.
+    created: Option<u64>,
+    #[serde(flatten)]
+    content: crate::convert::Details,
+}
+
+/// The size, format and place of an image or video in a document.
+#[tauri::command]
+pub(crate) async fn media_details(
+    app: AppHandle,
+    document: String,
+    href: String,
+    kind: MediaKind,
+) -> Result<MediaDetails, String> {
+    let document = selected_path(&app, document)?;
+    tokio::task::spawn_blocking(move || {
+        let (path, content) = match kind {
+            MediaKind::Image => {
+                let path = image_path(&app, &document, &href)?;
+                let size = crate::thumbnail::dimensions(&fs::read(&path).map_err(|err| err.to_string())?);
+                let content = crate::convert::Details { width: size.map(|size| size.0), height: size.map(|size| size.1), ..Default::default() };
+                (path, content)
+            }
+            MediaKind::Video => {
+                let (relative, _) = relative_href(&href).ok_or("无效的视频附件地址")?;
+                let path = attachment_file(&app, &parent(&document)?, Path::new(&relative))?;
+                if !native_video_extension(&extension(&path)) {
+                    return Err("视频文件不可用".into());
+                }
+                let content = crate::convert::details(&path).unwrap_or_default();
+                (path, content)
+            }
+        };
+        let file = fs::metadata(&path).map_err(|err| err.to_string())?;
+        let created = file.created().or_else(|_| file.modified()).ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|time| time.as_millis() as u64);
+        Ok(MediaDetails {
+            name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            bytes: file.len(),
+            created,
+            path,
+            content,
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[cfg(target_os = "macos")]
 fn read_remote_image(url: &tauri::Url) -> Result<Vec<u8>, String> {
     use std::process::{Command, Stdio};

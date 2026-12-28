@@ -60,6 +60,7 @@ struct Stream {
     codec: String,
     pixels: String,
     size: Option<(u32, u32)>,
+    fps: Option<f64>,
     rotation: i32,
     attached_picture: bool,
 }
@@ -110,6 +111,7 @@ fn describe(report: &str) -> Option<Probe> {
                         let (width, height) = part.split(' ').next()?.split_once('x')?;
                         Some((width.parse().ok()?, height.parse().ok()?))
                     });
+                    stream.fps = parts.iter().find_map(|part| part.strip_suffix(" fps")?.parse().ok());
                     stream.attached_picture = rest.ends_with("(attached pic)");
                 }
                 break;
@@ -122,6 +124,35 @@ fn describe(report: &str) -> Option<Probe> {
         }
     }
     opened.then_some(probe)
+}
+
+/// What a video is made of, as shown to the reader.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+pub(crate) struct Details {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub duration: Option<f64>,
+    pub video: Option<String>,
+    pub audio: Option<String>,
+}
+
+pub(crate) fn details(input: &Path) -> Option<Details> {
+    Some(summarize(probe(&sidecar("ffmpeg")?, input).ok()?))
+}
+
+fn summarize(probe: Probe) -> Details {
+    let video = probe.streams.iter().find(|s| s.video && !s.attached_picture);
+    // As it is seen: a phone stores an upright video lying down and turns it.
+    let size = video.and_then(|s| s.size.map(|(width, height)| if s.rotation % 180 != 0 { (height, width) } else { (width, height) }));
+    Details {
+        width: size.map(|size| size.0),
+        height: size.map(|size| size.1),
+        fps: video.and_then(|s| s.fps),
+        duration: probe.duration.filter(|d| *d > 0.0),
+        video: video.map(|s| s.codec.clone()),
+        audio: probe.streams.iter().find(|s| s.audio).map(|s| s.codec.clone()),
+    }
 }
 
 /// What to do with each kept stream.
@@ -332,6 +363,16 @@ mod tests {
         assert_eq!((plan.display_width, plan.height), (720, 720));
         assert_eq!(plan.audio, Some((1, true)));
         assert_eq!(plan.duration, Some(12.5));
+    }
+
+    #[test]
+    fn tells_what_a_video_is_made_of() {
+        let found = summarize(described(
+            "  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 5218 kb/s, 59.94 fps, 60 tbr, 15360 tbn (default)
+    Side data:
+      Display Matrix: rotation of -90.00 degrees
+  Stream #0:1(eng): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp (default)"));
+        assert_eq!(found, Details { width: Some(1080), height: Some(1920), fps: Some(59.94), duration: Some(12.5), video: Some("h264".into()), audio: Some("aac".into()) });
     }
 
     #[test]

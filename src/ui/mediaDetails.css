@@ -1,0 +1,4 @@
+.media-details { width: min(440px, calc(100vw - 32px)); }
+.media-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 18px; margin: 0; font-size: 13px; line-height: 1.5; }
+.media-details dt { color: var(--ob-text-secondary); white-space: nowrap; }
+.media-details dd { margin: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

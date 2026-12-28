@@ -51,6 +51,7 @@ import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
 import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
 import { serializeDocument } from './core/serializeDocument'
+import { showMediaDetails } from './ui/mediaDetails'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
@@ -992,6 +993,14 @@ export default function App() {
     return copied
   }
 
+  const revealFile = (target: string) => {
+    const root = folderFor(target)
+    return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
+  }
+  const mediaDetails = (media: MediaResource) => {
+    const source = path()
+    if (source) showMediaDetails(media, () => desktopAttachments.mediaDetails(source, media), revealFile)
+  }
   const copyMedia = async (media: MediaResource, node?: JSONContent) => {
     const source = path()
     if (!source || source !== activeFile()) return false
@@ -2553,10 +2562,7 @@ export default function App() {
       onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined}
       updates={updates}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
-      onRevealLocation={(target) => {
-        const root = folderFor(target)
-        return desktopWorkspace.revealLocation(root && (root === target || inWorkspace(target, root)) ? root : undefined, target)
-      }}
+      onRevealLocation={revealFile}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}
       onPasteSystem={mac ? pasteWorkspaceClipboard : undefined}
@@ -2705,6 +2711,7 @@ export default function App() {
                     ? desktopAttachments.imageVersion(document, href) : Promise.resolve('') : undefined}
                   openResource={desktop ? followLink : undefined}
                   onCopyMedia={mac ? copyMedia : undefined}
+                  onMediaDetails={desktop ? mediaDetails : undefined}
                   onCopyPreview={canCopyImage ? copyPreview : undefined}
                   mountFilePreview={desktop ? mountFilePreview : undefined}
                   readWebPreview={desktop ? desktopAttachments.webPreview : undefined}
