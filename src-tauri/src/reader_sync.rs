@@ -103,7 +103,9 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
             if other.version > VERSION { return Err("另一台电脑上的 Onebox 版本更新，请先升级这台".into()) }
             if !facts::valid(&other.facts) { continue }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql)?;
+            let before = facts::values(&tx, "folder", "order").map_err(sql)?;
             facts::merge(&tx, &other.facts).map_err(sql)?;
+            changed |= facts::values(&tx, "folder", "order").map_err(sql)? != before;
             changed |= reader::follow_facts(&tx).map_err(sql)?;
             tx.commit().map_err(sql)?;
             (other.name, other.saved)
@@ -166,6 +168,44 @@ async fn with_stores(webview: Webview, job: impl FnOnce(&mut Connection, &mut Co
     if webview.label() != "main" { return Err("Unknown window".into()) }
     let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || job(&mut connect(&dir)?, &mut source_store::connect(&dir)?)).await.map_err(|e| e.to_string())?
+}
+
+type Orders = std::collections::BTreeMap<String, Vec<String>>;
+
+/// The order the reader gave the files of folders. `known` comes from a window that kept it by itself before: it is
+/// taken in where nothing was decided yet, without a time, so that any later decision counts more.
+fn orders(db: &Connection, known: &Orders) -> Result<Orders> {
+    let kept = facts::values(db, "folder", "order")?;
+    for (folder, names) in known.iter().filter(|(folder, _)| !kept.contains_key(*folder)) {
+        facts::set(db, "folder", folder, "order", 0, &json!(names).to_string())?;
+    }
+    Ok(facts::values(db, "folder", "order")?.into_iter().filter_map(|(folder, names)| Some((folder, serde_json::from_str(&names).ok()?))).collect())
+}
+
+fn set_order(db: &mut Connection, folder: &str, names: &[String]) -> Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    facts::set(&tx, "folder", folder, "order", facts::now(&tx)?, &json!(names).to_string())?;
+    tx.commit()
+}
+
+fn fits(folder: &str, names: &[String]) -> bool {
+    !folder.is_empty() && folder.len() <= 4000 && names.len() <= 5000 && names.iter().map(String::len).sum::<usize>() <= 900_000
+}
+
+#[tauri::command]
+pub async fn note_orders(webview: Webview, known: Orders) -> Reply {
+    with_stores(webview, move |db, _| {
+        let known = known.into_iter().filter(|(folder, names)| fits(folder, names)).collect();
+        orders(db, &known).map(|orders| json!(orders)).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn note_order_set(webview: Webview, folder: String, names: Vec<String>) -> Reply {
+    with_stores(webview, move |db, _| {
+        if !fits(&folder, &names) { return Err("Invalid order".into()) }
+        set_order(db, &folder, &names).map(|()| Value::Null).map_err(|e| e.to_string())
+    }).await
 }
 
 /// Brings this computer and the folder up to date. Nothing without a folder.
@@ -370,6 +410,34 @@ mod tests {
             assert_eq!(one.backup(), three.backup());
             assert_eq!(one.backup(), two.backup());
         }
+    }
+
+    #[test]
+    fn the_order_of_notes_is_the_one_set_last_on_any_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut work) = (Computer::new("home"), Computer::new("work"));
+        for computer in [&home, &work] { computer.joins(dir.path()) }
+        let order = |names: &[&str]| Orders::from([("Reader/X".to_owned(), names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>())]);
+        let put = |computer: &mut Computer, at: i64, names: &[&str]| { TEST_CLOCK.set(Some(at)); set_order(&mut computer.db, "Reader/X", &order(names)["Reader/X"]).unwrap() };
+        // Each window had an order of its own before. One of them is the same for both from then on.
+        assert_eq!(orders(&home.db, &order(&["a", "b"])).unwrap(), order(&["a", "b"]));
+        orders(&work.db, &order(&["b", "a"])).unwrap();
+        home.syncs(1);
+        work.syncs(2);
+        home.syncs(3);
+        let both = |home: &Computer, work: &Computer| { let mine = orders(&home.db, &Orders::new()).unwrap(); assert_eq!(mine, orders(&work.db, &Orders::new()).unwrap()); mine };
+        both(&home, &work);
+        put(&mut work, 10, &["c", "a", "b"]);
+        work.syncs(11);
+        // The other window hears that there is something to show.
+        assert!(home.syncs(12) && !home.syncs(13));
+        assert_eq!(both(&home, &work), order(&["c", "a", "b"]));
+        // What a window still remembers does not undo it, and a backup carries it as well.
+        orders(&home.db, &order(&["a", "b"])).unwrap();
+        put(&mut home, 20, &["b", "c", "a"]);
+        let file = home.backup();
+        work.restores(&file);
+        assert_eq!(both(&home, &work), order(&["b", "c", "a"]));
     }
 
     #[test]
