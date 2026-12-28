@@ -3,7 +3,6 @@ import { hours } from '../core/dailyNews'
 import type { Kind, XBrief, XFound, XItem, XPost } from '../core/xBrief'
 import { locale, t } from '../i18n'
 import type { XBriefs } from '../io/xBrief'
-import { showAccountReview } from './XAccountReview'
 import { createReadingPlaces } from './readingPlaces'
 import { Rich } from './RichText'
 
@@ -167,9 +166,7 @@ export function XBriefView(props: { x: XBriefs; scroller: () => HTMLElement; rea
   </> }
   function Picks() { return <>
     <Show when={current()}>{brief =>
-      <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}
-        <button type="button" class="x-score-button" onClick={() => showAccountReview(x, props.open)}>{t('Account scores')}</button>
-      </div>
+      <div class="x-brief-heading">{t('Past {0} hours · read {1} of {2} accounts', brief().hours ?? 24, brief().read, brief().accounts)}</div>
     }</Show>
     <Show when={x.status() === 'failed'}>
       <div class="daily-info" role="status">{t('Latest brief unavailable.')} <button onClick={x.refresh}>{t('Retry')}</button></div>

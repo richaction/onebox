@@ -62,7 +62,6 @@ export function createXBriefs(session = createAiSession()) {
   const [accounts, setAccounts] = createSignal(localAccounts())
   const [records, setRecords] = createSignal<XRecord[]>([])
   const [reviews, setReviews] = createSignal<XReview[]>([])
-  const [reviewing, setReviewing] = createSignal(false)
   let seen = 0
   try { seen = Number(localStorage.getItem(readKey)) || 0 } catch { /* Session only. */ }
   const [read, setRead] = createSignal(seen)
@@ -149,8 +148,7 @@ export function createXBriefs(session = createAiSession()) {
     }
     flush()
     if (!reviewDue(untrack(records), untrack(reviews), now)) return
-    setReviewing(true)
-    try { await review(now) } finally { setReviewing(false) }
+    await review(now)
   }
 
   async function review(now: number) {
@@ -302,13 +300,7 @@ export function createXBriefs(session = createAiSession()) {
   })
   onCleanup(() => { disposed = true; controller?.abort() })
 
-  const drop = (handle: string) => change([{ handle, following: false, by: 'manual', trial: 0, updated: Date.now() }])
-
-  return { briefs, latest, slots: index, status, storageError, accounts, records, reviews, reviewing,
-    /** Keeps an account from now on, as one the reader chose. */
-    keep: (handle: string) => change([{ handle, following: true, by: 'manual', trial: 0, updated: Date.now() }]),
-    /** An account left for good should not come back through the picks. */
-    drop: (handle: string) => { if (followed(untrack(accounts)).some(name => name.toLowerCase() === handle.toLowerCase())) drop(handle) },
+  return { briefs, latest, slots: index, status, storageError, accounts,
     unread: () => status() !== 'working' && (latest()?.fetched ?? 0) > read() && !!latest()?.items.length,
     markRead(fetched: number) {
       if (fetched <= untrack(read)) return

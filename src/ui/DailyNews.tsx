@@ -5,7 +5,6 @@ import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
-import { showAccountReview } from './XAccountReview'
 import { Rich } from './RichText'
 import { SignInPrompt } from './SiteLogin'
 import { XBriefView } from './XBrief'
@@ -196,7 +195,6 @@ export default function DailyNewsPanel(props: {
         scroller.scrollTop = 0
         queueMicrotask(() => scroller.querySelector<HTMLInputElement>('.daily-history input')?.focus())
       } })
-      items.push({ label: t('Account scores'), run: () => showAccountReview(x, props.open) })
       return items
     }
     if (!news.busy() && current()?.slot === news.editions()[0]?.slot) items.push({ label: t('Refresh trends'), run: () => { setReading(undefined); news.refresh() } })

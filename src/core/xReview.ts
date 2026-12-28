@@ -1,6 +1,6 @@
 // Scores the followed X accounts by what they contributed, every three days, and renews the ones the app manages.
 // Accounts the reader once added by hand are scored like the others, but never removed.
-import { defaultAccounts, followed, type Account, type Timeline, type XItem, type XPost } from './xBrief'
+import { followed, type Account, type Timeline, type XItem, type XPost } from './xBrief'
 
 const day = 86400000
 /** How many accounts the app keeps on its own. */
@@ -33,7 +33,6 @@ export type Judgement = { quality: number; reason: string }
 
 const key = (handle: string) => handle.toLowerCase()
 const rowOf = (rows: readonly Account[], handle: string) => rows.find(row => key(row.handle) === key(handle))
-const isDefault = (handle: string) => defaultAccounts.some(name => key(name) === key(handle))
 
 /** Added by the reader's own hand, now or before the app told the two apart. */
 export function isManual(rows: readonly Account[], handle: string) {
@@ -196,7 +195,3 @@ export function readJudgements(output: unknown, asked: readonly { handle: string
   }
   return judged
 }
-
-/** Managed accounts are the built-in ones and those the app found. */
-export const accountSource = (rows: readonly Account[], handle: string) =>
-  isManual(rows, handle) ? 'manual' as const : rowOf(rows, handle)?.trial ? 'trial' as const : isDefault(handle) ? 'builtin' as const : 'found' as const

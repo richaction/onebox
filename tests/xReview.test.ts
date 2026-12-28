@@ -1,10 +1,9 @@
 import { render } from '@solidjs/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { accountWeights, defaultAccounts, followed, type Account, type Timeline } from '../src/core/xBrief'
-import { accountSource, adjustWeights, brokenAccounts, findLeads, freshPlaces, isManual, record, reviewDue, scoreAccounts, weakAccounts, type XRecord, type XReview, type Yield } from '../src/core/xReview'
+import { adjustWeights, brokenAccounts, findLeads, freshPlaces, isManual, record, reviewDue, scoreAccounts, weakAccounts, type XRecord, type XReview, type Yield } from '../src/core/xReview'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createXBriefs, xSource, xStore, type XBriefs } from '../src/io/xBrief'
-import { showAccountReview } from '../src/ui/XAccountReview'
 
 const day = 86400000
 const now = new Date(2026, 11, 31, 8, 30).getTime()
@@ -24,7 +23,7 @@ const review = (scores: Record<string, number>, at = now - 7 * day): XReview => 
 
 it('tells the reader\'s accounts from the ones the app manages', () => {
   const rows: Account[] = [{ handle: 'legacy', following: true, updated: 1 }, { handle: 'found', following: true, by: 'ai', trial: 5, updated: 1 }, { handle: first, weight: 1, updated: 1 }]
-  expect(['legacy', 'found', first, second].map(handle => accountSource(rows, handle))).toEqual(['manual', 'trial', 'builtin', 'builtin'])
+  expect(['legacy', 'found', first, second].map(handle => isManual(rows, handle))).toEqual([true, false, false, false])
 })
 
 it('records what each account gave to a brief, and whom it pointed to', () => {
@@ -91,7 +90,7 @@ it('finds new accounts that two followed ones point to, and leaves removed ones 
   expect(freshPlaces(Array.from({ length: 10 }, (_, i) => ({ handle: 'n' + i, following: true, by: 'ai' as const, updated: 1 })), 0)).toBe(0)
 })
 
-it('reviews the accounts after a brief, reports it and lets the reader take changes back', async () => {
+it('reviews the accounts after a brief, without the reader doing anything', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(now)
   vi.spyOn(xStore, 'enabled').mockReturnValue(true)
   const saved = vi.spyOn(xStore, 'accounts').mockResolvedValue()
@@ -141,16 +140,4 @@ it('reviews the accounts after a brief, reports it and lets the reader take chan
   const sent = start.mock.calls.find(call => call[4]?.purpose === 'accounts')![1]
   expect(Object.keys(JSON.parse(sent).accounts[0]).sort()).toEqual(['followers', 'handle', 'id', 'name', 'posts'])
   expect(timeline).toHaveBeenCalledWith('newbie')
-
-  showAccountReview(x, vi.fn())
-  const dialog = document.querySelector<HTMLDialogElement>('dialog.x-review')!
-  const sections = Object.fromEntries([...dialog.querySelectorAll('h3')].map(title => [title.textContent, [...title.nextElementSibling!.querySelectorAll('a')].map(link => link.textContent)]))
-  expect(sections).toEqual({ '最近 7 天新增': ['@newbie'], '最近 7 天淘汰': ['@weak', '@dead'], 你添加的账号里得分偏低的: ['@mine'], 全部账号: ['@strong', '@mine'] })
-  const button = (handle: string) => [...dialog.querySelectorAll('li')].find(line => line.querySelector('a')?.textContent === handle)!.querySelector('button')!
-  button('@weak').click()
-  button('@newbie').click()
-  expect(followed(x.accounts()).sort()).toEqual(['mine', 'strong', 'weak'])
-  // Taken back by hand, it is the reader's from now on.
-  expect(isManual(x.accounts(), 'weak')).toBe(true)
-  dialog.close()
 })
