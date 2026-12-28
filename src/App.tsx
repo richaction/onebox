@@ -352,16 +352,24 @@ export default function App() {
       if (disposed) return
       arranging++
       try {
+        // Without the AI sidebar the window is narrower by that column. The document stays as wide as it is, even
+        // if it had to give way before: taking the free space would undo the closing.
+        const shown = !side && aiOpen() ? Math.min(widthOf('.editor-document-main'), aiDocumentLimit() ?? Infinity) : 0
         const first = firstWidth()
         const wanted = side ? savedSideWidth(side) : 0
         const openingWechat = side === 'wechat' && !wechat()
         const closingWechat = !side && !!wechat()
         const main = openingWechat ? widthOf('.editor-document-main') || documentWidth
-          : side === 'wechat' || closingWechat ? wechatMain() ?? documentWidth : documentWidth
+          : side === 'wechat' || closingWechat ? wechatMain() ?? documentWidth : shown || documentWidth
         if (openingWechat) setWechatMain(main)
         // A window that does not answer must not keep the columns from opening, now or later.
         const overlay = (openingWechat || closingWechat) && splitSearch()
         const frames = windowGrowth && !overlay ? await within(windowGrowth.plan(first + main + wanted).catch(() => undefined), 1000) : undefined
+        // A full-screen window cannot get narrower. The width chosen for the others still holds then.
+        if (shown && frames) {
+          documentWidth = shown
+          saveDocumentWidth(shown)
+        }
         const widths = share(frames?.width ?? window.innerWidth, first, main, wanted)
         const moves = frames && (frames.from.width !== frames.to.width || frames.from.x !== frames.to.x)
         if (moves) {
