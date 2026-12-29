@@ -37,7 +37,8 @@
   content: '';
   grid-area: 1 / 1;
   align-self: start;
-  margin-block-start: .59em;
+  /* In the middle of the first line, whatever its height. */
+  margin-block-start: calc((1lh - .34em) / 2);
   width: .34em;
   height: .34em;
   box-sizing: border-box;
@@ -53,5 +54,5 @@
   grid-area: 1 / 1;
   position: relative;
   inset: auto;
-  margin-block-start: .25em;
+  margin-block-start: calc((1lh - 1em) / 2);
 }
