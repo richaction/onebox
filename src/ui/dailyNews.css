@@ -105,6 +105,14 @@
 .daily-discussion blockquote { margin: 0; padding: 2px 0 2px 14px; border-inline-start: 3px solid var(--ob-border); color: var(--ob-text-secondary); font-size: 15px; }
 .daily-body .daily-discussion footer { padding: 2px 0 0; font-size: 13px; }
 .daily-body .daily-source { color: light-dark(#2865ba, #87b9ff); font-size: 13px; white-space: nowrap; }
+.daily-body .daily-background { color: var(--ob-text-secondary); font-size: 15px; line-height: 1.7; }
+.daily-reply { margin: 14px 0 6px; }
+.daily-reply + .daily-reply { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ob-border); }
+.daily-reply header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; color: var(--ob-text-secondary); }
+.daily-reply header strong { font-size: 14px; font-weight: 600; color: var(--ob-text); }
+.daily-reply header .daily-source { margin-inline-start: auto; }
+.daily-reply-text { margin-top: 6px; font-size: 16px; line-height: 1.8; white-space: pre-line; }
+.daily-reply-folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
 .daily-body footer { padding-top: 20px; }
 @container (width < 500px) {
   .daily-body nav button span { display: none; }

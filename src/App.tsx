@@ -20,7 +20,7 @@ import { locate, type NotePlace } from './core/noteSearch'
 import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
 import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
 import { documentUpdates } from './io/documentUpdates'
-import { createResearchNavigation } from './ui/researchNavigation'
+import { createResearchNavigation, research } from './ui/researchNavigation'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
 import { createReader } from './io/reader'
@@ -2692,15 +2692,17 @@ export default function App() {
               {t('Subscriptions')}
               <Show when={reader?.cleanupDue()}><span class="news-unread" title={t('Some accounts could be cleaned up')} /></Show>
             </button>
-            <button type="button" class="source-search-toggle" data-activate-on-release
-              aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
-              onClick={() => toggleSearch('home')}>
-              <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-                <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
-              </svg>
-              Research
-              <Show when={researchActivity()}><ResearchMark /></Show>
-            </button>
+            <Show when={research.enabled}>
+              <button type="button" class="source-search-toggle" data-activate-on-release
+                aria-expanded={navigation.view() === 'search' ? 'true' : 'false'} title={researchLabel()} aria-label={researchLabel()}
+                onClick={() => toggleSearch('home')}>
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+                </svg>
+                Research
+                <Show when={researchActivity()}><ResearchMark /></Show>
+              </button>
+            </Show>
           </Show>
         </header>
       </Show>

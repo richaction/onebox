@@ -4,7 +4,7 @@ import DailyNewsPanel from './DailyNews'
 import type { XBriefs } from '../io/xBrief'
 import type { Reader } from '../io/reader'
 import ReaderPanel from './Reader'
-import type { createResearchNavigation } from './researchNavigation'
+import { research, type createResearchNavigation } from './researchNavigation'
 
 type Props = Omit<ComponentProps<typeof SourceSearch>, 'onClose' | 'visible' | 'entry' | 'returnToNews'> & {
   navigation: ReturnType<typeof createResearchNavigation>
@@ -18,12 +18,12 @@ type Props = Omit<ComponentProps<typeof SourceSearch>, 'onClose' | 'visible' | '
 export default function ResearchPanels(props: Props) {
   const nav = untrack(() => props.navigation)
   return <>
-    <SourceSearch visible={nav.view() === 'search'} siteSearch={props.siteSearch} news={props.news}
+    <Show when={research.enabled}><SourceSearch visible={nav.view() === 'search'} siteSearch={props.siteSearch} news={props.news}
       onClose={nav.back} entry={nav.entry()} returnToNews={nav.news}
-      onActivity={props.onActivity} onInsert={props.onInsert} onExternal={props.onExternal} />
+      onActivity={props.onActivity} onInsert={props.onInsert} onExternal={props.onExternal} /></Show>
     <Show when={nav.view() === 'news' && props.news}>{news =>
       <DailyNewsPanel news={news()} x={props.xBriefs} visible back={nav.close} resume={nav.resume()}
-        open={url => props.onExternal?.(url)} explore={nav.search} />
+        open={url => props.onExternal?.(url)} explore={research.enabled ? nav.search : undefined} />
     }</Show>
     <Show when={nav.view() === 'reader' && props.reader}>{reader =>
       <ReaderPanel reader={reader()} save={props.saveArticle} noteFolder={props.noteFolder} openNote={props.openNote} back={nav.close} open={url => props.onExternal?.(url)} />

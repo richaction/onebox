@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
-import { brief, newsSlot, readFeed, regroup, storyTitle, topicSummary, type Edition } from '../src/core/dailyNews'
-import { ai, type AiEvent } from '../src/io/ai'
+import { brief, newsSlot, readFeed, regroup, storyTitle, type Edition } from '../src/core/dailyNews'
+import { ai } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
-import { pace, topicPages } from '../src/io/newsAnalysis'
+import { pace, topicPages, topReplies } from '../src/io/newsAnalysis'
 import { newsKey } from '../src/io/newsArchive'
 import { t } from '../src/i18n'
 import DailyNewsPanel from '../src/ui/DailyNews'
@@ -17,11 +17,6 @@ const answer = (id: number, excerpt: string, votes = 0) => ({ title: '员工替�
 const answers = [answer(1, '合同是员工自己签的，银行起诉时首先看的就是签字，法院一般会认定贷款有效。', 20),
   answer(2, '如果公司组织员工骗贷，应当先报案，刑事立案以后民事部分可能中止审理。', 300)]
 const page = (items: unknown[]) => JSON.stringify({ status: 'ready', items })
-const generated = { title: '员工替公司背上贷款', overview: '一家公司的员工以个人名义贷款买车，公司资金链断裂后被银行追债，债务由谁承担成了争论焦点。',
-  points: ['共涉及41名员工'], views: [
-    { stance: '合同有效', detail: '**签字的是员工本人**，银行可以直接向员工追偿。', quote: '银行起诉时首先看的就是签字', ids: [2] },
-    { stance: '先报案', detail: '公司可能涉嫌骗贷，立案后民事案件会中止。', quote: '这句话没有人说过', ids: [1] },
-    { stance: '无依据', detail: '没有任何回答支持的观点。', quote: '', ids: [9] }] }
 let dispose = () => {}
 let news: DailyNews
 pace.pause = 0
@@ -30,22 +25,8 @@ function fixture(rows = readFeed('zhihu', JSON.stringify({ data: [{ title: '员�
   vi.spyOn(Date, 'now').mockReturnValue(now)
   vi.spyOn(newsFeed, 'load').mockRejectedValue(new Error('offline'))
   vi.spyOn(ai, 'account').mockResolvedValue({ email: 'user@example.org', plan: 'test' })
-  vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'first', isDefault: true }])
-  vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined)
-  vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
-  const listeners = new Set<(event: AiEvent) => void>()
-  vi.spyOn(ai, 'events').mockImplementation(async fn => { listeners.add(fn); return () => listeners.delete(fn) })
-  let id = 0
-  vi.spyOn(ai, 'newThread').mockImplementation(async () => 'topic-' + ++id)
-  const reply = vi.fn((_input: string): unknown => generated)
-  vi.spyOn(ai, 'start').mockImplementation(async (threadId, input) => {
-    const text = JSON.stringify(reply(input))
-    queueMicrotask(() => listeners.forEach(fn => {
-      fn({ method: 'item/completed', params: { threadId, turnId: 'turn', item: { id: 'msg', type: 'agentMessage', text } } })
-      fn({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', status: 'completed' } } })
-    }))
-    return 'turn'
-  })
+  vi.spyOn(ai, 'events').mockResolvedValue(() => {})
+  const gpt = vi.spyOn(ai, 'start').mockRejectedValue(new Error('unexpected'))
   const stories = brief(rows, [], now).map(story => ({ ...story, digest: null }))
   const edition: Edition = { slot: newsSlot(now), fetched: now, matched: now, missing: [], stories, candidates: { zhihu: 1, zhihu_search: 1 } }
   localStorage.setItem(newsKey, JSON.stringify([edition]))
@@ -55,10 +36,10 @@ function fixture(rows = readFeed('zhihu', JSON.stringify({ data: [{ title: '员�
   const mount = () => {
     dispose = render(() => {
       news = createDailyNews()
-      return createComponent(DailyNewsPanel, { news, visible: true, back() {}, open, explore() {} })
+      return createComponent(DailyNewsPanel, { news, visible: true, back() {}, open })
     }, host)
   }
-  return { mount, host, read, reply, open }
+  return { mount, host, read, gpt, open }
 }
 
 afterEach(() => {
@@ -71,37 +52,43 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-it('summarizes the discussion in the list with checked quotes and links to the answers', async () => {
-  const { mount, host, read, reply, open } = fixture()
+it('shows the most liked answers word for word, under the title of the question', async () => {
+  const { mount, host, read, gpt, open } = fixture()
   mount()
-  await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} viewpoints', 2)))
-  // Only the title and overview are open until the reader asks for more.
-  expect(host.querySelector('.daily-story')!.textContent).toContain(generated.overview)
-  expect(host.querySelector('.daily-discussion, .daily-meta')).toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} more top answers', 1)))
+  // The best answer is there at once, the others when the reader asks for them.
+  const texts = () => [...host.querySelectorAll('.daily-reply-text')].map(node => node.textContent)
+  expect(texts()).toEqual([answers[1].excerpt])
+  expect(host.querySelector('.daily-reply header')?.textContent).toContain('答主2')
+  expect(host.querySelector('.daily-reply header')?.textContent).toContain(t('{0} upvotes', '300'))
   afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
+  expect(texts()).toEqual([answers[1].excerpt, answers[0].excerpt])
   expect(read.mock.calls).toEqual([[question]])
-  const input = JSON.parse(reply.mock.calls[0][0])
-  expect(input.answers.map((item: { votes: number }) => item.votes)).toEqual([300, 20])
-  expect(reply.mock.calls[0][0]).not.toContain('user@example.org')
+  expect(gpt).not.toHaveBeenCalled()
   const story = news.editions()[0].stories[0]
-  expect(storyTitle(story, story.listings[0])).toBe(generated.title)
-  expect(topicSummary(story, story.listings[0])).toBe(generated.overview)
-  expect(story.analysis?.views.map(view => view.quote?.text)).toEqual(['银行起诉时首先看的就是签字', undefined])
-  const text = host.querySelector('.daily-story')!.textContent
-  expect(text).toContain('共涉及41名员工')
-  expect(text).toContain(t('{0} upvotes', '20'))
-  expect(text).not.toContain('**')
-  expect(host.querySelector('.daily-discussion ol strong')?.textContent).toBe('签字的是员工本人')
-  expect(text).not.toContain('这句话没有人说过')
-  expect(text).not.toContain('没有任何回答支持的观点')
-  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-discussion blockquote a')!.click())
-  expect(open).toHaveBeenCalledWith(question + '/answer/1')
-  // A restart and a regrouped brief keep the finished reading.
+  expect(storyTitle({ ...story, digest: { title: 'GPT 改写的标题', summary: '改写', source: '' } }, story.listings[0])).toBe('员工替公司贷款，债务该如何处理？')
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-reply header a')!.click())
+  expect(open).toHaveBeenCalledWith(question + '/answer/2')
+  // A restart and a regrouped brief keep the answers.
   dispose()
   mount()
   await news.analysis.start()
   expect(read).toHaveBeenCalledTimes(1)
   expect(regroup(news.editions()[0], news.editions(), []).stories[0].analysis).toEqual(story.analysis)
+})
+
+it('picks by votes, keeps paragraphs and jokes, and folds long answers', async () => {
+  const picked = topReplies([answer(1, '短。', 900), answer(2, '哈哈哈哈', 800), answer(3, '第一段\n\n\n\n第二段', 700), answer(4, '赞同很少的回答', 3), answer(5, '字'.repeat(5000), 600), answer(6, '也不错的回答', 40), answer(7, '还可以的回答', 30), answer(8, '排不进前五', 20)])
+  expect(picked.map(reply => reply.votes)).toEqual([800, 700, 600, 40, 30])
+  expect(topReplies([{ ...answer(1, '一条回答'), title: '问题 · 答主\u200b \u200b' }])[0].author).toBe('答主')
+  expect(picked[1].text).toBe('第一段\n\n第二段')
+  expect(picked[2].text).toHaveLength(4001)
+  const { mount, host, read } = fixture()
+  read.mockResolvedValue(page([answer(1, '很长的回答。'.repeat(100), 50)]))
+  mount()
+  await vi.waitFor(() => expect(host.querySelector('.daily-reply-folded')).toBeTruthy())
+  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-reply button')!.click())
+  expect(host.querySelector('.daily-reply-folded')).toBeNull()
 })
 
 it('finds the question behind a trending search, and leaves an unrelated one alone', async () => {
@@ -112,17 +99,19 @@ it('finds the question behind a trending search, and leaves an unrelated one alo
   mount()
   await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
   expect(read.mock.calls.map(call => call[0])).toEqual([rows[0].url, question])
+  const story = news.editions()[0].stories[0]
+  expect(storyTitle(story, story.listings[0])).toBe('员工替公司贷款，债务该如何处理？')
+  expect(story.analysis?.replies).toHaveLength(2)
 })
 
 it('asks for a Zhihu sign-in once and continues afterwards', async () => {
-  const { mount, host, read, reply } = fixture()
+  const { mount, host, read } = fixture()
   read.mockResolvedValue('{"status":"login"}')
   mount()
   await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
   await vi.waitFor(() => expect(host.querySelector('.daily-reading button')?.textContent).toBe(t('Sign in on {0}', '知乎')))
   await news.analysis.start()
   expect(read).toHaveBeenCalledTimes(1)
-  expect(reply).not.toHaveBeenCalled()
   read.mockResolvedValue(page(answers))
   news.analysis.retry()
   await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
@@ -154,7 +143,7 @@ it('goes on after a sign-in anywhere, shows how far it is and fills topics in pl
   await vi.waitFor(() => expect(replies).toHaveLength(1))
   replies[0]!(page(answers))
   await vi.waitFor(() => expect(host.querySelector('.daily-progress')?.textContent).toContain('1/3'))
-  await vi.waitFor(() => expect(host.textContent).toContain(generated.overview))
+  await vi.waitFor(() => expect(host.textContent).toContain(answers[1].excerpt))
   expect(host.querySelectorAll('.daily-expected')).toHaveLength(2)
   // The cards are the same ones, so what is open or selected in them stays.
   expect([...host.querySelectorAll('article')]).toEqual(cards)
@@ -173,7 +162,7 @@ it('shows a new brief at once, and leaves the one being read alone', async () =>
   const waiting = Promise.withResolvers<string>()
   const saved = JSON.parse(localStorage.getItem(newsKey)!)
   const older = { ...saved[0], slot: new Date(2026, 11, 22, 12).getTime(), fetched: now - 6 * 3600000,
-    stories: [{ ...saved[0].stories[0], analysis: { ...generated, version: 3, views: [], answers: 3 }, listings: [{ ...saved[0].stories[0].listings[0], title: '中午的话题', url: question + '0' }] }] }
+    stories: [{ ...saved[0].stories[0], analysis: { version: 3, title: '中午', overview: '中午的总结。', points: [], views: [], answers: 3 }, listings: [{ ...saved[0].stories[0].listings[0], title: '中午的话题', url: question + '0' }] }] }
   localStorage.setItem(newsKey, JSON.stringify([saved[0], older]))
   read.mockReturnValue(waiting.promise)
   mount()
@@ -195,8 +184,8 @@ it('shows a new brief at once, and leaves the one being read alone', async () =>
 
 it('fills the list with topics people discuss, and stops when pages keep failing or Zhihu asks for a check', async () => {
   const rows = readFeed('zhihu', JSON.stringify({ data: Array.from({ length: 30 }, (_, i) => ({ title: '话题' + String.fromCharCode(0x4e00 + i * 9), link: question + i })) }))
-  const { mount, host, read, reply } = fixture(rows)
-  reply.mockReturnValueOnce({ title: '', overview: '', points: [], views: [] })
+  const { mount, host, read } = fixture(rows)
+  read.mockResolvedValueOnce('{"status":"empty"}')
   mount()
   await vi.waitFor(() => expect(news.editions()[0].stories.filter(story => story.analysis)).toHaveLength(25))
   await vi.waitFor(() => expect(news.analysis.status()).toBe('idle'))
@@ -220,17 +209,14 @@ it('fills the list with topics people discuss, and stops when pages keep failing
   expect(read).toHaveBeenCalledTimes(1)
 })
 
-it('keeps up to ten views and rewrites a summary from an older format once', async () => {
-  const { mount, host, reply, read } = fixture()
-  reply.mockReturnValue({ ...generated, views: Array.from({ length: 14 }, (_, i) => ({ ...generated.views[0], stance: '观点' + i })) })
+it('replaces a summary by GPT in the current brief once', async () => {
+  const { mount, host, read } = fixture()
   const saved = JSON.parse(localStorage.getItem(newsKey)!)
-  saved[0].stories[0].analysis = { title: '旧标题', overview: '旧的总结。', points: [], views: [], answers: 5 }
+  saved[0].stories[0].analysis = { version: 3, title: '旧标题', overview: '旧的总结。', points: [], views: [], answers: 5 }
   localStorage.setItem(newsKey, JSON.stringify(saved))
   mount()
-  await vi.waitFor(() => expect(host.querySelector('.daily-toggle')?.textContent).toContain(t('{0} viewpoints', 10)))
-  afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
-  expect(host.querySelectorAll('.daily-discussion ol > li')).toHaveLength(10)
-  expect(host.textContent).not.toContain('旧标题')
+  await vi.waitFor(() => expect(host.querySelector('.daily-reply')).toBeTruthy())
+  expect(host.textContent).not.toMatch(/旧标题|旧的总结/)
   await news.analysis.start()
   expect(read).toHaveBeenCalledTimes(1)
 })
@@ -252,7 +238,7 @@ it('announces a brief once its summaries are there, even if it was opened before
 })
 
 it('does not announce a brief when the reader has to act or a summary never comes', async () => {
-  const { mount, host, read } = fixture()
+  const { mount, read } = fixture()
   read.mockResolvedValue('{"status":"login"}')
   mount()
   await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
@@ -266,22 +252,6 @@ it('does not announce a brief when the reader has to act or a summary never come
   // It can be read by now, but a brief without any summary is not worth an alert.
   expect(news.unread()).toBe(false)
   expect(localStorage.getItem(newsKey + '.read')).toBeNull()
-  dispose()
-  vi.mocked(Date.now).mockReturnValue(now)
-  vi.mocked(ai.account).mockResolvedValue(null)
-  mount()
-  await vi.waitFor(() => expect(host.querySelector('article')).toBeTruthy())
-})
-
-it('does not announce a brief while the account does not answer', async () => {
-  const { mount, read } = fixture()
-  vi.mocked(ai.account).mockRejectedValue(new Error('timeout'))
-  mount()
-  await vi.waitFor(() => expect(news.session.state()).toBe('offline'))
-  // It can be opened and read, but it is neither announced nor used up.
-  expect(news.unread()).toBe(false)
-  expect(localStorage.getItem(newsKey + '.read')).toBeNull()
-  expect(read).not.toHaveBeenCalled()
 })
 
 it('leaves out the few topics whose summaries never come, and announces the rest once', async () => {
