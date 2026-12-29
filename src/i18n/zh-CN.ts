@@ -1189,7 +1189,6 @@ export const zhCN = {
   'Connection dropped. Going on from where it stopped…': '连接断开，正在从断开的地方接着写…',
   'Connection dropped. Reconnecting…': '连接断开，正在重新连接…',
   'Subscriptions': '订阅',
-  '＋ Subscribe': '＋ 添加订阅',
   'Scores and clean-up': '评分与清理',
   'Accounts': '账号',
   'Latest from everyone': '全部最新',

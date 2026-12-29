@@ -297,7 +297,7 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   submit('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
   expect(feed).toHaveBeenLastCalledWith('https://blog.example/', true, undefined)
-  press('＋ 添加订阅')
+  press('添加订阅')
   submit('@Strong')
   await vi.waitFor(() => expect(reader().sources().map(source => [source.id, source.name, source.page])).toEqual([[blog, '某博客', 'https://blog.example/'], ['x:strong', 'Name Strong', 'https://x.com/Strong']]))
   expect(timeline).toHaveBeenCalledWith('Strong')
