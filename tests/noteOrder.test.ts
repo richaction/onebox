@@ -84,3 +84,50 @@ it('puts the workspace folders in an order of their own, the same on every compu
     await vi.waitFor(() => { flush(); expect(names()).toEqual(['Studio', 'Reader', 'Inbox']) })
   } finally { dispose() }
 })
+
+it('opens and closes folders as they were left last on another computer', async () => {
+  const [root, studio] = ['/cloud/Reader', '/cloud/Studio']
+  const folder = (path: string) => ({ path, name: path.split('/').at(-1)!, directory: true, markdown: false })
+  const there = new Map([[root, [folder(root + '/X'), folder(root + '/Y')]], [studio, []], [root + '/X', []], [root + '/Y', []]])
+  localStorage.setItem('onebox:workspace-expanded:' + root, JSON.stringify([root + '/X']))
+  vi.spyOn(desktopWorkspace, 'entries').mockImplementation(async (_root, path) => { const found = there.get(path); if (!found) throw new Error('missing'); return found })
+  vi.spyOn(noteOrder, 'enabled').mockReturnValue(true)
+  vi.spyOn(noteOrder, 'load').mockImplementation(async known => known)
+  vi.spyOn(noteOrder, 'save').mockResolvedValue()
+  const kept: Record<string, boolean> = {}
+  const opened = vi.spyOn(noteOrder, 'opened').mockImplementation(async known => { for (const [id, open] of Object.entries(known)) kept[id] ??= open; return { ...kept } })
+  const open = vi.spyOn(noteOrder, 'open').mockImplementation(async folders => { Object.assign(kept, folders) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const noop = vi.fn()
+  const dispose = render(() => createComponent(WorkspaceSidebar, { workspace: { root, entries: there.get(root)!, folders: [studio] }, visible: true, restoring: false, active: null, revision: 0,
+    onOpen: noop, onOpenFile: noop, onOpenWorkspace: noop, onRevealLocation: noop, onCreate: noop, onTrash: noop, onRename: noop, onMove: noop, onPaste: noop } as never), host)
+  const button = (path: string) => host.querySelector<HTMLElement>(`[data-workspace-entry="${path}"] .workspace-row-button`)!
+  const state = () => { flush(); return [root, root + '/X', root + '/Y', studio].map(path => button(path)?.getAttribute('aria-expanded') === 'true') }
+  const elsewhere = async (folders: Record<string, boolean>, expected: boolean[]) => {
+    Object.assign(kept, folders)
+    announceRestore()
+    await vi.waitFor(() => expect(state()).toEqual(expected))
+  }
+  try {
+    // How this window was left is taken in, and is not a new decision.
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ Reader: true, 'Reader/X': true, Studio: false }))
+    expect(state()).toEqual([true, true, false, false])
+    expect(open).not.toHaveBeenCalled()
+    afterUiEvent(() => button(root + '/X').click())
+    await vi.waitFor(() => expect(open.mock.calls).toEqual([[{ 'Reader/X': false }]]))
+    await elsewhere({ 'Reader/Y': true, Studio: true, 'Reader/Z': true }, [true, false, true, true])
+    await elsewhere({ 'Reader/Y': false, Studio: false }, [true, false, false, false])
+    // Nothing of this goes back as if it had been done here, and it is there after a restart.
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(localStorage.getItem('onebox:workspace-expanded:' + root)!)).toEqual([])
+    expect(localStorage.getItem('onebox:workspace-root-collapsed:' + studio)).toBe('true')
+    // A folder that had not arrived yet opens once it is there.
+    there.set(root + '/Z', [])
+    announceRestore()
+    await vi.waitFor(() => { flush(); expect(JSON.parse(localStorage.getItem('onebox:workspace-expanded:' + root)!)).toEqual([root + '/Z']) })
+    await elsewhere({ Reader: false }, [false, false, false, false])
+    afterUiEvent(() => button(root).click())
+    await vi.waitFor(() => expect(open.mock.lastCall).toEqual([{ Reader: true }]))
+    expect(open).toHaveBeenCalledTimes(2)
+  } finally { dispose() }
+})

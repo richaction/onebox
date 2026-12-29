@@ -103,9 +103,10 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
             if other.version > VERSION { return Err("另一台电脑上的 Onebox 版本更新，请先升级这台".into()) }
             if !facts::valid(&other.facts) { continue }
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(sql)?;
-            let before = facts::values(&tx, "folder", "order").map_err(sql)?;
+            let sidebar = |db: &Connection| Ok((facts::values(db, "folder", "order")?, facts::values(db, "folder", "open")?));
+            let before = sidebar(&tx).map_err(sql)?;
             facts::merge(&tx, &other.facts).map_err(sql)?;
-            changed |= facts::values(&tx, "folder", "order").map_err(sql)? != before;
+            changed |= sidebar(&tx).map_err(sql)? != before;
             changed |= reader::follow_facts(&tx).map_err(sql)?;
             tx.commit().map_err(sql)?;
             (other.name, other.saved)
@@ -188,6 +189,24 @@ fn set_order(db: &mut Connection, folder: &str, names: &[String]) -> Result<()> 
     tx.commit()
 }
 
+type Opened = std::collections::BTreeMap<String, bool>;
+
+/// Which folders are open in the sidebar. `known` is taken in like the orders of a window.
+fn opened(db: &Connection, known: &Opened) -> Result<Opened> {
+    let kept = facts::values(db, "folder", "open")?;
+    for (folder, open) in known.iter().filter(|(folder, _)| !kept.contains_key(*folder)) {
+        facts::set(db, "folder", folder, "open", 0, if *open { "1" } else { "0" })?;
+    }
+    Ok(facts::values(db, "folder", "open")?.into_iter().map(|(folder, open)| (folder, open == "1")).collect())
+}
+
+fn set_opened(db: &mut Connection, folders: &Opened) -> Result<()> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let at = facts::now(&tx)?;
+    for (folder, open) in folders { facts::set(&tx, "folder", folder, "open", at, if *open { "1" } else { "0" })? }
+    tx.commit()
+}
+
 fn fits(folder: &str, names: &[String]) -> bool {
     !folder.is_empty() && folder.len() <= 4000 && names.len() <= 5000 && names.iter().map(String::len).sum::<usize>() <= 900_000
 }
@@ -205,6 +224,22 @@ pub async fn note_order_set(webview: Webview, folder: String, names: Vec<String>
     with_stores(webview, move |db, _| {
         if !fits(&folder, &names) { return Err("Invalid order".into()) }
         set_order(db, &folder, &names).map(|()| Value::Null).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn note_folders(webview: Webview, known: Opened) -> Reply {
+    with_stores(webview, move |db, _| {
+        let known = known.into_iter().filter(|(folder, _)| fits(folder, &[])).collect();
+        opened(db, &known).map(|opened| json!(opened)).map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
+pub async fn note_folders_set(webview: Webview, folders: Opened) -> Reply {
+    with_stores(webview, move |db, _| {
+        if !folders.keys().all(|folder| fits(folder, &[])) { return Err("Invalid folder".into()) }
+        set_opened(db, &folders).map(|()| Value::Null).map_err(|e| e.to_string())
     }).await
 }
 
@@ -446,6 +481,35 @@ mod tests {
         let file = home.backup();
         work.restores(&file);
         assert_eq!(both(&home, &work), order(&["b", "c", "a"]));
+    }
+
+    #[test]
+    fn folders_open_and_close_on_every_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut home, mut work) = (Computer::new("home"), Computer::new("work"));
+        for computer in [&home, &work] { computer.joins(dir.path()) }
+        let folders = |list: &[(&str, bool)]| list.iter().map(|(name, open)| ((*name).to_owned(), *open)).collect::<Opened>();
+        let turn = |computer: &mut Computer, at: i64, name: &str, open: bool| { TEST_CLOCK.set(Some(at)); set_opened(&mut computer.db, &folders(&[(name, open)])).unwrap() };
+        let now = |computer: &Computer| opened(&computer.db, &Opened::new()).unwrap();
+        // What was open on either before is open on both.
+        opened(&home.db, &folders(&[("Reader", true), ("Reader/X", true)])).unwrap();
+        opened(&work.db, &folders(&[("Reader", false), ("Reader/Y", true)])).unwrap();
+        home.syncs(1);
+        work.syncs(2);
+        home.syncs(3);
+        assert_eq!(now(&home), folders(&[("Reader", true), ("Reader/X", true), ("Reader/Y", true)]));
+        assert_eq!(now(&home), now(&work));
+        // Different folders do not get in each other's way, and the same one goes by the last time.
+        turn(&mut home, 10, "Reader/X", false);
+        turn(&mut home, 11, "Reader/Y", false);
+        turn(&mut work, 12, "Reader/Y", true);
+        turn(&mut work, 13, "Reader", false);
+        home.syncs(14);
+        assert!(work.syncs(15) && home.syncs(16) && !work.syncs(17));
+        assert_eq!(now(&home), folders(&[("Reader", false), ("Reader/X", false), ("Reader/Y", true)]));
+        assert_eq!(now(&home), now(&work));
+        // A window that starts later does not undo it.
+        assert_eq!(opened(&home.db, &folders(&[("Reader/X", true)])).unwrap(), now(&work));
     }
 
     #[test]

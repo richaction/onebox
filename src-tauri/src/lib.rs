@@ -201,6 +201,8 @@ pub fn run() {
             reader_sync::reader_sync_folder,
             reader_sync::note_orders,
             reader_sync::note_order_set,
+            reader_sync::note_folders,
+            reader_sync::note_folders_set,
             news_backup::news_backup,
             news_backup::news_restore,
             ai::ai_account,

@@ -129,10 +129,13 @@ export default function WorkspaceSidebar(props: {
   const rememberExpanded = (path: string, open: boolean) => {
     try { localStorage.setItem(`onebox:workspace-root-collapsed:${path}`, String(!open)) } catch { /* Keep session state. */ }
   }
+  /** Which folders are open as the other computers know it, or will. A change from this is the reader's. */
+  const agreed = new Map<string, boolean>([[root, savedRootOpen(root, true)]])
   const [rootExpanded, setRootExpanded] = createSignal(savedRootOpen(root, true))
   const setRootOpen = (open: boolean) => {
     setRootExpanded(open)
     rememberExpanded(root, open)
+    if (agreed.get(root) !== open) decide([[root, open]])
   }
   const linked: WorkspaceEntry[] = (props.workspace?.folders ?? []).map(path => ({
     name: nameOf(path), path, directory: true, markdown: false,
@@ -161,8 +164,11 @@ export default function WorkspaceSidebar(props: {
     } catch { return undefined }
   })()
   const [expanded, setExpanded] = createSignal(new Set<string>(remembered))
+  for (const path of remembered ?? []) agreed.set(path, true)
   createEffect(expanded, (open) => {
     if (!root) return
+    const changes = [...new Set([...open, ...agreed.keys()])].filter((path) => path !== root && open.has(path) !== (agreed.get(path) ?? false))
+    if (changes.length) decide(changes.map((path) => [path, open.has(path)]))
     try { localStorage.setItem(expandedKey, JSON.stringify([...open].filter((path) => !isRoot(path)).slice(-300))) } catch { /* Keep session state. */ }
   }, { defer: true })
   const [dragged, setDragged] = createSignal<WorkspaceEntry>()
@@ -405,12 +411,16 @@ export default function WorkspaceSidebar(props: {
 
   onSettled(() => {
     for (const folder of linked) {
-      if (savedRootOpen(folder.path, false) || props.reveal === folder.path) expand(folder.path)
+      if (!savedRootOpen(folder.path, false) && props.reveal !== folder.path) continue
+      // As it was left, which is nothing new.
+      agreed.set(folder.path, savedRootOpen(folder.path, false))
+      expand(folder.path)
     }
     if (remembered?.length) void Promise.all(remembered.map((path) => load(path))).then(() => {
       if (disposed) return
       // Deleted or moved since.
       const gone = remembered.filter((path) => directories[path]?.error)
+      for (const path of gone) agreed.delete(path)
       if (gone.length) setExpanded((open) => new Set([...open].filter((path) => !gone.includes(path))))
     })
   })
@@ -571,10 +581,49 @@ export default function WorkspaceSidebar(props: {
       return updated
     })
   }
+  let decisions = 0
+  let deciding = Promise.resolve()
+  /** Passes on which folders the reader opened and closed. */
+  function decide(changes: [string, boolean][]) {
+    for (const [path, open] of changes) agreed.set(path, open)
+    if (!noteOrder.enabled()) return
+    const folders = Object.fromEntries(changes.flatMap(([path, open]) => { const id = folderId(rootPaths, path); return id ? [[id, open]] : [] }))
+    if (!Object.keys(folders).length) return
+    decisions++
+    deciding = deciding.then(() => noteOrder.open(folders)).catch(() => {})
+  }
+  /** Opens and closes what was opened and closed last on another computer. */
+  async function followFolders(): Promise<void> {
+    await deciding
+    const before = decisions
+    const isOpen = (path: string) => path === root ? untrack(rootExpanded) : untrack(expanded).has(path)
+    // The workspace folders are known either way, the others only when they are open.
+    const known = Object.fromEntries([...new Set([...rootPaths, ...untrack(expanded)])].flatMap((path) => { const id = folderId(rootPaths, path); return id ? [[id, isOpen(path)]] : [] }))
+    const kept = await noteOrder.opened(known).catch(() => undefined)
+    if (!kept || disposed) return
+    const wanted = Object.entries(kept).flatMap(([id, open]): [string, boolean][] => { const path = folderPath(rootPaths, id); return path && isOpen(path) !== open ? [[path, open]] : [] })
+    // A folder that is still on its way here opens once it is there.
+    await Promise.all(wanted.map(([path, open]) => open && path !== root ? load(path) : undefined))
+    if (disposed) return
+    if (decisions !== before) return followFolders()
+    const changes = wanted.filter(([path, open]) => !open || path === root || directories[path]?.entries)
+    if (!changes.length) return
+    for (const [path, open] of changes) {
+      agreed.set(path, open)
+      if (isRoot(path)) rememberExpanded(path, open)
+      if (path === root) setRootExpanded(open)
+    }
+    setExpanded((current) => {
+      const next = new Set(current)
+      for (const [path, open] of changes) if (path !== root) { if (open) next.add(path); else next.delete(path) }
+      return next
+    })
+  }
   onSettled(() => {
     if (!root || !noteOrder.enabled()) return
-    void followOrders()
-    return onRestore(() => void followOrders())
+    const follow = () => { void followOrders(); void followFolders() }
+    follow()
+    return onRestore(follow)
   })
 
   const keepRoots = (names: string[]) => {

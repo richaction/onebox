@@ -16,4 +16,8 @@ export const noteOrder = {
     clearTimeout(sharing)
     sharing = setTimeout(() => void readerSync.now(), 3000)
   },
+  /** Which folders are open, by the names of the folders. `known` is taken in as for the orders. */
+  opened: (known: Record<string, boolean>) => invoke<Record<string, boolean>>('note_folders', { known }),
+  /** Goes along with the next regular look at the other computers: folders are opened and closed all the time. */
+  open: (folders: Record<string, boolean>) => invoke<void>('note_folders_set', { folders }),
 }
