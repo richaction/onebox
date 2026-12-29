@@ -1408,7 +1408,18 @@ pub(crate) async fn download_video(
             };
             let poster = media
                 .cover
-                .and_then(|(file, ext)| import(&base, file, &format!("cover.{ext}")).ok())
+                .and_then(|(file, ext)| {
+                    let cut = scratch.join("cover.jpg");
+                    if media.cover_padded && crate::convert::unpad(file.path(), &cut) {
+                        return import(&base, checked_file(&cut).ok()?, "cover.jpg").ok();
+                    }
+                    import(&base, file, &format!("cover.{ext}")).ok()
+                })
+                .or_else(|| {
+                    let picture = scratch.join("frame.jpg");
+                    crate::convert::frame(&base.join(&attachment.href), &picture).then_some(())?;
+                    import(&base, checked_file(&picture).ok()?, "cover.jpg").ok()
+                })
                 .or_else(|| video_thumbnail(&base, &base.join(&attachment.href)))
                 .map(|v| v.href);
             Ok(VideoAttachment {
@@ -1598,7 +1609,7 @@ pub(crate) async fn video_cover(app: AppHandle, text: String) -> Result<Option<S
         .map_err(|e| e.to_string())?
 }
 
-/// The cover of a YouTube video and the sizes to choose from.
+/// The sizes a YouTube video can be downloaded in.
 #[tauri::command]
 pub(crate) async fn video_choices(text: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || onebox_video::video_choices(&text, &MediaProbe::default()))

@@ -400,8 +400,8 @@ it('lets the reader choose how sharp a YouTube video is before downloading it', 
   vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
   vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
   vi.spyOn(desktopAttachments, 'stageImages').mockResolvedValue(0)
-  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue(null)
-  const choices = vi.spyOn(desktopAttachments, 'videoChoices').mockResolvedValue({ cover: 'https://i.ytimg.com/vi/WqsgEsKzm00/hq720.jpg', usual: 480,
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue('https://i.ytimg.com/vi/WqsgEsKzm00/sddefault.jpg')
+  const choices = vi.spyOn(desktopAttachments, 'videoChoices').mockResolvedValue({ wide: true, usual: 480,
     sizes: [{ side: 480, bytes: 82_662_577 }, { side: 720, bytes: 334_761_867 }] })
   const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockImplementation(() => new Promise(() => {}))
   const picker = openVideoPicker()
@@ -413,6 +413,7 @@ it('lets the reader choose how sharp a YouTube video is before downloading it', 
   await vi.waitFor(() => expect(sizes.hidden).toBe(false))
   expect(options().map(option => [option.textContent, option.getAttribute('aria-checked')])).toEqual([['480p约 82.7 MB', 'true'], ['720p约 334.8 MB', 'false']])
   expect(choices).toHaveBeenCalledTimes(1)
+  await vi.waitFor(() => expect(picker.querySelector('.image-picker-preview')!.classList.contains('cover-padded')).toBe(true))
   // Another link does not keep the choice of the one before.
   options()[1].click()
   type('https://example.org/clip.mp4')
@@ -427,5 +428,5 @@ it('lets the reader choose how sharp a YouTube video is before downloading it', 
   expect(download.mock.calls[0][1]).toBe('https://youtu.be/WqsgEsKzm00')
   expect(download.mock.calls[0][4]).toBe(720)
   expect(options().every(option => option.disabled)).toBe(true)
-  expect(cover.mock.calls.flat()).not.toContain('https://youtu.be/WqsgEsKzm00')
+  expect(cover).toHaveBeenCalledWith('https://youtu.be/WqsgEsKzm00')
 })

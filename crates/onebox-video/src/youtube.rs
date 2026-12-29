@@ -124,15 +124,22 @@ fn player(id: &str, task: &dyn Task) -> Result<Value, String> {
     }
 }
 
-fn cover(player: &Value) -> Option<Url> {
-    player["videoDetails"]["thumbnail"]["thumbnails"].as_array()?.iter()
-        .max_by_key(|image| image["width"].as_u64())
-        .and_then(|image| Url::parse(image["url"].as_str()?).ok())
-        .filter(|url| url.host_str() == Some("i.ytimg.com"))
+/// The sharpest cover there is. YouTube's own answer often names only a tiny one. Not every video has the
+/// large ones, and the last two are always 4:3, with black bars around a wide picture.
+fn cover(id: &str, file: &mut File, task: &dyn Task) -> Option<Url> {
+    ["maxresdefault", "hq720", "sddefault", "hqdefault"].iter().find_map(|name| {
+        let url = Url::parse(&format!("https://i.ytimg.com/vi/{id}/{name}.jpg")).ok()?;
+        fetch(url.clone(), None, file, MAX_PAGE, task, false).ok()?;
+        prefix(file).ok()?.starts_with(&[255, 216, 255]).then_some(url)
+    })
 }
 
-pub(crate) fn preview(id: &str, task: &dyn Task) -> Result<Option<Url>, String> {
-    Ok(cover(&player(id, task)?))
+fn padded(cover: &Url, wide: bool) -> bool {
+    wide && ["/sddefault.jpg", "/hqdefault.jpg"].iter().any(|name| cover.path().ends_with(name))
+}
+
+pub(crate) fn preview(id: &str, file: &mut File, task: &dyn Task) -> Option<Url> {
+    cover(id, file, task)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +153,12 @@ struct Track {
     height: u64,
     /// The 720 of 720p. A wide film has fewer lines than its name says.
     side: u64,
+}
+
+impl Track {
+    fn wide(&self) -> bool {
+        self.width * 2 > self.height * 3
+    }
 }
 
 fn number(value: &Value) -> Option<u64> {
@@ -206,7 +219,7 @@ fn usual(found: &[Track], sound: u64) -> Option<&Track> {
         .or(found.last())
 }
 
-/// The cover, and what can be downloaded: how sharp, how large with its sound, and which one is taken unasked.
+/// What can be downloaded: how sharp, how large with its sound, and which one is taken unasked.
 pub(crate) fn choices(id: &str, task: &dyn Task) -> Result<Value, String> {
     let info = player(id, task)?;
     Ok(listed(&info))
@@ -219,7 +232,7 @@ fn listed(info: &Value) -> Value {
     // The tiniest versions only matter where there is nothing better.
     let sizes: Vec<_> = found.iter().filter(|row| row.side >= 360 || Some(row.side) == usual)
         .map(|row| json!({"side": row.side, "bytes": row.guess + sound})).collect();
-    json!({"cover": cover(info).map(String::from), "sizes": sizes, "usual": usual})
+    json!({"wide": found.last().is_some_and(Track::wide), "sizes": sizes, "usual": usual})
 }
 
 /// Reports one of the two files as part of the whole.
@@ -320,11 +333,8 @@ pub(crate) fn download(id: &str, side: Option<u64>, dir: &Path, task: &dyn Task)
         None => None,
     };
     // Covers are always landscape. An upright video gets one from its own picture instead.
-    let cover = cover(&info).filter(|_| picture.width >= picture.height).and_then(|url| {
-        let mut file = temp().ok()?;
-        fetch(url, None, file.as_file_mut(), MAX_PAGE, task, false).ok()?;
-        prefix(file.as_file_mut()).ok()?.starts_with(&[255, 216, 255]).then_some((file, "jpg"))
-    });
+    let mut image = temp()?;
+    let found = (picture.width >= picture.height).then(|| cover(id, image.as_file_mut(), task)).flatten();
     if task.cancelled() {
         return Err("已取消".into());
     }
@@ -334,7 +344,8 @@ pub(crate) fn download(id: &str, side: Option<u64>, dir: &Path, task: &dyn Task)
         audio,
         extension,
         title: info["videoDetails"]["title"].as_str().filter(|title| !title.is_empty()).unwrap_or("YouTube 视频").into(),
-        cover,
+        cover_padded: found.as_ref().is_some_and(|url| padded(url, picture.wide())),
+        cover: found.map(|_| (image, "jpg")),
     })
 }
 
@@ -382,7 +393,7 @@ mod tests {
         let offer = json!({"streamingData": {"adaptiveFormats": [
             row(1, avc, 305, json!({"width": 1280, "height": 536, "qualityLabel": "720p60"})), row(2, avc, 65, json!({"width": 854, "height": 480})),
             row(3, avc, 8, json!({"width": 256, "height": 144})), row(4, avc, 3000, json!({"width": 1920, "height": 1080})), row(5, aac, 14, json!({}))]}});
-        assert_eq!(listed(&offer), json!({"cover": null, "usual": 480, "sizes": [{"side": 480, "bytes": 79u64 << 20}, {"side": 720, "bytes": 319u64 << 20}]}));
+        assert_eq!(listed(&offer), json!({"wide": true, "usual": 480, "sizes": [{"side": 480, "bytes": 79u64 << 20}, {"side": 720, "bytes": 319u64 << 20}]}));
 
         let voices = json!({"streamingData": {"adaptiveFormats": [
             row(1, aac, 14, json!({"bitrate": 131, "audioTrack": {"id": "zh-Hant.4", "audioIsDefault": true}})),

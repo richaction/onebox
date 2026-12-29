@@ -318,6 +318,26 @@ pub(crate) fn encode_mp4(input: &Path, output: &Path, job: &dyn Job, subtitles: 
     Ok(())
 }
 
+/// Cuts the black bars off a 4:3 cover that holds a 16:9 picture.
+pub(crate) fn unpad(cover: &Path, output: &Path) -> bool {
+    still(cover, "crop=iw:iw*9/16", output)
+}
+
+/// A telling picture from the start of a video, as large as the video itself.
+pub(crate) fn frame(video: &Path, output: &Path) -> bool {
+    still(video, "thumbnail=60", output)
+}
+
+fn still(input: &Path, filter: &str, output: &Path) -> bool {
+    let Some(ffmpeg) = sidecar("ffmpeg") else { return false };
+    Command::new(ffmpeg)
+        .args(["-nostdin", "-v", "error", "-y", "-i"]).arg(input)
+        .args(["-an", "-vf", filter, "-frames:v", "1", "-pix_fmt", "yuvj420p", "-q:v", "2", "-update", "1", "-f", "image2", "-c:v", "mjpeg"]).arg(output)
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|made| made.status.success()) && output.metadata().is_ok_and(|file| file.len() > 0)
+}
+
 /// Puts a picture and a sound that were published apart into one MP4, both unchanged.
 pub(crate) fn join(video: &Path, audio: &Path, output: &Path) -> Result<(), String> {
     let ffmpeg = sidecar("ffmpeg").ok_or("缺少视频转换组件（ffmpeg），无法合并声音")?;
@@ -516,5 +536,12 @@ mod tests {
         println!("{found:?}");
         assert_eq!(found.streams.iter().map(|s| (s.codec.as_str(), s.video, s.audio)).collect::<Vec<_>>(), [("h264", true, false), ("aac", false, true)]);
         assert!(join(&audio, &video, &output).is_err());
+        // Its own picture stands in for a cover, and a cover loses its bars.
+        let (picture, cut) = (dir.path().join("frame.jpg"), dir.path().join("cut.jpg"));
+        assert!(frame(&output, &picture) && unpad(&picture, &cut));
+        let size = found.streams[0].size.unwrap();
+        assert_eq!(probe(&ffmpeg, &picture).unwrap().streams[0].size, Some(size));
+        assert_eq!(probe(&ffmpeg, &cut).unwrap().streams[0].size.unwrap().0, size.0);
+        assert!(!frame(&audio, &cut.with_extension("none")));
     }
 }

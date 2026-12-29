@@ -31,6 +31,8 @@ pub struct Media {
     pub extension: &'static str,
     pub title: String,
     pub cover: Option<(NamedTempFile, &'static str)>,
+    /// The cover is 4:3 with black bars above and below a 16:9 picture.
+    pub cover_padded: bool,
 }
 
 pub trait Task {
@@ -526,14 +528,14 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
     } else if douyin(&url) {
         douyin_source(url, &mut file, task, false)?.0.cover
     } else if let Some(id) = youtube::video(&url)? {
-        youtube::preview(&id, task)?
+        youtube::preview(&id, &mut file, task)
     } else {
         None
     };
     Ok(cover.map(String::from))
 }
 
-/// The cover and the sizes a video comes in, where its site offers several.
+/// The sizes a video comes in, where its site offers several.
 pub fn video_choices(text: &str, task: &dyn Task) -> Result<Value, String> {
     let id = youtube::video(&share_url(text)?)?.ok_or("请使用单个 YouTube 视频的链接")?;
     youtube::choices(&id, task)
@@ -623,6 +625,7 @@ pub fn download_sized(text: &str, side: Option<u64>, dir: &Path, task: &dyn Task
         extension,
         title: source.title,
         cover,
+        cover_padded: false,
     })
 }
 
@@ -722,9 +725,9 @@ mod tests {
             println!("choices · {choices}");
         }
         println!(
-            "cover address={} · cover file={} · separate sound={}",
-            video_cover(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap().is_some(),
-            media.cover.is_some(),
+            "cover address={:?} · cover file={} bytes · separate sound={}",
+            video_cover(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap(),
+            media.cover.as_ref().map_or(0, |(file, _)| file.as_file().metadata().unwrap().len()),
             media.audio.is_some(),
         );
         println!(

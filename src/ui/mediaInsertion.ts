@@ -456,13 +456,22 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         timer = setTimeout(async () => {
           if (!active()) return
           try {
-            const choices = youTubeVideo(link) ? await desktopAttachments.videoChoices(link) : undefined
-            const cover = choices ? choices.cover : await desktopAttachments.videoCover(link)
+            const finding = desktopAttachments.videoCover(link)
+            let padded = false
+            if (youTubeVideo(link)) {
+              finding.catch(() => { /* Reported below, unless the video itself is not there. */ })
+              const choices = await desktopAttachments.videoChoices(link)
+              if (!active()) return
+              offer(choices)
+              padded = choices.wide
+            }
+            const cover = await finding
             if (!active()) return
-            offer(choices)
             if (!cover) return failed(t('No video cover available'))
             if (new URL(cover).pathname.startsWith('/tweet_video_thumb/')) showType(t('Animated image'))
             else showType(t('Video'))
+            // Smaller covers of a wide video come with black bars, which are cut off when it is inserted.
+            preview.element.classList.toggle('cover-padded', padded && /\/(?:sd|hq)default\.jpg$/u.test(cover))
             preview.load(cover, undefined, (step, detail) =>
               failed(step === 'download' ? t('Cover download failed') : t('Could not display cover'), detail))
           } catch (error) {

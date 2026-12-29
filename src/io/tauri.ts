@@ -180,7 +180,7 @@ export type StageEvent =
 /** `step` is [done, total] when a multi-file job moves to its next file. */
 export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
 /** `side` is the 720 of 720p. `usual` is the one taken when nothing is chosen. */
-export interface VideoChoices { cover: string | null; sizes: { side: number; bytes: number }[]; usual: number | null }
+export interface VideoChoices { wide: boolean; sizes: { side: number; bytes: number }[]; usual: number | null }
 
 /** What is known about an image or video file. Sizes in pixels are as it is seen. */
 export interface MediaDetails {

@@ -3701,6 +3701,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   display: block; width: auto; height: auto; max-width: 100%; max-height: min(216px, 36dvh);
   margin-inline: auto; border-radius: 6px; object-fit: contain;
 }
+.image-picker-preview.cover-padded img { height: min(216px, 36dvh); aspect-ratio: 16 / 9; object-fit: cover; }
 /* Image picking tray */
 .ob-dialog.image-tray { width: min(860px, calc(100vw - 32px)); }
 .image-tray .ob-dialog-body { position: relative; gap: 10px; }
