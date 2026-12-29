@@ -219,7 +219,6 @@ export const zhCN = {
   'Open in sidebar browser (⌘ + click)': '在侧栏浏览器打开（⌘ + 点击）',
   'Could not render equation image': '无法生成公式图片',
   'Code': '代码',
-  'List': '列表',
   'Footnote': '脚注',
   'Chart': '图表',
   'Video': '视频',

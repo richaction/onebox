@@ -14,7 +14,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onSe
 import { Portal } from '@solidjs/web'
 import { mediaTargetAt, type MenuPanel, type MediaResource, type MediaTarget } from '../core/attachmentLinks'
 import {
-  blockCommands, chartCommands, dividerCommand, headingCommands, listCommands, otherBlockCommands, paragraphCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
+  blockCommands, chartCommands, dividerCommand, insertCommands, mermaidCommand, slashTrigger, tableCommands,
   endOfDocument, type CommandItem, type MenuItem,
 } from '../core/blockCommands'
 import { createEditor, type EditorHandle } from '../core/editor'
@@ -61,9 +61,7 @@ const addLinkAction: Action = { label: t('Add link…'), search: '添加链接 �
 const formatActions: readonly Action[] = inlineFormatMarks.map(({ name, symbol, mark, shortcut }) =>
   ({ label: name, search: name, icon: symbol, mark, shortcut }))
 const chartsAction: Submenu = { label: t('ECharts chart'), search: '数据图表 chart', icon: 'charts', children: chartCommands }
-const listsAction: Submenu = { label: t('List'), search: 'list', icon: '☷', children: listCommands }
-const compactBlocks = [paragraphCommand, ...headingCommands, listsAction, ...otherBlockCommands, dividerCommand]
-const searchBlocks = [...blockCommands, dividerCommand]
+const blocks = [...blockCommands, dividerCommand]
 const openMediaAction: Action = { label: t('Open'), search: '', icon: '↗', mediaAction: 'open' }
 const copyMediaAction: Action = { label: t('Copy'), search: '', icon: 'copy', mediaAction: 'copy' }
 const cutMediaAction: Action = { label: t('Cut'), search: '', icon: 'cut', mediaAction: 'cut' }
@@ -287,7 +285,7 @@ export default function EditorShell(props: {
     const sections: [string, readonly Action[], ('inline' | 'bare')?][] = current.inTable
       ? [[t('Table actions'), tableCommands]]
       : [
-        [t('Convert block'), search ? searchBlocks : compactBlocks],
+        [t('Convert block'), blocks],
         [t('Charts, math and attachments'), [mermaidCommand, chartsAction, ...otherInserts, ...(props.onInsertAttachment ? otherAttachments : [])]],
       ]
     const { selection, contextMenu } = current
