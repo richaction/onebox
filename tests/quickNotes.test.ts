@@ -3,7 +3,7 @@ import { render } from '@solidjs/web'
 import type { Editor } from '@tiptap/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
-import { quickNoteName, quickNotes } from '../src/io/quickNotes'
+import { quickNotes } from '../src/io/quickNotes'
 import { desktopDocuments, desktopWorkspace } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
 
@@ -25,15 +25,6 @@ afterEach(() => { cleanup(); cleanup = () => {}; vi.restoreAllMocks(); native.ca
 
 const paragraph = (text: string) => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] })
 
-it('takes the name from the first line with words', () => {
-  expect(quickNoteName([paragraph(''), { type: 'heading', content: [{ type: 'text', text: '周五：和设计对一下 ' }, { type: 'text', text: '导出?' }] }])).toBe('周五：和设计对一下 导出')
-  expect(quickNoteName([{ type: 'bulletList', content: [{ type: 'listItem', content: [paragraph('买牛奶')] }, { type: 'listItem', content: [paragraph('取快递')] }] }])).toBe('买牛奶')
-  expect(quickNoteName([paragraph('长'.repeat(50))])).toBe('长'.repeat(30))
-  expect(quickNoteName([paragraph('Talk to the design team about exporting')])).toBe('Talk to the design team about')
-  expect(quickNoteName([paragraph('https://www.example.com/a/b')])).toBe('example.com a b')
-  expect(quickNoteName([paragraph(''), { type: 'image', attrs: { src: 'a.png' } }])).toBe('')
-})
-
 async function open() {
   const root = '/notes/Inbox'
   const plan = { name: 'plan.md', path: root + '/plan.md', markdown: true, directory: false }
@@ -52,12 +43,7 @@ async function open() {
   vi.spyOn(desktopWorkspace, 'restoreRoot').mockResolvedValue({ root, entries: [plan] })
   vi.spyOn(desktopWorkspace, 'entries').mockResolvedValue([plan])
   vi.spyOn(desktopWorkspace, 'watchDirectories').mockResolvedValue(async () => {})
-  vi.spyOn(desktopWorkspace, 'rename').mockImplementation(async (_root, source, stem, activeDocument) => {
-    const destination = source.slice(0, source.lastIndexOf('/') + 1) + stem + '.md'
-    disk.set(destination, disk.get(source)!)
-    disk.delete(source)
-    return { destination, activeDocument, activeDocumentChanged: false }
-  })
+  const rename = vi.spyOn(desktopWorkspace, 'rename')
   vi.spyOn(desktopDocuments, 'open').mockImplementation(async path => {
     const blocks = disk.get(path)!.split('\n\n').map(paragraph)
     return { id: 1, total: blocks.length, readonly: false, version: disk.get(path)!, blocks }
@@ -76,7 +62,7 @@ async function open() {
     expect(page().getAttribute('contenteditable')).toBe('true')
   })
   const names = () => [...disk.keys()].map(path => path.slice(root.length + 1)).filter(name => name !== 'plan.md')
-  return { disk, names, page, editable,
+  return { names, rename,
     newNote: async () => {
       afterUiEvent(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true, bubbles: true, cancelable: true })))
       await editable('')
@@ -85,24 +71,24 @@ async function open() {
     leave: async () => { afterUiEvent(() => row()!.click()); await editable('计划') } }
 }
 
-it('starts a note with the time as its name, and names it once the reader leaves', async () => {
-  const { names, newNote, write, leave } = await open()
+it('names a new note after the time, and leaves the name to the reader', async () => {
+  const { names, rename, newNote, write, leave } = await open()
   await newNote()
-  expect(names()).toEqual([expect.stringMatching(/^\d{4}-\d\d-\d\d\/\d\d-\d\d\.md$/)])
+  expect(names()).toEqual([expect.stringMatching(/^\d{4}-\d\d-\d\d\/新笔记_\d\d_\d\d\.md$/)])
   // Nothing is written yet, so the same note is used.
   await newNote()
   expect(names()).toHaveLength(1)
+  const [first] = names()
   write('周五和设计对一下导出')
   await leave()
-  const day = new Date().toLocaleDateString('sv')
-  await vi.waitFor(() => expect(names()).toEqual([`${day}/周五和设计对一下导出.md`]))
-  expect(quickNotes.waiting(null)).toEqual([])
-  // The next one begins with the same words, and the one after stays empty.
+  await vi.waitFor(() => expect(quickNotes.waiting(null)).toEqual([]))
+  expect(names()).toEqual([first])
+  // Another one stays empty and goes away.
   await newNote()
-  write('周五和设计对一下导出')
-  await newNote()
+  expect(names()).toHaveLength(2)
   await leave()
-  await vi.waitFor(() => expect(names()).toEqual([`${day}/周五和设计对一下导出.md`, `${day}/周五和设计对一下导出 2.md`]))
+  await vi.waitFor(() => expect(names()).toEqual([first]))
+  expect(rename).not.toHaveBeenCalled()
 })
 
 it('leaves a note alone that the reader named or moved', () => {

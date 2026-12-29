@@ -1086,6 +1086,7 @@ export const zhCN = {
   'Check assets…': '附件检查…',
   'New file…': '新建文件…',
   'New note': '新建笔记',
+  'New note_{0}_{1}': '新笔记_{0}_{1}',
   'Add a folder to the workspace first.': '请先添加一个工作区文件夹。',
   'New folder…': '新建文件夹…',
   'Import files here…': '导入文件到此处…',

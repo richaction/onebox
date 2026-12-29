@@ -774,7 +774,7 @@ export default function App() {
     }
   }
 
-  /** Opens a document. A quick note that is left this way gets its name. */
+  /** Opens a document. An empty quick note that is left this way goes away. */
   const readDocument = async (editor: EditorHandle, picked: string, reveal = true) => {
     const opened = await loadDocument(editor, picked, reveal)
     if (opened) await settleQuickNotes()
@@ -787,16 +787,10 @@ export default function App() {
       // The answer of the AI is on its way to this path.
       if (!root || aiWorking().includes(note)) continue
       try {
-        const result = await quickNotes.settle(root, note, path())
-        if (!result) continue
-        if (result.destination) {
-          const history = aiHistoryByDocument.get(note)
-          if (history) aiHistoryByDocument.set(result.destination, history)
-          relocateOpenPaths(note, result.destination, false, null)
-          if (workspaceReveal() === note) setWorkspaceReveal(undefined)
-        } else setLinkHistory(history => history.filter(link => link.source !== note && link.target !== note))
+        if (!await quickNotes.settle(root, note)) continue
+        setLinkHistory(history => history.filter(link => link.source !== note && link.target !== note))
         refreshWorkspace()
-      } catch (error) { console.warn('Quick note keeps its name', error) }
+      } catch (error) { console.warn('Empty quick note stays', error) }
     }
   }
 
