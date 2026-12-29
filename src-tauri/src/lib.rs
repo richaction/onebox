@@ -233,6 +233,7 @@ pub fn run() {
             attachments::download_x_article,
             attachments::x_post_photos,
             attachments::video_cover,
+            attachments::video_choices,
             attachments::public_x_post,
             attachments::x_author,
             attachments::x_playback,

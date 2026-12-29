@@ -533,10 +533,21 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
     Ok(cover.map(String::from))
 }
 
+/// The cover and the sizes a video comes in, where its site offers several.
+pub fn video_choices(text: &str, task: &dyn Task) -> Result<Value, String> {
+    let id = youtube::video(&share_url(text)?)?.ok_or("请使用单个 YouTube 视频的链接")?;
+    youtube::choices(&id, task)
+}
+
 pub fn download(text: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
+    download_sized(text, None, dir, task)
+}
+
+/// `side` is the 720 of 720p, for sites that offer several. Elsewhere it changes nothing.
+pub fn download_sized(text: &str, side: Option<u64>, dir: &Path, task: &dyn Task) -> Result<Media, String> {
     let url = share_url(text)?;
     if let Some(id) = youtube::video(&url)? {
-        return youtube::download(&id, dir, task);
+        return youtube::download(&id, side, dir, task);
     }
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let mut file = temp()?;
@@ -700,12 +711,16 @@ mod tests {
             let preview = x_playback(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap();
             println!("{} playback URLs, still={}", preview["urls"].as_array().unwrap().len(), preview["still"].is_string());
         }
-        let media = download(
+        let media = download_sized(
             &sample,
+            std::env::var("ONEBOX_TEST_VIDEO_SIDE").ok().and_then(|side| side.parse().ok()),
             dir.path(),
             &Probe(std::env::var("HTTPS_PROXY").ok()),
         )
         .unwrap();
+        if let Ok(choices) = video_choices(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())) {
+            println!("choices · {choices}");
+        }
         println!(
             "cover address={} · cover file={} · separate sound={}",
             video_cover(&sample, &Probe(std::env::var("HTTPS_PROXY").ok())).unwrap().is_some(),

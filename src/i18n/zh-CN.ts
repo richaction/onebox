@@ -1096,6 +1096,7 @@ export const zhCN = {
   'Delete…': '删除…',
   'Properties': '属性',
   'Type': '类型',
+  'about {0}': '约 {0}',
   'File size': '大小',
   'Resolution': '分辨率',
   'Length': '时长',

@@ -179,6 +179,9 @@ export type StageEvent =
 
 /** `step` is [done, total] when a multi-file job moves to its next file. */
 export interface DownloadProgress { bytes: number; total?: number; step?: [number, number] }
+/** `side` is the 720 of 720p. `usual` is the one taken when nothing is chosen. */
+export interface VideoChoices { cover: string | null; sizes: { side: number; bytes: number }[]; usual: number | null }
+
 /** What is known about an image or video file. Sizes in pixels are as it is seen. */
 export interface MediaDetails {
   name: string; path: string; bytes: number; created?: number | null; width?: number | null; height?: number | null
@@ -197,12 +200,13 @@ export const desktopAttachments = {
   /** Imports a local video; formats WebKit cannot play are converted to MP4, reporting progress 0–1. */
   localVideo: (document: string, source: string, id: string, onProgress: (fraction: number) => void = () => {}) =>
     invoke<VideoAttachment>('import_video', { document, source, id, updates: new Channel(onProgress) }),
-  downloadVideo: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void) =>
-    invoke<VideoAttachment>('download_video', { document, text, id, updates: new Channel(onProgress) }),
+  downloadVideo: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, side?: number) =>
+    invoke<VideoAttachment>('download_video', { document, text, side, id, updates: new Channel(onProgress) }),
   downloadImages: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
     invoke<Attachment[]>('download_images', { document, text, id, references, updates: new Channel(onProgress) }),
   downloadXArticle: (document: string, text: string, id: string, onProgress: (progress: DownloadProgress) => void, references: ImageReferences) =>
     invoke<XArticle>('download_x_article', { document, text, id, references, updates: new Channel(onProgress) }),
+  videoChoices: (text: string) => invoke<VideoChoices>('video_choices', { text }),
   videoCover: (text: string) => invoke<string | null>('video_cover', { text }),
   /** Photo count of an X post link, or null for other links. `selected` is the `/photo/n` number. */
   xPostPhotos: (text: string) => invoke<{ total: number; selected: number | null; initialIndex: number | null; thumbnail?: string | null } | null>('x_post_photos', { text }),

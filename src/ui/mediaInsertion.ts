@@ -5,7 +5,7 @@ import type { Editor, JSONContent, Range } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { open } from '@tauri-apps/plugin-dialog'
-import { desktopAttachments, type DownloadProgress } from '../io/tauri'
+import { desktopAttachments, type DownloadProgress, type VideoChoices } from '../io/tauri'
 import { withEditorScrollPreserved } from '../core/editorScroll'
 import { blockInsertionRange, endOfDocument, insertAttachmentBlocks } from '../core/blockCommands'
 import { documentImageReferences } from '../core/attachmentLinks'
@@ -15,6 +15,7 @@ import { xArticleContent, xArticleImages } from '../core/xArticle'
 import { createDialog, dialogButton, dialogField, icon } from './dialogKit'
 import { openImageTray } from './imageTray'
 import { imagePickerPreview } from './imagePickerPreview'
+import { fileSize } from './mediaDetails'
 
 interface Anchor extends Range { id: string }
 type MediaKind = 'image' | 'video' | 'article'
@@ -39,7 +40,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
   const label = isImage ? t('Image') : isArticle ? t('Article') : t('Video')
   /** Shown after insertion, e.g. how many article parts were kept as plain text. */
   let notice = ''
-  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; local?: string; files?: string[]; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
+  type ImportJob = { id: string; path: string; append: boolean; animated?: boolean; caption?: string; text?: string; side?: number; local?: string; files?: string[]; content?: JSONContent[]; checkedDoc?: typeof editor.state.doc; images?: string[]; staged?: boolean; cachedStage?: string }
   let current: ImportJob | undefined
   let dialog: HTMLDialogElement | undefined
   let sequence = 0
@@ -221,7 +222,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       } else {
         const video = job.local ? await desktopAttachments.localVideo(job.path, job.local, job.id, (fraction) => {
           if (sequence === attempt) message.textContent = t('Converting to MP4 ') + Math.floor(fraction * 100) + '%'
-        }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress)
+        }) : await desktopAttachments.downloadVideo(job.path, job.text!, job.id, progress, job.side)
         job.animated = video.animated
         job.content = [videoParagraph({
           ...video, caption: !!job.caption, name: job.caption || (video.poster ? '' : video.name),
@@ -327,6 +328,34 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
     extra.append(summary, caption.field)
     extra.ontoggle = () => { if (extra.open) caption.input.focus() }
     caption.input.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit(input.value) }
+    // A video that comes in several sizes. The larger ones take long, and fill a cloud drive.
+    const sizes = document.createElement('div')
+    sizes.className = 'gallery-segment video-sizes'
+    sizes.setAttribute('role', 'radiogroup')
+    sizes.setAttribute('aria-label', t('Resolution'))
+    sizes.hidden = true
+    const offer = (choices?: VideoChoices) => {
+      job.side = undefined
+      sizes.replaceChildren()
+      sizes.hidden = !choices || choices.sizes.length < 2
+      if (!choices || sizes.hidden) return
+      const mark = (side: number) => {
+        job.side = side
+        for (const option of sizes.querySelectorAll('button')) option.setAttribute('aria-checked', String(option.value === String(side)))
+      }
+      for (const { side, bytes } of choices.sizes) {
+        const option = document.createElement('button')
+        option.type = 'button'
+        option.value = String(side)
+        option.setAttribute('role', 'radio')
+        const size = document.createElement('small')
+        size.textContent = t('about {0}', fileSize(bytes))
+        option.append(side + 'p', size)
+        option.onclick = () => mark(side)
+        sizes.append(option)
+      }
+      mark(choices.usual ?? choices.sizes[0].side)
+    }
     const submit = (value: string) => {
       if (current !== job || input.disabled || confirm.disabled) return
       if (job.files) {
@@ -346,6 +375,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       original.remove()
       input.disabled = true
       local.disabled = true
+      for (const option of sizes.querySelectorAll('button')) option.disabled = true
       if (link && link === trayFor) { void pick(link, initialIndex); return }
       // A direct-link preview contains the original; X previews use a smaller CDN rendition.
       if (isImage && link && !xPhotoPost(link) && !xMotionCandidate(link)) job.cachedStage = preview?.takeReady()
@@ -374,6 +404,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       extra.hidden = isImage && !xMotionCandidate(sharedHttpsLink(input.value))
       const id = ++probe
       preview?.clear()
+      offer()
       clearTimeout(timer)
       all.style.display = 'none'
       trayFor = undefined
@@ -425,8 +456,10 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
         timer = setTimeout(async () => {
           if (!active()) return
           try {
-            const cover = await desktopAttachments.videoCover(link)
+            const choices = youTubeVideo(link) ? await desktopAttachments.videoChoices(link) : undefined
+            const cover = choices ? choices.cover : await desktopAttachments.videoCover(link)
             if (!active()) return
+            offer(choices)
             if (!cover) return failed(t('No video cover available'))
             if (new URL(cover).pathname.startsWith('/tweet_video_thumb/')) showType(t('Animated image'))
             else showType(t('Video'))
@@ -541,7 +574,7 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       }
     }
     if (isArticle) body.append(field)
-    else if (preview) body.append(field, preview.element, separator, local)
+    else if (preview) body.append(field, preview.element, sizes, separator, local)
     else body.append(field, separator, local)
     if (!isArticle) body.append(extra)
     footer.append(dialogButton(t('Cancel'), finish), all, confirm)

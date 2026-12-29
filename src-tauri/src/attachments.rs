@@ -1381,6 +1381,7 @@ pub(crate) async fn download_video(
     app: AppHandle,
     document: String,
     text: String,
+    side: Option<u64>,
     id: String,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<VideoAttachment, String> {
@@ -1391,7 +1392,7 @@ pub(crate) async fn download_video(
         id,
         updates,
         move |document, scratch, task| {
-            let media = with_x_session(&session, &text, task, || onebox_video::download(&text, scratch, task))?;
+            let media = with_x_session(&session, &text, task, || onebox_video::download_sized(&text, side, scratch, task))?;
             let joined = match &media.audio {
                 Some(audio) => {
                     let path = scratch.join("joined.mp4");
@@ -1593,6 +1594,14 @@ pub(crate) async fn video_cover(app: AppHandle, text: String) -> Result<Option<S
         let task = MediaProbe::default();
         with_x_session(&app, &text, &task, || onebox_video::video_cover(&text, &task))
     })
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The cover of a YouTube video and the sizes to choose from.
+#[tauri::command]
+pub(crate) async fn video_choices(text: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || onebox_video::video_choices(&text, &MediaProbe::default()))
         .await
         .map_err(|e| e.to_string())?
 }

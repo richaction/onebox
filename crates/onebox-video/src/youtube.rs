@@ -144,6 +144,8 @@ struct Track {
     guess: u64,
     width: u64,
     height: u64,
+    /// The 720 of 720p. A wide film has fewer lines than its name says.
+    side: u64,
 }
 
 fn number(value: &Value) -> Option<u64> {
@@ -161,13 +163,16 @@ fn track(format: &Value) -> Option<Track> {
     }
     let size = number(&format["contentLength"]).filter(|size| *size > 0);
     let guess = number(&format["bitrate"]).unwrap_or(0) * number(&format["approxDurationMs"]).unwrap_or(0) / 8000;
+    let (width, height) = (number(&format["width"]).unwrap_or(0), number(&format["height"]).unwrap_or(0));
+    let side = format["qualityLabel"].as_str().and_then(|label| label.split('p').next()?.parse().ok()).unwrap_or(width.min(height));
     Some(Track {
         url,
         key: format!("{} {} {}", format["itag"], format["audioTrack"]["id"], format["contentLength"]),
         size,
         guess: size.unwrap_or(guess),
-        width: number(&format["width"]).unwrap_or(0),
-        height: number(&format["height"]).unwrap_or(0),
+        width,
+        height,
+        side,
     })
 }
 
@@ -185,14 +190,36 @@ fn sound(player: &Value) -> Option<Track> {
     }).max_by_key(|(order, _)| *order).map(|(_, track)| track)
 }
 
-/// H.264, which every Mac plays. Up to 1080p, as sharp as the comfortable size allows but not blurred to fit it.
-fn picture(player: &Value, sound: u64) -> Option<Track> {
+/// H.264, which every Mac plays, up to 1080p. One track for each sharpness, the least sharp first.
+fn pictures(player: &Value, sound: u64) -> Vec<Track> {
     let mut found: Vec<_> = formats(player, "video/mp4; codecs=\"avc1").filter_map(track)
-        .filter(|row| row.width.min(row.height) <= 1080 && row.guess + sound <= MAX_VIDEO).collect();
-    found.sort_by_key(|row| (row.width * row.height, row.guess));
-    found.iter().rev().find(|row| row.guess + sound <= COMFORTABLE && row.width.min(row.height) >= 360)
-        .or_else(|| found.iter().find(|row| row.width.min(row.height) >= 360))
-        .or(found.last()).cloned()
+        .filter(|row| row.side <= 1080 && row.guess + sound <= MAX_VIDEO).collect();
+    found.sort_by_key(|row| (row.side, std::cmp::Reverse(row.guess)));
+    found.dedup_by_key(|row| row.side);
+    found
+}
+
+/// As sharp as the comfortable size allows, but not blurred to fit it.
+fn usual(found: &[Track], sound: u64) -> Option<&Track> {
+    found.iter().rev().find(|row| row.guess + sound <= COMFORTABLE && row.side >= 360)
+        .or_else(|| found.iter().find(|row| row.side >= 360))
+        .or(found.last())
+}
+
+/// The cover, and what can be downloaded: how sharp, how large with its sound, and which one is taken unasked.
+pub(crate) fn choices(id: &str, task: &dyn Task) -> Result<Value, String> {
+    let info = player(id, task)?;
+    Ok(listed(&info))
+}
+
+fn listed(info: &Value) -> Value {
+    let sound = sound(info).map_or(0, |track| track.guess);
+    let found = pictures(info, sound);
+    let usual = usual(&found, sound).map(|track| track.side);
+    // The tiniest versions only matter where there is nothing better.
+    let sizes: Vec<_> = found.iter().filter(|row| row.side >= 360 || Some(row.side) == usual)
+        .map(|row| json!({"side": row.side, "bytes": row.guess + sound})).collect();
+    json!({"cover": cover(info).map(String::from), "sizes": sizes, "usual": usual})
 }
 
 /// Reports one of the two files as part of the whole.
@@ -268,12 +295,13 @@ fn save(track: &Track, file: &mut File, before: u64, total: u64, task: &dyn Task
     Ok(done)
 }
 
-pub(crate) fn download(id: &str, dir: &Path, task: &dyn Task) -> Result<Media, String> {
+pub(crate) fn download(id: &str, side: Option<u64>, dir: &Path, task: &dyn Task) -> Result<Media, String> {
     let temp = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
     let info = player(id, task)?;
     let sound = sound(&info);
     let sound_size = sound.as_ref().map_or(0, |track| track.guess);
-    let picture = picture(&info, sound_size).ok_or("这个 YouTube 视频没有可下载的版本，或超过 1 GB")?;
+    let found = pictures(&info, sound_size);
+    let picture = found.iter().find(|track| Some(track.side) == side).or_else(|| usual(&found, sound_size)).cloned().ok_or("这个 YouTube 视频没有可下载的版本，或超过 1 GB")?;
     let total = picture.guess + sound_size;
     let again = |old: &Track, audio: bool| {
         let info = player(id, task)?;
@@ -342,13 +370,19 @@ mod tests {
         let aac = "audio/mp4; codecs=\"mp4a.40.2\"";
         let sizes = |list: &[(u64, u64)]| json!({"streamingData": {"adaptiveFormats": list.iter()
             .map(|(side, size)| row(*side as u32, avc, *size, json!({"width": side * 2, "height": side}))).collect::<Vec<_>>()}});
-        let side = |list: &[(u64, u64)]| picture(&sizes(list), 14 << 20).map(|track| track.height);
+        let side = |list: &[(u64, u64)]| usual(&pictures(&sizes(list), 14 << 20), 14 << 20).map(|track| track.height);
         assert_eq!(side(&[(2160, 90), (1080, 80), (720, 40), (480, 20)]), Some(1080));
         assert_eq!(side(&[(1080, 560), (720, 305), (480, 65), (360, 38)]), Some(480));
         // A long video is not blurred beyond use, only what is tiny anyway stays tiny.
         assert_eq!(side(&[(1080, 2000), (480, 700), (360, 400), (240, 180)]), Some(360));
         assert_eq!(side(&[(240, 3), (144, 1)]), Some(240));
         assert_eq!(side(&[(360, 3000)]), None);
+
+        // What is offered, with the sound counted in. A wide film goes by its name.
+        let offer = json!({"streamingData": {"adaptiveFormats": [
+            row(1, avc, 305, json!({"width": 1280, "height": 536, "qualityLabel": "720p60"})), row(2, avc, 65, json!({"width": 854, "height": 480})),
+            row(3, avc, 8, json!({"width": 256, "height": 144})), row(4, avc, 3000, json!({"width": 1920, "height": 1080})), row(5, aac, 14, json!({}))]}});
+        assert_eq!(listed(&offer), json!({"cover": null, "usual": 480, "sizes": [{"side": 480, "bytes": 79u64 << 20}, {"side": 720, "bytes": 319u64 << 20}]}));
 
         let voices = json!({"streamingData": {"adaptiveFormats": [
             row(1, aac, 14, json!({"bitrate": 131, "audioTrack": {"id": "zh-Hant.4", "audioIsDefault": true}})),

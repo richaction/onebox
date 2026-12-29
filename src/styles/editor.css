@@ -3612,6 +3612,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 .gallery-video:hover svg { background: var(--ob-text); color: var(--ob-bg); }
 .document-video > figcaption { color: var(--ob-text-secondary); font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.video-sizes { align-self: center; }
+.video-sizes[hidden] { display: none; }
+.video-sizes button { display: grid; justify-items: center; min-width: 76px; padding: 5px 12px; font-size: 13px; }
+.video-sizes small { font-size: 11px; color: var(--ob-text-secondary); }
 .media-caption-option { margin-top: 10px; color: var(--ob-text-secondary); font-size: 13px; }
 .media-caption-option summary { cursor: pointer; }
 .media-caption-option[open] summary { margin-bottom: 8px; }

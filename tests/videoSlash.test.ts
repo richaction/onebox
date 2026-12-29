@@ -395,3 +395,37 @@ it('waits for confirmation and appends a local image after existing images', asy
   expect(picker.querySelector('.preview-spinner')).toBeTruthy()
   await vi.waitFor(() => expect(handle.toMarkdown().trim()).toBe(existing + '\n\n![a.png](assets/a.png)'))
 })
+
+it('lets the reader choose how sharp a YouTube video is before downloading it', async () => {
+  vi.spyOn(desktopAttachments, 'discardStaged').mockResolvedValue()
+  vi.spyOn(desktopAttachments, 'cancelMediaImport').mockResolvedValue(undefined)
+  vi.spyOn(desktopAttachments, 'stageImages').mockResolvedValue(0)
+  const cover = vi.spyOn(desktopAttachments, 'videoCover').mockResolvedValue(null)
+  const choices = vi.spyOn(desktopAttachments, 'videoChoices').mockResolvedValue({ cover: 'https://i.ytimg.com/vi/WqsgEsKzm00/hq720.jpg', usual: 480,
+    sizes: [{ side: 480, bytes: 82_662_577 }, { side: 720, bytes: 334_761_867 }] })
+  const download = vi.spyOn(desktopAttachments, 'downloadVideo').mockImplementation(() => new Promise(() => {}))
+  const picker = openVideoPicker()
+  const input = picker.querySelector('input')!
+  const type = (value: string) => { input.value = value; input.dispatchEvent(new InputEvent('input', { inputType: 'insertFromPaste' })) }
+  const sizes = picker.querySelector<HTMLElement>('.video-sizes')!
+  const options = () => [...sizes.querySelectorAll('button')]
+  type('https://youtu.be/WqsgEsKzm00')
+  await vi.waitFor(() => expect(sizes.hidden).toBe(false))
+  expect(options().map(option => [option.textContent, option.getAttribute('aria-checked')])).toEqual([['480p约 82.7 MB', 'true'], ['720p约 334.8 MB', 'false']])
+  expect(choices).toHaveBeenCalledTimes(1)
+  // Another link does not keep the choice of the one before.
+  options()[1].click()
+  type('https://example.org/clip.mp4')
+  expect(sizes.hidden).toBe(true)
+  type('https://youtu.be/WqsgEsKzm00')
+  await vi.waitFor(() => expect(sizes.hidden).toBe(false))
+  expect(options()[0].getAttribute('aria-checked')).toBe('true')
+  options()[1].click()
+  expect(options().map(option => option.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+  picker.querySelector<HTMLButtonElement>('.ob-button-primary')!.click()
+  await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1))
+  expect(download.mock.calls[0][1]).toBe('https://youtu.be/WqsgEsKzm00')
+  expect(download.mock.calls[0][4]).toBe(720)
+  expect(options().every(option => option.disabled)).toBe(true)
+  expect(cover.mock.calls.flat()).not.toContain('https://youtu.be/WqsgEsKzm00')
+})
