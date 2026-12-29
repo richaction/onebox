@@ -483,11 +483,15 @@ export function createEditor(opts: {
   }
   // WebKit can deliver a trackpad tap with its release first. It then takes the button for held, so the next press
   // does not arrive at all, only movements. That is so wherever the tap was, also on a checkbox or outside the editor.
+  // The press can also come only after the drag, or not at all, which the first drag has no warning of. A movement
+  // with the button held that nothing announced is then the drag itself. It began where the pointer rested.
   let pressed = false
-  let looseRelease: { event: PointerEvent; received: number } | undefined
+  let looseRelease: PointerEvent | undefined
+  let rest: PointerEvent | undefined
+  let heldUnannounced = false
   const startSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
-    const late = !!looseRelease && isReorderedPointerRelease(event, looseRelease.event, performance.now() - looseRelease.received)
+    const late = !!looseRelease && event.timeStamp <= looseRelease.timeStamp
     looseRelease = undefined
     pressed = !late
     beginSelectionTap(event)
@@ -496,6 +500,15 @@ export function createEditor(opts: {
     releasedTapPointer = event.pointerId
   }
   const beginSelectionTap = (event: PointerEvent) => {
+    const drag = pointerDown
+    if (drag?.recovered && event.timeStamp < latestEditorPress && insideEditor(event) &&
+      Math.hypot(event.clientX - drag.event.clientX, event.clientY - drag.event.clientY) <= 40) {
+      // The press of the drag that is already going on. It knows best where that began.
+      const { start } = taskPress(event)
+      const anchor = drag.anchor && (start ?? caretForDrag(editor.view, event))
+      if (anchor instanceof TextSelection) drag.anchor = anchor
+      else if (drag.press) drag.press = { ...drag.press, event }
+    }
     if (discardStaleMouseEvent(event)) return
     const onCommandLink = !!commandLink(event) && insideLinkEditor(event)
     const onMediaGutter = !!mediaGutterAt(editor.view, event)
@@ -545,8 +558,8 @@ export function createEditor(opts: {
   }
   const finishSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
-    if (!pressed) looseRelease = { event, received: performance.now() }
-    pressed = false
+    looseRelease = pressed ? undefined : event
+    pressed = heldUnannounced = false
     if (discardStaleMouseEvent(event)) return
     const down = pointerDown
     if (down && (down.event.pointerId !== event.pointerId || event.timeStamp < down.event.timeStamp)) return
@@ -627,20 +640,27 @@ export function createEditor(opts: {
     extendTextDrag(anchor, event)
   }
   const moveSelectionTap = (event: PointerEvent) => {
+    if (event.isPrimary && event.pointerType === 'mouse' && event.buttons === 0) rest = event
     // After an up-before-down tap, WKWebView can report the next three-finger
     // press as a pointermove with buttons=1. Hover coordinates belong to neither drag.
-    if (releasedTapPointer === event.pointerId && event.isPrimary && event.pointerType === 'mouse' && event.buttons !== 0) {
+    const again = releasedTapPointer === event.pointerId
+    if (event.isPrimary && event.pointerType === 'mouse' && event.buttons !== 0 && (again || (!pressed && !pointerDown && !heldUnannounced))) {
       releasedTapPointer = undefined
+      heldUnannounced = true
       const view = editor.view
-      const target = event.target
-      if (event.buttons === 1 && !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+      const near = !!rest && Math.hypot(event.clientX - rest.clientX, event.clientY - rest.clientY) <= 40
+      // Something dragged in from elsewhere passes over the text without having begun there.
+      const own = again || near || !rest
+      const origin = near ? rest! : event
+      const target = origin.target
+      if (own && event.buttons === 1 && !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
         view.editable && !view.composing && target instanceof Element && scrollRoot.contains(target) &&
-        (taskStart(event) || !target.closest('button,input,textarea,a,[contenteditable="false"],td,th')) &&
+        (taskStart(origin) || !target.closest('button,input,textarea,a,[contenteditable="false"],td,th')) &&
         (target.closest('p,h1,h2,h3,h4,h5,h6,li') || target === scrollRoot || target === view.dom || target === view.dom.parentElement)) {
         latestEditorPress = event.timeStamp
         mousePress = undefined
-        const task = taskPress(event)
-        pointerDown = { event, recovered: true, text: textPress(event), press: task.start ? undefined : { event, selection: view.state.selection,
+        const task = taskPress(origin)
+        pointerDown = { event: origin, recovered: true, text: textPress(origin), press: task.start ? undefined : { event: origin, selection: view.state.selection,
           nativeRange: nativeTextRange(view)?.cloneRange() }, ...task }
       }
     }
@@ -676,8 +696,8 @@ export function createEditor(opts: {
   }
   const resetMousePress = () => {
     mousePress = undefined
-    pressed = false
-    looseRelease = undefined
+    pressed = heldUnannounced = false
+    looseRelease = rest = undefined
     handledLink = undefined
     handledMediaRelease = undefined
     lastLinkClick = undefined
@@ -713,7 +733,7 @@ export function createEditor(opts: {
   }
   const discardStaleClick = (event: MouseEvent) => { if (event.detail > 0) discardStaleMouseEvent(event) }
   const cancelPointerTap = (event: PointerEvent) => {
-    pressed = false
+    pressed = heldUnannounced = false
     if (!pointerDown || (event.pointerId === pointerDown.event.pointerId && event.timeStamp >= pointerDown.event.timeStamp)) {
       cancelSelectionTap()
     }

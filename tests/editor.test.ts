@@ -1950,6 +1950,53 @@ describe('createEditor', () => {
       } finally { done() }
     })
 
+    it.each(['never arrives', 'comes during the drag', 'comes after the release'])('is selected by the very first drag when its press %s', when => {
+      const { text, send, selected, clock, done } = setup()
+      try {
+        for (let round = 0; round < 2; round++) {
+          send('pointermove', text, 100, 0)
+          const press = clock() + 10
+          send('pointermove', text, 108)
+          send('pointermove', text, 120)
+          if (when === 'comes during the drag') expect(send('pointerdown', text, 100, 1, press).defaultPrevented).toBe(true)
+          for (const x of [140, 160]) send('pointermove', text, x)
+          expect(selected()).toBe('second')
+          send('pointerup', text, 160)
+          if (when === 'comes after the release') expect(send('pointerdown', text, 100, 1, press).defaultPrevented).toBe(true)
+          send('pointermove', text, 110, 0)
+          expect(selected()).toBe('second')
+        }
+      } finally { done() }
+    })
+
+    it('begins at the late press when nothing else tells where the pointer was', () => {
+      const { text, send, selected, clock, done } = setup()
+      try {
+        const press = clock() + 5
+        for (const x of [115, 130]) send('pointermove', text, x)
+        send('pointerdown', text, 100, 1, press)
+        send('pointermove', text, 160)
+        expect(selected()).toBe('second')
+      } finally { done() }
+    })
+
+    it('is left alone by what is dragged across it from elsewhere', () => {
+      const { text, elsewhere, send, selected, later, done } = setup(true)
+      try {
+        // Its press was seen outside.
+        send('pointerdown', elsewhere, 20)
+        for (const x of [100, 130, 160]) send('pointermove', text, x)
+        send('pointerup', text, 160)
+        expect(selected()).toBe('')
+        // It was not, but the pointer rested far away.
+        later()
+        send('pointermove', elsewhere, 20, 0)
+        for (const x of [100, 130, 160]) send('pointermove', text, x)
+        send('pointerup', text, 160)
+        expect(selected()).toBe('')
+      } finally { done() }
+    })
+
     it.each([['the checkbox', false], ['a button outside the editor', true]] as const)('is selected after a reversed trackpad tap on %s', (_name, outside) => {
       const { view, box, text, elsewhere, send, selected, later, clock, done } = setup(outside)
       try {
@@ -1965,6 +2012,7 @@ describe('createEditor', () => {
           send('pointermove', text, 130, 0)
           expect(selected()).toBe('')
           later()
+          send('pointermove', start.target, start.x, 0)
           // No press arrives for the drag, only movements with the button held.
           send('pointermove', start.target, start.x)
           for (const x of [120, 140, 160]) send('pointermove', text, x)
