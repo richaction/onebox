@@ -49,10 +49,12 @@ const Glyph = (props: { name: keyof typeof drawings; filled?: boolean }) =>
 /** The picture of a source, or the first letter of its name. */
 function Icon(props: { source: Source }) {
   const [broken, setBroken] = createSignal('')
+  /** Sites whose color everyone knows, for when their icon cannot be had. */
+  const known = () => /^(?:rsshub:\/\/zhihu\/|https?:\/\/(?:[\w-]+\.)*zhihu\.com\/)/.test(props.source.url) ? '#1772f6' : undefined
   const hue = () => [...props.source.id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
   return <span class="reader-icon" aria-hidden="true">
     <Show when={props.source.icon && broken() !== props.source.icon ? props.source.icon : undefined}
-      fallback={<i style={{ background: `hsl(${hue()} 45% 48%)` }}>{[...props.source.name.trim()][0]?.toUpperCase() ?? '·'}</i>}>
+      fallback={<i style={{ background: known() ?? `hsl(${hue()} 45% 48%)` }}>{[...props.source.name.trim()][0]?.toUpperCase() ?? '·'}</i>}>
       {icon => <img src={icon()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(icon())} />}
     </Show>
   </span>
@@ -435,7 +437,12 @@ function Connect(props: { reader: Reader }) {
   </div>
 }
 
-export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void }) {
+/** How wide an article is when the window makes room for it. */
+const comfortable = 580
+
+export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void
+  /** Makes the window wider by so much. Resolves when it is. */
+  widen?: (by: number) => Promise<void> }) {
   const reader = untrack(() => props.reader)
   let sidebar!: HTMLElement
   let scroller!: HTMLDivElement
@@ -538,6 +545,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     else { const value = untrack(widths)[column]; if (value) remember(columns[column].key, String(value)) }
   }
   const resize = (column: Column) => (delta: number) => {
+    if (column === 'entries') setKept(undefined)
     const { least, most } = columns[column]
     setWidths(old => ({ ...old, [column]: Math.round(Math.max(least, Math.min(most, from - delta))) }))
     flush()
@@ -582,7 +590,21 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     const result = await reader.summarize(needed ? rows.filter(reader.needsSummary) : rows)
     if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('GPT could not write the summaries. Try again later.'))
   }
+  /** The width the list had before the window grew. It keeps it, so that no title breaks anew. */
+  const [kept, setKept] = createSignal<number>()
+  const [widening, setWidening] = createSignal(false)
+  /** Two columns: the article comes out on the right, and the list stays. Where the window cannot grow, it takes the place of the list. */
+  function makeRoom() {
+    if (!props.widen || untrack(widening) || getComputedStyle(pane).display !== 'none' || getComputedStyle(scroller).display === 'none' || getComputedStyle(sidebar).display === 'none') return
+    const own = scroller.getBoundingClientRect().width
+    if (!own) return
+    const list = Math.round(Math.max(columns.entries.least, Math.min(columns.entries.most, own)))
+    setKept(list)
+    setWidening(true)
+    void props.widen(list - own + comfortable).catch(() => {}).finally(() => { if (getComputedStyle(pane).display === 'none') setKept(undefined); setWidening(false) })
+  }
   function choose(post: ReaderPost) {
+    makeRoom()
     setOpened(post.id)
     pane.scrollTop = 0
     setPosts(rows => rows.map(row => row.id === post.id ? { ...row, read: true } : row))
@@ -637,7 +659,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     void reader.markAll(id)
   }
   return <section class="source-panel daily-news reader" onKeyDown={keys}
-    onContextMenu={event => { if (!(event.target as Element).closest('.reader-prose, .reader-summary, .x-post, input')) event.preventDefault() }} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
+    onContextMenu={event => { if (!(event.target as Element).closest('.reader-prose, .reader-summary, .x-post, input')) event.preventDefault() }} data-view={adding() || !reader.sources().length ? 'add' : stream() ? 'stream' : 'articles'} data-reading={article() && !widening() ? '' : undefined} aria-label={t('Subscriptions')} data-picked={picked() || adding() ? '' : undefined}>
     <header class="sources-heading">
       <button type="button" onClick={() => { if (article() && getComputedStyle(scroller).display === 'none') setOpened(undefined); else if ((picked() || adding()) && getComputedStyle(sidebar).display === 'none') { setPicked(false); setAdding(false) } else props.back() }} aria-label={t('Back')}>
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -657,7 +679,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         <button type="button" class="reader-tool" onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
       </span>
     </header>
-    <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': widths().entries && `${widths().entries}px` }}>
+    <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': (kept() ?? widths().entries) && `${kept() ?? widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
         <div class="reader-accounts" ref={accounts}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}

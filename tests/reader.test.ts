@@ -181,7 +181,7 @@ function fakeStore(saved?: Following) {
 
 const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
 const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
-function mount(saved?: Following, signedIn = true) {
+function mount(saved?: Following, signedIn = true, widen?: (by: number) => Promise<void>) {
   let emit!: (event: AiEvent) => void
   const store = fakeStore(saved)
   vi.spyOn(xStore, 'enabled').mockReturnValue(true)
@@ -231,7 +231,7 @@ function mount(saved?: Following, signedIn = true) {
   let reader!: Reader
   dispose = render(() => {
     reader = createReader(createAiSession())
-    return createComponent(ReaderPanel, { reader, back() {}, open, save, noteFolder, openNote })
+    return createComponent(ReaderPanel, { reader, back() {}, open, save, noteFolder, openNote, widen })
   }, host)
   const press = (label: string, root: ParentNode = host) => {
     const button = [...root.querySelectorAll('button')].find(node => node.textContent!.trim().startsWith(label))
@@ -659,6 +659,34 @@ it('shows the top answers below a question from Zhihu, and says what keeps them 
     })).resolves.toBeUndefined()
     expect(article).not.toHaveBeenCalled()
   } finally { pace.pause = pause }
+})
+
+it('makes room for the article beside the list when there are only two columns', async () => {
+  const widen = vi.fn(async (_by: number) => {})
+  const { host, reader, feed } = mount(undefined, true, widen)
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  feed.mockResolvedValueOnce({ url: blog, title: 'Blog', site: null, posts: [{ key: 'a', url: 'https://a.example/a', title: 'A', text: '正文'.repeat(200), at: now, data: {} }] })
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
+  const panel = host.querySelector<HTMLElement>('.reader')!
+  const pane = host.querySelector<HTMLElement>('.reader-reading')!
+  vi.spyOn(host.querySelector('.reader-posts')!, 'getBoundingClientRect').mockReturnValue({ width: 446 } as DOMRect)
+  const click = () => afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  // Three columns have room already.
+  click()
+  expect(widen).not.toHaveBeenCalled()
+  pane.style.display = 'none'
+  const grown = Promise.withResolvers<void>()
+  widen.mockReturnValueOnce(grown.promise)
+  click()
+  expect(widen).toHaveBeenCalledWith(580)
+  // The list neither gives way nor changes its width while the window grows.
+  expect(panel.hasAttribute('data-reading')).toBe(false)
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
+  pane.style.display = ''
+  grown.resolve()
+  await vi.waitFor(() => expect(panel.hasAttribute('data-reading')).toBe(true))
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
 })
 
 it('makes the columns wider and remembers it', async () => {

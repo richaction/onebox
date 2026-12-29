@@ -22,6 +22,7 @@ import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdate
 import { documentUpdates } from './io/documentUpdates'
 import { createResearchNavigation, research } from './ui/researchNavigation'
 import './ui/titleBarPanels.css'
+import { createReaderHeight, type HeightChange } from './core/readerHeight'
 import { createDailyNews } from './io/dailyNews'
 import { createXBriefs } from './io/xBrief'
 import { createReader } from './io/reader'
@@ -336,6 +337,8 @@ export default function App() {
   const [sideInstant, setSideInstant] = createSignal(false)
   // The width the reader gave the document, also while the screen has no room for it.
   let documentWidth = untrack(() => savedDocumentWidth() ?? Math.max(1, window.innerWidth - (sidebarVisible() ? sidebarWidth() : 0)))
+  // What the window gained for an article beside the list of subscriptions. It never counts as the document's own width.
+  let readerExtra = 0
   let sideSwitching: Promise<void> | undefined
   const widthOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().width ?? 0
   const firstWidth = () => desktop && sidebarVisible() ? sidebarWidth() : 0
@@ -354,7 +357,7 @@ export default function App() {
   let quietUntil = 0
   let layoutWork: Promise<unknown> = Promise.resolve()
   /** Makes the window as wide as its columns, after `show` changed which are open. */
-  const arrange = (side: Side | undefined, show: () => void, moving?: 'first' | 'side', animated = true) => {
+  const arrange = (side: Side | undefined, show: () => void, moving?: 'first' | 'side' | 'reader', animated = true) => {
     const run = async () => {
       if (disposed) return
       arranging++
@@ -367,7 +370,7 @@ export default function App() {
         const openingWechat = side === 'wechat' && !wechat()
         const closingWechat = !side && !!wechat()
         const main = openingWechat ? widthOf('.editor-document-main') || documentWidth
-          : side === 'wechat' || closingWechat ? wechatMain() ?? documentWidth : shown || documentWidth
+          : side === 'wechat' || closingWechat ? wechatMain() ?? documentWidth : shown || documentWidth + (side ? 0 : readerExtra)
         if (openingWechat) setWechatMain(main)
         // A window that does not answer must not keep the columns from opening, now or later.
         const overlay = (openingWechat || closingWechat) && splitSearch()
@@ -389,6 +392,8 @@ export default function App() {
             setContentHold(widths.document + widths.side)
             setFirstSliding(true)
           }
+          // The panel is as wide as it is going to be at once, and the edge of the window uncovers it.
+          if (moving === 'reader') setContentHold(widths.document)
           setSideInstant(true)
           setSidePin(widths.document)
           if (side) show()
@@ -421,6 +426,31 @@ export default function App() {
     layoutWork = work
     return work
   }
+  const readerHeight = mac && desktop ? createReaderHeight(async (height, drop) => {
+    const animated = document.visibilityState === 'visible' && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    const change = await within(invoke<HeightChange | null>('window_height', { height, drop, animated }), 1000) ?? null
+    // The system moves the window by itself. Nothing else resizes it meanwhile.
+    if (change && animated) await new Promise(resolve => setTimeout(resolve, 280))
+    return change
+  }) : undefined
+  createEffect(() => navigation.view() === 'reader', () => {
+    // Only the last wish counts when the panel is opened and closed quickly.
+    const follow = () => disposed ? undefined : readerHeight?.(untrack(navigation.view) === 'reader').catch(() => {})
+    layoutWork = layoutWork.then(follow, follow)
+    if (untrack(navigation.view) !== 'reader' && readerExtra) {
+      readerExtra = 0
+      // A side panel opened instead has arranged the window for itself.
+      void layoutWork.then(() => { if (!currentSide()) void arrange(undefined, () => {}, 'reader') })
+    }
+  })
+  /** Makes room for an article beside its list, as far as the screen allows. */
+  const widenReader = async (by: number) => {
+    if (currentSide() || by <= 0) return
+    readerExtra = Math.max(0, window.innerWidth - firstWidth() - documentWidth + by)
+    await arrange(undefined, () => {}, 'reader')
+    // No more than there was room for, so that it does not come back as a jump later.
+    readerExtra = Math.max(0, window.innerWidth - firstWidth() - documentWidth)
+  }
   const showSidebar = (visible: boolean) => {
     if (visible === sidebarVisible()) return
     if (desktop) {
@@ -445,7 +475,7 @@ export default function App() {
       const { first, document: shown } = columns()
       const side = currentSide()
       // The pointer moves the divider from where it is. Everything else aims at the widths that were chosen.
-      const drag: NonNullable<typeof divider> = { from: shown, start: { first, document: documentWidth, side: side ? savedSideWidth(side) : 0 } }
+      const drag: NonNullable<typeof divider> = { from: shown, start: { first, document: documentWidth + (side ? 0 : readerExtra), side: side ? savedSideWidth(side) : 0 } }
       divider = drag
       arranging++
       void windowGrowth?.hold().then(held => { drag.held = held; if (divider === drag) drag.last?.() }, () => {})
@@ -531,7 +561,8 @@ export default function App() {
         if (side && side !== 'wechat') {
           saveSideWidth(side, last)
           if (side === 'ai') setAiWidth(last)
-        } else if (main) { documentWidth = main; saveDocumentWidth(main) }
+        } else if (readerExtra) readerExtra = Math.max(0, main - documentWidth)
+        else if (main) { documentWidth = main; saveDocumentWidth(main) }
       }), 300)
     }
     window.addEventListener('resize', resized)
@@ -2721,7 +2752,7 @@ export default function App() {
         <div class={['editor-content', { 'editor-search-split': splitSearch() }]}>
           <Show when={researchOpened()}>
             <Loading>
-              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs} reader={reader} saveArticle={saveReaderArticle} noteFolder={() => { const root = noteRoot(); return root && inbox.folder(root) }} openNote={openReaderNote}
+              <ResearchPanels navigation={navigation} siteSearch={mac} news={news} xBriefs={xBriefs} reader={reader} saveArticle={saveReaderArticle} noteFolder={() => { const root = noteRoot(); return root && inbox.folder(root) }} openNote={openReaderNote} widen={windowGrowth && widenReader}
                 onActivity={searchActivity} onInsert={insertClip}
                 onExternal={url => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />
             </Loading>
