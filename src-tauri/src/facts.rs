@@ -49,6 +49,11 @@ pub(crate) fn all(db: &Connection) -> Result<Vec<Fact>> {
         .query_map([], |r| Ok(Fact(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect()
 }
 
+/// Values of one kind and field, by what they are about.
+pub(crate) fn values(db: &Connection, kind: &str, field: &str) -> Result<std::collections::BTreeMap<String, String>> {
+    db.prepare("SELECT id,value FROM facts WHERE kind=? AND field=?")?.query_map([kind, field], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+}
+
 /// Whether facts from elsewhere can be what they claim to be.
 pub(crate) fn valid(facts: &[Fact]) -> bool {
     // A clock may be wrong, but a time far ahead would leave no room for later decisions.

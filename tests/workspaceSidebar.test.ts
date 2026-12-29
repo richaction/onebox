@@ -6,6 +6,7 @@ import WorkspaceSidebar, { type WorkspaceSelection } from '../src/ui/WorkspaceSi
 import WorkspaceResizeHandle from '../src/ui/WorkspaceResizeHandle'
 import FileName from '../src/ui/FileName'
 import { desktopWorkspace } from '../src/io/tauri'
+import { noteOrder } from '../src/io/noteOrder'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import WorkspaceSelectionPreview from '../src/ui/WorkspaceSelectionPreview'
 import ViewerFrame from '../src/ui/ViewerFrame'
@@ -366,6 +367,9 @@ it('marks a valid drop folder before moving and clears the mark on release', () 
   document.body.append(host)
   const onMove = vi.fn(async () => {})
   const noop = () => {}
+  const enabled = vi.spyOn(noteOrder, 'enabled').mockReturnValue(true)
+  const load = vi.spyOn(noteOrder, 'load').mockResolvedValue({})
+  const share = vi.spyOn(noteOrder, 'save').mockResolvedValue()
   const dispose = render(() => createComponent(WorkspaceSidebar, {
     workspace: { root: '/work', entries: [source, target] },
     visible: true,
@@ -409,6 +413,8 @@ it('marks a valid drop folder before moving and clears the mark on release', () 
     expect([...host.querySelectorAll('[data-workspace-entry]')].map((row) => row.getAttribute('data-workspace-entry')))
       .toEqual(['/work', target.path, source.path])
     expect(onMove).not.toHaveBeenCalled()
+    // The new order goes to the other computers, by name.
+    expect(share.mock.calls).toEqual([['work', ['target', 'source']]])
     const targetButton = targetRow.querySelector('button')!
     expect(clickAtRelease(targetButton, release.timeStamp)).toBe(false)
     expect(targetButton.getAttribute('aria-expanded')).toBe('false')
@@ -425,6 +431,7 @@ it('marks a valid drop folder before moving and clears the mark on release', () 
     expect(onMove).toHaveBeenCalledWith(source, target.path)
   } finally {
     localStorage.removeItem('onebox:workspace-order:/work')
+    for (const spy of [enabled, load, share]) spy.mockRestore()
     hit.mockRestore()
     dispose()
     host.remove()

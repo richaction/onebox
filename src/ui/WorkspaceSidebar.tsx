@@ -1,3 +1,6 @@
+import { folderId, folderPath, namesOf, pathsOf, reorder, sameName } from '../core/noteOrder'
+import { onRestore } from '../io/newsBackup'
+import { noteOrder } from '../io/noteOrder'
 import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
@@ -14,6 +17,8 @@ interface Directory {
   error?: string
 }
 
+/** Stands for the list of workspace folders, which has no folder of its own. */
+const workspaceFolders = '/'
 type DropLocation = { folder: string; anchor: string; edge: 'before' | 'after' | 'inside' }
 
 function separator(path: string) {
@@ -131,6 +136,7 @@ export default function WorkspaceSidebar(props: {
   const roots: WorkspaceEntry[] = root ? [
     { name: nameOf(root), path: root, directory: true, markdown: false }, ...linked,
   ] : []
+  const rootPaths = roots.map(entry => entry.path)
   const isRoot = (path: string) => roots.some(entry => entry.path === path)
   const isLinked = (path: string) => linked.some(entry => entry.path === path)
   const owner = (path: string) => workspaceFolderFor(props.workspace, path)
@@ -162,6 +168,19 @@ export default function WorkspaceSidebar(props: {
     try { return JSON.parse(localStorage.getItem(orderKey) ?? '{}') ?? {} }
     catch { return {} }
   })())
+  const rootsKey = 'onebox:workspace-roots'
+  /** The names of the workspace folders in the order the reader gave them. */
+  const [rootNames, setRootNames] = createSignal<string[]>((() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(rootsKey) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : []
+    } catch { return [] }
+  })())
+  const orderedRoots = createMemo(() => {
+    const ranks = new Map(rootNames().map((name, index) => [name, index]))
+    const rank = (entry: WorkspaceEntry) => ranks.get(sameName(entry.name)) ?? ranks.size
+    return [...roots].sort((first, second) => rank(first) - rank(second))
+  })
   const [moving, setMoving] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [selection, setSelection] = createSignal(new Set<string>())
@@ -419,9 +438,9 @@ export default function WorkspaceSidebar(props: {
     }
     const order = orders()[folder]
     if (Array.isArray(order)) {
-      const ranks = new Map(order.map((path, index) => [path, index]))
+      const ranks = new Map(order.map((path, index) => [sameName(path), index]))
       entries.sort((first, second) =>
-        (ranks.get(first.path) ?? order.length) - (ranks.get(second.path) ?? order.length))
+        (ranks.get(sameName(first.path)) ?? order.length) - (ranks.get(sameName(second.path)) ?? order.length))
     }
     return entries.concat(assets)
   }
@@ -440,7 +459,7 @@ export default function WorkspaceSidebar(props: {
         } else if (includeFile(entry.path)) items.push({ entry, parent })
       }
     }
-    for (const folder of roots) {
+    for (const folder of orderedRoots()) {
       if (folder.path === root ? includeRoot : includeFolder(folder.path)) visit(folder.path)
     }
     return items
@@ -487,19 +506,89 @@ export default function WorkspaceSidebar(props: {
     setSelection(next)
   }
 
-  const saveOrders = (updated: Record<string, string[]>) => {
-    setOrders(updated)
+  const keepOrders = (updated: Record<string, string[]>) => {
     try { localStorage.setItem(orderKey, JSON.stringify(updated)) } catch { /* Keep session order. */ }
+  }
+  /** Folders put in order here that the kept order does not know about yet. */
+  const unsaved = new Map<string, number>()
+  /** Passes on what the reader has put in order, so that it is the same on their other computers. */
+  function shareOrders(before: Record<string, string[]>, updated: Record<string, string[]>) {
+    if (!noteOrder.enabled()) return
+    for (const [folder, paths] of Object.entries(updated)) {
+      const id = paths !== before[folder] && Array.isArray(paths) && folderId(rootPaths, folder)
+      if (!id) continue
+      unsaved.set(folder, (unsaved.get(folder) ?? 0) + 1)
+      void noteOrder.save(id, namesOf(paths)).catch(() => {}).finally(() => {
+        const left = unsaved.get(folder)! - 1
+        if (left) unsaved.set(folder, left)
+        else unsaved.delete(folder)
+      })
+    }
+  }
+  const saveOrders = (updated: Record<string, string[]>) => {
+    const before = orders()
+    setOrders(updated)
+    keepOrders(updated)
+    shareOrders(before, updated)
   }
   /** Changes the saved order from its current value without reading the signal here. */
   function updateOrders(change: (current: Record<string, string[]>) => Record<string, string[]>) {
     setOrders((current) => {
       const updated = change(current)
       if (updated !== current) {
-        try { localStorage.setItem(orderKey, JSON.stringify(updated)) } catch { /* Keep session order. */ }
+        keepOrders(updated)
+        queueMicrotask(() => shareOrders(current, updated))
       }
       return updated
     })
+  }
+  /** Takes over the order that was set last, here or on another computer. */
+  async function followOrders() {
+    const known = Object.fromEntries(Object.entries(untrack(orders)).flatMap(([folder, paths]) => {
+      const id = Array.isArray(paths) && folderId(rootPaths, folder)
+      return id ? [[id, namesOf(paths)]] : []
+    }))
+    if (roots.length > 1) known[workspaceFolders] = untrack(rootNames).length ? untrack(rootNames) : namesOf(rootPaths)
+    const kept = await noteOrder.load(known).catch(() => undefined)
+    if (!kept || disposed) return
+    const folders = kept[workspaceFolders]
+    if (folders && !rootsUnsaved && folders.join('/') !== untrack(rootNames).join('/')) keepRoots(folders)
+    setOrders((current) => {
+      const updated = { ...current }
+      let changed = false
+      for (const [id, names] of Object.entries(kept)) {
+        const folder = folderPath(rootPaths, id)
+        if (!folder || unsaved.has(folder) || namesOf(current[folder] ?? []).join('/') === names.join('/')) continue
+        updated[folder] = pathsOf(folder, names)
+        changed = true
+      }
+      if (!changed) return current
+      keepOrders(updated)
+      return updated
+    })
+  }
+  onSettled(() => {
+    if (!root || !noteOrder.enabled()) return
+    void followOrders()
+    return onRestore(() => void followOrders())
+  })
+
+  const keepRoots = (names: string[]) => {
+    setRootNames(names)
+    try { localStorage.setItem(rootsKey, JSON.stringify(names)) } catch { /* Keep session order. */ }
+  }
+  let rootsUnsaved = 0
+  function moveRoot(entry: WorkspaceEntry, target: DropLocation) {
+    const names = namesOf(orderedRoots().map((folder) => folder.path)).filter((name) => name !== sameName(entry.name))
+    const index = names.indexOf(sameName(nameOf(target.anchor)))
+    if (index < 0) return
+    names.splice(index + (target.edge === 'after' ? 1 : 0), 0, sameName(entry.name))
+    // Folders that are only open on another computer keep their place.
+    const order = reorder(names, rootNames().filter((name) => name !== sameName(entry.name)))
+    keepRoots(order)
+    if (!noteOrder.enabled()) return
+    rootsUnsaved++
+    void noteOrder.save(workspaceFolders, order).catch(() => {}).finally(() => { rootsUnsaved-- })
   }
 
   const placeFile = (folder: string, path: string) => {
@@ -858,6 +947,7 @@ export default function WorkspaceSidebar(props: {
   }
 
   const drop = async (entry: WorkspaceEntry, target: DropLocation) => {
+    if (target.folder === workspaceFolders) return moveRoot(entry, target)
     if (target.edge === 'inside') {
       await move(entry, target.folder)
       return
@@ -872,7 +962,7 @@ export default function WorkspaceSidebar(props: {
       destination = `${target.folder}${target.folder.endsWith(sep) ? '' : sep}${entry.name}`
     }
     paths.splice(index + (target.edge === 'after' ? 1 : 0), 0, destination)
-    const updated = { ...orders(), [target.folder]: paths }
+    const updated = { ...orders(), [target.folder]: reorder(paths, orders()[target.folder]?.filter((path) => path !== entry.path)) }
     saveOrders(updated)
   }
 
@@ -907,7 +997,7 @@ export default function WorkspaceSidebar(props: {
     }
     if (moving() || pasting() || event.button !== 0 || event.pointerType === 'touch' ||
       event.shiftKey || event.metaKey || event.ctrlKey) return
-    if (entry.accessible === false || isRoot(entry.path)) return
+    if (isRoot(entry.path) ? roots.length < 2 : entry.accessible === false) return
     if (!button || button.disabled) return
     press = { pointer: event.pointerId, x: event.clientX, y: event.clientY, row: event.currentTarget as HTMLElement, entry }
   }
@@ -916,6 +1006,14 @@ export default function WorkspaceSidebar(props: {
     const hovered = document.elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>('[data-workspace-entry], [data-workspace-folder]')
     if (!hovered || !tree.contains(hovered)) return
+    if (isRoot(entry.path)) {
+      // A workspace folder goes before or after another one, never into it.
+      const over = hovered.dataset.workspaceEntry ?? hovered.dataset.workspaceFolder
+      const anchor = over && owner(over)
+      if (!anchor || anchor === entry.path) return
+      const row = hovered.getBoundingClientRect()
+      return { folder: workspaceFolders, anchor, edge: over === anchor && event.clientY < row.top + row.height / 2 ? 'before' : 'after' }
+    }
     const { workspaceEntry: anchor, workspaceFolder: folder, workspaceParent: parent } = hovered.dataset
     if (anchor === entry.path || owner(folder ?? parent ?? root) !== owner(entry.path)) return
     const row = hovered.getBoundingClientRect()
@@ -1023,7 +1121,7 @@ export default function WorkspaceSidebar(props: {
   }
 
   const Rows = (rows: { path: string; linkedRoots?: boolean }) => {
-    const entries = createMemo(() => rows.linkedRoots ? roots : orderedEntries(rows.path))
+    const entries = createMemo(() => rows.linkedRoots ? orderedRoots() : orderedEntries(rows.path))
     const draft = () => !rows.linkedRoots && creation()?.folder === rows.path ? creation() : undefined
     return <ul class={['workspace-rows', { 'workspace-linked-roots': rows.linkedRoots }]}
       data-workspace-folder={rows.linkedRoots ? undefined : rows.path}>
