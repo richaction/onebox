@@ -1,0 +1,24 @@
+/* The buttons that open 每日热点 and 订阅. They are there from the start, their panels are loaded later. */
+.source-search-toggle, .daily-news-toggle {
+  position: relative;
+  margin-inline-start: auto;
+  padding: 0 7px;
+  height: min(26px, 100%);
+  border: 0;
+  border-radius: 6px;
+  color: var(--ob-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+/* Only the first takes the free space, so that all of them stand together at the end. */
+:is(.source-search-toggle, .reader-toggle) { margin-inline-start: 4px; }
+:is(.source-search-toggle, .daily-news-toggle):hover { color: var(--ob-text); background: var(--ob-bg-hover); }
+:is(.source-search-toggle, .daily-news-toggle) svg { pointer-events: none; }
+:is(.source-search-toggle, .daily-news-toggle)[aria-expanded="true"] { background: var(--ob-bg-active); }
+.news-unread { width: 6px; height: 6px; border-radius: 50%; background: light-dark(#e53737, #ff625d); }
