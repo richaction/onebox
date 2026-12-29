@@ -253,7 +253,12 @@ export function enableButtonClickTolerance(document: Document) {
         event.composedPath().includes(earlyRelease.button)) {
       earlyRelease.nativeClicked = true
       rememberRelease(earlyRelease.button, earlyRelease.event)
+      return
     }
+    // Without its press, WebKit can also give that click to what holds both the button and the place pressed before,
+    // such as the body. A menu would take it for a click outside and close. The press still to come runs the button.
+    if (earlyRelease && recent(earlyRelease) && event.timeStamp === earlyRelease.event.timeStamp &&
+        event.target instanceof Node && event.target.contains(earlyRelease.button)) suppressClick(event)
   }
 
   function suppressClick(event: MouseEvent) {

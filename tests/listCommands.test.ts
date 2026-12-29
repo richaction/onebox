@@ -3,6 +3,7 @@ import { render } from '@solidjs/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TextSelection } from '@tiptap/pm/state'
 import { listCommands } from '../src/core/blockCommands'
+import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import { createEditor, type EditorHandle } from '../src/core/editor'
 import { ListRowsSelection } from '../src/core/listSelection'
 import EditorShell from '../src/ui/EditorShell'
@@ -119,4 +120,36 @@ it('is what the context menu of a task list does', async () => {
   expect(tidy(handle.toMarkdown())).toBe(lists.ordered)
   expect(view.dom.querySelectorAll('ol > li:not([data-checked])')).toHaveLength(3)
   expect(view.dom.querySelector('.task-toggle')).toBeNull()
+})
+
+it.each(['有序列表', '任务列表', '无序列表'])('runs %s from the menu when a trackpad tap arrives in reverse', label => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const disable = enableButtonClickTolerance(document)
+  let handle!: EditorHandle
+  const markdown = label === '有序列表' ? '- one\n- two\n- three\n\ntext' : '1. one\n2. two\n3. three\n\ntext'
+  const dispose = render(() => createComponent(EditorShell, { markdown, onReady: value => { handle = value }, onUpdate() {} }), host)
+  cleanup = () => { dispose(); disable(); host.remove() }
+  const { view } = handle.editor
+  const text = view.dom.querySelectorAll('li p')[1]
+  const at = view.posAtDOM(text, 0)
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at + 1, at + 3)))
+  vi.spyOn(view, 'posAtCoords').mockReturnValue({ pos: at + 2, inside: 0, affinity: 0 })
+  afterUiEvent(() => text.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 })))
+  const item = [...document.querySelectorAll<HTMLButtonElement>('.block-menu-item')].find(button => button.textContent?.includes(label))!
+  // Recorded in the app: release, a click on the body, and only then the press, on whatever is there by now.
+  const time = performance.now()
+  const send = (target: Element, type: string, timeStamp: number) => {
+    const options = { bubbles: true, cancelable: true, composed: true, button: 0, buttons: 0, detail: 1, clientX: 587, clientY: 382 }
+    const event = type.startsWith('pointer') ? new PointerEvent(type, { ...options, pointerType: 'mouse', pointerId: 1, isPrimary: true }) : new MouseEvent(type, options)
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp })
+    afterUiEvent(() => target.dispatchEvent(event))
+  }
+  send(item, 'pointerup', time + 1)
+  send(document.body, 'click', time + 1)
+  expect(item.isConnected).toBe(true)
+  send(item, 'pointerdown', time)
+  expect(item.isConnected).toBe(false)
+  expect(tidy(handle.toMarkdown())).toBe({
+    有序列表: '- one\n1. two\n- three\ntext', 任务列表: '1. one\n- [ ] two\n3. three\ntext', 无序列表: '1. one\n- two\n3. three\ntext',
+  }[label]!)
 })
