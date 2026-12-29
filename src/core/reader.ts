@@ -186,9 +186,13 @@ export function readingTime(text: string) {
   return Math.max(1, Math.round(characters / 400 + words / 220))
 }
 
+/** Ends a text that goes on elsewhere. */
+const cutOff = /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文|查看原文)\s*[>»→]*\s*$/i
+/** The same as a line of its own, which some feeds follow with related articles and links of the site. */
+const goesOn = /(?:^|\n|…)[「【[(（\s]*(?:请|前往|点击|点此|继续)*(?:阅读|查看)(?:全文|原文)[\s.…>»→]*(?:[」】\])）]|\n|$)/
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
 export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
-  && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
+  && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && (cutOff.test(post.text) || goesOn.test(post.text))))
 
 /** Up to three articles from the beginning, middle and end of the time looked at. */
 export function sampleOf(posts: readonly Post[], since: number) {

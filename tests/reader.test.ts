@@ -39,6 +39,11 @@ it('knows which feed posts lack their article, and shows GPT fair excerpts of fe
   const text = 'x'.repeat(300)
   const post = (id: number, text: string, more: Partial<Post> = {}): Post => ({ id, source: blog, key: '' + id, url: 'https://blog.example/' + id, title: 'T', text, at: now - hour, data: {}, read: false, ...more })
   const of = (text: string, more = {}) => thin(post(1, text, { source: blog, ...more }))
+  // The way to the article can be followed by others, but a mention of one is no such line.
+  const start = '开头的一段。'.repeat(40)
+  expect(of(start + '……\n「 前往查看原文.... 」\n相关文章\n首页 | 微信公众号', { rich: true })).toBe(true)
+  expect(of(start + '……「 前往查看原文.... 」首页 | 微信公众号', { rich: true })).toBe(true)
+  expect(of(start + '感兴趣的朋友可以查看原文了解细节。\n完', { rich: true })).toBe(false)
   expect([of(''), of('short'), of(text + ' Read more »'), of(text + '…')]).toEqual([true, true, true, true])
   expect([of(text), of('', { whole: true }), of('short', { source: 'x:a' }), of('A short post.', { rich: true })]).toEqual([false, false, false, false])
   expect(of('Beginning… Read more', { rich: true })).toBe(true)
