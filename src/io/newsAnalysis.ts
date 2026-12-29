@@ -1,17 +1,16 @@
 import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, featured, newsSlot, type Analysis, type Edition, type Reply, type Story } from '../core/dailyNews'
-import { t } from '../i18n'
 import { invoke } from './invoke'
 import { sources, type Source } from './siteSearch'
 
-type Status = 'idle' | 'working' | 'login' | 'blocked' | 'failed'
+type Status = 'idle' | 'working' | 'blocked' | 'failed'
 
 const maximumReplies = 5
 // Far longer than most answers. The rest is one click away on Zhihu.
 const replyLength = 4000
 const version = 4
 
-// These are pages on the reader's own account. Keep well below what a person would open.
+// Zhihu is read without an account, as any visitor sees it. Keep well below what a person would open.
 export const pace = { pause: 15000 }
 export const topicPages = { read: (url: string) => invoke<string | null>('zhihu_topic', { url }) }
 
@@ -23,17 +22,16 @@ function visited() { try { localStorage.setItem(visitKey, String(Date.now())) } 
 let caution = 1
 const pause = () => pace.pause * caution
 
-async function readPage(url: string, signal: AbortSignal, least = pause()): Promise<Source[]> {
-  const wait = Math.min(least, lastVisit() + least - Date.now())
+async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
+  const wait = Math.min(pause(), lastVisit() + pause() - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
   const raw = await topicPages.read(url).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
-  if (page?.status === 'login') throw new Error('site-login')
   if (page?.status === 'empty') return []
-  // Zhihu wants a person to confirm the visit. More requests would not help.
-  if (page?.status === 'blocked') {
+  // Zhihu turns visitors away for a while. More requests would not help.
+  if (page?.status === 'blocked' || page?.status === 'login') {
     caution = 2
     throw new Error('site-blocked')
   }
@@ -41,37 +39,12 @@ async function readPage(url: string, signal: AbortSignal, least = pause()): Prom
   return sources('zhihu', page.items)
 }
 
-const pairs = (text: string) => {
-  const value = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-  return new Set(Array.from({ length: Math.max(0, value.length - 1) }, (_, i) => value.slice(i, i + 2)))
-}
+/** Nothing but search terms. Without a question there is no page of answers to read. */
+const searched = (story: Story) => story.listings.every(row => row.feed === 'zhihu_search')
 
-// A trending search has no answers of its own. Find the question it is about.
-function questionFor(term: string, results: Source[]) {
-  const wanted = pairs(term)
-  let best: { id: string; score: number } | undefined
-  for (const item of results.slice(0, 12)) {
-    const id = /\/question\/(\d+)/.exec(item.href)?.[1]
-    if (!id) continue
-    const title = pairs(item.title)
-    const score = [...wanted].filter(pair => title.has(pair)).length / Math.max(1, wanted.size)
-    if (score >= 0.4 && (!best || score > best.score)) best = { id, score }
-  }
-  return best && 'https://www.zhihu.com/question/' + best.id
-}
-
-/** The answers to one question, or for a trending search the question it is about. */
 async function collect(story: Story, signal: AbortSignal): Promise<{ title: string; answers: Source[] }> {
   const rows = story.listings.filter(row => row.feed === 'zhihu')
-  if (!rows.length) {
-    const search = story.listings.find(row => row.feed === 'zhihu_search')
-    if (!search) return { title: '', answers: [] }
-    const results = await readPage(search.url, signal)
-    const question = questionFor(search.title, results)
-    const answers = question ? await readPage(question, signal).catch(() => []) : []
-    // Search cards hold only an opening excerpt, so prefer the full answers.
-    return answers.length ? { title: byline(answers[0]).question, answers } : { title: search.title, answers: results }
-  }
+  if (!rows.length) return { title: '', answers: [] }
   const found = new Map<string, Source>()
   for (const url of [...new Set(rows.map(row => row.url.split(/[?#]/)[0]))].slice(0, 2)) {
     for (const item of await readPage(url, signal)) found.set(item.href, item)
@@ -86,27 +59,16 @@ function byline(item: Source) {
 }
 
 /** The answers most people agreed with, in their authors' own words. Nothing is rewritten. */
-export function topReplies(answers: Source[], most = maximumReplies): Reply[] {
+export function topReplies(answers: Source[]): Reply[] {
   const votes = (item: Source) => item.metrics?.votes ?? 0
   return answers.filter(item => item.excerpt.length >= 4).sort((a, b) => votes(b) - votes(a))
     // Below the first few, an answer hardly anyone agreed with is not worth the place.
-    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, most)
+    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, maximumReplies)
     .map(item => {
       const text = item.excerpt.replace(/\u200b/g, '').replace(/[^\S\n]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
       return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href,
         ...(votes(item) && { votes: votes(item) }) }
     })
-}
-
-/** The top answers to a question that the reader has just opened, as comments below it. */
-export async function questionAnswers(url: string) {
-  // One page for one click. Only quick clicks one after the other wait a little.
-  const answers = await readPage(url.replace(/\/$/, ''), new AbortController().signal, Math.min(pause(), 3000))
-  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  const rows = topReplies(answers, 10).map((reply, i) => ({ number: i + 1, name: reply.author || t('Zhihu user'), url: reply.url, likes: reply.votes ?? 0,
-    at: answers.find(item => item.href === reply.url)?.publishedAt ?? '',
-    html: reply.text.split(/\n+/).map(line => `<p>${escape(line)}</p>`).join('') }))
-  return { total: rows.length, rows }
 }
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
@@ -124,9 +86,9 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
   const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
   const outdated = ({ analysis }: Story) => analysis === undefined || (analysis !== null && (analysis.version ?? 1) < version)
 
-  /** Whether answers for the shown topics are still to come. Only signing in or a check at Zhihu needs the reader. */
+  /** Whether answers for the shown topics are still to come. */
   function pending(edition: Edition) {
-    return status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+    return featured(edition).some(story => readable(story) && outdated(story))
   }
 
   /** Whether a topic is about to get its answers. */
@@ -180,7 +142,9 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
         flush()
         const current = latest()
         if (current?.slot !== edition.slot || newsSlot(Date.now()) !== edition.slot) break
-        const story = queue(current)[0]
+        const waiting = queue(current)
+        // Those without a question need no visit. They make place for the next ones at once.
+        const story = waiting.find(searched) ?? waiting[0]
         if (!story) break
         const id = key(story)
         let analysis: Analysis | null | undefined
@@ -191,8 +155,7 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
           analysis = replies.length ? { version, title, overview: '', points: [], views: [], answers: answers.length, replies } : null
           misses = 0
         } catch (error) {
-          if (error instanceof Error && error.message === 'site-login') stop = 'login'
-          else if (error instanceof Error && error.message === 'site-blocked') stop = 'blocked'
+          if (error instanceof Error && error.message === 'site-blocked') stop = 'blocked'
           // Do not keep opening pages when the site or the connection refuses them.
           else if (++misses >= 3) stop = 'failed'
         }

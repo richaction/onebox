@@ -449,7 +449,9 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
     const translation = listings.map(row => translations.get(rowKey(row))).find(text => text !== undefined)
     if (translation !== undefined) story.translation = translation
     const read = listings.map(row => analyses.get(rowKey(row))).filter(value => value !== undefined)
-    if (read.length) story.analysis = read.find(Boolean) ?? null
+    // A search term without answers says nothing about a question that joined it.
+    const answered = read.find(Boolean)
+    if (answered || read.length === listings.length) story.analysis = answered ?? null
     if (trend) story.trend = trend
     if (trend?.state !== 'hot') stories.push(story)
     else {

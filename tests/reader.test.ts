@@ -1,7 +1,6 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { pace, topicPages } from '../src/io/newsAnalysis'
 import { arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
@@ -634,31 +633,6 @@ it('shows what others answered below the topic of a forum', async () => {
   expect(save).toHaveBeenCalledWith(1, { ...comments, read: Date.now() })
   const text = withComments({ text: '问题' } as Post, { ...comments, read: 1 }).text
   expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
-})
-
-it('shows the top answers below a question from Zhihu, and says what keeps them away', async () => {
-  const { host, reader, feed } = mount()
-  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
-  const question = 'https://www.zhihu.com/question/42'
-  feed.mockResolvedValueOnce({ url: 'rsshub://zhihu/hot', title: '知乎热榜', site: null, posts: [{ key: 'q', url: question, title: '为什么？', text: '问题说明', html: '<p>问题说明</p>', at: now, data: {} }] })
-  const read = vi.spyOn(topicPages, 'read').mockResolvedValueOnce('{"status":"login"}').mockResolvedValue(JSON.stringify({ status: 'ready', items: [
-    { title: '为什么？ · 甲', href: question + '/answer/1', excerpt: '因为 <b> 不是标签。\n\n第二段', metrics: { votes: 12 } }, { title: '为什么？ · 乙', href: question + '/answer/2', excerpt: '说来话长。', metrics: { votes: 340 } }] }))
-  const article = vi.spyOn(readerSource, 'article')
-  const pause = pace.pause
-  pace.pause = 0
-  try {
-    await reader().subscribe('rsshub://zhihu/hot')
-    await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('为什么？'))
-    expect(read).not.toHaveBeenCalled()
-    afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
-    await vi.waitFor(() => expect(host.querySelector('.reader-page .sign-in-prompt')?.textContent).toContain('登录知乎'))
-    // Opened again, for example after signing in.
-    await expect(reader().comments({ id: 1, url: question }, found => {
-      expect(found.rows.map(row => [row.name, row.likes, row.url])).toEqual([['乙', 340, question + '/answer/2'], ['甲', 12, question + '/answer/1']])
-      expect(found.rows[1].html).toBe('<p>因为 &lt;b&gt; 不是标签。</p><p>第二段</p>')
-    })).resolves.toBeUndefined()
-    expect(article).not.toHaveBeenCalled()
-  } finally { pace.pause = pause }
 })
 
 it('makes room for the article beside the list when there are only two columns', async () => {

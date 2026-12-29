@@ -3,7 +3,7 @@ import { render } from '@solidjs/web'
 import { searchProviders, SITES } from '../core/providers'
 import { t } from '../i18n'
 import { siteName } from '../io/researchSites'
-import { signedInEvent, siteSearch, type Site } from '../io/siteSearch'
+import { siteSearch, type Site } from '../io/siteSearch'
 import './siteLogin.css'
 
 // `verify` is a Zhihu question that a signed-in reader was refused.
@@ -26,7 +26,6 @@ export function createSiteLogin() {
       void siteSearch.frame(undefined, 'login').catch(() => {}).then(() => {
         resolve(ok)
         // Work that waits for this site goes on, wherever the reader signed in.
-        if (ok) window.dispatchEvent(new CustomEvent(signedInEvent, { detail: site }))
       })
     } }
     current = request

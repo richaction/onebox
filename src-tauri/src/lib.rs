@@ -298,6 +298,7 @@ pub fn run() {
             browser::site_results,
             browser::site_detail,
             browser::zhihu_topic,
+            browser::forget_zhihu,
             browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,

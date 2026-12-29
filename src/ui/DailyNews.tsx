@@ -6,7 +6,6 @@ import type { DailyNews } from '../io/dailyNews'
 import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
 import { Rich } from './RichText'
-import { SignInPrompt } from './SiteLogin'
 import { XBriefView } from './XBrief'
 import { createReadingPlaces, holdCard } from './readingPlaces'
 import ContextMenu, { type ContextAction } from './ContextMenu'
@@ -202,7 +201,6 @@ export default function DailyNewsPanel(props: {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
-  const firstQuestion = () => allStories(current()).flatMap(story => story.listings).find(row => row.feed === 'zhihu')?.url.match(/\/question\/(\d+)/)?.[1]
   let scroller!: HTMLDivElement
   function actions() {
     const items: ContextAction[] = []
@@ -357,13 +355,9 @@ export default function DailyNewsPanel(props: {
             <small>{t('About {0} min left. One topic every {1} seconds, so that Zhihu does not ask for a check. You can read on or close this.', state().minutes, state().seconds)}</small>
           </div>
         }</Show>
-        <Show when={latest() && ['login', 'blocked'].includes(news.analysis.status())}>
-          <div class="daily-reading">
-            <SignInPrompt site="zhihu" verify={news.analysis.status() === 'blocked' ? firstQuestion() : undefined} onDone={() => { setReading(undefined); news.analysis.retry() }}
-              reason={news.analysis.status() === 'login' ? t('Sign in to Zhihu to read the top answers.')
-                : t('Zhihu asks you to confirm that you are human. Reading has stopped.')}
-              action={news.analysis.status() === 'login' ? undefined : t('Verify on Zhihu')} />
-          </div>
+        <Show when={latest() && news.analysis.status() === 'blocked'}>
+          <div class="daily-info" role="status">{t('Zhihu does not let visitors read just now. Onebox tries again later.')}
+            <button onClick={() => { setReading(undefined); news.analysis.retry() }}>{t('Retry')}</button></div>
         </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
         <For each={stories()} keyed={item => headlineKey(item.row)}>{(item, i) => {

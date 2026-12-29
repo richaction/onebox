@@ -68,14 +68,14 @@ it.each([['signed out', null], ['offline', new Error('offline')]])('reads the an
   const { account, start, host } = fixture()
   if (reply) account.mockRejectedValue(reply)
   else account.mockResolvedValue(null)
-  await vi.waitFor(() => expect(host.querySelectorAll('.daily-reply')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelectorAll('.daily-reply')).toHaveLength(1))
   expect(start).not.toHaveBeenCalled()
 })
 
 it.each([['401 Unauthorized', 'expired'], ['429 usage limit reached', 'limited'], ['timeout', 'ready']])('does not repeat a request that failed with %s', async (reason, state) => {
   const { start, host } = fixture()
   start.mockRejectedValue(new Error(reason))
-  await vi.waitFor(() => expect(host.querySelectorAll('.daily-reply')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelectorAll('.daily-reply')).toHaveLength(1))
   expect(news.session.state()).toBe(state)
   await news.matching.start()
   expect(start).toHaveBeenCalledTimes(1)

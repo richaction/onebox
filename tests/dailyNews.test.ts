@@ -101,12 +101,12 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     afterUiEvent(() => navigation.news())
     expect(host.querySelector('.daily-news')?.textContent).toContain('一段新闻摘要')
     expect(news.unread()).toBe(false)
-    expect(host.querySelectorAll('.daily-story')).toHaveLength(2)
+    expect(host.querySelectorAll('.daily-story')).toHaveLength(1)
     expect(host.querySelector('.daily-meta')).toBeNull()
-    click('article[data-story^="zhihu_search:"] .daily-toggle')
-    expect(host.querySelector('article[data-story^="zhihu_search:"]')?.textContent).toContain('467 万')
-    click('article[data-story^="zhihu_search:"] h3 a')
-    expect(open).toHaveBeenCalledWith(searchLink('体育赛事直播'))
+    // Search terms without a question have no answers to show.
+    expect(host.querySelector('article[data-story^="zhihu_search:"]')).toBeNull()
+    click('article[data-story="zhihu:123"] h3 a')
+    expect(open).toHaveBeenCalledWith(link)
     click('.daily-news header button')
     expect(search.value).toBe('上海')
     afterUiEvent(() => navigation.news())
@@ -132,7 +132,7 @@ it('fetches before opening Research, preserves the draft and reuses the edition 
     // The morning's topics were read already. They stay in the morning brief.
     expect(host.querySelectorAll('.daily-story')).toHaveLength(0)
     click('.daily-body nav button')
-    await vi.waitFor(() => expect(host.querySelectorAll('.daily-story')).toHaveLength(2))
+    await vi.waitFor(() => expect(host.querySelectorAll('.daily-story')).toHaveLength(1))
     click('.daily-body nav button:nth-of-type(2)')
     await vi.waitFor(() => expect(host.querySelectorAll('.daily-story')).toHaveLength(0))
     expect(host.querySelector('.daily-menu')).toBeNull()
@@ -544,7 +544,8 @@ it('joins linked headlines across languages, and remembers the event in the next
 it('reopens each brief where it was left, and a newer one at its top', async () => {
   vi.spyOn(ai, 'account').mockResolvedValue(null)
   const now = vi.spyOn(Date, 'now').mockReturnValue(at(8))
-  const load = vi.spyOn(newsFeed, 'load').mockImplementation(boards)
+  const load = vi.spyOn(newsFeed, 'load').mockImplementation(async feed => feed === 'zhihu'
+    ? JSON.stringify({ data: [...JSON.parse(zhihu).data, { title: '体育赛事直播在哪里看？', link: link + '9' }] }) : trends)
   layStoriesOut()
   const host = document.body.appendChild(document.createElement('div'))
   const navigation = createResearchNavigation()

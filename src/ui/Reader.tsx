@@ -1,7 +1,7 @@
 import { bindGalleryDrag } from './galleryDrag'
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { arrange, mentions, moved, opening, readingTime, recognize, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, moved, opening, readingTime, recognize, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
@@ -176,19 +176,18 @@ function Answer(props: { comment: Comment; to?: string; open: (url: string) => v
     <span class="reader-icon" aria-hidden="true"><Show when={!broken() && props.comment.avatar} fallback={<i style={{ background: 'var(--ob-text-secondary)' }}>{[...props.comment.name][0]?.toUpperCase()}</i>}>
       {avatar => <img src={avatar()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show></span>
     <div>
-      <p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
+      <p class="reader-comment-by"><b>{props.comment.name}</b><span>{ago(Date.parse(props.comment.at))}</span>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
-        <Show when={props.comment.likes}>{likes => <span>{t(props.comment.url ? '{0} upvotes' : '{0} likes', number(likes()))}</span>}</Show>
-        <Show when={props.comment.url}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Original answer')} ↗</a>}</Show></p>
+        <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p>
       <div class="reader-prose" ref={page} />
     </div>
   </li>
 }
 
-function Answers(props: { comments: Comments; question: boolean; open: (url: string) => void }) {
+function Answers(props: { comments: Comments; open: (url: string) => void }) {
   const names = createMemo(() => new Map(props.comments.rows.map(row => [row.number, row.name])))
-  return <section class="reader-comments" aria-label={props.question ? t('Top answers') : t('Comments')}>
-    <h2>{props.question ? t('Top answers') : t('Comments')} <small>{number(props.comments.total)}</small></h2>
+  return <section class="reader-comments" aria-label={t('Comments')}>
+    <h2>{t('Comments')} <small>{number(props.comments.total)}</small></h2>
     <ol><For each={props.comments.rows} keyed={row => row.number}>{row => <Answer comment={row()} to={row().to ? names().get(row().to!) : undefined} open={props.open} />}</For></ol>
     <Show when={props.comments.total > props.comments.rows.length}><p class="reader-end">{t('The first {0} are shown.', number(props.comments.rows.length))}</p></Show>
   </section>
@@ -240,23 +239,12 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
   })
   const [comments, setComments] = createSignal<Comments>()
   const [asking, setAsking] = createSignal(false)
-  /** What keeps the answers on Zhihu from being read. */
-  const [barrier, setBarrier] = createSignal<'login' | 'blocked' | 'failed'>()
-  const [attempt, setAttempt] = createSignal(0)
-  const question = () => isQuestion(post().url)
-  createEffect(() => [post().id, attempt()] as const, () => {
+  createEffect(() => post().id, () => {
     let current = true
-    const asked = untrack(post)
     setComments(undefined)
-    setBarrier(undefined)
-    setAsking(isTopic(asked.url) || isQuestion(asked.url))
-    // Passing over questions with the arrow keys opens none of their pages.
-    const timer = setTimeout(() => {
-      void reader.comments(asked, found => { if (current) { setComments(found); setAsking(false) } })
-        .catch((error: Error) => { if (current && isQuestion(asked.url)) setBarrier(error.message === 'site-login' ? 'login' : error.message === 'site-blocked' ? 'blocked' : 'failed') })
-        .finally(() => { if (current) setAsking(false) })
-    }, isQuestion(asked.url) ? 500 : 0)
-    return () => { current = false; clearTimeout(timer) }
+    setAsking(isTopic(untrack(post).url))
+    void reader.comments(untrack(post), found => { if (current) { setComments(found); setAsking(false) } }).catch(() => {}).finally(() => { if (current) setAsking(false) })
+    return () => { current = false }
   })
   return <article class="reader-page" data-post={post().id}>
     <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
@@ -284,12 +272,8 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
-    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} open={props.open} />}</Show>
-    <Show when={asking()}><p class="reader-end" role="status">{question() ? t('Reading the answers…') : t('Reading the comments…')}</p></Show>
-    <Show when={!comments()?.rows.length && !asking() && barrier()} keyed>{why => why === 'failed'
-      ? <p class="reader-whole"><span role="status">{t('The answers could not be read just now.')}</span><button type="button" onClick={() => setAttempt(count => count + 1)}>{t('Try again')}</button></p>
-      : <SignInPrompt site="zhihu" verify={why === 'blocked' ? /\d+/.exec(post().url)?.[0] : undefined} onDone={() => setAttempt(count => count + 1)}
-          reason={why === 'login' ? t('Sign in to Zhihu to read the top answers.') : t('Zhihu asks you to confirm that you are human. Reading has stopped.')} action={why === 'blocked' ? t('Verify on Zhihu') : undefined} />}</Show>
+    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} open={props.open} />}</Show>
+    <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
 }
 

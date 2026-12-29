@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
-import { brief, newsSlot, readFeed, regroup, storyTitle, type Edition } from '../src/core/dailyNews'
+import { brief, compose, newsSlot, readFeed, regroup, storyTitle, type Edition } from '../src/core/dailyNews'
 import { ai } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
 import { pace, topicPages, topReplies } from '../src/io/newsAnalysis'
@@ -91,50 +91,52 @@ it('picks by votes, keeps paragraphs and jokes, and folds long answers', async (
   expect(host.querySelector('.daily-reply-folded')).toBeNull()
 })
 
-it('finds the question behind a trending search, and leaves an unrelated one alone', async () => {
-  const rows = readFeed('zhihu_search', JSON.stringify({ data: [{ title: '员工替公司贷款', link: search('员工替公司贷款'), rank: 1 }] }))
-  const { mount, read } = fixture(rows)
-  const other = { title: '周末去哪里玩？', href: 'https://www.zhihu.com/question/7/answer/8', excerpt: '推荐大家去郊外的湿地公园散步，人少而且空气很好。' }
-  read.mockImplementation(async url => url === question ? page(answers) : page([other, answers[0]]))
+it('needs no page for search terms without a question, and reads one that joins them later', async () => {
+  const term = readFeed('zhihu_search', JSON.stringify({ data: [{ title: '周末天气预报', link: search('周末天气预报'), rank: 1 }] }))
+  const asked = readFeed('zhihu', JSON.stringify({ data: [{ title: '员工替公司贷款，债务该如何处理？', link: question }] }))
+  const { mount, host, read } = fixture([...term, ...asked])
   mount()
-  await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
-  expect(read.mock.calls.map(call => call[0])).toEqual([rows[0].url, question])
-  const story = news.editions()[0].stories[0]
-  expect(storyTitle(story, story.listings[0])).toBe('员工替公司贷款，债务该如何处理？')
-  expect(story.analysis?.replies).toHaveLength(2)
+  await vi.waitFor(() => expect(news.editions()[0].stories.some(story => story.analysis)).toBe(true))
+  expect(read.mock.calls).toEqual([[question]])
+  expect(news.editions()[0].stories.find(story => story.listings[0].feed === 'zhihu_search')!.analysis).toBeNull()
+  await vi.waitFor(() => expect(host.querySelectorAll('article')).toHaveLength(1))
+  const joined = regroup(news.editions()[0], news.editions(), []).stories
+  expect(joined).toHaveLength(2)
+  const edition = { ...news.editions()[0], stories: brief(term, [], now).map(story => ({ ...story, analysis: null })) }
+  const later = readFeed('zhihu', JSON.stringify({ data: [{ title: '周末天气预报准不准？', link: question + '7' }] }))
+  expect(compose([...term, ...later], [edition], now).stories[0]).toMatchObject({ listings: [{}, {}] })
+  expect(compose([...term, ...later], [edition], now).stories[0].analysis).toBeUndefined()
 })
 
-it('asks for a Zhihu sign-in once and continues afterwards', async () => {
-  const { mount, host, read } = fixture()
-  read.mockResolvedValue('{"status":"login"}')
-  mount()
-  await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
-  await vi.waitFor(() => expect(host.querySelector('.daily-reading button')?.textContent).toBe(t('Sign in on {0}', '知乎')))
-  await news.analysis.start()
-  expect(read).toHaveBeenCalledTimes(1)
-  read.mockResolvedValue(page(answers))
-  news.analysis.retry()
-  await vi.waitFor(() => expect(news.editions()[0].stories[0].analysis).toBeTruthy())
-  expect(news.analysis.status()).toBe('idle')
+it('forgets the earlier sign-in to Zhihu once', async () => {
+  const { mount } = fixture()
+  localStorage.removeItem('onebox.zhihu-signed-out')
+  const forget = vi.spyOn(newsFeed, 'forget').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
+  for (let i = 0; i < 3; i++) {
+    mount()
+    await new Promise(resolve => setTimeout(resolve, 5))
+    dispose()
+  }
+  expect(forget).toHaveBeenCalledTimes(2)
 })
 
-it('goes on after a sign-in anywhere, shows how far it is and fills topics in place while they are read', async () => {
+it('goes on after being turned away, shows how far it is and fills topics in place while they are read', async () => {
   const link = (id: number) => 'https://www.zhihu.com/question/' + id
   const { mount, host, read } = fixture(readFeed('zhihu', JSON.stringify({ data: [1, 2, 3].map(id => ({ title: ['员工替公司贷款如何处理？', '新能源汽车冬天续航缩水怎么办？', '第一次去西藏旅行要准备什么？'][id - 1], link: link(id) })) })))
   read.mockResolvedValue('{"status":"login"}')
   mount()
-  await vi.waitFor(() => expect(host.querySelector('.sign-in-prompt')).toBeTruthy())
+  await vi.waitFor(() => expect(host.querySelector('.daily-info button')).toBeTruthy())
+  expect(news.analysis.status()).toBe('blocked')
+  // An account is never asked for.
+  expect(host.querySelector('.sign-in-prompt')).toBeNull()
   expect(host.querySelector('.daily-progress, .daily-expected')).toBeNull()
   const cards = [...host.querySelectorAll('article')]
   expect(cards).toHaveLength(3)
   const replies: ((value: string) => void)[] = []
   read.mockImplementation(() => new Promise(resolve => { replies.push(resolve) }))
-  // Signing in for something else, or to another site, does nothing here.
-  window.dispatchEvent(new CustomEvent('onebox:signed-in', { detail: 'x' }))
-  expect(news.analysis.status()).toBe('login')
-  window.dispatchEvent(new CustomEvent('onebox:signed-in', { detail: 'zhihu' }))
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.daily-info button')!.click())
   await vi.waitFor(() => expect(host.querySelector('.daily-progress')?.textContent).toContain('0/3'))
-  expect(host.querySelector('.sign-in-prompt')).toBeNull()
+  expect(host.querySelector('.daily-info')).toBeNull()
   expect(host.querySelectorAll('.daily-expected')).toHaveLength(3)
   // Scrolling pins the order of the list, but summaries still arrive in it.
   const scroller = host.querySelector('.daily-scroll')!
@@ -204,7 +206,6 @@ it('fills the list with topics people discuss, and stops when pages keep failing
   expect(read).toHaveBeenCalledTimes(3)
   restart('{"status":"blocked"}')
   await vi.waitFor(() => expect(news.analysis.status()).toBe('blocked'))
-  await vi.waitFor(() => expect(host.querySelector('.daily-reading button')?.textContent).toContain(t('Verify on Zhihu')))
   await news.analysis.start()
   expect(read).toHaveBeenCalledTimes(1)
 })
@@ -241,7 +242,7 @@ it('does not announce a brief when the reader has to act or a summary never come
   const { mount, read } = fixture()
   read.mockResolvedValue('{"status":"login"}')
   mount()
-  await vi.waitFor(() => expect(news.analysis.status()).toBe('login'))
+  await vi.waitFor(() => expect(news.analysis.status()).toBe('blocked'))
   dispose()
   localStorage.removeItem(newsKey + '.read')
   read.mockResolvedValue(null)
