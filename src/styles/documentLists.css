@@ -41,6 +41,8 @@
   align-self: start;
   /* In the middle of the first line, whatever its height. */
   margin-block-start: calc((1lh - .34em) / 2);
+  /* On one axis with checkboxes, which are 1em wide, and one-digit numbers. */
+  margin-inline-start: .33em;
   width: .34em;
   height: .34em;
   box-sizing: border-box;
