@@ -28,6 +28,8 @@ mod thumbnail;
 mod subtitles;
 mod web_preview;
 mod web_page;
+#[cfg(target_os = "macos")]
+mod web_search_menu;
 mod window_drag;
 mod workspace;
 mod workspace_links;
@@ -185,6 +187,8 @@ pub fn run() {
         .manage(staging::Staging::default())
         .setup(|app| {
             attachments::tidy_unfinished(app.handle());
+            #[cfg(target_os = "macos")]
+            web_search_menu::install();
             Ok(())
         })
         .plugin(tauri_plugin_fs::init())
