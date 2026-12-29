@@ -11,12 +11,13 @@ import {
   type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { aiFailure } from '../io/aiSession'
-import { ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
+import { addStep, ai, type AiAccount, type AiEvent, type AiStep, type AiModel, type AiUsage } from '../io/ai'
 import AiComposerControls from './AiComposerControls'
 import AiProcess from './AiProcess'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
 import AiConversationMenu from './AiConversationMenu'
 import PanelDivider from './PanelDivider'
+import type { UpdateCheck } from './documentUpdateActions'
 import './aiSidebar.css'
 
 type Request = { text: string; references: readonly AiReference[]; insertion: number
@@ -40,11 +41,16 @@ type Message = {
   /** Finished while another document was open. It is written when this one opens again. */
   unwritten?: AiPlaces
   previewHidden?: boolean
+  /** The check for updates that this message is about. */
+  check?: number
+  written?: boolean
 }
 type Conversation = { id: number; messages: Message[]; draft: string; references: AiReference[]; updatedAt?: number }
 export type AiConversationHistory = { active: number; next: number; conversations: Conversation[]
   /** Where the answers are in the document, for when it is opened again. */
-  places?: AiPlaces }
+  places?: AiPlaces
+  /** The last check for updates that was taken up. */
+  check?: number }
 type Job = {
   index: number
   editor: Editor
@@ -71,16 +77,6 @@ const RESUME = `The connection broke while you were writing your last answer. No
 /** The answer so far, with what an earlier connection delivered. Only joined when it is needed. */
 const written = ({ kept, latest = '' }: Job) => kept ? continueAiAnswer(kept, latest) : latest
 
-/** Adds a step, or brings one that was announced before up to date. */
-function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) {
-  const known = steps.find(({ id }) => id === step.id)
-  if (!('delta' in step)) {
-    if (known) Object.assign(known, step, { text: step.text || known.text })
-    else steps.push(step)
-  } else if (known) known.text += step.delta
-  else steps.push({ id: step.id, kind: 'thinking', text: step.delta, done: false })
-}
-
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 /** The beginning of a passage without its Markdown signs. */
 const excerpt = (text: string) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1').replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/gmu, '')
@@ -98,6 +94,11 @@ export default function AiSidebar(props: {
   editor: () => Editor | undefined
   quote: AiReference | null | undefined
   pickReference: () => Promise<AiReference | undefined>
+  /** A check for updates of this document, begun from its menu. */
+  check?: UpdateCheck
+  /** Begins such a check, or stops the one that is running. */
+  onCheck?: () => void
+  onHistory?: () => void
   onClose: () => void
   onQuoteConsumed: () => void
   /** Dragging the divider: started (true) or ended (false). */
@@ -520,7 +521,9 @@ export default function AiSidebar(props: {
     }
   }
 
+  const checking = () => props.check?.status === 'working'
   function stop() {
+    if (checking()) { props.onCheck?.(); return }
     if (!job || job.stopping) return
     job.stopping = true
     setStopping(true)
@@ -641,7 +644,9 @@ export default function AiSidebar(props: {
 
   function retry(index: number) {
     const message = messages[index]
-    if (!message || job || working() || !account() || !selectedModel()) return
+    if (!message || job || working()) return
+    if (message.check) { props.onCheck?.(); return }
+    if (!account() || !selectedModel()) return
     clearRevisionPreview()
     const editor = props.editor()
     if (!editor) return
@@ -844,6 +849,26 @@ export default function AiSidebar(props: {
     if (!initialized || untrack(accountError)) void untrack(refreshAccount)
     untrack(showLatestRevision)
     queueMicrotask(scrollLatest)
+  })
+  // It runs outside of the conversation and is shown in it like any other request.
+  createEffect(() => props.check, (check) => {
+    if (!check) return
+    const fresh = check.id > (props.history.check ?? 0)
+    if (fresh) {
+      props.history.check = check.id
+      const text = t('Look for new developments on the subject of this note. Add only what a public web page confirms, with its source, at the beginning of the note.')
+      const request: Request = { text, references: [], insertion: 0 }
+      setMessages((draft) => { draft.push({ role: 'user', text, request }, { role: 'assistant', text: '', request, check: check.id }) })
+      setConversationUpdatedAt(Date.now())
+      follow = true
+    }
+    const { id, steps, started, ended, status, text, error, written } = check
+    setMessages((draft) => {
+      const message = draft.findLast((message) => message.check === id)
+      if (message) Object.assign(message, { steps, started, ended, status, text, error, written })
+    })
+    if (fresh || status !== 'working') setWorking(status === 'working')
+    scrollLatest()
   })
   // A parent signal setter can return its new value. Solid treats effect returns as cleanup.
   createEffect(working, (working) => { props.onWorking?.(working) })
@@ -1102,9 +1127,14 @@ export default function AiSidebar(props: {
                     </div>}
                   </Show>
                 </div>
+                <Show when={message().written}>
+                  <div class="ai-row ai-reply-actions">
+                    <button type="button" class="ai-subtle" onClick={() => props.onHistory?.()}>{t('Update history')}</button>
+                  </div>
+                </Show>
                 <Show when={message().status !== 'working' && (message().status === 'failed' || message().status === 'stopped' || message().error)}>
                   <div class="ai-row ai-reply-actions">
-                    <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
+                    <button type="button" class="ai-subtle" disabled={working() || (!message().check && !selectedModel()) || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
                   </div>
                 </Show>
               </>

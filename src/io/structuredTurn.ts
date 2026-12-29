@@ -1,5 +1,7 @@
 import { t } from '../i18n'
-import { ai, type AiModel, type Purpose } from './ai'
+import { ai, type AiEvent, type AiModel, type Purpose } from './ai'
+
+export type StepUpdate = Extract<AiEvent, { method: 'item/step' }>['params']['step']
 
 export class NoAiModel extends Error {}
 
@@ -12,7 +14,7 @@ export async function preferredModel() {
 }
 
 export async function structuredTurn<T>(purpose: Exclude<Purpose, 'layout'>, text: string, selected: AiModel | Promise<AiModel>,
-  signal: AbortSignal, onLine?: (prefix: string) => void) {
+  signal: AbortSignal, onLine?: (prefix: string) => void, onStep?: (step: StepUpdate) => void) {
   signal.throwIfAborted()
   const [opened, choice] = await Promise.allSettled([ai.newThread(purpose), selected])
   if (opened.status === 'rejected') throw opened.reason
@@ -34,6 +36,7 @@ export async function structuredTurn<T>(purpose: Exclude<Purpose, 'layout'>, tex
       if (event.method === 'disconnected') return result.reject(new Error(t('GPT disconnected')))
       if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
       if (event.method === 'turn/started') turn = event.params.turn.id
+      if (event.method === 'item/step' && !signal.aborted) onStep?.(event.params.step)
       if (event.method === 'item/agentMessage/delta' && onLine && !signal.aborted) {
         if (itemId !== event.params.itemId) {
           itemId = event.params.itemId

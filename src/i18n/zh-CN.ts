@@ -998,6 +998,8 @@ export const zhCN = {
   'Check for updates': '检查更新',
   'Learning updates': '学习更新',
   'Update history': '更新历史',
+  'Look for new developments on the subject of this note. Add only what a public web page confirms, with its source, at the beginning of the note.': '查一下这篇笔记的主题最近有没有新进展。只加入能在公开网页上核实的内容，附上来源，写在笔记开头。',
+  'The AI is working on this note. Try again when it is done.': 'AI 正在处理这篇笔记，完成后再检查。',
   'Check for updates with AI': 'AI 检查更新',
   'Cancel AI update check': '取消 AI 检查更新',
   'Before update': '更新前',

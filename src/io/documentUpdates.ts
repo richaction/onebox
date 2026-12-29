@@ -3,7 +3,7 @@ import { publicLink, type Passage } from '../core/research'
 import { ai } from './ai'
 import { invoke } from './invoke'
 import { researchPages } from './research'
-import { preferredModel, structuredTurn } from './structuredTurn'
+import { preferredModel, structuredTurn, type StepUpdate } from './structuredTurn'
 
 export type UpdateHistory = { version: string; rows: { id: number; created: number; restoring: boolean }[] }
 export type UpdateRequest = { action: 'update'; section: string } | { action: 'restore'; id: number }
@@ -44,7 +44,7 @@ const quoted = (s: string) => s.replace(/["\\]/g, '\\$&')
 
 // A source can publish several different changes on the same page. Compare the fact and the
 // supporting passage, not the URL. The link title preserves the passage across relaunches.
-export async function verifiedSection(note: string, items: Item[], date: string, signal: AbortSignal) {
+export async function verifiedSection(note: string, items: Item[], date: string, signal: AbortSignal, onStep?: (step: StepUpdate) => void) {
   const pages = new Map<string, Passage | undefined>()
   const existing = compact(note)
   const paragraphs: string[] = []
@@ -76,7 +76,11 @@ export async function verifiedSection(note: string, items: Item[], date: string,
   async function readNext() {
     for (const url of urls) {
       signal.throwIfAborted()
-      pages.set(url, await researchPages.read(url).catch(() => undefined))
+      const step = { id: 'verify ' + url, kind: 'page' as const, text: url }
+      onStep?.({ ...step, done: false })
+      const page = await researchPages.read(url).catch(() => undefined)
+      pages.set(url, page)
+      if (!signal.aborted) onStep?.({ ...step, done: true, ...(!page && { failed: true }) })
     }
   }
   await Promise.all([readNext(), readNext(), readNext()])
@@ -97,7 +101,7 @@ export async function verifiedSection(note: string, items: Item[], date: string,
   return { section, count, missed }
 }
 
-async function checkUpdates(title: string, note: string, signal: AbortSignal) {
+async function checkUpdates(title: string, note: string, signal: AbortSignal, onStep?: (step: StepUpdate) => void) {
   const account = await ai.account()
   if (!account) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
   const model = await preferredModel()
@@ -110,11 +114,11 @@ async function checkUpdates(title: string, note: string, signal: AbortSignal) {
     signal.throwIfAborted()
     if (index && (await ai.account())?.email !== account.email) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
     const payload = { title, today, language: locale, document, opening: index ? note.slice(0, 2500) : undefined }
-    const reply = await structuredTurn<Result>('updates', JSON.stringify(payload), model, signal)
+    const reply = await structuredTurn<Result>('updates', JSON.stringify(payload), model, signal, undefined, onStep)
     if (reply?.checked !== true || !Array.isArray(reply.items)) { missed = true; continue }
     items.push(...reply.items.slice(0, 6))
   }
-  const result = await verifiedSection(note, items, today, signal)
+  const result = await verifiedSection(note, items, today, signal, onStep)
   if ((await ai.account())?.email !== account.email) throw new Error(t('Sign in with ChatGPT in the AI sidebar first'))
   return { ...result, missed: missed || result.missed }
 }

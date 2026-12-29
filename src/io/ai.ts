@@ -15,6 +15,15 @@ export type AiUsage = { limitId?: string | null; primary?: UsageWindow | null; s
 type AssistantItem = { type: string; id: string; text: string; phase?: string }
 /** One thing the AI did on the way to its answer: the text is a summary, a query or an address. */
 export type AiStep = { id: string; kind: 'thinking' | 'search' | 'page' | 'find'; text: string; done: boolean; failed?: boolean }
+/** Adds a step, or brings one that was announced before up to date. */
+export function addStep(steps: AiStep[], step: AiStep | { id: string; delta: string }) {
+  const known = steps.find(({ id }) => id === step.id)
+  if (!('delta' in step)) {
+    if (known) Object.assign(known, step, { text: step.text || known.text })
+    else steps.push(step)
+  } else if (known) known.text += step.delta
+  else steps.push({ id: step.id, kind: 'thinking', text: step.delta, done: false })
+}
 export type AiEvent =
   | { method: 'account/updated' | 'disconnected' }
   | { method: 'account/login/completed'; params: { loginId: string | null; success: boolean; error?: string } }

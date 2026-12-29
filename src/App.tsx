@@ -1157,12 +1157,20 @@ export default function App() {
 
   // Leave the editor available during web research. Serialize only the final disk change with
   // navigation and autosave, and never apply research to a different version of the note.
-  const updates = createDocumentUpdateActions(async target => {
+  const updates = createDocumentUpdateActions(async entry => {
+    const target = entry.path
+    if (aiWorking().includes(target)) throw new UpdateConflict(t('The AI is working on this note. Try again when it is done.'))
+    if (path() !== target || preview()) openWorkspaceEntry(entry)
+    const there = () => path() === target && !preview() && !loading() && !busy && !pendingOpen()
+    for (let waited = 0; !there() && waited < 10_000 && !disposed; waited += 50) await new Promise(resolve => setTimeout(resolve, 50))
+    if (!there()) throw new UpdateConflict()
+    openAi()
+  }, async target => {
     if (busy || loading() || pendingOpen() || !folderFor(target)) throw new UpdateConflict()
     if (path() === target && (readonly() || loadedPath !== target || !await flush())) throw new UpdateConflict()
   }, async (target, expected, change) => {
     const ok = await runFileAction(async current => {
-      if (disposed || pendingOpen() || loading() || !folderFor(target) || aiWorking().includes(target)) return false
+      if (disposed || pendingOpen() || loading() || !folderFor(target) || (aiWorking().includes(target) && !updates.checking(target))) return false
       const active = path() === target
       if (active && (readonly() || loadedPath !== target || !await flush() || knownVersion(target) !== expected)) return false
       try {
@@ -2720,9 +2728,10 @@ export default function App() {
                 onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
-              <For each={desktop ? [...new Set([...aiWorking(), ...(path() ? [path()!] : [])])] : []}>
+              <For each={desktop ? [...new Set([...aiWorking(), ...updates.running(), ...(path() ? [path()!] : [])])] : []}>
                 {(document) => <AiSidebar active={document === path()} open={aiOpen() && document === path()} loading={loading()}
                   onWorking={(working) => setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document))} title={nameOf(document)} history={aiHistory(document)}
+                  check={updates.checks()[document]} onCheck={() => void updates.check(fileEntry(document))} onHistory={() => void updates.history(fileEntry(document))}
                   editor={() => loading() || document !== path() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}

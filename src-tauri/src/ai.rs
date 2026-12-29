@@ -512,7 +512,7 @@ pub async fn ai_start_turn(
             // Only this turn: a model's tier id (e.g. "priority") is Fast; null keeps the thread's standard speed.
             "serviceTierForTurn": service_tier,
             // Only the sidebar shows how an answer comes about.
-            "summary": purpose.is_none().then_some("auto"),
+            "summary": matches!(purpose, None | Some(Purpose::Updates)).then_some("auto"),
             "input": [{ "type": "text", "text": text }],
             "outputSchema": if let Some(kind @ (Purpose::Queries | Purpose::Briefing | Purpose::Match | Purpose::Topic | Purpose::Posts | Purpose::Digest | Purpose::Senses | Purpose::Accounts | Purpose::Feeds | Purpose::Updates | Purpose::Discover | Purpose::Extract | Purpose::Research | Purpose::Review | Purpose::NoteQueries | Purpose::NoteAnswer)) = purpose {
                 crate::research::schema(kind)

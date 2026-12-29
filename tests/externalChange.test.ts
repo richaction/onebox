@@ -770,6 +770,51 @@ it('allows cancelling a background note check without writing a late result', as
   expect(write).not.toHaveBeenCalled()
 })
 
+it('shows a check for updates in the AI sidebar from the prompt to the result, and stops or repeats it there', async () => {
+  const { disk } = setup('第一版')
+  const element = mount()
+  await vi.waitFor(() => expect(element.querySelector(`[data-workspace-entry="${doc.path}"]`)).toBeTruthy())
+  vi.spyOn(documentUpdates, 'read').mockImplementation(async () => ({ text: disk.text, version: disk.text }))
+  vi.spyOn(documentUpdates, 'write').mockImplementation(async () => disk.text = '更新和第一版')
+  let answer = Promise.withResolvers<Awaited<ReturnType<typeof documentUpdates.check>>>()
+  const check = vi.spyOn(documentUpdates, 'check').mockImplementation(() => answer.promise)
+  const sidebar = () => element.querySelector<HTMLElement>('#onebox-ai-sidebar')!
+  const messages = () => [...sidebar().querySelectorAll<HTMLElement>('.ai-message')]
+  const press = (label: string) => afterUiEvent(() => [...sidebar().querySelectorAll('button')].findLast(button => button.textContent === label && !button.disabled)!.click())
+  // The note is not open yet. It opens with the sidebar.
+  noteAction(element, 'AI 检查更新')
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1), 3000)
+  expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版')
+  await vi.waitFor(() => expect(sidebar().hasAttribute('inert')).toBe(false), 2000)
+  expect(messages()[0].textContent).toContain('最近有没有新进展')
+  expect(messages()[1].querySelector('.ai-process-heading')!.textContent).toContain('正在思考')
+  const step = check.mock.calls[0][3]!
+  afterUiEvent(() => step({ id: 's', kind: 'search', text: 'Mygo release', done: false }))
+  await vi.waitFor(() => expect(messages()[1].querySelector('.ai-process-heading')!.textContent).toContain('正在搜索'))
+  afterUiEvent(() => { step({ id: 's', kind: 'search', text: 'Mygo release', done: true }); step({ id: 'p', kind: 'page', text: 'https://example.org/notes', done: false }) })
+  await vi.waitFor(() => expect([...messages()[1].querySelectorAll('.ai-process li')].map(item => item.textContent)).toEqual([expect.stringContaining('Mygo release'), expect.stringContaining('example.org/notes')]))
+  // The same button as for an answer stops it.
+  afterUiEvent(() => sidebar().querySelector<HTMLButtonElement>('.ai-send-stop')!.click())
+  await vi.waitFor(() => expect(messages()[1].textContent).toContain('已停止'))
+  expect(check.mock.calls[0][2].aborted).toBe(true)
+  answer = Promise.withResolvers()
+  press('重试')
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2), 2000)
+  answer.reject(new Error('broken'))
+  await vi.waitFor(() => expect(messages().at(-1)!.textContent).toContain('检查更新失败'))
+  answer = Promise.withResolvers()
+  press('重试')
+  await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(3), 2000)
+  answer.resolve({ count: 2, section: '## 新内容', missed: false })
+  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('更新和第一版'))
+  await vi.waitFor(() => expect(messages().at(-1)!.textContent).toContain('已在文首添加 2 条更新'))
+  expect(messages()).toHaveLength(6)
+  expect(sidebar().querySelector('.ai-send-stop')).toBeNull()
+  vi.spyOn(documentUpdates, 'history').mockResolvedValue({ version: disk.text, rows: [] })
+  press('更新历史')
+  await vi.waitFor(() => expect(element.querySelector('.update-history')).toBeTruthy())
+})
+
 it('rejects a delayed update after manual edits and keeps the edited note', async () => {
   const { disk } = setup('第一版')
   const element = mount()
