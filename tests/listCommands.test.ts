@@ -72,12 +72,37 @@ it('works with selected rows, and joins a list of the same kind next to it', () 
   const { editor, find, select, run } = open(lists.task)
   const row = (text: string) => { const $pos = editor.state.doc.resolve(find(text)); return editor.state.doc.resolve($pos.before(2)) }
   editor.view.dispatch(editor.state.tr.setSelection(ListRowsSelection.between(row('one'), row('two'))!))
-  expect(run('ordered')).toBe(lists.ordered)
+  expect(run('ordered')).toBe('1. one\n2. two\n- [ ] three')
   cleanup()
   const next = open('1. one\n2. two\n\n- [ ] three\n- [ ] four')
   next.select('three')
   expect(next.run('ordered')).toBe('1. one\n2. two\n3. three\n4. four')
   void select
+})
+
+it('changes only the selected items, and leaves those before and after as they are', () => {
+  const five = (mark: (i: number) => string) => ['a', 'b', 'c', 'd', 'e'].map((name, i) => mark(i) + ' item ' + name).join('\n')
+  let list = open(five(() => '- [x]'))
+  list.select('m b', 'm d')
+  expect(list.run('ordered')).toBe('- [x] item a\n1. item b\n2. item c\n3. item d\n- [x] item e')
+  // The same items are still selected. Another kind joins them with their neighbours again.
+  expect(list.run('task')).toBe('- [x] item a\n- [ ] item b\n- [ ] item c\n- [ ] item d\n- [x] item e')
+  expect(list.editor.state.doc.childCount).toBe(1)
+  cleanup()
+  // Numbers behind go on as they were.
+  list = open(five(i => i + 1 + '.'))
+  list.select('m b', 'm c')
+  expect(list.run('bullet')).toBe('1. item a\n- item b\n- item c\n4. item d\n5. item e')
+  cleanup()
+  // Bullets and tasks stay one list. A word selected in one item means this item.
+  list = open(five(() => '-'))
+  const at = list.find('item c')
+  list.editor.view.dispatch(list.editor.state.tr.setSelection(TextSelection.create(list.editor.state.doc, at, at + 4)))
+  expect(list.run('task')).toBe('- item a\n- item b\n- [ ] item c\n- item d\n- item e')
+  expect(list.editor.state.doc.childCount).toBe(1)
+  // A drag that ends before the first letter of the next item does not mean that one.
+  list.editor.view.dispatch(list.editor.state.tr.setSelection(TextSelection.create(list.editor.state.doc, list.find('item a'), list.find('item b'))))
+  expect(list.run('ordered')).toBe('1. item a\n- item b\n- [ ] item c\n- item d\n- item e')
 })
 
 it('is what the context menu of a task list does', async () => {

@@ -38,28 +38,38 @@ export const headingCommands = ([1, 2, 3, 4] as const).map((level): CommandItem 
 type ListKind = 'bullet' | 'ordered' | 'task'
 const isList = (node: Node) => node.type.name === 'bulletList' || node.type.name === 'orderedList'
 
-/** A list in which every item has a checkbox is a task list, whatever it is made of. */
-function listKind(list: Node): ListKind {
-  let tasks = 0
-  list.forEach(item => { if (item.attrs.checked !== null) tasks++ })
-  return tasks === list.childCount ? 'task' : list.type.name === 'orderedList' ? 'ordered' : 'bullet'
+/** Items that all have a checkbox are tasks, whatever list they are in. */
+function kindOf(list: Node, first = 0, last = list.childCount - 1): ListKind {
+  for (let i = first; i <= last; i++) {
+    if (list.child(i).attrs.checked === null) return list.type.name === 'orderedList' ? 'ordered' : 'bullet'
+  }
+  return 'task'
 }
 
-/** The innermost list that holds the whole selection. */
-function listAround({ $from, to }: Selection) {
-  for (let depth = $from.sharedDepth(to); depth > 0; depth--) {
+/** The innermost list that holds the whole selection, and the items to change: those selected, or all of them around a
+ *  mere caret. */
+function listAround(selection: Selection) {
+  const { $from, $to, empty } = selection
+  for (let depth = $from.sharedDepth($to.pos); depth > 0; depth--) {
     const node = $from.node(depth)
-    if (isList(node)) return { node, pos: $from.before(depth) }
+    if (!isList(node)) continue
+    const list = { node, pos: $from.before(depth), first: 0, last: node.childCount - 1 }
+    if (empty) return list
+    list.first = $from.index(depth)
+    // Selected rows end behind their last item, and a drag often ends before the first letter of the next one.
+    const past = $to.depth === depth || ($to.parentOffset === 0 && $to.index(depth) > list.first)
+    list.last = Math.max(list.first, $to.index(depth) - (past ? 1 : 0))
+    return list
   }
 }
 
-/** Turns the list around the selection into another kind, as a whole. Of the same kind already, or outside of a list,
- *  this makes text of the selected items or a list of the selected text. */
+/** Turns the selected items of a list into another kind, or with a caret the whole list. Of the same kind already, or
+ *  outside of a list, this makes text of the selected items or a list of the selected text. */
 function makeList(chain: ChainedCommands, kind: ListKind) {
   const type = kind === 'ordered' ? 'orderedList' : 'bulletList'
   return chain.command(({ tr, commands }) => {
     const list = listAround(tr.selection)
-    if (!list || listKind(list.node) === kind) {
+    if (!list || kindOf(list.node, list.first, list.last) === kind) {
       // A list of tasks can be numbered in the file. Its own command is the one that ends it.
       const ordered = list ? list.node.type.name === 'orderedList' : kind === 'ordered'
       if (!(ordered ? commands.toggleOrderedList() : commands.toggleBulletList())) return false
@@ -70,16 +80,29 @@ function makeList(chain: ChainedCommands, kind: ListKind) {
       })
       return true
     }
-    if (list.node.type.name !== type) tr.setNodeMarkup(list.pos, tr.doc.type.schema.nodes[type], null)
+    const { node, first, last } = list
+    const place = (index: number) => { let at = list.pos + 1; for (let i = 0; i < index; i++) at += node.child(i).nodeSize; return at }
+    const [start, end] = [place(first), place(last + 1)]
     // Lists further in keep their own kind.
-    list.node.forEach((item, offset) => {
-      const checked = kind === 'task' ? item.attrs.checked ?? false : null
-      if (item.attrs.checked !== checked) tr.setNodeAttribute(list.pos + 1 + offset, 'checked', checked)
-    })
+    for (let i = first; i <= last; i++) {
+      const { checked } = node.child(i).attrs
+      const next = kind === 'task' ? checked ?? false : null
+      if (checked !== next) tr.setNodeAttribute(place(i), 'checked', next)
+    }
+    // Bullets and tasks can stand in one list. Numbers need one of their own.
+    if (node.type.name === type) return true
+    if (last < node.childCount - 1) {
+      tr.split(end)
+      // The items behind keep the numbers they had.
+      if (node.type.name === 'orderedList') tr.setNodeAttribute(end + 1, 'start', (node.attrs.start ?? 1) + last + 1)
+    }
+    let pos = list.pos
+    if (first > 0) { tr.split(start); pos = start + 1 }
+    tr.setNodeMarkup(pos, tr.doc.type.schema.nodes[type], null)
     // One list with its neighbours of the same kind, so that the numbers go on.
-    for (const at of [list.pos + list.node.nodeSize, list.pos]) {
+    for (const at of [pos + tr.doc.nodeAt(pos)!.nodeSize, pos]) {
       const { nodeBefore, nodeAfter } = tr.doc.resolve(at)
-      if (nodeBefore && nodeAfter && nodeBefore.type === nodeAfter.type && listKind(nodeBefore) === listKind(nodeAfter) && canJoin(tr.doc, at)) tr.join(at)
+      if (nodeBefore && nodeAfter && nodeBefore.type === nodeAfter.type && kindOf(nodeBefore) === kindOf(nodeAfter) && canJoin(tr.doc, at)) tr.join(at)
     }
     return true
   })
