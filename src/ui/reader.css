@@ -60,15 +60,16 @@
 .reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
 /* Three levels: whom to read, what they wrote, and the article. */
 .reader-reading { display: none; flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; container: reading / inline-size; }
-.reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
+.reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: max(250px, min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px)); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
 .reader[data-view=articles] .reader-posts > .daily-body { max-width: none; padding: 0 0 24px; }
 .reader[data-view=articles] .reader-posts :is(.daily-info, .reader-cleanup) { margin-inline: 16px; }
 .reader[data-view=articles] .reader-reading { display: block; }
-.reader[data-view=articles] .reader-list { width: var(--reader-list, 208px); }
+.reader[data-view=articles] .reader-list { width: min(var(--reader-list, 208px), 100cqw - 590px); }
 .reader-divider { position: relative; z-index: 3; flex: none; width: 0; }
 .reader-divider .panel-divider { inset-inline-start: -5px; width: 10px; }
 .reader-divider .panel-divider::after { inset-inline: 4px auto; }
 .reader:not([data-view=articles]) .reader-divider-articles { display: none; }
+@container reader (width < 960px) { .reader[data-view=articles] .reader-posts { --entries: 280px; } }
 @container reader (width >= 1180px) { .reader[data-view=articles] .reader-posts { --entries: 368px; } }
 .reader-icon { --size: 24px; flex: none; display: inline-block; width: var(--size); height: var(--size); overflow: hidden; border-radius: calc(var(--size) * .24); }
 .reader-icon > * { display: grid; place-content: center; width: 100%; height: 100%; }
@@ -79,10 +80,10 @@
 .reader .reader-tool:hover:not(:disabled) { background: var(--ob-bg-hover); }
 .reader .reader-tool:disabled { opacity: .4; cursor: default; }
 .reader-tool > svg { flex: none; width: 15px; height: 15px; }
-.reader .reader-entry { position: relative; display: flex; gap: 9px; width: 100%; padding: 12px 14px 12px 18px; border: 0; border-radius: 0; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 84px; }
+.reader .reader-entry { position: relative; display: flex; gap: 9px; width: 100%; padding: 9px 14px 9px 18px; border: 0; border-radius: 0; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 66px; }
 .reader .reader-entry:hover { background: var(--ob-bg-hover); }
 .reader .reader-entry[aria-current] { background: var(--ob-bg-active); }
-.reader-entry > .reader-new { position: absolute; inset: 20px auto auto 6px; margin: 0; }
+.reader-entry > .reader-new { position: absolute; inset: 17px auto auto 6px; margin: 0; }
 .reader-entry-text { flex: 1; min-width: 0; overflow-wrap: anywhere; text-autospace: normal; }
 .reader-entry small { display: flex; margin: -1px 0 2px; font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; color: var(--ob-text-secondary); }
 .reader-entry small b { overflow: hidden; font: inherit; text-overflow: ellipsis; }
@@ -91,7 +92,7 @@
 /* Read titles step back a little, The weight stays, so that no line breaks anew. */
 .reader-entry[data-read]:not([aria-current]) strong { color: color-mix(in srgb, var(--ob-text) 72%, transparent); }
 /* One height for all, and one shape for each source, see pictureShape.ts. */
-.reader-entry > img { flex: none; box-sizing: border-box; width: calc(56px * var(--shape, 1.333)); height: 56px; border-radius: 8px; object-fit: cover; background: var(--ob-bg-hover); }
+.reader-entry > img { flex: none; box-sizing: border-box; width: calc(48px * var(--shape, 1.333)); height: 48px; border-radius: 8px; object-fit: cover; background: var(--ob-bg-hover); }
 .reader-entry > img[hidden] { display: none; }
 .reader-empty { display: grid; place-content: center; height: 100%; margin: 0; font-size: 14px; color: var(--ob-text-secondary); }
 
@@ -193,10 +194,14 @@
 .reader-add form.reader-server { flex-wrap: wrap; }
 
 /* No room for three: the article takes the place of the list it was chosen from. */
-@container reader (width < 960px) {
+@container reader (width < 800px) {
+  .reader[data-view=articles] .reader-list { width: min(var(--reader-list, 208px), 40cqw); }
   .reader[data-view=articles] .reader-posts { flex: 1; width: auto; border: 0; }
   .reader[data-view=articles]:not([data-reading]) .reader-reading, .reader[data-reading] .reader-posts { display: none; }
   .reader-divider-articles { display: none; }
+  /* Titles mostly fit on one line here, so the text sits in the middle beside its picture. */
+  .reader .reader-entry { align-items: center; }
+  .reader-entry > .reader-new { inset-block: 0; margin-block: auto; }
 }
 /* Too narrow for two columns: first the accounts, then what the chosen one wrote, then the article. */
 @container reader (width < 640px) {
