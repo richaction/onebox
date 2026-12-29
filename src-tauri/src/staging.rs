@@ -212,6 +212,7 @@ pub(crate) async fn commit_staged(
         if !document.is_file() {
             return Err("原文档已移动或删除，请在目标文档重试".to_owned());
         }
+        let _sealing = crate::vault::sealing_for(&document);
         let base = parent(&document)?;
         let mut budget = ImageBudget::load(&app, &base, references);
         let staged = picks

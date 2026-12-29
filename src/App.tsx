@@ -52,6 +52,10 @@ import { schema } from './core/schema'
 import { collectMetrics } from './core/metrics'
 import { serializeDocument } from './core/serializeDocument'
 import { showMediaDetails } from './ui/mediaDetails'
+import WorkspaceEntryIcon from './ui/WorkspaceEntryIcon'
+import { isNote, isSealed, plainName } from './core/sealedNote'
+import { lockRequest, needsUnlock, vault, vaultLocked } from './io/vault'
+import { confirmSeal, openVault } from './ui/vaultDialogs'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
@@ -486,6 +490,7 @@ export default function App() {
   const [aiDocumentLimit, setAiDocumentLimit] = createSignal<number>()
   const [aiWidth, setAiWidth] = createSignal(savedSideWidth('ai'))
   let aiDrag: { room: number; side: number; main: number; width?: number } | undefined
+  createEffect(() => aiOpen() && !aiAllowed(), close => { if (close) void switchSide(undefined, () => { setAiOpen(false); setWechat(undefined) }) })
   createEffect(aiOpen, open => {
     if (!open) {
       aiDrag = undefined
@@ -550,8 +555,10 @@ export default function App() {
     void pending.then(clear, clear)
     return pending
   }
+  /** No AI gets to see an encrypted note. */
+  const aiAllowed = () => !isSealed(path() ?? '')
   const openAi = () => {
-    if (!path() || preview()) return
+    if (!path() || preview() || !aiAllowed()) return
     if (aiOpen()) {
       sidePanel('ai')?.querySelector<HTMLTextAreaElement>('.ai-compose textarea')?.focus({ preventScroll: true })
       if (!sideSwitching) return
@@ -776,10 +783,93 @@ export default function App() {
 
   /** Opens a document. An empty quick note that is left this way goes away. */
   const readDocument = async (editor: EditorHandle, picked: string, reveal = true) => {
-    const opened = await loadDocument(editor, picked, reveal)
-    if (opened) await settleQuickNotes()
+    const locked = isSealed(picked)
+    if (locked && !await openVault()) return false
+    let opened: boolean
+    try {
+      opened = await loadDocument(editor, picked, reveal)
+    } catch (error) {
+      // It was encrypted on a computer that had a password of its own.
+      if (!locked || !needsUnlock(error) || !await openVault(true)) throw error
+      opened = await loadDocument(editor, picked, reveal)
+    }
+    if (opened) {
+      setLockedNote(undefined)
+      await settleQuickNotes()
+    }
     return opened
   }
+
+  /** The encrypted note that was open when the vault was locked. */
+  const [lockedNote, setLockedNote] = createSignal<string>()
+  /** Puts an encrypted note away and forgets the key. What was written is saved first: that needs no key. */
+  const lockVault = async () => {
+    setNoteSearch(undefined)
+    const target = path()
+    if (target && isSealed(target)) {
+      let away = false
+      for (let tries = 0; !away && tries < 40 && !disposed && path() === target; tries++) {
+        away = await runFileAction(async editor => {
+          if (!await flush()) return false
+          aiHistoryByDocument.delete(target)
+          clearDocument(editor)
+          setEmptyAfterDeletion(true)
+          setLockedNote(target)
+          return true
+        }, 'Could not save')
+        if (!away) await new Promise(resolve => setTimeout(resolve, 250))
+      }
+    }
+    await vault.lock().catch(() => {})
+  }
+  const sealNote = async (entry: WorkspaceEntry) => {
+    const seal = !isSealed(entry.path)
+    try {
+      if (!await openVault()) return
+      if (path() === entry.path && !await runFileAction(flush, 'Could not save')) return
+      if (seal && !await confirmSeal(entry.name, await vault.inspect(entry.path))) return
+    } catch (error) {
+      setFailure(String(error instanceof Error ? error.message : error))
+      return
+    }
+    await runFileAction(async editor => {
+      const active = path() === entry.path
+      if (active && !await flush()) return false
+      if (aiWorking().includes(entry.path)) throw new Error(t('The AI is working on this note. Try again when it is done.'))
+      const target = await vault.seal(entry.path, seal)
+      // What was said about it goes as well.
+      aiHistoryByDocument.delete(entry.path)
+      if (active) clearDocument(editor)
+      setWorkspaceRename({ source: entry.path, destination: target, name: nameOf(target) })
+      relocateOpenPaths(entry.path, target, false, null)
+      refreshWorkspace()
+      setFailure(undefined)
+      if (active && await readDocument(editor, target)) setWorkspaceReveal(target)
+      return true
+    }, 'Attachment operation failed')
+  }
+  if (desktop) onSettled(() => {
+    const idle = 5 * 60_000
+    let used = Date.now()
+    const touch = () => { used = Date.now() }
+    const events = ['pointerdown', 'keydown', 'wheel'] as const
+    for (const name of events) window.addEventListener(name, touch, { capture: true, passive: true })
+    const lock = () => void lockVault()
+    window.addEventListener(lockRequest, lock)
+    const timer = setInterval(() => {
+      if (Date.now() - used < idle) return
+      touch()
+      void vault.status().then(({ open }) => { if (open) lock() }).catch(() => {})
+    }, 15_000)
+    // The screen was locked or the computer slept. The key is gone already.
+    const stop = listen(vaultLocked, lock).catch(() => undefined)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener(lockRequest, lock)
+      for (const name of events) window.removeEventListener(name, touch, { capture: true })
+      void stop.then(end => end?.())
+    }
+  })
 
   const settleQuickNotes = async () => {
     for (const note of quickNotes.waiting(path())) {
@@ -1131,7 +1221,7 @@ export default function App() {
   }
 
   const fileEntry = (file: string): WorkspaceEntry => ({
-    path: file, name: nameOf(file), directory: false, markdown: /\.(md|markdown)$/iu.test(file),
+    path: file, name: nameOf(file), directory: false, markdown: isNote(file),
   })
 
   const mountFilePreview = (href: string, host: HTMLElement, close: () => void) => {
@@ -1755,7 +1845,7 @@ export default function App() {
   const displayedName = (entry: WorkspaceEntry) => {
     const draft = titleDraft()
     return draft?.entry.path === entry.path && draft.stem.trim() && !draft.error
-      ? draft.stem + splitName(entry.name).suffix : entry.name
+      ? draft.stem + splitName(entry.name).suffix : entry.directory ? entry.name : plainName(entry.name)
   }
 
   const openWorkspaceAttachment = (entry: PreviewEntry, application?: string) => {
@@ -1879,6 +1969,8 @@ export default function App() {
     if (readonly()) return true
     const source = path()
     if (!source) return false
+    // A copy elsewhere would be readable. Decrypting says so.
+    if (isSealed(source)) return true
     const picked = await save({ defaultPath: nameOf(source), filters: MARKDOWN_FILTERS })
     if (typeof picked !== 'string') return true
 
@@ -2561,7 +2653,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
-      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined}
+      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined}
       updates={updates}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
@@ -2652,12 +2744,13 @@ export default function App() {
               <div class="editor-document-main">
                 <Show when={path()}>
                   <header class="file-preview-toolbar">
-                    <FileName name={nameOf(path() ?? '')} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
+                    <Show when={isSealed(path() ?? '')}><span class="file-lock" title={t('Encrypted')}><WorkspaceEntryIcon name="a.md.age" /></span></Show>
+                    <FileName name={plainName(nameOf(path() ?? ''))} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
                       <div class="file-preview-actions document-actions">
                       <div class="document-gallery-tools" ref={setGalleryTools} />
-                      <Show when={/\.(md|markdown)$/i.test(path() ?? '')}>
+                      <Show when={isNote(path() ?? '')}>
                         {/* The gallery shows no body text to search. */}
                         <Show when={!gallery()?.layout()}>
                           <button type="button" class="md-find-toggle" title={t('Find in document')}
@@ -2667,12 +2760,12 @@ export default function App() {
                             </svg>
                           </button>
                         </Show>
-                        <MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
+                        <Show when={aiAllowed()}><MarkdownExport path={path()!} disabled={loading() || !!openingEntry()} status={setExportStatus}
                           onWechat={openWechat}
-                          snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} />
+                          snapshot={() => handle && documentWithoutEmptyContinuation(handle.editor.state)} /></Show>
                       </Show>
-                      <AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
-                        ref={(button) => { aiToggle = button }} />
+                      <Show when={aiAllowed()}><AiSidebarToggle open={aiOpen()} onOpen={openAi} onClose={closeAi}
+                        ref={(button) => { aiToggle = button }} /></Show>
                       </div>
                     </Show>
                   </header>
@@ -2695,7 +2788,7 @@ export default function App() {
                   onDispose={onEditorDispose}
                   onUpdate={onUpdate}
                   onWordCount={(read) => setWordCount({ read })}
-                  onQuoteSelection={desktop && path() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
+                  onQuoteSelection={desktop && path() && aiAllowed() && !loading() && !preview() && !openingEntry() ? sendToAiSidebar : undefined}
                   onInsertAttachment={desktop ? pickAttachment : undefined}
                   onInsertFiles={desktop ? insertFiles : undefined}
                   attachmentStatus={showAttachmentHint() ? attachmentMessage() : undefined}
@@ -2728,7 +2821,7 @@ export default function App() {
                 onResizing={holdDivider} onResizeBy={resizeSideBy}
                 onSource={revealSource} onClose={closeBrowser}
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
-              <For each={desktop ? [...new Set([...aiWorking(), ...updates.running(), ...(path() ? [path()!] : [])])] : []}>
+              <For each={desktop ? [...new Set([...aiWorking(), ...updates.running(), ...(path() && aiAllowed() ? [path()!] : [])])] : []}>
                 {(document) => <AiSidebar active={document === path()} open={aiOpen() && document === path()} loading={loading()}
                   onWorking={(working) => setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document))} title={nameOf(document)} history={aiHistory(document)}
                   check={updates.checks()[document]} onStopCheck={() => void updates.check(fileEntry(document))}
@@ -2760,7 +2853,12 @@ export default function App() {
               </section>
             )}</Show>
             <Show when={emptyAfterDeletion() && !preview() && !openingEntry()}>
-              <div class="editor-empty" role="status">{t('No file open')}</div>
+              <Show when={lockedNote()} fallback={<div class="editor-empty" role="status">{t('No file open')}</div>}>{note => (
+                <div class="editor-empty" role="status"><div class="editor-locked">
+                  <span>{t('“{0}” is locked', plainName(nameOf(note())))}</span>
+                  <button type="button" class="ob-button ob-button-primary" onClick={() => openWorkspaceEntry(fileEntry(note()))}>{t('Unlock')}</button>
+                </div></div>
+              )}</Show>
             </Show>
           </div>
           <Show when={selectionPreview()} keyed>{(selection) => (
@@ -2785,7 +2883,7 @@ export default function App() {
           restore={updates.restore} close={updates.close} />
       )}</Show>
       <Show when={noteSearch()} keyed>{scope => (
-        <WorkspaceSearch folder={scope.folder} close={() => setNoteSearch(undefined)} onOpen={openFoundNote}
+        <WorkspaceSearch unlock={() => openVault()} folder={scope.folder} close={() => setNoteSearch(undefined)} onOpen={openFoundNote}
           prepare={() => runFileAction(flush, 'Could not save')} />
       )}</Show>
       <footer class="statusbar" role="status">

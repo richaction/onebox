@@ -108,7 +108,7 @@ impl Report {
                 continue;
             }
             // Resolve casing and Unicode normalization on case-insensitive volumes.
-            let path = match target.canonicalize() {
+            let path = match target.canonicalize().or_else(|error| crate::vault::with_seal(&target).canonicalize().map_err(|_| error)) {
                 Ok(real) if asset_path(&self.roots, &real) && real.is_file() => real,
                 Ok(_) => continue,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => target,
@@ -138,9 +138,14 @@ impl Report {
             if name != ".git" {
                 folders.push(path);
             }
-        } else if meta.is_file() && document_name(&path) {
+        } else if meta.is_file() && crate::vault::note(&path) {
             self.checked.push((path.clone(), stamp(&meta)?));
-            self.references(&path, &fs::read_to_string(&path)?);
+            match crate::vault::read_text(&path) {
+                Ok(text) => self.references(&path, &text),
+                // Nothing is cleaned up while a note may use what looks unused.
+                Err(error) if crate::vault::needs_password(&error) => self.issues.push(format!("加密笔记未解锁，无法检查：{}", path.display())),
+                Err(error) => return Err(error),
+            }
         } else if meta.is_file() && asset_path(&self.roots, &path) {
             let asset = self.assets.entry(path).or_default();
             asset.size = meta.len();

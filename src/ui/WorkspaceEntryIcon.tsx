@@ -1,3 +1,4 @@
+import { isSealed } from '../core/sealedNote'
 import { isVideoFile } from '../core/video'
 import { isImagePreview } from './previewImage'
 
@@ -13,10 +14,12 @@ const paths = {
   slides: 'M2.5 3h11v8h-11z M8 11v3 M6 14h4 M5 8.5l2-2 2 1 2-2',
   archive: 'M3 2.5h10v11H3z M8 3.5h1 M7 5.5h1 M8 7.5h1 M7 9.5h1 M7 11.5h2',
   code: 'M5 5 2 8l3 3 M11 5l3 3-3 3 M9.5 3.5l-3 9',
+  lock: 'M4 7h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M5.2 7V5.3a2.8 2.8 0 0 1 5.6 0V7 M8 9.6v1.4',
   file: 'M3.5 2.5H9l3.5 3.5v7a.8.8 0 0 1-.8.8H4.3a.8.8 0 0 1-.8-.8z M9 2.5V6h3.5',
 }
 
 function fileKind(name: string): keyof typeof paths {
+  if (isSealed(name)) return 'lock'
   if (isImagePreview(name) || /\.(apng|psd)$/iu.test(name)) return 'image'
   if (isVideoFile(name)) return 'video'
   if (/\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aiff|wma|midi?)$/iu.test(name)) return 'audio'

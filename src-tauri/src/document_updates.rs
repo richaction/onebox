@@ -127,6 +127,15 @@ fn execute(dir: &Path, path: &Path, request: Request) -> Result<Value> {
     Ok(json!(content_version(next.as_bytes())))
 }
 
+/// Removes the earlier versions of a note that was encrypted.
+pub(crate) fn forget(dir: &Path, path: &Path) -> rusqlite::Result<()> {
+    let file = dir.join("document-updates.sqlite3");
+    if !file.is_file() { return Ok(()) }
+    let db = Connection::open(file)?;
+    db.execute("DELETE FROM snapshots WHERE path=?", [path.to_string_lossy()])?;
+    db.execute_batch("VACUUM")
+}
+
 #[tauri::command]
 pub async fn document_updates(
     webview: Webview,

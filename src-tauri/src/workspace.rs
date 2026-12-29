@@ -3,6 +3,7 @@ pub(crate) mod source_notes;
 #[cfg(target_os = "macos")]
 use crate::clipboard::write_files_to_pasteboard;
 use crate::{
+    vault,
     attachments::{copy_with_hash, document_name, normalize, relative_href, FILE_OPERATION},
     fs::{selected_path, write_file},
     workspace_links::{links, rebased_link, rewrite},
@@ -68,10 +69,13 @@ fn list_entries(path: &Path) -> io::Result<Vec<WorkspaceEntry>> {
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
+        if vault::key_file(&name) {
+            continue;
+        }
         let kind = entry.file_type()?;
         let path = entry.path();
         entries.push(WorkspaceEntry {
-            markdown: kind.is_file() && document_name(&path),
+            markdown: kind.is_file() && vault::note(&path),
             path,
             name,
             directory: kind.is_dir(),
@@ -736,8 +740,8 @@ fn copy_entry(source: &Path, target: &Path) -> Result<PathBuf, String> {
     }
     let from = source.parent().ok_or("找不到上级目录")?;
     let mut rewritten = None;
-    if from != target && document_name(source) {
-        match fs::read_to_string(source) {
+    if from != target && vault::note(source) {
+        match vault::read_text(source) {
             Ok(text) => {
                 rewritten = rewrite(&text, &links(&text), |href| {
                     rebased_link(href, from, target, |_| None)
@@ -796,21 +800,13 @@ fn copy_file_to_folder(source: &Path, folder: &Path, content: Option<&str>) -> i
     }
     let mut staged = tempfile::NamedTempFile::new_in(folder)?;
     if let Some(content) = content {
-        staged.write_all(content.as_bytes())?;
+        staged.write_all(&vault::encode(source, content)?)?;
     } else {
         io::copy(&mut File::open(source)?, &mut staged)?;
     }
     staged.as_file().set_permissions(metadata.permissions())?;
     staged.as_file().sync_all()?;
-    let stem = source
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(name);
-    let extension = source
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| format!(".{extension}"))
-        .unwrap_or_default();
+    let (stem, extension) = vault::split_name(source);
     let mut destination = folder.join(name);
     let mut suffix = 2;
     loop {
@@ -1212,7 +1208,7 @@ struct Edit {
 fn verify_edits(edits: &[Edit]) -> Result<(), String> {
     for edit in edits {
         let path = &edit.before_path;
-        if fs::read_to_string(path).map_err(|err| err.to_string())? != edit.before {
+        if vault::read_text(path).map_err(|err| err.to_string())? != edit.before {
             return Err(format!("文档已被其他程序修改：{}", path.display()));
         }
         OpenOptions::new()
@@ -1225,11 +1221,11 @@ fn verify_edits(edits: &[Edit]) -> Result<(), String> {
 
 fn replace_text(path: &Path, expected: &str, next: &str) -> Result<(), String> {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
-        || fs::read_to_string(path).map_err(|err| err.to_string())? != expected
+        || vault::read_text(path).map_err(|err| err.to_string())? != expected
     {
         return Err(format!("文档已变化：{}", path.display()));
     }
-    write_file(path, next).map_err(|err| format!("无法保存 {}：{err}", path.display()))
+    vault::write_text(path, next).map_err(|err| format!("无法保存 {}：{err}", path.display()))
 }
 
 fn report_rollback(error: String, rollback: Result<(), String>) -> String {
@@ -1286,8 +1282,10 @@ fn related_edits(root: &Path, moves: &BTreeMap<PathBuf, PathBuf>) -> Result<Vec<
             }
             let after_path = moved_path(&before_path, moves).unwrap_or_else(|| before_path.clone());
             // A file with invalid UTF-8 cannot contain normal Markdown destinations.
-            let before = match fs::read_to_string(&before_path) {
+            let before = match vault::read_text(&before_path) {
                 Ok(text) => text,
+                // Its links to what is moved stay as they are. The one that is moved itself was asked for before.
+                Err(err) if vault::needs_password(&err) => continue,
                 Err(err) if err.kind() == io::ErrorKind::InvalidData => continue,
                 Err(err) => return Err(format!("无法读取 {}：{err}", before_path.display())),
             };
@@ -1645,8 +1643,8 @@ fn rename_leaf(source: &Path, stem: &str, directory: bool) -> Result<PathBuf, St
     }
     let mut leaf = std::ffi::OsString::from(stem);
     if !directory {
-        if let Some(extension) = source.extension() {
-            leaf.push(".");
+        let (_, extension) = vault::split_name(source);
+        if !extension.is_empty() {
             leaf.push(extension);
         } else if Path::new(stem).extension().is_some() {
             return Err("文件扩展名不能修改".into());
@@ -1721,9 +1719,12 @@ fn relocate_entry(
     }
     let active = active_document.and_then(|path| path.canonicalize().ok());
     let mut moves = BTreeMap::from([(source.clone(), destination.clone())]);
-    let source_text = if kind.is_file() && document_name(&source) {
-        let text =
-            fs::read_to_string(&source).map_err(|err| format!("无法读取 Markdown：{err}"))?;
+    // A new name in the same folder changes nothing in an encrypted note, so it needs no password.
+    let readable = document_name(&source) || (vault::sealed_note(&source) && source.parent() != destination.parent());
+    let source_text = if kind.is_file() && readable {
+        let text = vault::read_text(&source).map_err(|err| {
+            if vault::needs_password(&err) { "请先解锁这篇加密笔记，再移动它".into() } else { format!("无法读取 Markdown：{err}") }
+        })?;
         plan_companions(&source, &destination, &text, &mut moves)?;
         Some(text)
     } else {
@@ -1731,7 +1732,7 @@ fn relocate_entry(
     };
     let edits = related_edits(real_root, &moves)?;
     if let Some(text) = source_text {
-        if fs::read_to_string(&source).map_err(|err| err.to_string())? != text {
+        if vault::read_text(&source).map_err(|err| err.to_string())? != text {
             return Err("源文档已被其他程序修改，请重试".into());
         }
     }
@@ -1873,6 +1874,31 @@ mod tests {
         assert_eq!(fs::read_to_string(renamed.join("a.md")).unwrap(), "# A");
     }
 
+
+    #[test]
+    fn encrypted_notes_are_renamed_moved_and_copied_with_their_links() {
+        let _one = vault::tests::unlocked();
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("a/assets")).unwrap();
+        fs::create_dir(root.join("b")).unwrap();
+        vault::write_text(&root.join("a/账号.md.age"), "![p](assets/p.png) [公开](公开.md)").unwrap();
+        fs::write(root.join("a/assets/p.png.age"), vault::encode(Path::new("p.age"), "picture").unwrap()).unwrap();
+        fs::write(root.join("a/公开.md"), "公开").unwrap();
+        let entries = list_entries(&root.join("a")).unwrap();
+        assert!(entries.iter().any(|entry| entry.name == "账号.md.age" && entry.markdown));
+        let name = |source: &str, stem: &str| relocate_entry(root, root, &root.join(source), root.join(source).parent().unwrap(), DestinationName::Rename(stem), None);
+        let copy = copy_entry(&root.join("a/账号.md.age"), &root.join("b")).unwrap();
+        assert_eq!(vault::read_text(&copy).unwrap(), "![p](../a/assets/p.png) [公开](../a/%E5%85%AC%E5%BC%80.md)");
+        assert_eq!(copy_entry(&root.join("a/账号.md.age"), &root.join("a")).unwrap(), root.join("a/账号 (2).md.age"));
+        // A link to a note that is renamed changes inside the encrypted one, too.
+        name("a/公开.md", "新名").unwrap();
+        assert!(vault::read_text(&root.join("a/账号.md.age")).unwrap().contains("[公开](%E6%96%B0%E5%90%8D.md)"));
+        vault::lock();
+        assert_eq!(name("a/账号.md.age", "密码").unwrap().destination, root.join("a/密码.md.age"));
+        assert!(relocate_entry(root, root, &root.join("a/密码.md.age"), &root.join("b"), DestinationName::Original, None).err().unwrap().contains("先解锁"));
+        assert!(root.join("a/密码.md.age").exists());
+    }
 
     #[test]
     fn renaming_keeps_the_extension_and_rewrites_workspace_links() {

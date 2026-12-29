@@ -1,6 +1,6 @@
 //! Search index over the Markdown notes of the workspace. The files are the only source of truth:
 //! this database can be deleted at any time and is built again from them.
-use crate::{attachments::document_name, markdown::relocation_parser, workspace};
+use crate::{attachments::document_name, markdown::relocation_parser, vault, workspace};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{params, params_from_iter, types::Value, Connection, Result};
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,15 @@ fn text_error(error: impl std::fmt::Display) -> String {
 }
 
 fn prepare(path: &Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
+    build(Connection::open(path)?)
+}
+
+/// An index of the same kind for encrypted notes, which never reaches the disk.
+pub(crate) fn in_memory() -> Result<Connection> {
+    build(Connection::open_in_memory()?)
+}
+
+fn build(db: Connection) -> Result<Connection> {
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
@@ -198,7 +206,7 @@ struct Found {
 
 /// Lists the notes below a folder. Folders that cannot be read go to `unread`, so that
 /// their notes are not mistaken for deleted ones.
-fn walk(folder: &Path, notes: &mut Vec<Found>, unread: &mut Vec<PathBuf>) {
+fn walk(folder: &Path, wanted: fn(&Path) -> bool, notes: &mut Vec<Found>, unread: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(folder) else {
         unread.push(folder.into());
         return;
@@ -216,9 +224,9 @@ fn walk(folder: &Path, notes: &mut Vec<Found>, unread: &mut Vec<PathBuf>) {
         }
         if kind.is_dir() {
             if name != "node_modules" {
-                walk(&path, notes, unread);
+                walk(&path, wanted, notes, unread);
             }
-        } else if kind.is_file() && document_name(&path) {
+        } else if kind.is_file() && wanted(&path) {
             let Some(text) = path.to_str() else { continue };
             let Ok(meta) = entry.metadata() else {
                 unread.push(path);
@@ -235,8 +243,10 @@ fn walk(folder: &Path, notes: &mut Vec<Found>, unread: &mut Vec<PathBuf>) {
 
 fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
     let source = if note.size > LARGEST_FILE { None } else {
-        match fs::read(&note.path) {
+        match vault::read(Path::new(&note.path)) {
             Ok(bytes) => String::from_utf8(bytes).ok(),
+            // Found by its name until it is unlocked. The index is made anew then.
+            Err(error) if vault::needs_password(&error) => None,
             // Gone or locked since the walk. The next scan looks again.
             Err(_) => return Ok(()),
         }
@@ -258,7 +268,8 @@ fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
         let (hash, id) = row?;
         before.entry(hash).or_default().push(id);
     }
-    let title = Path::new(&note.name).file_stem().and_then(|stem| stem.to_str()).unwrap_or(&note.name);
+    let title = vault::split_name(Path::new(&note.name)).0;
+    let title = title.as_str();
     let passages = source.as_deref().map(split).unwrap_or_default();
     let mut previous = None;
     let title_row = Passage { heading: String::new(), nth: 0, trail: String::new(), text: String::new() };
@@ -287,6 +298,10 @@ fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
 
 /// Brings the index up to date with the files. Returns whether anything changed.
 fn scan(db: &mut Connection, roots: &[PathBuf]) -> Result<bool> {
+    scan_for(db, roots, document_name)
+}
+
+fn scan_for(db: &mut Connection, roots: &[PathBuf], wanted: fn(&Path) -> bool) -> Result<bool> {
     let mut known: HashMap<String, (i64, String, i64, u64)> = db
         .prepare("SELECT path, id, root, stamp, size FROM files")?
         .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?, row.get::<_, i64>(4)? as u64))))?
@@ -296,7 +311,7 @@ fn scan(db: &mut Connection, roots: &[PathBuf]) -> Result<bool> {
     for root in roots {
         let Some(name) = root.to_str() else { continue };
         let mut notes = Vec::new();
-        walk(root, &mut notes, &mut unread);
+        walk(root, wanted, &mut notes, &mut unread);
         for note in notes {
             let current = known.remove(&note.path);
             if !current.is_some_and(|(_, root, stamp, size)| root == name && stamp == note.stamp && size == note.size) {
@@ -495,8 +510,8 @@ fn search(db: &Connection, query: &Query, roots: &[PathBuf]) -> Result<Vec<Note>
     let mut named: Vec<(i32, Note)> = Vec::new();
     for row in db.prepare(&names)?.query_map(params_from_iter(name_values), note)? {
         let row = row?;
-        let stem = Path::new(&row.name).file_stem().and_then(|stem| stem.to_str()).unwrap_or(&row.name);
-        if let Some(score) = fuzzy(stem, &typed) {
+        let stem = vault::split_name(Path::new(&row.name)).0;
+        if let Some(score) = fuzzy(&stem, &typed) {
             if !notes.iter().any(|note| note.path == row.path) {
                 named.push((score, row));
             }
@@ -550,6 +565,20 @@ fn passages(db: &Connection, query: &Query, roots: &[PathBuf], limit: usize) -> 
     }))?.collect()
 }
 
+/// Removes a note that was encrypted, also from the free space of the file.
+pub(crate) fn forget(app: &AppHandle, path: &Path) -> std::result::Result<(), String> {
+    let _one = SCAN.lock().map_err(text_error)?;
+    let db = connect(&app.path().app_data_dir().map_err(text_error)?)?;
+    erase(&db, path).map_err(text_error)
+}
+
+fn erase(db: &Connection, path: &Path) -> Result<()> {
+    let path = path.to_string_lossy();
+    db.execute("DELETE FROM passages_fts WHERE rowid IN (SELECT p.id FROM passages p JOIN files f ON f.id=p.file WHERE f.path=?)", [&path])?;
+    db.execute("DELETE FROM files WHERE path=?", [&path])?;
+    db.execute_batch("INSERT INTO passages_fts(passages_fts) VALUES('optimize'); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+}
+
 /// Reads what changed in the workspace since the last time. Returns whether the index changed.
 #[tauri::command]
 pub(crate) async fn knowledge_scan(app: AppHandle) -> std::result::Result<bool, String> {
@@ -569,7 +598,20 @@ pub(crate) async fn knowledge_search(app: AppHandle, query: Query) -> std::resul
     tokio::task::spawn_blocking(move || {
         // Notes on a disk that is not connected stay in the index but cannot be opened.
         let roots: Vec<_> = workspace::roots(&app)?.into_iter().filter(|root| root.is_dir()).collect();
-        search(&connect(&dir)?, &query, &roots).map_err(text_error)
+        let mut found = search(&connect(&dir)?, &query, &roots).map_err(text_error)?;
+        // There are few of them, and who looks for one wants to see it. Questions to the AI go through `passages`.
+        let sealed = vault::with_index(|db| {
+            scan_for(db, &roots, vault::sealed_note)?;
+            search(db, &query, &roots)
+        }).map_err(text_error)?;
+        if query.terms.is_empty() {
+            found.extend(sealed);
+            found.sort_by_key(|note| std::cmp::Reverse(note.modified));
+        } else {
+            found.splice(0..0, sealed);
+        }
+        found.truncate(RESULT_FILES);
+        Ok(found)
     })
     .await
     .map_err(text_error)?
@@ -594,6 +636,32 @@ mod tests {
     struct Vault {
         dir: tempfile::TempDir,
         db: Connection,
+    }
+
+    #[test]
+    fn encrypted_notes_are_found_only_here_and_only_while_they_are_open() {
+        let _one = vault::tests::unlocked();
+        let mut notes = Vault::new(&[("a.md", "公开的银行信息"), ("账号.md", "银行卡 secret-word")]);
+        let root = notes.root();
+        let every = |words: &str| Query { terms: vec![Term { text: words.into(), exact: false }], ..ask("") };
+        // It was an ordinary note before, and is taken out of the index with nothing left behind.
+        assert_eq!(search(&notes.db, &every("secret"), std::slice::from_ref(&root)).unwrap().len(), 1);
+        erase(&notes.db, &root.join("账号.md")).unwrap();
+        vault::write_text(&root.join("账号.md.age"), "银行卡 secret-word").unwrap();
+        fs::remove_file(root.join("账号.md")).unwrap();
+        notes.scan();
+        for file in fs::read_dir(notes.dir.path().join("data")).unwrap().flatten() {
+            assert!(!fs::read(file.path()).unwrap().windows(6).any(|part| part == b"secret"), "{file:?}");
+        }
+        let find = |words: &str| vault::with_index(|db| {
+            scan_for(db, std::slice::from_ref(&root), vault::sealed_note)?;
+            search(db, &every(words), std::slice::from_ref(&root))
+        }).unwrap().len();
+        assert_eq!((find("secret"), find("账号")), (1, 1));
+        assert!(search(&notes.db, &every("secret"), std::slice::from_ref(&root)).unwrap().is_empty());
+        assert!(passages(&notes.db, &every("账号"), std::slice::from_ref(&root), 9).unwrap().is_empty());
+        vault::lock();
+        assert_eq!((find("secret"), find("账号")), (0, 1));
     }
 
     impl Vault {

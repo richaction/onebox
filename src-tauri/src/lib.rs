@@ -16,6 +16,7 @@ mod news_backup;
 mod news_store;
 mod pdf;
 mod facts;
+mod vault;
 mod reader;
 mod reader_sync;
 mod research;
@@ -229,6 +230,13 @@ pub fn run() {
             document_updates::document_updates,
             fs::write_document,
             fs::document_version,
+            vault::vault_status,
+            vault::vault_create,
+            vault::vault_unlock,
+            vault::vault_lock,
+            vault::vault_change_password,
+            vault::vault_inspect,
+            vault::vault_seal,
             markdown::open_document,
             markdown::document_batch,
             markdown::release_document,

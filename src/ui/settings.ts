@@ -5,6 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { newsBackup, type BackupCount } from '../io/newsBackup'
 import { readerSync } from '../io/readerSync'
+import { lockRequest, vault } from '../io/vault'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
@@ -215,6 +216,20 @@ function syncRow(panel: HTMLElement) {
   void readerSync.now().then(show)
 }
 
+function vaultRow(panel: HTMLElement) {
+  const { row, detail } = setting(t('Encrypted notes'), t('Right-click a note and choose Encrypt. No AI can read it, and it opens on every computer with the same password.'))
+  detail.setAttribute('role', 'status')
+  const change = dialogButton(t('Change password'), async () => {
+    const { changePassword } = await import('./vaultDialogs')
+    if (await changePassword()) detail.textContent = t('The password was changed.')
+  })
+  const lock = dialogButton(t('Lock now'), () => { window.dispatchEvent(new Event(lockRequest)); detail.textContent = t('Locked.') })
+  change.hidden = lock.hidden = true
+  void vault.status().then(({ exists, open }) => { change.hidden = !exists; lock.hidden = !open }).catch(() => {})
+  row.append(change, lock)
+  panel.append(row)
+}
+
 function data(panel: HTMLElement, reload?: ApplyLanguage) {
   syncRow(panel)
   const summary = ({ zhihu, x, accounts, sources, posts }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)
@@ -234,6 +249,7 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
     })
     row.append(button)
     panel.append(row)
+    return row
   }
   const now = new Date()
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
@@ -242,7 +258,7 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
     return path ? t('Backed up: {0}.', summary(await newsBackup.save(path))) : undefined
   })
   const apply = dialogButton(t('Reload now'), async () => {
-    const detail = panel.querySelector<HTMLElement>('.settings-row:last-child [role=status]')!
+    const detail = restoreRow.querySelector<HTMLElement>('[role=status]')!
     const dialog = panel.closest('dialog')!
     dialog.inert = true
     try {
@@ -251,7 +267,7 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
     } catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
     finally { dialog.inert = false }
   }, 'primary')
-  add(t('Restore a backup'), t('Brings the data of two computers together. Where they differ, the later change counts. To make both the same, back up here afterwards and restore that on the other one.'), t('Restore…'), async () => {
+  const restoreRow = add(t('Restore a backup'), t('Brings the data of two computers together. Where they differ, the later change counts. To make both the same, back up here afterwards and restore that on the other one.'), t('Restore…'), async () => {
     const path = await open({ multiple: false, filters: [backupFilter] })
     if (typeof path !== 'string') return
     const count = await newsBackup.restore(path)
@@ -259,9 +275,10 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
       count.reading && t('Subscriptions and reading marks: {0} changes.', count.reading),
       count.reports && t('Research reports: {0}.', count.reports),
       count.settings && t('Settings: {0}. They apply after reloading, which clears AI chats.', count.settings)].filter(Boolean)
-    if (count.settings && reload) panel.querySelector('.settings-row:last-child')!.append(apply)
+    if (count.settings && reload) restoreRow.append(apply)
     return parts.join(' ') || t('Everything in this backup is already here.')
   })
+  vaultRow(panel)
 }
 
 export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage) {

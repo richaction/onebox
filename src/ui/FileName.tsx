@@ -1,7 +1,9 @@
 import { t } from '../i18n'
+import { plainName } from '../core/sealedNote'
 import { createSignal, onSettled, Show, untrack } from 'solid-js'
 
-export function splitName(name: string, directory?: boolean) {
+export function splitName(entry: string, directory?: boolean) {
+  const name = directory ? entry : plainName(entry)
   const dot = name.lastIndexOf('.')
   return directory || dot <= 0 ? { stem: name, suffix: '' }
     : { stem: name.slice(0, dot), suffix: name.slice(dot) }

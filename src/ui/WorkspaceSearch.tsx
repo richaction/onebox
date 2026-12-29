@@ -1,7 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { quotePlace } from '../core/noteQuote'
 import { excerpt, markTerms, parseNoteQuery, placeOf, questionOf, type NotePlace, type SearchTerm } from '../core/noteSearch'
+import { plainName } from '../core/sealedNote'
 import { locale, t } from '../i18n'
+import { vault } from '../io/vault'
 import { knowledge, type FoundNote, type FoundPassage, type NoteHit } from '../io/knowledge'
 import { askNotes, type AskStage, type NoteAnswer, type NoteSource } from '../io/noteAnswer'
 import { needsSearchPlan } from '../io/searchQueries'
@@ -63,6 +65,8 @@ export default function WorkspaceSearch(props: {
   /** Saves the open note, so that its latest text can be found. */
   prepare: () => Promise<unknown>
   onOpen: (note: Pick<FoundNote, 'path'>, place?: NotePlace) => void
+  /** Asks for the password of encrypted notes. */
+  unlock?: () => Promise<boolean>
   close: () => void
 }) {
   let dialog!: HTMLDialogElement
@@ -88,6 +92,19 @@ export default function WorkspaceSearch(props: {
   /** The cited passages, numbered in the order the answer uses them. */
   const sources = createMemo(() => [...new Set((asked()?.answer?.paragraphs ?? []).flatMap(paragraph => paragraph.sources))])
   const terms = () => found()?.terms ?? []
+  /** There are encrypted notes, of which only the names can be searched now. */
+  const [closed, setClosed] = createSignal(false)
+  const lookForVault = async () => {
+    if (!vault.enabled() || !untrack(() => props.unlock)) return
+    const state = await vault.status().catch(() => undefined)
+    if (!disposed) setClosed(!!state?.exists && !state.open)
+  }
+  const unlock = async () => {
+    if (!await props.unlock?.() || disposed) return
+    setClosed(false)
+    field.focus()
+    await search(folder())
+  }
   let disposed = false
   let latest = 0
 
@@ -183,6 +200,7 @@ export default function WorkspaceSearch(props: {
     }
     void search(folder())
     void refresh()
+    void lookForVault()
     const focused = () => void refresh()
     window.addEventListener('focus', focused)
     return () => window.removeEventListener('focus', focused)
@@ -256,7 +274,7 @@ export default function WorkspaceSearch(props: {
             <Show when={row.first && row.hit}>
               <button type="button" tabindex={-1} class="note-search-note" title={row.note.path} onClick={() => props.onOpen(row.note)}>
                 <WorkspaceEntryIcon name={row.note.name} directory={false} />
-                <strong><Marked text={row.note.name} terms={terms()} /></strong>
+                <strong><Marked text={plainName(row.note.name)} terms={terms()} /></strong>
                 <span>{folderOf(row.note)}</span>
                 <Show when={row.note.matches > row.note.hits.length}><small>{t('{0} matches', row.note.matches)}</small></Show>
               </button>
@@ -266,7 +284,7 @@ export default function WorkspaceSearch(props: {
               onMouseMove={() => { if (active() !== index()) setActive(index()) }} onClick={() => open(row)}>
               <Show when={row.hit} fallback={<>
                 <WorkspaceEntryIcon name={row.note.name} directory={false} />
-                <strong><Marked text={row.note.name} terms={terms()} /></strong>
+                <strong><Marked text={plainName(row.note.name)} terms={terms()} /></strong>
                 <span>{folderOf(row.note)}</span>
               </>}>{hit => <>
                 <Show when={hit().heading}><b><Marked text={hit().heading} terms={terms()} /></b></Show>
@@ -274,6 +292,11 @@ export default function WorkspaceSearch(props: {
               </>}</Show>
             </div>
           </>}</For>
+          <Show when={closed() && terms().length}>
+            <button type="button" class="note-search-row note-search-row-name note-search-unlock" onClick={() => void unlock()}>
+              <WorkspaceEntryIcon name="a.md.age" /><strong>{t('Unlock to search the text of encrypted notes')}</strong>
+            </button>
+          </Show>
           {/* Below the offer to ask, which keeps its place once chosen. A question needs no word matches. */}
           <Show when={found() && !found()!.notes.length && !scanning() && !issue() && !needsSearchPlan(found()!.question)}>
             <p class="note-search-empty">{terms().length ? t('No notes contain this. Try fewer or shorter words.') : t('No notes here yet')}</p>
@@ -284,7 +307,7 @@ export default function WorkspaceSearch(props: {
           <Show when={asked()} fallback={
             <Show when={currentNote()} fallback={<Show when={current()?.ask}><AskHint /></Show>}>{row => <>
               <header>
-                <strong>{row().note.name}</strong>
+                <strong>{plainName(row().note.name)}</strong>
                 <span>{row().hit?.trail || folderOf(row().note)}</span>
                 <time>{edited(row().note.modified)}</time>
               </header>

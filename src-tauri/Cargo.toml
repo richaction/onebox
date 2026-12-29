@@ -36,6 +36,8 @@ tauri-plugin-fs = { version = "2", features = ["watch"] }
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "rt", "macros", "sync", "time"] }
 feed-rs = { version = "3.1.1", default-features = false }
+# Notes are encrypted to a key of the kind that age recommends for new files.
+age = { version = "0.13", default-features = false, features = ["armor"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
@@ -68,6 +70,20 @@ tauri = { version = "2", features = ["protocol-asset", "tray-icon", "image-png"]
 # CARGO_PROFILE_DEV_DEBUG=true for that build.
 [profile.dev]
 debug = false
+
+# Turning a password into a key is slow on purpose. Without optimization it would take minutes.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.chacha20]
+opt-level = 3
+[profile.dev.package.chacha20poly1305]
+opt-level = 3
+[profile.dev.package.poly1305]
+opt-level = 3
 
 # Keep local recognition runtimes external and omit native symbols from shipped binaries.
 [profile.release]

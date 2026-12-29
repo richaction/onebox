@@ -86,8 +86,9 @@ fn write_checked(path: &Path, content: &str, expected: Option<&str>) -> Result<S
             Err(err) => return Err(format!("read failed: {err}")),
         }
     }
-    write_file(path, content).map_err(|err| format!("write failed: {err}"))?;
-    Ok(content_version(content.as_bytes()))
+    let bytes = crate::vault::encode(path, content).map_err(|err| format!("write failed: {err}"))?;
+    write_bytes(path, &bytes).map_err(|err| format!("write failed: {err}"))?;
+    Ok(content_version(&bytes))
 }
 
 pub(crate) async fn read_file(path: PathBuf) -> io::Result<String> {

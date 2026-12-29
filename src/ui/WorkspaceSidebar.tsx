@@ -9,6 +9,7 @@ import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
 import { isPrivate, setPrivate } from '../core/aiPrivacy'
+import { isSealed } from '../core/sealedNote'
 import { desktopWorkspace, workspaceFolderFor, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
 
 interface Directory {
@@ -104,6 +105,8 @@ export default function WorkspaceSidebar(props: {
   onOpenWorkspace: () => void
   onSearch?: (folder?: string) => void
   onNewNote?: () => void
+  /** Encrypts a note with its pictures, or decrypts it. */
+  onSeal?: (entry: WorkspaceEntry) => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   assetCheck?: AssetCheckActions
@@ -896,15 +899,18 @@ export default function WorkspaceSidebar(props: {
       // The same as on the folder that holds the document.
       actions.push({ label: t('Check assets…'), run: () => setAssetFolder(parent) })
     }
-    if (available && !entry.directory && entry.markdown && items.length === 1 && props.updates) {
+    if (available && !entry.directory && entry.markdown && items.length === 1 && props.updates && !isSealed(entry.path)) {
       const updates = props.updates
       actions.push(
         { label: updates.checking(entry.path) ? t('Cancel AI update check') : t('Check for updates with AI'), separator: true, run: () => updates.check(entry) },
         { label: t('Update history'), run: () => updates.history(entry) },
       )
     }
+    if (available && !entry.directory && entry.markdown && items.length === 1 && props.onSeal) {
+      actions.push({ label: isSealed(entry.path) ? t('Decrypt') : t('Encrypt…'), separator: true, run: () => props.onSeal!(entry) })
+    }
     // Only for what was kept from the AI before. It stays so until the reader changes it here.
-    if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path) && isPrivate(entry.path, owner(entry.path)!)) {
+    if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path) && !isSealed(entry.path) && isPrivate(entry.path, owner(entry.path)!)) {
       actions.push({ label: t('Allow for Ask AI'), separator: true, run: () => {
         setPrivate(entry.path, false)
         showClipboardHint(new Set([entry.path]), t('Ask AI may use this'))

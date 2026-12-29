@@ -1,4 +1,4 @@
-use crate::fs::{read_file, selected_path};
+use crate::fs::selected_path;
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::Serialize;
@@ -519,15 +519,15 @@ pub(crate) async fn open_document(
         next.blocks = Vec::new().into_iter();
         next.id
     };
-    let text = read_file(path).await.map_err(|err| err.to_string())?;
-    let version = crate::fs::content_version(text.as_bytes());
-    let (blocks, readonly, gallery) = tokio::task::spawn_blocking(move || {
+    let (blocks, readonly, gallery, version) = tokio::task::spawn_blocking(move || {
+        let (text, bytes) = crate::vault::open_text(&path).map_err(|err| err.to_string())?;
+        let version = crate::fs::content_version(&bytes);
         let (gallery, body) = split_gallery(&text);
         let (blocks, readonly) = parse_document(body);
-        (blocks, readonly, gallery)
+        Ok::<_, String>((blocks, readonly, gallery, version))
     })
     .await
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| err.to_string())??;
     let mut next = pending.lock().map_err(|err| err.to_string())?;
     if next.id != id {
         return Err("document opening was superseded".into());

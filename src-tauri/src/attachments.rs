@@ -55,9 +55,11 @@ fn checked_file(path: &Path) -> Result<File, String> {
 }
 
 fn attachment_path(app: &AppHandle, base: &Path, path: &Path) -> Result<PathBuf, String> {
+    // Links keep the name without `.age`, so that they are right again when the note is decrypted.
     let actual = base
         .join(path)
         .canonicalize()
+        .or_else(|error| crate::vault::with_seal(&base.join(path)).canonicalize().map_err(|_| error))
         .map_err(|err| err.to_string())?;
     if !actual.starts_with(base) && !app.fs_scope().is_allowed(&actual) {
         return Err("attachment is outside the document or selected workspace".into());
@@ -97,14 +99,14 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn image_extension(ext: &str) -> bool {
+pub(crate) fn image_extension(ext: &str) -> bool {
     matches!(
         ext,
         "png" | "apng" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "svg" | "ico"
     )
 }
 
-fn native_video_extension(ext: &str) -> bool {
+pub(crate) fn native_video_extension(ext: &str) -> bool {
     matches!(ext, "mp4" | "m4v" | "mov" | "webm")
 }
 
@@ -266,6 +268,12 @@ pub(crate) struct StagedAttachment {
 
 impl StagedAttachment {
     pub(crate) fn persist(self) -> Result<Attachment, String> {
+        if crate::vault::sealed(&self.target) {
+            // The same picture looks different each time it is encrypted. The name tells it from others.
+            self.file.as_file().sync_all().map_err(|err| err.to_string())?;
+            self.file.persist(&self.target).map_err(|err| err.to_string())?;
+            return Ok(self.attachment);
+        }
         persist_asset(self.file, &self.target, &self.hash)?;
         Ok(self.attachment)
     }
@@ -281,6 +289,22 @@ pub(crate) fn stage_attachment(
     let ext = extension(Path::new(name));
     let mut staged = tempfile::NamedTempFile::new_in(&assets).map_err(|err| err.to_string())?;
     let image = image_extension(&ext);
+    if image && crate::vault::sealing() {
+        // For an encrypted note. The readable picture never reaches the folder.
+        let bytes = match &budget {
+            Some(_) => crate::md_images::prepare(reader)?,
+            None => { let mut bytes = Vec::new(); let mut reader = reader; reader.read_to_end(&mut bytes).map_err(|e| e.to_string())?; bytes }
+        };
+        let hash = copy_with_hash(bytes.as_slice(), io::sink())?;
+        let filename = hash_name(&hash, &ext);
+        staged.write_all(&crate::vault::seal_picture(&bytes)?).map_err(|e| e.to_string())?;
+        return Ok(StagedAttachment {
+            file: staged,
+            target: crate::vault::with_seal(&assets.join(&filename)),
+            hash,
+            attachment: Attachment { href: format!("assets/{filename}"), name: name.to_owned(), image },
+        });
+    }
     let hash = if image && budget.is_some() {
         let bytes = crate::md_images::prepare(reader)?;
         copy_with_hash(bytes.as_slice(), &mut staged)?
@@ -325,6 +349,7 @@ pub(crate) async fn import_attachment(
             .file_name()
             .ok_or("attachment has no name")?
             .to_string_lossy();
+        let _sealing = crate::vault::sealing_for(&document);
         let base = parent(&document)?;
         let mut budget = ImageBudget::load(&app, &base, references);
         store(&base, checked_file(&source)?, &name, Some(&mut budget))
@@ -369,6 +394,7 @@ pub(crate) async fn import_inline_attachment(
     }
     let bytes = payload.to_vec();
     tokio::task::spawn_blocking(move || {
+        let _sealing = crate::vault::sealing_for(&document);
         let base = parent(&document)?;
         let mut budget = ImageBudget::load(&app, &base, references);
         store(&base, bytes.as_slice(), &name, Some(&mut budget))
@@ -380,7 +406,7 @@ pub(crate) async fn import_inline_attachment(
 fn image_path(app: &AppHandle, document: &Path, href: &str) -> Result<PathBuf, String> {
     let (relative, _) = relative_href(href).ok_or("expected a relative path")?;
     let actual = attachment_file(app, &parent(document)?, Path::new(&relative))?;
-    if !image_extension(&extension(&actual)) {
+    if !image_extension(&extension(&crate::vault::plain(&actual))) {
         return Err("unsupported image extension".into());
     }
     Ok(actual)
@@ -395,7 +421,7 @@ pub(crate) async fn read_image(
     let document = selected_path(&app, document)?;
     tokio::task::spawn_blocking(move || {
         let actual = image_path(&app, &document, &href)?;
-        fs::read(actual)
+        crate::vault::read(&actual)
             .map(Response::new)
             .map_err(|err| err.to_string())
     })
@@ -415,7 +441,7 @@ pub(crate) async fn read_image_thumbnail(
     let _turn = TURNS.acquire().await.map_err(|err| err.to_string())?;
     let document = selected_path(&app, document)?;
     tokio::task::spawn_blocking(move || {
-        let bytes = fs::read(image_path(&app, &document, &href)?).map_err(|err| err.to_string())?;
+        let bytes = crate::vault::read(&image_path(&app, &document, &href)?).map_err(|err| err.to_string())?;
         Ok(Response::new(crate::thumbnail::thumbnail(&bytes).unwrap_or(bytes)))
     })
     .await
@@ -492,7 +518,7 @@ pub(crate) async fn copy_media_to_clipboard(
                             .filter(crate::web_preview::web_url)
                         {
                             Some(url) => read_remote_image(&url)?,
-                            None => fs::read(image_path(&app, &document, &href)?)
+                            None => crate::vault::read(&image_path(&app, &document, &href)?)
                                 .map_err(|err| err.to_string())?,
                         };
                         write_image_to_pasteboard(&board, &bytes, change_count)
@@ -543,7 +569,7 @@ pub(crate) async fn media_details(
         let (path, content) = match kind {
             MediaKind::Image => {
                 let path = image_path(&app, &document, &href)?;
-                let size = crate::thumbnail::dimensions(&fs::read(&path).map_err(|err| err.to_string())?);
+                let size = crate::thumbnail::dimensions(&crate::vault::read(&path).map_err(|err| err.to_string())?);
                 let content = crate::convert::Details { width: size.map(|size| size.0), height: size.map(|size| size.1), ..Default::default() };
                 (path, content)
             }
@@ -1346,6 +1372,7 @@ pub(crate) async fn import_video(
         active.insert(id.clone(), cancelled.clone());
     }
     let result = tokio::task::spawn_blocking(move || {
+        let _sealing = crate::vault::sealing_for(&document);
         let base = parent(&document)?;
         let mut input = checked_file(&source)?;
         let mut prefix = Vec::new();
@@ -1718,6 +1745,7 @@ async fn download_media<T: Send + 'static>(
             network: Default::default(),
         };
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let _sealing = crate::vault::sealing_for(&document);
         download(&document, scratch.path(), &task)
     })
     .await;
