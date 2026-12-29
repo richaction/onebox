@@ -629,6 +629,12 @@ fn from_hub(address: &str, route: &str, own: Option<&str>, now: i64) -> std::res
     Err("no-rsshub".into())
 }
 
+/// The posts of a route as JSON in the shape of the news boards.
+pub(crate) fn board(address: &str) -> Option<Value> {
+    let rows: Vec<_> = fetch(address, None).ok()?.posts.into_iter().map(|post| json!({"link":post.url, "title":post.title, "detail":post.text})).collect();
+    Some(json!({"data":rows}))
+}
+
 fn fetch(address: &str, hub: Option<&str>) -> std::result::Result<Feed, String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as i64);
     if let Some(route) = route(address) {

@@ -1,5 +1,6 @@
 import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, featured, newsSlot, type Analysis, type Edition, type Reply, type Story } from '../core/dailyNews'
+import { t } from '../i18n'
 import { invoke } from './invoke'
 import { sources, type Source } from './siteSearch'
 
@@ -22,8 +23,8 @@ function visited() { try { localStorage.setItem(visitKey, String(Date.now())) } 
 let caution = 1
 const pause = () => pace.pause * caution
 
-async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
-  const wait = Math.min(pause(), lastVisit() + pause() - Date.now())
+async function readPage(url: string, signal: AbortSignal, least = pause()): Promise<Source[]> {
+  const wait = Math.min(least, lastVisit() + least - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
@@ -85,16 +86,27 @@ function byline(item: Source) {
 }
 
 /** The answers most people agreed with, in their authors' own words. Nothing is rewritten. */
-export function topReplies(answers: Source[]): Reply[] {
+export function topReplies(answers: Source[], most = maximumReplies): Reply[] {
   const votes = (item: Source) => item.metrics?.votes ?? 0
   return answers.filter(item => item.excerpt.length >= 4).sort((a, b) => votes(b) - votes(a))
     // Below the first few, an answer hardly anyone agreed with is not worth the place.
-    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, maximumReplies)
+    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, most)
     .map(item => {
       const text = item.excerpt.replace(/\u200b/g, '').replace(/[^\S\n]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
       return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href,
         ...(votes(item) && { votes: votes(item) }) }
     })
+}
+
+/** The top answers to a question that the reader has just opened, as comments below it. */
+export async function questionAnswers(url: string) {
+  // One page for one click. Only quick clicks one after the other wait a little.
+  const answers = await readPage(url.replace(/\/$/, ''), new AbortController().signal, Math.min(pause(), 3000))
+  const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const rows = topReplies(answers, 10).map((reply, i) => ({ number: i + 1, name: reply.author || t('Zhihu user'), url: reply.url, likes: reply.votes ?? 0,
+    at: answers.find(item => item.href === reply.url)?.publishedAt ?? '',
+    html: reply.text.split(/\n+/).map(line => `<p>${escape(line)}</p>`).join('') }))
+  return { total: rows.length, rows }
 }
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {

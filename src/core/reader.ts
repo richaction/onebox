@@ -142,9 +142,12 @@ export function dueSources(sources: readonly Source[], now: number, most: number
   return sources.filter(row => now - row.checked >= wait(row)).sort((a, b) => a.checked - b.checked).slice(0, most)
 }
 
-/** In the order the reader made. What has no place in it, like a new subscription, comes first, the latest updated on top. */
+/** In the order the reader made. What has no place in it, like a new subscription, follows at the end, the oldest first,
+ *  so that nothing in the list moves by itself. Without such an order, the latest updated comes first. */
 export function arrange(sources: readonly Source[]) {
-  return [...sources].sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
+  const made = sources.some(source => source.position != null)
+  const place = (source: Source) => source.position ?? Number.MAX_SAFE_INTEGER
+  return [...sources].sort((a, b) => (made ? place(a) - place(b) || a.added - b.added : (b.latest ?? 0) - (a.latest ?? 0)) || a.name.localeCompare(b.name))
 }
 /** The whole order after one source was put before another, or at the end. */
 export function moved(sources: readonly Source[], id: string, before?: string) {
@@ -165,11 +168,14 @@ export const cleanup = (sources: readonly Source[]) => sources.filter(row => row
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
 /** A line that only leads to the original. Feeds made from WeChat end with one. */
 export const leadsAway = /^(?:跳转微信打开|阅读原文|查看原文|原文链接|阅读完整话题|\d+ 个帖子 - \d+ 位参与者)$/
-export type Comment = { number: number; name: string; avatar?: string | null; at: string; likes: number; to?: number | null; html: string }
+export type Comment = { number: number; name: string; avatar?: string | null; at: string; likes: number; to?: number | null; html: string; url?: string }
 /** `total` can be more than were read, `read` is when. */
 export type Comments = { total: number; rows: Comment[]; read: number }
 /** Whether an address is a topic of a Discourse forum, such as LINUX DO. */
 export const isTopic = (url: string) => /^https?:\/\/[^/]+(?:\/[^/]+)*\/t\/(?:[^/]+\/)?\d{1,11}(?:[/?#]|$)/.test(url)
+
+/** Whether an address is a question on Zhihu, whose answers are what there is to read. */
+export const isQuestion = (url: string) => /^https:\/\/www\.zhihu\.com\/question\/\d+\/?$/.test(url)
 
 /** The beginning of a post for a list, without its title and marks. */
 export function opening(post: Post, most = 160) {
@@ -184,7 +190,7 @@ export function readingTime(text: string) {
 }
 
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
-export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
+export const thin = (post: Post) => !post.whole && !isQuestion(post.url) && !post.source.startsWith('x:')
   && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
 
 /** Up to three articles from the beginning, middle and end of the time looked at. */
@@ -244,6 +250,7 @@ export function readSummaries(output: unknown, posts: readonly Post[]) {
 
 /** Places worth subscribing to, offered but never added by themselves. */
 export const suggestedFeeds = [
+  { title: '知乎热榜', url: 'rsshub://zhihu/hot' },
   { title: '财联社 - 头条', url: 'rsshub://cls/depth/1000' },
   { title: '36氪 - 24小时热榜', url: 'rsshub://36kr/hot-list/24' },
   { title: '华尔街见闻 - 最热文章', url: 'rsshub://wallstreetcn/hot' },

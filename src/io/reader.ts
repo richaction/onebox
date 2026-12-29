@@ -1,12 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
+import { cleanup, cleanupEvery, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, isQuestion, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
 import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
+import { questionAnswers } from './newsAnalysis'
 import { onRestore } from './newsBackup'
 import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -293,16 +294,17 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     fetching, closed,
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
-    /** What others answered to a topic of a forum: at once what is stored, and what is new when that is some minutes old. */
+    /** What others answered to a topic of a forum or a question on Zhihu: at once what is stored, and what is new when that is some minutes old. */
     async comments(post: Pick<Post, 'id' | 'url'>, show: (comments: Comments) => void) {
-      if (!isTopic(post.url)) return
+      const question = isQuestion(post.url)
+      if (!question && !isTopic(post.url)) return
       const known = await readerStore.comments(post.id).catch(() => null)
       if (known) show(known)
-      if (known && Date.now() - known.read < 10 * 60000) return
-      const read = await readerSource.comments(post.url)
+      if (known && Date.now() - known.read < (question ? 6 * 60 : 10) * 60000) return
+      const read = await (question ? questionAnswers(post.url) : readerSource.comments(post.url))
       const comments = { ...read, read: Date.now() }
       // A shorter answer means that later pages were refused this time.
-      if (known && known.rows.length > comments.rows.length) return
+      if (known && (!comments.rows.length || (!question && known.rows.length > comments.rows.length))) return
       show(comments)
       await readerStore.saveComments(post.id, comments).catch(() => {})
     },
