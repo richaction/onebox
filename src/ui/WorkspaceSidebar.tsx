@@ -77,6 +77,10 @@ export interface WorkspaceSelection {
   onKeyDown: (event: KeyboardEvent) => void
 }
 
+const mac = navigator.platform.startsWith('Mac')
+const newNoteKeys = mac ? '⌘N' : 'Ctrl+N'
+const searchKeys = mac ? '⇧⌘F' : 'Ctrl+Shift+F'
+
 export default function WorkspaceSidebar(props: {
   workspace?: WorkspaceRoot
   visible: boolean
@@ -1387,24 +1391,26 @@ export default function WorkspaceSidebar(props: {
           <RootDropZone />
         </div>
       }>
-        <Show when={props.onNewNote}>
-          <button type="button" class="workspace-search workspace-new-note" data-activate-on-release onClick={() => props.onNewNote!()}>
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 8.5V12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4.5A1.5 1.5 0 0 1 4 3h3.5" /><path d="M12.3 2.2a1.1 1.1 0 0 1 1.5 1.5L8.6 9l-2.1.6.6-2.1Z" />
-            </svg>
-            <span>{t('New note')}</span>
-            <kbd>{navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}</kbd>
-          </button>
-        </Show>
-        <Show when={props.onSearch}>
-          <button type="button" class="workspace-search" data-activate-on-release onClick={() => props.onSearch!()}>
-            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-              <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
-            </svg>
-            <span>{t('Search notes')}</span>
-            <kbd>{navigator.platform.startsWith('Mac') ? '⇧⌘F' : 'Ctrl+Shift+F'}</kbd>
-          </button>
-        </Show>
+        <Show when={props.onNewNote || props.onSearch}><div class="workspace-notes">
+          <Show when={props.onNewNote}>
+            <button type="button" class="workspace-search" data-activate-on-release title={t('New note') + ' ' + newNoteKeys} onClick={() => props.onNewNote!()}>
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 8.5V12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4.5A1.5 1.5 0 0 1 4 3h3.5" /><path d="M12.3 2.2a1.1 1.1 0 0 1 1.5 1.5L8.6 9l-2.1.6.6-2.1Z" />
+              </svg>
+              <span>{t('New note')}</span>
+              <kbd>{newNoteKeys}</kbd>
+            </button>
+          </Show>
+          <Show when={props.onSearch}>
+            <button type="button" class="workspace-search" data-activate-on-release title={t('Search notes') + ' ' + searchKeys} onClick={() => props.onSearch!()}>
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+                <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+              </svg>
+              <span>{t('Search notes')}</span>
+              <kbd>{searchKeys}</kbd>
+            </button>
+          </Show>
+        </div></Show>
         <nav class="workspace-tree" aria-label={t('File tree')} tabindex={0} onClick={(event) => {
           if (!(event.target as HTMLElement).closest('[data-workspace-entry], button, input')) {
             event.currentTarget.focus({ preventScroll: true })

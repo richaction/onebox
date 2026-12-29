@@ -1,16 +1,20 @@
+.workspace-notes { display: flex; flex: none; gap: 2px; margin: 6px var(--workspace-inset) 0; container: workspace-notes / inline-size; }
 .workspace-search {
   display: flex;
-  flex: none;
+  flex: 1;
   gap: 7px;
   align-items: center;
-  margin: 6px var(--workspace-inset) 0;
+  min-width: 0;
   padding: 5px var(--workspace-label-padding);
   font-size: 13px;
   color: var(--ob-text-secondary);
 }
-.workspace-new-note + .workspace-search { margin-block-start: 0; }
+.workspace-search svg { flex: none; }
 .workspace-search span { flex: 1; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-.workspace-search kbd { font: 11px var(--ob-font-sans); opacity: .75; }
+.workspace-search kbd { font: 11px var(--ob-font-sans); white-space: nowrap; opacity: .75; }
+/* The words matter more than the keys, which the tooltip names, too. */
+@container workspace-notes (width < 265px) { .workspace-search kbd { display: none; } }
+@container workspace-notes (width < 185px) { .workspace-search { gap: 4px; padding-inline: 4px 2px; } }
 
 dialog.note-search {
   box-sizing: border-box;
