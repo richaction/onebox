@@ -14,15 +14,17 @@
 .reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; }
 .reader-row { position: relative; -webkit-user-drag: none; }
-.reader-accounts[data-dragging], .reader-accounts[data-dragging] * { cursor: grabbing; }
-.reader-row[data-dragged] { opacity: .45; }
-.reader-row[data-before]::before, .reader-accounts[data-end] > .reader-row:last-of-type::after { content: ''; position: absolute; inset: -1px 6px auto; height: 2px; border-radius: 1px; background: var(--ob-accent); }
-.reader-accounts[data-end] > .reader-row:last-of-type::after { inset: auto 6px -1px; }
+/* The row in hand follows the pointer, and the others make room. */
+.reader-order { position: relative; display: flex; flex-direction: column; }
+.reader-order[data-gallery-press], .reader-order[data-gallery-press] * { cursor: grabbing; }
+.reader-order[data-reordering] { isolation: isolate; }
+.reader-order[data-reordering]::before { content: ''; position: absolute; z-index: -1; left: var(--opening-x); top: var(--opening-y); width: var(--opening-width); height: var(--opening-height); border-radius: 7px; background: var(--ob-bg-hover); pointer-events: none; }
 .reader-row:hover { background: var(--ob-bg-hover); }
 .reader-row[aria-current] { background: var(--ob-bg-active); }
+.reader-order > .reader-row[data-moving] { z-index: 2; background: var(--ob-bg-overlay); box-shadow: 0 6px 18px rgb(0 0 0 / .16), 0 1px 4px rgb(0 0 0 / .1); pointer-events: none; will-change: transform; }
 .reader-row > span:not(.reader-icon) { flex: 1; min-width: 0; }
 .reader-row strong { display: block; overflow: hidden; font-size: 13.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.reader-row:is([data-unread], [aria-current]) strong, .reader-row:first-child strong { color: var(--ob-text); }
+.reader-row:is([data-unread], [aria-current]) strong, .reader-accounts > .reader-row strong { color: var(--ob-text); }
 .reader-row em { flex: none; font-size: 12px; font-style: normal; font-variant-numeric: tabular-nums; color: var(--ob-text-secondary); }
 .reader-row .reader-icon { --size: 18px; }
 .reader-posts { flex: 1; min-width: 0; }

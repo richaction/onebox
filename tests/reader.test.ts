@@ -473,15 +473,28 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
   const rows = () => [...host.querySelectorAll<HTMLElement>('.reader-row[data-source]')]
   const order = () => rows().map(row => row.querySelector('strong')!.textContent)
   await vi.waitFor(() => expect(order()).toEqual(['a', 'b', 'c']))
-  for (const [i, row] of rows().entries()) vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: i * 34, height: 34 } as DOMRect)
-  const pointer = (type: string, y: number, target: EventTarget = window) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, { clientY: y, button: 0, bubbles: true, cancelable: true })))
+  const box = (top: number, height: number) => ({ left: 0, right: 200, width: 200, top, bottom: top + height, height }) as DOMRect
+  for (const [i, row] of rows().entries()) vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(box(i * 34, 34))
+  const list = host.querySelector<HTMLElement>('.reader-order')!
+  vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(box(0, 102))
+  vi.spyOn(host.querySelector('.reader-accounts')!, 'getBoundingClientRect').mockReturnValue(box(0, 102))
+  const under = vi.spyOn(document, 'elementFromPoint').mockReturnValue(list)
+  const pointer = (type: string, y: number, target: EventTarget = window) => afterUiEvent(() => target.dispatchEvent(new PointerEvent(type, { clientX: 100, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 1, pointerType: 'mouse', bubbles: true, cancelable: true })))
   const last = rows()[2]
-  pointer('pointerdown', 80, last)
-  pointer('pointermove', 5)
-  expect([last.dataset.dragged, rows()[0].dataset.before]).toEqual(['', ''])
-  pointer('pointerup', 5)
+  // Escape leaves everything as it was.
+  pointer('pointerdown', 85, last)
+  pointer('pointermove', 17)
+  expect('moving' in last.dataset).toBe(true)
+  afterUiEvent(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+  expect('moving' in last.dataset).toBe(false)
+  pointer('pointerup', 17)
+  expect(order()).toEqual(['a', 'b', 'c'])
+  pointer('pointerdown', 85, last)
+  pointer('pointermove', 17)
+  pointer('pointerup', 17)
+  under.mockRestore()
   const showing = host.querySelector('.reader-row[aria-current]')
-  afterUiEvent(() => last.click())
+  afterUiEvent(() => last.dispatchEvent(new MouseEvent('click', { detail: 1, bubbles: true, cancelable: true })))
   // Letting go does not open it.
   expect(host.querySelector('.reader-row[aria-current]')).toBe(showing)
   await vi.waitFor(() => expect(order()).toEqual(['c', 'a', 'b']))
@@ -491,6 +504,14 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
     afterUiEvent(() => rows()[row].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     afterUiEvent(() => menu().find(button => button.textContent === label)!.click())
   }
+  for (const [row, label, expected] of [[2, '移到最前', 'bca'], [0, '下移', 'cba'], [2, '上移', 'cab']] as const) {
+    choose(row, label)
+    await vi.waitFor(() => expect(order().join('')).toBe(expected))
+  }
+  afterUiEvent(() => rows()[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(order()).toEqual(['a', 'c', 'b']))
+  choose(0, '下移')
+  await vi.waitFor(() => expect(order()).toEqual(['c', 'a', 'b']))
   choose(1, '取消订阅')
   // Only after it is confirmed.
   press('取消', document.querySelector('dialog.reader-ask')!)
@@ -512,8 +533,10 @@ it('puts subscriptions in an order by hand, and unsubscribes from the menu of a 
   sure()
   await vi.waitFor(() => expect(order()).toEqual(['c', 'b']))
   afterUiEvent(() => rows()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
-  expect(menu().map(button => button.textContent)).toEqual(['全部标为已读', '刷新', '重命名', '取消订阅'])
-  await reader().order([])
+  expect(menu().map(button => button.textContent)).toEqual(['全部标为已读', '刷新', '重命名', '下移', '取消订阅'])
+  afterUiEvent(() => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+  afterUiEvent(() => host.querySelector('.reader-accounts > .reader-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  afterUiEvent(() => menu().find(button => button.textContent === '恢复按更新时间排序')!.click())
   await vi.waitFor(() => expect(order()).toEqual(['b', 'c']))
 })
 

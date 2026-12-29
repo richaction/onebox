@@ -1,3 +1,4 @@
+import { bindGalleryDrag } from './galleryDrag'
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { arrange, mentions, moved, opening, readingTime, recognize, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
@@ -439,51 +440,29 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const article = createMemo(() => stream() || adding() ? undefined : posts().find(post => post.id === opened()))
   const listed = createMemo(() => arrange(reader.sources()))
   const [menuAt, setMenuAt] = createSignal<{ id: string; post?: ReaderPost; x: number; y: number }>()
-  /** A row being dragged, and the one it would go before. An empty name is the end. */
-  const [drag, setDrag] = createSignal<{ id: string; before: string }>()
   let accounts!: HTMLDivElement
-  let settledDrag = false
-  function grab(event: PointerEvent, id: string) {
-    settledDrag = false
-    if (event.button || event.ctrlKey || reader.sources().length < 2) return
-    const start = event.clientY
-    const rows = () => [...accounts.querySelectorAll<HTMLElement>('[data-source]')]
-    const move = (event: PointerEvent) => {
-      if (!untrack(drag) && Math.abs(event.clientY - start) < 5) return
-      event.preventDefault()
-      const next = rows().find(row => { const { top, height } = row.getBoundingClientRect(); return event.clientY < top + height / 2 })
-      setDrag({ id, before: next?.dataset.source ?? '' })
-      flush()
-    }
-    const end = (event?: Event) => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-      window.removeEventListener('blur', end)
-      window.removeEventListener('keydown', cancel, true)
-      const made = untrack(drag)
-      setDrag(undefined)
-      flush()
-      if (!made) return
-      // Letting go also clicks the row, which should not open it.
-      settledDrag = true
-      if (event?.type === 'pointerup' && made.before !== id) void reader.order(moved(untrack(reader.sources), id, made.before || undefined))
-    }
-    const cancel = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); end() } }
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
-    window.addEventListener('blur', end)
-    window.addEventListener('keydown', cancel, true)
+  let ordering!: HTMLDivElement
+  let drag: ReturnType<typeof bindGalleryDrag> | undefined
+  onSettled(() => {
+    drag = bindGalleryDrag(ordering, (from, to, after) => {
+      const ids = arrange(untrack(reader.sources)).map(row => row.id)
+      void reader.order(moved(untrack(reader.sources), from, after ? ids[ids.indexOf(to) + 1] : to))
+    }, '.reader-row', '.reader-accounts')
+    return () => drag?.destroy()
+  })
+  // Another computer's order, or a new subscription, may arrive in the middle of it.
+  createEffect(() => listed().map(row => row.id).join('\n'), () => drag?.cancel())
+  /** Moves a row by some places. */
+  function shift(id: string, by: number) {
+    const ids = arrange(reader.sources()).map(row => row.id)
+    const at = ids.indexOf(id)
+    const to = Math.max(0, Math.min(ids.length - 1, at + by))
+    if (at >= 0 && to !== at) void reader.order(moved(reader.sources(), id, ids[to > at ? to + 1 : to]))
   }
-  /** Moves a row by one place, for the keyboard. */
   function nudge(event: KeyboardEvent, id: string) {
     if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
     event.preventDefault()
-    const ids = arrange(reader.sources()).map(row => row.id)
-    const at = ids.indexOf(id) + (event.key === 'ArrowUp' ? -1 : 2)
-    if (at < 0 || at > ids.length) return
-    void reader.order(moved(reader.sources(), id, ids[at]))
+    shift(id, event.key === 'ArrowUp' ? -1 : 1)
   }
   async function leave({ id, name }: Source) {
     if (!await confirmUnsubscribe(name)) return
@@ -519,13 +498,18 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   ]
   /** For one source, or without a name for all of them. */
   const actions = (id: string): ContextAction[] => {
-    if (!id) return [{ label: t('Refresh'), run: () => refresh() }, ...(reader.unread() ? [{ label: t('Mark all as read'), run: () => markAll() }] : [])]
+    if (!id) return [{ label: t('Refresh'), run: () => refresh() }, ...(reader.unread() ? [{ label: t('Mark all as read'), run: () => markAll() }] : []),
+      ...(reader.sources().some(row => row.position != null) ? [{ label: t('Order by latest update'), separator: true, run: () => void reader.order([]) }] : [])]
     const source = names().get(id)
     if (!source) return []
+    const at = listed().findIndex(row => row.id === id)
+    const last = listed().length - 1
     return [
       ...(source.unread ? [{ label: t('Mark all as read'), run: () => markAll(id) }] : []),
       { label: t('Refresh'), run: () => void reader.refresh(id) },
       { label: t('Rename'), run: () => void rename(source) },
+      ...(at > 0 ? [{ label: t('Move to top'), separator: true, run: () => shift(id, -at) }, { label: t('Move up'), run: () => shift(id, -1) }] : []),
+      ...(at < last ? [{ label: t('Move down'), separator: at === 0, run: () => shift(id, 1) }] : []),
       { label: t('Unsubscribe'), separator: true, run: () => void leave(source) },
     ]
   }
@@ -658,21 +642,20 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </header>
     <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': widths().entries && `${widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
-        <div class="reader-accounts" ref={accounts} data-dragging={drag() ? '' : undefined} data-end={drag()?.before === '' ? '' : undefined}>
+        <div class="reader-accounts" ref={accounts}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}
             onContextMenu={event => { event.preventDefault(); setMenuAt({ id: '', x: event.clientX, y: event.clientY }) }}>
             <span><strong>{t('Latest from everyone')}</strong></span><Show when={reader.unread()}><em>{number(reader.unread())}</em></Show>
           </button>
-          <For each={listed()} keyed={row => row.id}>{row => (
-            <button type="button" class="reader-row" data-source={row().id} data-dragged={drag()?.id === row().id ? '' : undefined} data-before={drag()?.before === row().id ? '' : undefined}
-              onPointerDown={event => grab(event, row().id)} onKeyDown={event => nudge(event, row().id)}
+          <div class="reader-order" ref={ordering}><For each={listed()} keyed={row => row.id}>{row => (
+            <button type="button" class="reader-row" data-source={row().id} data-key={row().id} onKeyDown={event => nudge(event, row().id)}
               onContextMenu={event => { event.preventDefault(); setMenuAt({ id: row().id, x: event.clientX, y: event.clientY }) }}
-              title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => { if (settledDrag) settledDrag = false; else show(row().id) }}>
+              title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ') + '\n' + t('Drag to reorder')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
               <Icon source={row()} />
               <span><strong>{row().name}</strong></span>
               <Show when={row().unread}><em>{number(row().unread)}</em></Show>
             </button>
-          )}</For>
+          )}</For></div>
           <Show when={!listed().length}><p class="daily-info">{t('No subscriptions yet.')}</p></Show>
         </div>
       </nav>

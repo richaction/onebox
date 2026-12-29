@@ -86,11 +86,20 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const sources = createMemo(() => sourcesOf(rows(), now()))
   const followed = createMemo(() => followedOf(x.list(), now()))
 
+  /** An order on its way to the store. What is read meanwhile must not bring the one before it back. */
+  let placing: string[] | undefined
+  let placings = 0
+  let placed: Promise<void> = Promise.resolve()
+  const inPlace = (list: SourceRow[], ids: string[]) => list.map(row => { const at = ids.indexOf(row.id); return { ...row, position: at < 0 ? null : at } })
   async function reload() {
     try {
-      const saved = await readerStore.open()
-      if (disposed) return
-      setRows(saved.sources)
+      let saved, before
+      do {
+        before = placings
+        saved = await readerStore.open()
+        if (disposed) return
+      } while (before !== placings && !placing)
+      setRows(placing ? inPlace(saved.sources, placing) : saved.sources)
       if (!ready) x.load(saved.following)
       ready = true
       setFailed(false)
@@ -374,9 +383,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     },
     /** Keeps the order made by hand. An empty one goes by the latest update again. */
     async order(ids: string[]) {
-      setRows(old => old.map(row => { const at = ids.indexOf(row.id); return { ...row, position: at < 0 ? null : at } }))
+      placing = ids
+      placings++
+      setRows(old => inPlace(old, ids))
       flush()
-      await readerStore.order(ids).catch(() => { setFailed(true) })
+      // One after the other, so that the last one made is the last one noted.
+      await (placed = placed.then(() => readerStore.order(ids)).catch(() => { setFailed(true) }))
+      if (placing === ids) { placing = undefined; placings++ }
       await reload()
       share()
     },

@@ -5,8 +5,8 @@ type Origin = { tile: HTMLElement; x: number; y: number }
 
 /** Keep the tile in the grid. CSS order previews the move; only release edits the document. */
 export function bindGalleryDrag(grid: HTMLElement, move: (from: string, to: string, after: boolean) => void,
-  selector = '.gallery-tile') {
-  const scroller = grid.closest<HTMLElement>('.editor-scroll')
+  selector = '.gallery-tile', scroll = '.editor-scroll') {
+  const scroller = grid.closest<HTMLElement>(scroll)
   let press: (Origin & { id?: number; mouse: boolean; started: number }) | undefined
   let hover: Origin | undefined
   let lastMouseUp = -Infinity

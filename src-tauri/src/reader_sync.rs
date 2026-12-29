@@ -312,6 +312,14 @@ mod tests {
         exchange(&mut home, &mut work);
         assert_eq!(home.list(), ["https://c.example/feed = 晚一点", "https://a.example/feed = 晚 kept"]);
         assert_eq!(home.posts()[1], "https://a.example/feed 2 text 2 read");
+        // Going by the latest update again is a decision like any other, and an order made later counts again.
+        let places = |computer: &Computer| computer.db.query_row("SELECT count(position) FROM reader_sources", [], |r| r.get::<_, i64>(0)).unwrap();
+        work.does(33, json!({"action":"order","sources":[]}));
+        exchange(&mut work, &mut home);
+        assert_eq!((places(&home), places(&work)), (0, 0));
+        home.does(34, json!({"action":"order","sources":[C, A]}));
+        exchange(&mut home, &mut work);
+        assert_eq!((places(&home), places(&work)), (2, 2));
         // The same file once more changes nothing.
         let (file, before) = (work.backup(), home.backup());
         home.restores(&file);
