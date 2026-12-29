@@ -198,7 +198,7 @@ pub fn run() {
             title_bar_button_center,
             place_window,
             window_drag::arm_window_drag,
-            window_height::window_height,
+            window_height::glide_window,
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,

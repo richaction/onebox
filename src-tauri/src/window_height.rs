@@ -1,4 +1,4 @@
-//! Subscriptions are read in a taller window, which gets its height back afterwards.
+//! Subscriptions are read in a larger window, which gets its size back afterwards, in one movement.
 use serde::Serialize;
 
 /// In points, as pages count them. `rise` is how far the top edge went up to make room.
@@ -20,10 +20,17 @@ fn fit((bottom, now): (f64, f64), (floor, room): (f64, f64), wanted: f64, drop: 
     (start, Change { before: now, after: height, rise: start + height - top })
 }
 
-/// Changes the height of the window, or nothing when it fills the screen.
+/// The left edge and the width, in physical pixels like those of `place_window`.
+#[derive(serde::Deserialize)]
+pub struct Across {
+    x: i32,
+    width: u32,
+}
+
+/// Changes the height, the width or both together, or nothing when the window fills the screen.
 #[tauri::command]
-pub fn window_height(window: tauri::WebviewWindow, height: f64, drop: f64, animated: bool) -> Result<Option<Change>, String> {
-    if !(height.is_finite() && (200.0..=20_000.0).contains(&height) && drop.is_finite()) { return Err("Invalid height".into()) }
+pub fn glide_window(window: tauri::WebviewWindow, height: Option<f64>, drop: f64, across: Option<Across>, animated: bool) -> Result<Option<Change>, String> {
+    if !(height.is_none_or(|height| (200.0..=20_000.0).contains(&height)) && drop.is_finite()) { return Err("Invalid height".into()) }
     #[cfg(target_os = "macos")]
     {
         use objc2::{msg_send, rc::Retained, runtime::AnyObject};
@@ -33,9 +40,14 @@ pub fn window_height(window: tauri::WebviewWindow, height: f64, drop: f64, anima
         let native = unsafe { native.as_ref() }.ok_or("No window")?;
         let Some(screen) = native.screen() else { return Ok(None) };
         let (mut frame, area) = (native.frame(), screen.visibleFrame());
-        let (start, change) = fit((frame.origin.y, frame.size.height), (area.origin.y, area.size.height), height, drop);
+        let (start, change) = fit((frame.origin.y, frame.size.height), (area.origin.y, area.size.height), height.unwrap_or(frame.size.height), drop);
         frame.origin.y = start;
         frame.size.height = change.after;
+        if let Some(Across { x, width }) = across {
+            let scale = window.scale_factor().map_err(|e| e.to_string())?;
+            frame.origin.x = f64::from(x) / scale;
+            frame.size.width = f64::from(width) / scale;
+        }
         if animated {
             // SAFETY: the animator stands in for the window and takes the same messages. It returns at once.
             unsafe {
@@ -47,7 +59,7 @@ pub fn window_height(window: tauri::WebviewWindow, height: f64, drop: f64, anima
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, animated);
+        let _ = (window, animated, across.map(|Across { x, width }| (x, width)));
         Ok(None)
     }
 }
