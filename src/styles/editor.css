@@ -1616,6 +1616,9 @@ body {
   display: flow-root;
 }
 
+/* Each block contains its margins, so both of them are taken back between two lists. */
+.onebox-block[data-list] + .onebox-block[data-list] { margin-block-start: -.6em; }
+
 .onebox-block[data-visible='false'] {
   contain: strict;
   overflow: hidden;

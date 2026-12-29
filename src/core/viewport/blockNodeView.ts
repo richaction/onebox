@@ -95,6 +95,8 @@ export function createBlockNodeView(
   dom.className = 'onebox-block'
   dom.dataset.visible = visible ? 'true' : 'false'
   if (chart) dom.dataset.chart = chart
+  // Also while hidden, so that the spacing of lists does not change with scrolling.
+  if (node.type.name === 'bulletList' || node.type.name === 'orderedList') dom.dataset.list = ''
 
   let rendered: BlockContent | undefined
   let resizeObserver: ResizeObserver | undefined

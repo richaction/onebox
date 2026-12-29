@@ -2068,6 +2068,13 @@ describe('createEditor', () => {
     } finally { menu.remove(); hit.mockRestore() }
   })
 
+  it('marks the blocks of lists, whose spacing depends on the list before', () => {
+    const { handle } = mount()
+    handle.loadMarkdown('- one\n\n1. two\n\n- [ ] three\n\ntext')
+    const blocks = [...handle.editor.view.dom.querySelectorAll<HTMLElement>('.onebox-block')]
+    expect(blocks.slice(0, 4).map(block => block.dataset.list)).toEqual(['', '', '', undefined])
+  })
+
   it('keeps the horizontal click position when a task padding hit is reported at the line start', () => {
     const { handle } = mount()
     handle.loadMarkdown('- [ ] previous\n- [ ] 播放音视频，重新播放。')
