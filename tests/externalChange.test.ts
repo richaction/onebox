@@ -770,7 +770,7 @@ it('allows cancelling a background note check without writing a late result', as
   expect(write).not.toHaveBeenCalled()
 })
 
-it('shows a check for updates in the AI sidebar from the prompt to the result, and stops or repeats it there', async () => {
+it('shows a check for updates in the AI sidebar from the prompt to the result, and stops it there', async () => {
   const { disk } = setup('第一版')
   const element = mount()
   await vi.waitFor(() => expect(element.querySelector(`[data-workspace-entry="${doc.path}"]`)).toBeTruthy())
@@ -780,7 +780,6 @@ it('shows a check for updates in the AI sidebar from the prompt to the result, a
   const check = vi.spyOn(documentUpdates, 'check').mockImplementation(() => answer.promise)
   const sidebar = () => element.querySelector<HTMLElement>('#onebox-ai-sidebar')!
   const messages = () => [...sidebar().querySelectorAll<HTMLElement>('.ai-message')]
-  const press = (label: string) => afterUiEvent(() => [...sidebar().querySelectorAll('button')].findLast(button => button.textContent === label && !button.disabled)!.click())
   // The note is not open yet. It opens with the sidebar.
   noteAction(element, 'AI 检查更新')
   await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1), 3000)
@@ -798,21 +797,20 @@ it('shows a check for updates in the AI sidebar from the prompt to the result, a
   await vi.waitFor(() => expect(messages()[1].textContent).toContain('已停止'))
   expect(check.mock.calls[0][2].aborted).toBe(true)
   answer = Promise.withResolvers()
-  press('重试')
+  noteAction(element, 'AI 检查更新')
   await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(2), 2000)
   answer.reject(new Error('broken'))
   await vi.waitFor(() => expect(messages().at(-1)!.textContent).toContain('检查更新失败'))
   answer = Promise.withResolvers()
-  press('重试')
+  noteAction(element, 'AI 检查更新')
   await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(3), 2000)
   answer.resolve({ count: 2, section: '## 新内容', missed: false })
   await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('更新和第一版'))
   await vi.waitFor(() => expect(messages().at(-1)!.textContent).toContain('已在文首添加 2 条更新'))
   expect(messages()).toHaveLength(6)
   expect(sidebar().querySelector('.ai-send-stop')).toBeNull()
-  vi.spyOn(documentUpdates, 'history').mockResolvedValue({ version: disk.text, rows: [] })
-  press('更新历史')
-  await vi.waitFor(() => expect(element.querySelector('.update-history')).toBeTruthy())
+  // It is begun and taken back from the menu of the note.
+  expect([...sidebar().querySelectorAll('.ai-message button')].map(button => button.textContent)).not.toContain('重试')
 })
 
 it('rejects a delayed update after manual edits and keeps the edited note', async () => {

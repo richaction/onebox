@@ -7,9 +7,7 @@ import type { WorkspaceEntry } from '../io/tauri'
 
 /** A check as the AI sidebar of the note shows it. */
 export type UpdateCheck = { id: number; steps: AiStep[]; started: number; ended?: number
-  status: 'working' | 'done' | 'stopped' | 'failed'; text: string; error?: string
-  /** Something was written, and the text before it can be had back. */
-  written?: boolean }
+  status: 'working' | 'done' | 'stopped' | 'failed'; text: string; error?: string }
 
 export function createDocumentUpdateActions(
   /** Brings the note and its AI sidebar up, where the check can be followed. */
@@ -51,8 +49,8 @@ export function createDocumentUpdateActions(
       const next = current = { ...current, ...patch }
       setChecks(all => ({ ...all, [path]: next }))
     }
-    const finish = (status: UpdateCheck['status'], text: string, more: Partial<UpdateCheck> = {}) => {
-      change({ status, ended: Date.now(), ...(status === 'failed' ? { error: text } : { text }), ...more })
+    const finish = (status: UpdateCheck['status'], text: string) => {
+      change({ status, ended: Date.now(), ...(status === 'failed' ? { error: text } : { text }) })
       if (text) notify(entry, text)
     }
     try {
@@ -75,7 +73,7 @@ export function createDocumentUpdateActions(
       if (!result.count) return finish('done', result.missed ? t('No new information could be verified.') : t('No new information found.'))
       clearTimeout(deadline)
       await apply(path, version, { action: 'update', section: result.section })
-      finish('done', result.missed ? t('Added {0} updates. Unverified items were skipped.', result.count) : t('Added {0} updates.', result.count), { written: true })
+      finish('done', result.missed ? t('Added {0} updates. Unverified items were skipped.', result.count) : t('Added {0} updates.', result.count))
     } catch (error) {
       if (signal.aborted) {
         if (signal.reason === 'timeout') finish('failed', t('Update check timed out.'))

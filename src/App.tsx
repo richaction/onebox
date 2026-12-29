@@ -2731,7 +2731,7 @@ export default function App() {
               <For each={desktop ? [...new Set([...aiWorking(), ...updates.running(), ...(path() ? [path()!] : [])])] : []}>
                 {(document) => <AiSidebar active={document === path()} open={aiOpen() && document === path()} loading={loading()}
                   onWorking={(working) => setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document))} title={nameOf(document)} history={aiHistory(document)}
-                  check={updates.checks()[document]} onCheck={() => void updates.check(fileEntry(document))} onHistory={() => void updates.history(fileEntry(document))}
+                  check={updates.checks()[document]} onStopCheck={() => void updates.check(fileEntry(document))}
                   editor={() => loading() || document !== path() ? undefined : handle?.editor}
                   quote={aiQuote()?.path === document ? aiQuote()?.reference : undefined}
                   pickReference={pickAiReference} onQuoteConsumed={consumeAiQuote} onClose={closeAi}

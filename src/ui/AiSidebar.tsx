@@ -43,7 +43,6 @@ type Message = {
   previewHidden?: boolean
   /** The check for updates that this message is about. */
   check?: number
-  written?: boolean
 }
 type Conversation = { id: number; messages: Message[]; draft: string; references: AiReference[]; updatedAt?: number }
 export type AiConversationHistory = { active: number; next: number; conversations: Conversation[]
@@ -96,9 +95,7 @@ export default function AiSidebar(props: {
   pickReference: () => Promise<AiReference | undefined>
   /** A check for updates of this document, begun from its menu. */
   check?: UpdateCheck
-  /** Begins such a check, or stops the one that is running. */
-  onCheck?: () => void
-  onHistory?: () => void
+  onStopCheck?: () => void
   onClose: () => void
   onQuoteConsumed: () => void
   /** Dragging the divider: started (true) or ended (false). */
@@ -523,7 +520,7 @@ export default function AiSidebar(props: {
 
   const checking = () => props.check?.status === 'working'
   function stop() {
-    if (checking()) { props.onCheck?.(); return }
+    if (checking()) { props.onStopCheck?.(); return }
     if (!job || job.stopping) return
     job.stopping = true
     setStopping(true)
@@ -644,9 +641,7 @@ export default function AiSidebar(props: {
 
   function retry(index: number) {
     const message = messages[index]
-    if (!message || job || working()) return
-    if (message.check) { props.onCheck?.(); return }
-    if (!account() || !selectedModel()) return
+    if (!message || job || working() || !account() || !selectedModel()) return
     clearRevisionPreview()
     const editor = props.editor()
     if (!editor) return
@@ -862,10 +857,10 @@ export default function AiSidebar(props: {
       setConversationUpdatedAt(Date.now())
       follow = true
     }
-    const { id, steps, started, ended, status, text, error, written } = check
+    const { id, steps, started, ended, status, text, error } = check
     setMessages((draft) => {
       const message = draft.findLast((message) => message.check === id)
-      if (message) Object.assign(message, { steps, started, ended, status, text, error, written })
+      if (message) Object.assign(message, { steps, started, ended, status, text, error })
     })
     if (fresh || status !== 'working') setWorking(status === 'working')
     scrollLatest()
@@ -1127,14 +1122,9 @@ export default function AiSidebar(props: {
                     </div>}
                   </Show>
                 </div>
-                <Show when={message().written}>
+                <Show when={!message().check && message().status !== 'working' && (message().status === 'failed' || message().status === 'stopped' || message().error)}>
                   <div class="ai-row ai-reply-actions">
-                    <button type="button" class="ai-subtle" onClick={() => props.onHistory?.()}>{t('Update history')}</button>
-                  </div>
-                </Show>
-                <Show when={message().status !== 'working' && (message().status === 'failed' || message().status === 'stopped' || message().error)}>
-                  <div class="ai-row ai-reply-actions">
-                    <button type="button" class="ai-subtle" disabled={working() || (!message().check && !selectedModel()) || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
+                    <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
                   </div>
                 </Show>
               </>

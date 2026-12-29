@@ -903,11 +903,11 @@ export default function WorkspaceSidebar(props: {
         { label: t('Update history'), run: () => updates.history(entry) },
       )
     }
-    if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path)) {
-      const kept = isPrivate(entry.path, owner(entry.path)!)
-      actions.push({ label: kept ? t('Allow for Ask AI') : t('Keep from Ask AI'), separator: true, run: () => {
-        setPrivate(entry.path, !kept)
-        showClipboardHint(new Set([entry.path]), kept ? t('Ask AI may use this') : t('Ask AI will not use this'))
+    // Only for what was kept from the AI before. It stays so until the reader changes it here.
+    if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path) && isPrivate(entry.path, owner(entry.path)!)) {
+      actions.push({ label: t('Allow for Ask AI'), separator: true, run: () => {
+        setPrivate(entry.path, false)
+        showClipboardHint(new Set([entry.path]), t('Ask AI may use this'))
       } })
     }
     if (available && !isRoot(entry.path)) {
