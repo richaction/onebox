@@ -98,7 +98,7 @@ it.each(['chart.pdf', 'photo.png', 'drawing.psd', 'LICENSE'])('keeps the return 
     await renameTitle('.editor-document', 'renamed', renamedTarget)
     expect(back()?.title).toBe('返回《source.md》')
     const attachmentLink = host.querySelector('.ProseMirror a')!
-    attachmentLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    attachmentLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, metaKey: true }))
     await vi.waitFor(() => {
       if (name.endsWith('.psd')) {
         expect(document.querySelector('.file-hover-preview [role="status"]')?.textContent).toContain('点「打开」')
@@ -186,7 +186,7 @@ it('keeps a Markdown hover preview open while crossing into the frame and scroll
   vi.useFakeTimers()
   try {
     const link = mount.querySelector('a')!
-    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, metaKey: true }))
     await vi.advanceTimersByTimeAsync(400)
     const card = document.querySelector<HTMLElement>('.file-hover-preview')!
     link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: frame }))
@@ -201,6 +201,51 @@ it('keeps a Markdown hover preview open while crossing into the frame and scroll
     expect(card.isConnected).toBe(false)
   } finally {
     vi.restoreAllMocks()
+    vi.useRealTimers()
+    editor.destroy()
+    pane.remove()
+  }
+})
+
+it('previews a link only while ⌘ is held, and a footnote without it', async () => {
+  const pane = document.body.appendChild(document.createElement('div'))
+  const mount = pane.appendChild(document.createElement('div'))
+  const editor = createEditor({ element: mount, scrollRoot: pane, markdown: '[网站](https://example.org)[^1]\n\n[^1]: 脚注', onUpdate() {}, openResource() {} })
+  vi.useFakeTimers()
+  const card = () => document.querySelector('.link-hover-preview')
+  const wait = () => vi.advanceTimersByTimeAsync(400)
+  const key = (type: string, name: string, more = {}) => document.body.dispatchEvent(new KeyboardEvent(type, { key: name, bubbles: true, ...more }))
+  const link = mount.querySelector('a[href]')!
+  const hover = (target: Element, type: string, metaKey = false) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, metaKey }))
+  try {
+    hover(link, 'mouseover')
+    await wait()
+    expect(card()).toBeNull()
+    // Already over the link: pressing the key brings it up. It stays after letting go, to be read and used.
+    key('keydown', 'Meta')
+    await wait()
+    expect(card()?.classList.contains('web-hover-preview')).toBe(true)
+    key('keyup', 'Meta')
+    await wait()
+    expect(card()).toBeTruthy()
+    hover(link, 'mouseout')
+    await wait()
+    expect(card()).toBeNull()
+    // Away from the link the key means nothing here, and neither does a shortcut over it.
+    key('keydown', 'Meta')
+    await wait()
+    expect(card()).toBeNull()
+    hover(link, 'mouseover')
+    key('keydown', 'Meta')
+    key('keydown', 'c', { metaKey: true })
+    await wait()
+    expect(card()).toBeNull()
+    key('keyup', 'Meta')
+    hover(link, 'mouseout')
+    hover(mount.querySelector('[data-footnote-ref]')!, 'mouseover')
+    await wait()
+    expect(card()?.textContent).toContain('脚注')
+  } finally {
     vi.useRealTimers()
     editor.destroy()
     pane.remove()

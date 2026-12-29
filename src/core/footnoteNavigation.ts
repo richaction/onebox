@@ -311,24 +311,28 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
     stopPosition = positionPreviewCard(marker, card, pointerY, close)
   }
 
-  // ⌘ (Ctrl) over a link means "open it": the card would only be in the way.
+  // A link shows its card only while ⌘ (Ctrl) is held, so that reading and moving over text brings nothing up.
+  // A footnote is part of the text and needs no key.
   const command = (event: MouseEvent | KeyboardEvent) => event.metaKey || event.ctrlKey
-  view.dom.addEventListener('mouseover', event => {
-    const marker = event.target instanceof Element ? event.target.closest<HTMLElement>(options.openResource ? '[data-footnote-ref], a[href]' : '[data-footnote-ref]') : null
-    if (!marker || event.buttons) return
-    clearTimeout(timer)
-    // With the side browser open, ⌘-click shows the whole page right there; a card would repeat it.
-    const web = /^https?:\/\//iu.test(marker.getAttribute('href') ?? '')
-    if (command(event) || (web && document.querySelector('.browser-page'))) {
-      close()
-      return
-    }
-    if (marker === anchor && card) return
+  const free = (marker: HTMLElement) => marker.dataset.footnoteRef !== undefined
+  let over: { marker: HTMLElement; y: number } | undefined
+  function plan(marker: HTMLElement, y: number) {
+    if (marker === anchor && card) return clearTimeout(timer)
     close()
     anchor = marker
-    timer = setTimeout(() => show(marker, event.clientY), 350)
+    timer = setTimeout(() => show(marker, y), 300)
+  }
+  view.dom.addEventListener('mouseover', event => {
+    const marker = event.target instanceof Element ? event.target.closest<HTMLElement>(options.openResource ? '[data-footnote-ref], a[href]' : '[data-footnote-ref]') : null
+    over = marker ? { marker, y: event.clientY } : undefined
+    if (!marker || event.buttons) return
+    if (free(marker) || command(event)) plan(marker, event.clientY)
+    // Back from the card to its link: it stays. Another link closes it.
+    else if (marker === anchor && card) clearTimeout(timer)
+    else close()
   }, { signal })
   view.dom.addEventListener('mouseout', event => {
+    if (over && !(event.relatedTarget instanceof Node && over.marker.contains(event.relatedTarget))) over = undefined
     if (!anchor?.contains(event.target as Node)) return
     if (event.relatedTarget instanceof Node && card?.contains(event.relatedTarget)) return enterCard()
     if (!(event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget))) leave()
@@ -344,14 +348,19 @@ function linkHoverPreview(view: EditorView, options: LinkPreviewOptions) {
     if (anchor && !card?.contains(event.target as Node)) close()
   }, { capture: true, signal })
   document.addEventListener('keydown', event => {
-    if ((event.key === 'Meta' || event.key === 'Control') && anchor && !readingCard) {
-      close()
+    if (event.key === 'Meta' || event.key === 'Control') {
+      if (!event.repeat && over && !free(over.marker) && !card) plan(over.marker, over.y)
       return
     }
+    // A shortcut such as ⌘C was meant.
+    if (anchor && !card && !free(anchor)) close()
     if (event.key === 'Escape' && anchor) {
       if (card?.contains(document.activeElement)) view.focus()
       close()
     }
+  }, { signal })
+  document.addEventListener('keyup', event => {
+    if ((event.key === 'Meta' || event.key === 'Control') && anchor && !card && !free(anchor)) close()
   }, { signal })
   document.addEventListener('scroll', event => {
     if (!anchor || readingCard) return
