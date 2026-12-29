@@ -2025,6 +2025,49 @@ describe('createEditor', () => {
     })
   })
 
+  it.each([false, true])('does not select on hover after a trackpad tap on a menu that closed (pointerdown suppresses mousedown: %s)', suppressed => {
+    const { handle } = mount()
+    handle.loadMarkdown('- first item\n- second item')
+    const { view } = handle.editor
+    const row = view.dom.querySelector('p')!
+    const hit = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: left < 490 ? 3 : left < 700 ? 7 : 12, inside: 0, affinity: 0 }))
+    const menu = document.body.appendChild(document.createElement('button'))
+    // Recorded in the app: the release closes the menu, and only then the press arrives, on the text below it.
+    const send = (target: Element, type: string, x: number, time: number, buttons = 0) => {
+      const options = { bubbles: true, cancelable: true, button: type === 'pointermove' ? -1 : 0, buttons, clientX: x, clientY: 40, detail: type.endsWith('move') ? 0 : 1 }
+      const event = type.startsWith('pointer') ? new PointerEvent(type, { ...options, pointerType: 'mouse', pointerId: 1, isPrimary: true }) : new MouseEvent(type, options)
+      Object.defineProperty(event, 'timeStamp', { value: time })
+      afterUiEvent(() => target.dispatchEvent(event))
+      return event
+    }
+    try {
+      for (let round = 0; round < 3; round++) {
+        const time = 5000 + round * 3000
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5)))
+        document.body.append(menu)
+        send(menu, 'pointerup', 587, time + 169)
+        menu.remove()
+        expect(send(row, 'pointerdown', 587, time + 168).defaultPrevented).toBe(true)
+        if (!suppressed) expect(send(row, 'mousedown', 587, time + 168).defaultPrevented).toBe(true)
+        for (const [index, x] of [586, 560, 500, 440, 720].entries()) {
+          send(row, 'pointermove', x, time + 976 + index * 10)
+          send(row, 'mousemove', x, time + 976 + index * 10)
+          expect(view.state.selection.empty).toBe(true)
+        }
+        // A drag right after it still selects.
+        send(row, 'pointerdown', 720, time + 1500, 1)
+        send(row, 'mousedown', 720, time + 1500, 1)
+        for (const [index, x] of [700, 600, 480].entries()) {
+          send(row, 'pointermove', x, time + 1510 + index * 10, 1)
+          send(row, 'mousemove', x, time + 1510 + index * 10, 1)
+        }
+        send(row, 'pointerup', 480, time + 1600)
+        send(row, 'mouseup', 480, time + 1600)
+        expect([view.state.selection.anchor, view.state.selection.head]).toEqual([12, 3])
+      }
+    } finally { menu.remove(); hit.mockRestore() }
+  })
+
   it('keeps the horizontal click position when a task padding hit is reported at the line start', () => {
     const { handle } = mount()
     handle.loadMarkdown('- [ ] previous\n- [ ] 播放音视频，重新播放。')

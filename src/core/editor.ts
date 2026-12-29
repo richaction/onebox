@@ -379,6 +379,8 @@ export function createEditor(opts: {
   let handledMediaRelease: PointerEvent | undefined
   let latestEditorPress = -Infinity
   let latestPointerRelease = -Infinity
+  // The last release was on something else, such as a menu that closed and left the text under the pointer.
+  let releasedOutside = false
   // Keep editor press recovery away from the player's controls. Modifier link taps have their own path.
   const ownsInput = (event: Event) => event.target instanceof Element && !!event.target.closest(`[${OWN_INPUT_ATTRIBUTE}]`)
   const insideEditor = (event: Event) => event.target instanceof globalThis.Node && scrollRoot.contains(event.target) && !ownsInput(event)
@@ -496,6 +498,8 @@ export function createEditor(opts: {
     pressed = !late
     beginSelectionTap(event)
     if (!late) return
+    // The rest of a tap on a menu that has closed is no press on the text below it.
+    if (releasedOutside && insideEditor(event)) event.preventDefault()
     pointerDown = undefined
     releasedTapPointer = event.pointerId
   }
@@ -559,12 +563,13 @@ export function createEditor(opts: {
   const finishSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
     looseRelease = pressed ? undefined : event
+    releasedOutside = !insideEditor(event)
     pressed = heldUnannounced = false
     if (discardStaleMouseEvent(event)) return
     const down = pointerDown
     if (down && (down.event.pointerId !== event.pointerId || event.timeStamp < down.event.timeStamp)) return
     if (down && mediaGutterAt(editor.view, down.event)) updateMousePress(event)
-    if (insideEditor(event) || down?.press || down?.anchor) latestPointerRelease = event.timeStamp
+    latestPointerRelease = event.timeStamp
     pointerDown = undefined
     releasedTapPointer = undefined
     const completed = down ?? mouseOnlyDrag
@@ -698,6 +703,7 @@ export function createEditor(opts: {
     mousePress = undefined
     pressed = heldUnannounced = false
     looseRelease = rest = undefined
+    releasedOutside = false
     handledLink = undefined
     handledMediaRelease = undefined
     lastLinkClick = undefined
@@ -708,7 +714,13 @@ export function createEditor(opts: {
   const recordMousePress = (event: MouseEvent) => {
     if (ownsInput(event) || mediaGutterAt(editor.view, event) || discardStaleMouseEvent(event)) return
     // A delayed compatibility press for a completed tap must not arm a hover drag.
-    if (event.button === 0 && !pointerDown && event.timeStamp <= latestPointerRelease) return
+    if (event.button === 0 && !pointerDown && event.timeStamp <= latestPointerRelease) {
+      if (releasedOutside && insideEditor(event)) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+      return
+    }
     // A second press means that the release of the first one was missed.
     if (pointerDown?.mouseHeld === false || (pointerDown?.mouseHeld && event.timeStamp > pointerDown.event.timeStamp)) pointerDown = undefined
     mousePress = undefined
