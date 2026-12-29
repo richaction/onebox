@@ -370,7 +370,8 @@ export function createEditor(opts: {
   type SelectionPress = { event: MouseEvent; selection: Selection; nativeRange?: Range }
   type SelectionPointer = SelectionPress & { event: PointerEvent; received: number }
   // `text` is a single press on text, where the browser selects. It is watched in case that goes wrong.
-  type Drag = { press?: SelectionPress; text?: SelectionPress; anchor?: TextSelection; recovered?: boolean; waited?: boolean }
+  // `start` is where the text begins when a checkbox was pressed, where the browser selects nothing.
+  type Drag = { press?: SelectionPress; text?: SelectionPress; anchor?: TextSelection; recovered?: boolean; waited?: boolean; start?: TextSelection }
   let pointerDown: (Drag & { event: PointerEvent; mouseHeld?: boolean }) | undefined
   let mouseOnlyDrag: Drag | undefined
   let releasedTapPointer: number | undefined
@@ -435,6 +436,21 @@ export function createEditor(opts: {
       !target.closest('p,h1,h2,h3,h4,h5,h6,li') || target.closest('td,th,pre')) return
     return { event, selection: view.state.selection, nativeRange: nativeTextRange(view)?.cloneRange() }
   }
+  /** The start of the task whose checkbox is pressed. A tap ticks it, but a drag from there selects its text: the box
+   *  is so close to the first letter that it is easily what gets pressed. */
+  const taskStart = (event: MouseEvent) => {
+    const view = editor.view
+    const toggle = event.target instanceof Element ? event.target.closest('[data-task-toggle]') : null
+    // A press that shows up as a movement has no button of its own, which is -1.
+    if (!toggle || !view.editable || view.composing || event.button > 0 || event.defaultPrevented || !view.dom.contains(toggle) ||
+      event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return
+    const text = toggle.parentElement?.querySelector(':scope > div > p')
+    return text ? TextSelection.create(view.state.doc, view.posAtDOM(text, 0)) : undefined
+  }
+  const taskPress = (event: MouseEvent): Pick<Drag, 'text' | 'start'> => {
+    const start = taskStart(event)
+    return start ? { start, text: { event, selection: editor.view.state.selection, nativeRange: nativeTextRange(editor.view)?.cloneRange() } } : {}
+  }
   const collapseTap = (press: SelectionPress, release: PointerEvent) => {
     const view = editor.view
     const { event, selection } = press
@@ -465,8 +481,21 @@ export function createEditor(opts: {
     clickMediaGutter(view, row)
     return true
   }
+  // WebKit can deliver a trackpad tap with its release first. It then takes the button for held, so the next press
+  // does not arrive at all, only movements. That is so wherever the tap was, also on a checkbox or outside the editor.
+  let pressed = false
+  let looseRelease: { event: PointerEvent; received: number } | undefined
   const startSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
+    const late = !!looseRelease && isReorderedPointerRelease(event, looseRelease.event, performance.now() - looseRelease.received)
+    looseRelease = undefined
+    pressed = !late
+    beginSelectionTap(event)
+    if (!late) return
+    pointerDown = undefined
+    releasedTapPointer = event.pointerId
+  }
+  const beginSelectionTap = (event: PointerEvent) => {
     if (discardStaleMouseEvent(event)) return
     const onCommandLink = !!commandLink(event) && insideLinkEditor(event)
     const onMediaGutter = !!mediaGutterAt(editor.view, event)
@@ -494,7 +523,7 @@ export function createEditor(opts: {
         (press && press.selection.eq(release.selection) && collapseTap(press, release.event))) event.preventDefault()
       return
     }
-    pointerDown = { event, press, text: textPress(event) }
+    pointerDown = { event, press, text: textPress(event), ...taskPress(event) }
   }
   // Past the left or right edge, a drag means "from (to) the start or end of the line", not the page middle
   // that a tap in the padding resolves to; otherwise dragging leftwards past a short line selects nothing.
@@ -516,6 +545,8 @@ export function createEditor(opts: {
   }
   const finishSelectionTap = (event: PointerEvent) => {
     if (!event.isPrimary || event.pointerType !== 'mouse' || event.button !== 0) return
+    if (!pressed) looseRelease = { event, received: performance.now() }
+    pressed = false
     if (discardStaleMouseEvent(event)) return
     const down = pointerDown
     if (down && (down.event.pointerId !== event.pointerId || event.timeStamp < down.event.timeStamp)) return
@@ -573,8 +604,8 @@ export function createEditor(opts: {
     const settle = () => { down.press = down.text = undefined }
     if (!view.editable || view.composing || press.selection.$from.doc !== view.state.doc) return settle()
     const { clientX, clientY } = press.event
-    const ownAnchor = down.recovered || isGutterPress(view, press.event, scrollRoot)
-      ? caretForDrag(view, press.event) : taskCaretAtPoint(view, clientX, clientY)
+    const ownAnchor = down.start ?? (down.recovered || isGutterPress(view, press.event, scrollRoot)
+      ? caretForDrag(view, press.event) : taskCaretAtPoint(view, clientX, clientY))
     const anchor = ownAnchor ?? (down.text && caretAtEditorPoint(view, clientX, clientY))
     if (!(anchor instanceof TextSelection)) return settle()
     if (nativeRangeChanged(view, press.nativeRange)) {
@@ -604,12 +635,13 @@ export function createEditor(opts: {
       const target = event.target
       if (event.buttons === 1 && !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
         view.editable && !view.composing && target instanceof Element && scrollRoot.contains(target) &&
-        !target.closest('button,input,textarea,a,[contenteditable="false"],td,th') &&
+        (taskStart(event) || !target.closest('button,input,textarea,a,[contenteditable="false"],td,th')) &&
         (target.closest('p,h1,h2,h3,h4,h5,h6,li') || target === scrollRoot || target === view.dom || target === view.dom.parentElement)) {
         latestEditorPress = event.timeStamp
         mousePress = undefined
-        pointerDown = { event, recovered: true, text: textPress(event), press: { event, selection: view.state.selection,
-          nativeRange: nativeTextRange(view)?.cloneRange() } }
+        const task = taskPress(event)
+        pointerDown = { event, recovered: true, text: textPress(event), press: task.start ? undefined : { event, selection: view.state.selection,
+          nativeRange: nativeTextRange(view)?.cloneRange() }, ...task }
       }
     }
     const down = pointerDown
@@ -644,6 +676,8 @@ export function createEditor(opts: {
   }
   const resetMousePress = () => {
     mousePress = undefined
+    pressed = false
+    looseRelease = undefined
     handledLink = undefined
     handledMediaRelease = undefined
     lastLinkClick = undefined
@@ -667,6 +701,9 @@ export function createEditor(opts: {
       else if (!pointerDown) mouseOnlyDrag = { press: selectionPress(event), text: textPress(event) }
       mousePress = { x: event.clientX, y: event.clientY, selection: editor.state.selection,
         nativeRange: nativeTextRange(editor.view)?.cloneRange(), dragged: false }
+    } else if (event.button === 0) {
+      if (pointerDown && event.timeStamp >= pointerDown.event.timeStamp) pointerDown.mouseHeld = true
+      else if (!pointerDown) mouseOnlyDrag = { ...taskPress(event) }
     }
   }
   // Pressing selected text and pausing would drag the text itself away instead of selecting anew.
@@ -676,6 +713,7 @@ export function createEditor(opts: {
   }
   const discardStaleClick = (event: MouseEvent) => { if (event.detail > 0) discardStaleMouseEvent(event) }
   const cancelPointerTap = (event: PointerEvent) => {
+    pressed = false
     if (!pointerDown || (event.pointerId === pointerDown.event.pointerId && event.timeStamp >= pointerDown.event.timeStamp)) {
       cancelSelectionTap()
     }
@@ -704,6 +742,13 @@ export function createEditor(opts: {
       event.stopPropagation()
     }, listen)
     scrollRoot.addEventListener('click', (event) => {
+      // A drag that began on a checkbox and came back to it has selected, not ticked.
+      if (mousePress?.dragged && event.detail > 0 && event.target instanceof Element && event.target.closest('[data-task-toggle]')) {
+        mousePress = undefined
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
       const row = mediaGutterAt(editor.view, event)
       if (row) {
         if (!mousePress?.dragged && !(handledMediaRelease && isClickFromRelease(event, handledMediaRelease))) {

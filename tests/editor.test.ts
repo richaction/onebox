@@ -1907,6 +1907,76 @@ describe('createEditor', () => {
     } finally { hit.mockRestore() }
   })
 
+  describe('text of a task', () => {
+    const setup = (outside = false) => {
+      const { handle, onUpdate } = mount()
+      handle.loadMarkdown('- [ ] first\n- [ ] second')
+      const { view } = handle.editor
+      const box = view.dom.querySelectorAll<HTMLElement>('[data-task-toggle]')[1]
+      const text = view.dom.querySelectorAll('li p')[1]
+      const from = view.posAtDOM(text, 0)
+      // Every 10px from 100 on is a character of the second task.
+      const hit = vi.spyOn(view, 'posAtCoords').mockImplementation(({ left }) => ({ pos: from + Math.max(0, Math.min(6, Math.round((left - 100) / 10))), inside: 0, affinity: 0 }))
+      const elsewhere = outside ? document.body.appendChild(document.createElement('button')) : box
+      let time = 1000
+      const send = (type: string, target: Element, x: number, buttons = type === 'pointermove' || type === 'mousemove' ? 1 : 0, at = time += 20) => {
+        const options = { bubbles: true, cancelable: true, button: type.endsWith('move') && type.startsWith('pointer') ? -1 : 0, buttons, clientX: x, clientY: 40, detail: 1 }
+        const event = type.startsWith('pointer') ? new PointerEvent(type, { ...options, pointerType: 'mouse', pointerId: 1, isPrimary: true }) : new MouseEvent(type, options)
+        Object.defineProperty(event, 'timeStamp', { value: at })
+        afterUiEvent(() => target.dispatchEvent(event))
+        return event
+      }
+      const selected = () => view.state.doc.textBetween(view.state.selection.from, view.state.selection.to)
+      const checked = () => [...view.dom.querySelectorAll('li')].map(item => item.dataset.checked)
+      return { view, box, text, elsewhere, send, selected, checked, onUpdate, later: () => { time += 2000 }, clock: () => time, done: () => { hit.mockRestore(); if (outside) elsewhere.remove() } }
+    }
+
+    it('is selected by a drag that begins on the checkbox, which a tap still ticks', () => {
+      const { box, text, send, selected, checked, done } = setup()
+      try {
+        send('pointerdown', box, 90); send('mousedown', box, 90)
+        send('pointermove', box, 94); send('mousemove', box, 94)
+        expect(selected()).toBe('')
+        for (const x of [110, 130, 160]) { send('pointermove', text, x); send('mousemove', text, x) }
+        expect(selected()).toBe('second')
+        send('pointerup', text, 160); send('mouseup', text, 160)
+        // WebKit clicks the box although the button was let go elsewhere.
+        send('click', box, 160)
+        expect([selected(), checked()]).toEqual(['second', ['false', 'false']])
+        send('pointerdown', box, 90); send('mousedown', box, 90)
+        send('pointerup', box, 90); send('mouseup', box, 90)
+        send('click', box, 90)
+        expect(checked()).toEqual(['false', 'true'])
+      } finally { done() }
+    })
+
+    it.each([['the checkbox', false], ['a button outside the editor', true]] as const)('is selected after a reversed trackpad tap on %s', (_name, outside) => {
+      const { view, box, text, elsewhere, send, selected, later, clock, done } = setup(outside)
+      try {
+        for (const start of [{ target: text, x: 100 }, { target: box, x: 90 }]) {
+          later()
+          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)))
+          const up = clock() + 20
+          send('pointerup', elsewhere, 90, 0, up)
+          // A control answers the late press by itself.
+          elsewhere.addEventListener('pointerdown', event => event.preventDefault(), { once: true })
+          send('pointerdown', elsewhere, 90, 1, up - 15)
+          // Moving on without holding selects nothing.
+          send('pointermove', text, 130, 0)
+          expect(selected()).toBe('')
+          later()
+          // No press arrives for the drag, only movements with the button held.
+          send('pointermove', start.target, start.x)
+          for (const x of [120, 140, 160]) send('pointermove', text, x)
+          send('pointerup', text, 160)
+          expect(selected()).toBe('second')
+          send('pointermove', text, 110, 0)
+          expect(selected()).toBe('second')
+        }
+      } finally { done() }
+    })
+  })
+
   it('keeps the horizontal click position when a task padding hit is reported at the line start', () => {
     const { handle } = mount()
     handle.loadMarkdown('- [ ] previous\n- [ ] 播放音视频，重新播放。')
