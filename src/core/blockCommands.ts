@@ -1,7 +1,8 @@
 import { locale, t } from '../i18n'
-import { Extension, InputRule, isNodeActive, type Editor, type JSONContent, type ChainedCommands } from '@tiptap/core'
+import { Extension, InputRule, type Editor, type JSONContent, type ChainedCommands } from '@tiptap/core'
 import { NodeSelection, Plugin, PluginKey, type EditorState, type Selection } from '@tiptap/pm/state'
 import { canJoin } from '@tiptap/pm/transform'
+import type { Node } from '@tiptap/pm/model'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { markedVideo } from './video'
 import { chartTemplates } from './chartTemplates'
@@ -34,21 +35,68 @@ export const headingCommands = ([1, 2, 3, 4] as const).map((level): CommandItem 
   run: (chain) => chain.setHeading({ level }),
 }))
 
+type ListKind = 'bullet' | 'ordered' | 'task'
+const isList = (node: Node) => node.type.name === 'bulletList' || node.type.name === 'orderedList'
+
+/** A list in which every item has a checkbox is a task list, whatever it is made of. */
+function listKind(list: Node): ListKind {
+  let tasks = 0
+  list.forEach(item => { if (item.attrs.checked !== null) tasks++ })
+  return tasks === list.childCount ? 'task' : list.type.name === 'orderedList' ? 'ordered' : 'bullet'
+}
+
+/** The innermost list that holds the whole selection. */
+function listAround({ $from, to }: Selection) {
+  for (let depth = $from.sharedDepth(to); depth > 0; depth--) {
+    const node = $from.node(depth)
+    if (isList(node)) return { node, pos: $from.before(depth) }
+  }
+}
+
+/** Turns the list around the selection into another kind, as a whole. Of the same kind already, or outside of a list,
+ *  this makes text of the selected items or a list of the selected text. */
+function makeList(chain: ChainedCommands, kind: ListKind) {
+  const type = kind === 'ordered' ? 'orderedList' : 'bulletList'
+  return chain.command(({ tr, commands }) => {
+    const list = listAround(tr.selection)
+    if (!list || listKind(list.node) === kind) {
+      // A list of tasks can be numbered in the file. Its own command is the one that ends it.
+      const ordered = list ? list.node.type.name === 'orderedList' : kind === 'ordered'
+      if (!(ordered ? commands.toggleOrderedList() : commands.toggleBulletList())) return false
+      if (list || kind !== 'task') return true
+      const { from, to } = tr.selection
+      tr.doc.nodesBetween(from, to, (node, pos) => {
+        if (node.type.name === 'listItem' && node.attrs.checked === null) tr.setNodeAttribute(pos, 'checked', false)
+      })
+      return true
+    }
+    if (list.node.type.name !== type) tr.setNodeMarkup(list.pos, tr.doc.type.schema.nodes[type], null)
+    // Lists further in keep their own kind.
+    list.node.forEach((item, offset) => {
+      const checked = kind === 'task' ? item.attrs.checked ?? false : null
+      if (item.attrs.checked !== checked) tr.setNodeAttribute(list.pos + 1 + offset, 'checked', checked)
+    })
+    // One list with its neighbours of the same kind, so that the numbers go on.
+    for (const at of [list.pos + list.node.nodeSize, list.pos]) {
+      const { nodeBefore, nodeAfter } = tr.doc.resolve(at)
+      if (nodeBefore && nodeAfter && nodeBefore.type === nodeAfter.type && listKind(nodeBefore) === listKind(nodeAfter) && canJoin(tr.doc, at)) tr.join(at)
+    }
+    return true
+  })
+}
+
 export const listCommands: readonly CommandItem[] = [
   {
     label: t('Bulleted list'), search: 'bullet list 项目符号', icon: '☷', shortcut: '-',
-    run: (chain) => chain.toggleBulletList(),
+    run: (chain) => makeList(chain, 'bullet'),
   },
   {
     label: t('Numbered list'), search: 'num numbered ordered list', icon: '≡', shortcut: '1.',
-    run: (chain) => chain.toggleOrderedList(),
+    run: (chain) => makeList(chain, 'ordered'),
   },
   {
     label: t('Task list'), search: 'todo task checklist 待办 [] [ ]', icon: '☑', shortcut: '- [ ]',
-    run: (chain) => chain.command(({ state, commands }) =>
-      (isNodeActive(state, 'listItem') || commands.toggleBulletList()) &&
-      commands.updateAttributes('listItem', { checked: false }),
-    ),
+    run: (chain) => makeList(chain, 'task'),
   },
 ]
 
