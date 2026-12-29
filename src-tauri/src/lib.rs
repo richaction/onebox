@@ -182,6 +182,10 @@ pub fn run() {
         .manage(ai::Ai::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
+        .setup(|app| {
+            attachments::tidy_unfinished(app.handle());
+            Ok(())
+        })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![

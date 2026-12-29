@@ -180,7 +180,7 @@ fn track(format: &Value) -> Option<Track> {
     let side = format["qualityLabel"].as_str().and_then(|label| label.split('p').next()?.parse().ok()).unwrap_or(width.min(height));
     Some(Track {
         url,
-        key: format!("{} {} {}", format["itag"], format["audioTrack"]["id"], format["contentLength"]),
+        key: format!("{} {} {} {}", format["itag"], format["audioTrack"]["id"], format["contentLength"], format["lastModified"]),
         size,
         guess: size.unwrap_or(guess),
         width,
@@ -255,13 +255,48 @@ impl Task for Part<'_> {
     }
 }
 
-/// Reads a track piece by piece. An address only serves the network exit it was given to, and a proxy may
+/// Where a track is kept while it is not complete. What an earlier attempt left is found again, whether that one
+/// failed, was cancelled or ended with the app. Only the very same file goes on, never another size or a new version.
+fn begin(id: &str, track: &Track, dir: &Path, task: &dyn Task) -> Result<NamedTempFile, String> {
+    let fresh = || NamedTempFile::new_in(dir).map_err(|e| e.to_string());
+    let (Some(parts), Some(size)) = (task.parts(), track.size) else { return fresh() };
+    let name: String = track.key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    let path = parts.join(format!("{id}-{name}.part"));
+    let open = || -> std::io::Result<File> {
+        std::fs::create_dir_all(parts)?;
+        let file = File::options().read(true).write(true).create(true).truncate(false).open(&path)?;
+        // The same video on its way into another document.
+        file.try_lock()?;
+        if file.metadata()?.len() > size {
+            file.set_len(0)?;
+        }
+        Ok(file)
+    };
+    let Ok(file) = open() else { return fresh() };
+    let mut kept = NamedTempFile::from_parts(file, tempfile::TempPath::try_from_path(&path).map_err(|e| e.to_string())?);
+    kept.disable_cleanup(true);
+    Ok(kept)
+}
+
+/// Lets go of what nobody came back for.
+pub(crate) fn tidy(parts: &Path, age: Duration) {
+    for entry in std::fs::read_dir(parts).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let old = entry.metadata().and_then(|file| file.modified()).is_ok_and(|time| time.elapsed().is_ok_and(|past| past >= age));
+        if old && path.extension().is_some_and(|ext| ext == "part") && File::open(&path).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Reads a track piece by piece, after what is there already. An address only serves the network exit it was given to, and a proxy may
 /// change exits on the way. `renew` then asks for a new one, and the download goes on where it stopped.
 fn save(track: &Track, file: &mut File, before: u64, total: u64, task: &dyn Task,
     renew: &dyn Fn() -> Result<Url, String>) -> Result<u64, String> {
     let mut piece = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let (mut url, mut done, mut failures) = (track.url.clone(), 0u64, 0);
-    file.set_len(0).and_then(|_| file.rewind()).map_err(|e| e.to_string())?;
+    let (mut url, mut failures) = (track.url.clone(), 0);
+    // Pieces are added in order, so whatever is there is the beginning of it.
+    let mut done = file.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
     while track.size.is_none_or(|size| done < size) {
         let end = track.size.unwrap_or(u64::MAX).min(done + CHUNK) - 1;
         let mut part = url.clone();
@@ -321,12 +356,15 @@ pub(crate) fn download(id: &str, side: Option<u64>, dir: &Path, task: &dyn Task)
         let same = formats(&info, if audio { "audio/mp4" } else { "video/mp4" }).filter_map(track).find(|track| track.key == old.key);
         same.map(|track| track.url).ok_or_else(|| String::from("YouTube 更换了视频文件，请重试"))
     };
-    let mut video = temp()?;
+    let mut video = begin(id, &picture, dir, task)?;
     let done = save(&picture, video.as_file_mut(), 0, total, task, &|| again(&picture, false))?;
-    let extension = video_extension(&prefix(video.as_file_mut())?).ok_or("YouTube 返回的内容不是视频")?;
-    let audio = match &sound {
+    let Some(extension) = video_extension(&prefix(video.as_file_mut())?) else {
+        video.disable_cleanup(false);
+        return Err("YouTube 返回的内容不是视频".into());
+    };
+    let mut audio = match &sound {
         Some(track) => {
-            let mut file = temp()?;
+            let mut file = begin(id, track, dir, task)?;
             save(track, file.as_file_mut(), done, total, task, &|| again(track, true))?;
             Some(file)
         }
@@ -337,6 +375,11 @@ pub(crate) fn download(id: &str, side: Option<u64>, dir: &Path, task: &dyn Task)
     let found = (picture.width >= picture.height).then(|| cover(id, image.as_file_mut(), task)).flatten();
     if task.cancelled() {
         return Err("已取消".into());
+    }
+    // Complete. From here on they are like any other temporary file.
+    video.disable_cleanup(false);
+    if let Some(audio) = &mut audio {
+        audio.disable_cleanup(false);
     }
     Ok(Media {
         animated_gif: false,
@@ -404,6 +447,78 @@ mod tests {
         let foreign = json!({"streamingData": {"adaptiveFormats": [{"itag": 1, "mimeType": aac, "url": "https://example.org/a"},
             {"itag": 2, "type": "FORMAT_STREAM_TYPE_OTF", "mimeType": aac, "url": "https://rr1---a.googlevideo.com/"}]}});
         assert_eq!(sound(&foreign), None);
+    }
+
+    struct Kept(std::path::PathBuf);
+    impl Task for Kept {
+        fn cancelled(&self) -> bool { false }
+        fn progress(&self, _: u64, _: Option<u64>) {}
+        fn parts(&self) -> Option<&Path> { Some(&self.0) }
+    }
+
+    #[test]
+    fn goes_on_with_what_an_earlier_attempt_left() {
+        let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let task = Kept(dir.path().join("parts"));
+        let format = |version: &str| track(&json!({"itag": 135, "url": "https://rr1---a.googlevideo.com/v", "contentLength": "10", "lastModified": version})).unwrap();
+        let length = |file: &NamedTempFile| file.as_file().metadata().unwrap().len();
+        let one = format("1");
+        let mut first = begin("WqsgEsKzm00", &one, scratch.path(), &task).unwrap();
+        first.write_all(b"01234").unwrap();
+        // Another document that wants it at the same time does not touch it.
+        let other = begin("WqsgEsKzm00", &one, scratch.path(), &task).unwrap();
+        assert!(other.path().starts_with(scratch.path()) && length(&other) == 0);
+        drop(first);
+        let mut again = begin("WqsgEsKzm00", &one, scratch.path(), &task).unwrap();
+        assert_eq!(length(&again), 5);
+        // What is complete needs no network any more, and is gone after use.
+        again.as_file_mut().seek(SeekFrom::End(0)).unwrap();
+        again.write_all(b"56789").unwrap();
+        assert_eq!(save(&one, again.as_file_mut(), 0, 10, &task, &|| unreachable!()), Ok(10));
+        assert_eq!(prefix(again.as_file_mut()).unwrap(), b"0123456789");
+        // A newer version of the video starts anew.
+        assert_eq!(length(&begin("WqsgEsKzm00", &format("2"), scratch.path(), &task).unwrap()), 0);
+        again.disable_cleanup(false);
+        let path = again.path().to_owned();
+        drop(again);
+        assert!(!path.exists());
+        // Old ones go, but not one in use.
+        let held = begin("WqsgEsKzm00", &one, scratch.path(), &task).unwrap();
+        assert_eq!(std::fs::read_dir(&task.0).unwrap().count(), 2);
+        tidy(&task.0, Duration::from_secs(60));
+        assert_eq!(std::fs::read_dir(&task.0).unwrap().count(), 2);
+        tidy(&task.0, Duration::ZERO);
+        assert!(held.path().exists() && std::fs::read_dir(&task.0).unwrap().count() == 1);
+    }
+
+    #[test]
+    #[ignore = "downloads a public video over the network, twice interrupted"]
+    fn live_resume() {
+        struct Impatient { parts: std::path::PathBuf, proxy: Option<String>, most: u64, first: std::cell::Cell<Option<u64>>, now: std::cell::Cell<u64> }
+        impl Task for Impatient {
+            fn cancelled(&self) -> bool { self.now.get() >= self.most }
+            fn x_proxy(&self) -> Option<(&str, &str)> { Some((self.proxy.as_deref()?, "")) }
+            fn progress(&self, done: u64, _: Option<u64>) {
+                if self.first.get().is_none() { self.first.set(Some(done)) }
+                self.now.set(done);
+            }
+            fn parts(&self) -> Option<&Path> { Some(&self.parts) }
+        }
+        let (dir, scratch) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let id = std::env::var("ONEBOX_TEST_YOUTUBE").unwrap_or_else(|_| "WqsgEsKzm00".into());
+        for most in [25 << 20, 45 << 20, u64::MAX] {
+            let task = Impatient { parts: dir.path().into(), proxy: std::env::var("HTTPS_PROXY").ok(), most, first: Default::default(), now: Default::default() };
+            let result = download(&id, Some(360), scratch.path(), &task);
+            println!("began at {:?}, ended at {}: {:?}", task.first.get(), task.now.get(), result.as_ref().map(|media| media.title.clone()));
+            if most == u64::MAX {
+                let media = result.unwrap();
+                if let Ok(path) = std::env::var("ONEBOX_TEST_VIDEO_OUTPUT") {
+                    media.video.persist(path.clone()).unwrap();
+                    media.audio.unwrap().persist(path + ".m4a").unwrap();
+                }
+            }
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

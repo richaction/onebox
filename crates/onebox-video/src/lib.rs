@@ -41,6 +41,10 @@ pub trait Task {
         None
     }
     fn progress(&self, received: u64, total: Option<u64>);
+    /// A folder for large downloads that are not complete, so that a later attempt can go on with them.
+    fn parts(&self) -> Option<&Path> {
+        None
+    }
     /// Reports a multi-file job reaching item `done` of `total`.
     fn step(&self, _done: usize, _total: usize) {}
 }
@@ -533,6 +537,11 @@ pub fn video_cover(text: &str, task: &dyn Task) -> Result<Option<String>, String
         None
     };
     Ok(cover.map(String::from))
+}
+
+/// Removes unfinished downloads that nobody went on with for this long.
+pub fn tidy_parts(parts: &Path, age: Duration) {
+    youtube::tidy(parts, age)
 }
 
 /// The sizes a video comes in, where its site offers several.

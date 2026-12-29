@@ -1224,6 +1224,20 @@ struct DownloadTask {
     network: std::sync::OnceLock<crate::ai_network::Network>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     updates: tauri::ipc::Channel<DownloadProgress>,
+    parts: Option<PathBuf>,
+}
+
+/// Unfinished downloads. They are in the cache, where the system may remove them, too.
+fn unfinished(app: &AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    Some(app.path().app_cache_dir().ok()?.join("unfinished-videos"))
+}
+
+/// Lets go of downloads that were not taken up again for three days.
+pub(crate) fn tidy_unfinished(app: &AppHandle) {
+    if let Some(parts) = unfinished(app) {
+        std::thread::spawn(move || onebox_video::tidy_parts(&parts, std::time::Duration::from_secs(3 * 86400)));
+    }
 }
 
 impl DownloadTask {
@@ -1239,6 +1253,9 @@ impl DownloadTask {
 }
 
 impl onebox_video::Task for DownloadTask {
+    fn parts(&self) -> Option<&Path> {
+        self.parts.as_deref()
+    }
     fn x_proxy(&self) -> Option<(&str, &str)> {
         self.network
             .get_or_init(crate::ai_network::Network::resolve)
@@ -1692,8 +1709,10 @@ async fn download_media<T: Send + 'static>(
         }
         active.insert(id.clone(), cancelled.clone());
     }
+    let parts = unfinished(&app);
     let result = tokio::task::spawn_blocking(move || {
         let task = DownloadTask {
+            parts,
             cancelled,
             updates,
             network: Default::default(),
