@@ -236,11 +236,20 @@
 .reader-comments .reader-prose { font-size: 15px; line-height: 1.75; }
 .reader-comments .reader-prose > :last-child { margin-bottom: 0; }
 .reader-comments .reader-prose figure img { max-height: 340px; margin: 0; }
-/* Answers are articles of their own: as wide and as large as the text of a note, below the name of who wrote them. */
 /* The list of comments around them must not make theirs lists of the second level. */
 .reader-comments .reader-prose > ul { list-style-type: disc; }
-.reader-answers > ol > li { position: relative; display: block; padding: 28px 0 32px; content-visibility: visible; }
-.reader-answers .reader-icon { position: absolute; margin: 0; }
-.reader-answers .reader-comment-by { align-items: center; min-height: 30px; margin-bottom: 18px; padding-inline-start: 42px; }
+/* Answers are articles of their own: as wide and as large as the text of a note, below who wrote them. */
+.reader-answers > h2 { margin-bottom: 0; font-size: var(--ob-h2-size); }
+.reader-answers > ol > li { position: relative; display: block; padding: 32px 0 44px; content-visibility: visible; scroll-margin-top: 8px; }
+.reader-answers > ol > li + li { padding-top: 40px; }
+.reader-answers .reader-icon { --size: 40px; position: absolute; margin: 0; }
+.reader-answers .reader-comment-by { align-content: center; gap: 0 10px; min-height: 40px; margin-bottom: 20px; padding-inline-start: 52px; }
+.reader-answers .reader-comment-by b { flex: 0 0 100%; order: -2; font-size: 15px; }
+/* How many agreed comes before when it was written. */
+.reader-answers .reader-comment-by span:last-child { order: -1; }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
+/* Their headings stand below the one above all answers. */
+.reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }
+.reader-answers .reader-prose h2 { font-size: var(--ob-h3-size); }
+.reader-answers .reader-prose > :first-child { margin-top: 0; }
 .reader-answers .reader-prose figure img { max-height: 78vh; margin: 0 auto; }

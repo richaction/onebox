@@ -222,8 +222,24 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     size?.observe(page)
     return () => { view?.removeEventListener('scroll', later); size?.disconnect(); cancelAnimationFrame(frame) }
   })
-  createEffect(() => ({ id: post().id, text: post().text, title: post().title }), ({ id, text, title }) => {
+  const question = () => isQuestion(post().url)
+  /** The question whose page was read, or waited for long enough. */
+  const [settled, setSettled] = createSignal<number>()
+  /** The feed has a description without its layout, which is only shown when the page cannot be read. */
+  const pending = () => question() && !post().whole && settled() !== post().id
+  /** What can be jumped to: the headings, and the answers by who wrote them. */
+  function outline() {
+    setHeads([...page.querySelectorAll<HTMLElement>('h2, h3'), ...page.closest('article')!.querySelectorAll<HTMLElement>('.reader-answers > ol > li')]
+      .map(at => at.localName === 'li' ? { at, text: at.querySelector('b')!.textContent!.trim(), level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
+    measure()
+  }
+  createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending() }), ({ id, text, title, wait }) => {
     let current = true
+    if (wait) {
+      page.replaceChildren()
+      outline()
+      return
+    }
     void reader.html(id).then(html => {
       if (!current) return
       const made = html ? articleBody(html, title, url => props.open(url)) : undefined
@@ -232,8 +248,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
         page.replaceChildren(made.body)
         void made.highlight()
       } else page.replaceChildren(plainBody(text))
-      setHeads([...page.querySelectorAll<HTMLElement>('h2, h3')].map(at => ({ at, text: at.textContent!.trim(), level: Number(at.localName[1]) })).filter(head => head.text).slice(0, 30))
-      measure()
+      outline()
     })
     return () => { current = false }
   })
@@ -246,19 +261,23 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     void reader.comments(untrack(post), found => { if (current) { setComments(found); setAsking(false) } }).catch(() => {}).finally(() => { if (current) setAsking(false) })
     return () => { current = false }
   })
-  const question = () => isQuestion(post().url)
+  createEffect(() => comments(), () => { if (untrack(question)) outline() })
   const [issue, setIssue] = createSignal('')
   // Whoever goes through the list quickly does not visit every question.
   createEffect(() => post().id, () => {
     setIssue('')
     if (!untrack(question)) return
     let current = true
+    const { id } = untrack(post)
+    const settle = () => { if (current) setSettled(id) }
+    const enough = setTimeout(settle, 10000)
     const timer = setTimeout(() => {
-      reader.question(untrack(post)).then(found => { if (current && found) setComments(found) }, error => {
+      reader.question(untrack(post)).then(found => { if (current && found) setComments(found); settle() }, error => {
+        settle()
         if (current) setIssue(error instanceof Error && error.message === 'site-blocked' ? t('Zhihu does not let visitors read just now. The answers appear here when you open this again later.') : t('The answers could not be read. They appear here when you open this again.'))
       })
     }, 700)
-    return () => { current = false; clearTimeout(timer) }
+    return () => { current = false; clearTimeout(timer); clearTimeout(enough) }
   })
   return <article class="reader-page" data-post={post().id}>
     <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
@@ -282,7 +301,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
       </>}</Show>
     </section></Show>
     <div class="reader-prose" ref={page} />
-    <Show when={reading()}><div class="daily-expected" role="status" aria-label={t('Reading the article…')}><i /><i /><i /><i /></div></Show>
+    <Show when={reading() || pending()}><div class="daily-expected" role="status" aria-label={t('Reading the article…')}><i /><i /><i /><i /></div></Show>
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>

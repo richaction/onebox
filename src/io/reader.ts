@@ -328,7 +328,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const question = isQuestion(post.url)
       if (!question && !isTopic(post.url)) return
       const known = await readerStore.comments(post.id).catch(() => null)
-      if (known) show(known)
+      // Answers from before their layout was kept are read again.
+      if (known && (!question || known.layout)) show(known)
       // Its own page is read by `question`.
       if (question) return
       if (known && Date.now() - known.read < 10 * 60000) return
