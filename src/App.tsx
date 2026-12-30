@@ -20,10 +20,11 @@ import { locate, type NotePlace } from './core/noteSearch'
 import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
 import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
 import { documentUpdates } from './io/documentUpdates'
-import { createResearchNavigation, research } from './ui/researchNavigation'
+import { createResearchNavigation, dailyNews, research } from './ui/researchNavigation'
 import './ui/titleBarPanels.css'
 import { createReaderHeight, type Across, type HeightChange } from './core/readerHeight'
 import { createDailyNews } from './io/dailyNews'
+import { createAiSession } from './io/aiSession'
 import { createXBriefs } from './io/xBrief'
 import { createReader } from './io/reader'
 import type { Post, Source } from './core/reader'
@@ -121,9 +122,9 @@ const ResearchPanels = lazy(loadResearch)
 export default function App() {
   const restored = import.meta.env.DEV ? developmentSession.snapshot : undefined
   const desktop = isTauri()
-  const news = desktop ? createDailyNews() : undefined
+  const news = desktop && dailyNews.enabled ? createDailyNews() : undefined
   const xBriefs = news ? createXBriefs(news.session) : undefined
-  const reader = news ? createReader(news.session) : undefined
+  const reader = desktop ? createReader(news?.session ?? createAiSession()) : undefined
   const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
@@ -2728,7 +2729,7 @@ export default function App() {
             <span class="sidebar-toggle-symbol" aria-hidden="true" />
           </button>
           <Show when={!!researchActivity() || panelOpen() || (!preview() && !selectionPreview() && !openingEntry())}>
-            <button type="button" class="daily-news-toggle" data-activate-on-release
+            <Show when={news}><button type="button" class="daily-news-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'news' ? 'true' : 'false'} onClick={toggleNews}
               aria-label={newsUnread() ? t('New daily brief') : t('Daily news')}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round">
@@ -2736,7 +2737,7 @@ export default function App() {
               </svg>
               {t('Daily news')}
               <Show when={newsUnread()}><span class="news-unread" title={t('New daily brief')} /></Show>
-            </button>
+            </button></Show>
             <button type="button" class="daily-news-toggle reader-toggle" data-activate-on-release
               aria-expanded={navigation.view() === 'reader' ? 'true' : 'false'} onClick={toggleReader}>
               <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">

@@ -221,6 +221,7 @@
 .reader-undo { position: absolute; inset: auto auto 18px 50%; z-index: 4; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 14px; border: 1px solid var(--ob-border); border-radius: 9px; background: var(--ob-bg-overlay); box-shadow: var(--ob-shadow-menu); font-size: 13px; transform: translateX(-50%); }
 .reader .reader-undo button { padding: 4px 9px; font-weight: 600; }
 .reader-prose .reader-emoji { display: inline; width: 1.25em; height: 1.25em; margin: 0 1px; border-radius: 0; vertical-align: -.22em; }
+.reader-ask { margin-top: 28px; }
 .reader-comments { margin-top: 56px; padding-top: 26px; border-top: 1px solid var(--ob-border); }
 .reader-comments > h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
 .reader-comments > h2 small { margin-inline-start: 4px; font-size: 14px; font-weight: 400; color: var(--ob-text-secondary); }

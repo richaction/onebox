@@ -3,6 +3,8 @@ import type { Topic } from '../core/dailyNews'
 
 /** Research is being rethought. Its entries stay hidden meanwhile; the code and everything saved are kept. */
 export const research = { enabled: false }
+/** The daily news is switched off for now, and nothing is fetched for it. The code and the saved briefs are kept. */
+export const dailyNews = { enabled: false }
 
 export function createResearchNavigation() {
   const [view, setView] = createSignal<'search' | 'news' | 'reader'>()

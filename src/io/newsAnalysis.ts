@@ -22,8 +22,8 @@ function visited() { try { localStorage.setItem(visitKey, String(Date.now())) } 
 let caution = 1
 const pause = () => pace.pause * caution
 
-async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
-  const wait = Math.min(pause(), lastVisit() + pause() - Date.now())
+async function readPage(url: string, signal: AbortSignal, gap = pause()): Promise<Source[]> {
+  const wait = Math.min(gap, lastVisit() + gap - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
@@ -70,6 +70,9 @@ export function topReplies(answers: Source[]): Reply[] {
         ...(votes(item) && { votes: votes(item) }) }
     })
 }
+
+/** The top answers to one question the reader opened. Nobody clicks through many of them, so the wait is short. */
+export const questionReplies = async (url: string) => topReplies(await readPage(url.split(/[?#]/)[0], new AbortController().signal, 3000 * caution))
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
   const [status, setStatus] = createSignal<Status>('idle')

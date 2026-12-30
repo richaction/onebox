@@ -70,6 +70,13 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
         db.execute_batch("INSERT INTO facts SELECT 'post',source,'r:'||key,0,'1' FROM reader_posts WHERE read=1;
             INSERT INTO facts SELECT 'post',source,'g:'||key,0,'1' FROM reader_posts WHERE gone=1;")?;
     }
+    // The hot list of Zhihu was part of the daily news, which is switched off. Whoever had that gets it as a subscription,
+    // once for all computers.
+    if facts::get(db, "reader", "moved", "zhihu")?.is_none() && db.prepare("SELECT 1 FROM editions")?.exists([])? {
+        let at = facts::now(db)?;
+        subscribe(db, "rsshub://zhihu/hot", "知乎热榜", Some("https://www.zhihu.com/hot"), at)?;
+        facts::set(db, "reader", "moved", "zhihu", at, "1")?;
+    }
     Ok(())
 }
 
@@ -845,6 +852,25 @@ mod tests {
         assert_eq!(count(&mut db), before);
         send(&mut db, json!({"action":"readAll","source":"x:a","until":now})).unwrap();
         assert_eq!(list(&mut db, json!({"action":"posts","unread":true,"limit":9})), ["9"]);
+    }
+
+    #[test]
+    fn the_hot_list_of_the_daily_news_becomes_a_subscription_once() {
+        let mut db = store();
+        let ids = |db: &mut Connection| send(db, json!({"action":"open"})).unwrap()["sources"].as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        // Not for someone who never had the daily news.
+        initialize(&db).unwrap();
+        assert!(ids(&mut db).is_empty());
+        // It was ended before it was asked for here.
+        send(&mut db, json!({"action":"subscribe","url":"rsshub://zhihu/hot","title":"","at":1})).unwrap();
+        send(&mut db, json!({"action":"remove","sources":["rsshub://zhihu/hot"]})).unwrap();
+        db.execute("INSERT INTO editions VALUES(1,1,'{}')", []).unwrap();
+        initialize(&db).unwrap();
+        assert_eq!(ids(&mut db), ["rsshub://zhihu/hot"]);
+        assert!(!follow_facts(&db).unwrap());
+        send(&mut db, json!({"action":"remove","sources":["rsshub://zhihu/hot"]})).unwrap();
+        initialize(&db).unwrap();
+        assert!(ids(&mut db).is_empty());
     }
 
     #[test]

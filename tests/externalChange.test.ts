@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { research } from '../src/ui/researchNavigation'
+import { dailyNews, research } from '../src/ui/researchNavigation'
 import { copiedMedia, rememberMedia } from '../src/core/mediaClipboard'
 import { videoParagraph } from '../src/core/video'
 import { createComponent } from 'solid-js'
@@ -84,7 +84,7 @@ async function openDocument(host: HTMLElement) {
 const host = () => document.body.appendChild(document.createElement('div'))
 let cleanup: (() => void) | undefined
 // Research is hidden for now. Its tests keep it working until it is decided on.
-beforeEach(() => { research.enabled = true })
+beforeEach(() => { research.enabled = true; dailyNews.enabled = true })
 
 afterEach(() => {
   cleanup?.()
@@ -972,6 +972,19 @@ it('hides every way into Research while it is switched off', async () => {
   afterUiEvent(() => element.querySelector<HTMLButtonElement>('.daily-news-toggle')!.click())
   await vi.waitFor(() => expect(element.querySelector('.daily-news')).toBeTruthy())
   expect(element.querySelector('.source-research, .daily-explore')).toBeNull()
+})
+
+it('neither shows nor fetches the daily news while it is switched off, and keeps the subscriptions', async () => {
+  dailyNews.enabled = false
+  const { newsFeed } = await import('../src/io/dailyNews')
+  const load = vi.spyOn(newsFeed, 'load')
+  setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  expect([...element.querySelectorAll('.daily-news-toggle')].map(button => button.textContent)).toEqual(['订阅'])
+  expect(load).not.toHaveBeenCalled()
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.reader-toggle')!.click())
+  await vi.waitFor(() => expect(element.querySelector('.reader')).toBeTruthy())
 })
 
 it('enables Research after Chinese input and searches only the selected platforms', async () => {

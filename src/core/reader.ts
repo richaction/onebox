@@ -1,4 +1,6 @@
 // Subscriptions, read account by account: feeds, and X accounts the reader chose.
+import type { Reply } from './dailyNews'
+import { newsProviders } from './providers'
 import { chinese, clean, type Timeline, type XMedia } from './xBrief'
 import { advise, type Advice, type Following, type WeekScore } from './xFollowing'
 
@@ -168,11 +170,26 @@ export const cleanup = (sources: readonly Source[]) => sources.filter(row => row
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
 /** A line that only leads to the original. Feeds made from WeChat end with one. */
 export const leadsAway = /^(?:跳转微信打开|阅读原文|查看原文|原文链接|阅读完整话题|\d+ 个帖子 - \d+ 位参与者)$/
-export type Comment = { number: number; name: string; avatar?: string | null; at: string; likes: number; to?: number | null; html: string }
+export type Comment = { number: number; name: string; avatar?: string | null; at: string; likes: number; to?: number | null; html: string
+  /** Where it is, when it has a page of its own. */
+  url?: string }
 /** `total` can be more than were read, `read` is when. */
 export type Comments = { total: number; rows: Comment[]; read: number }
 /** Whether an address is a topic of a Discourse forum, such as LINUX DO. */
 export const isTopic = (url: string) => /^https?:\/\/[^/]+(?:\/[^/]+)*\/t\/(?:[^/]+\/)?\d{1,11}(?:[/?#]|$)/.test(url)
+
+/** Whether an address is a question on Zhihu. Its description is all there is to read, and the answers are fetched on request. */
+export const isQuestion = (url: string) => !!newsProviders.zhihu(url)
+/** Answers to a question in the shape of comments, the most liked first. */
+export function answersOf(replies: readonly Reply[], read: number): Comments {
+  const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  return { total: replies.length, read, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, at: '', likes: reply.votes ?? 0, url: reply.url,
+    html: reply.text.split(/\n+/).filter(line => line.trim()).map(line => `<p>${escaped(line)}</p>`).join('') })) }
+}
+const hotLists = /^rsshub:\/\/zhihu\/hot$/
+/** A hot list is about when something got there. A question on it can be years old, and would never be seen. */
+export const arrived = <T extends NewPost>(source: string, posts: readonly T[], now: number): T[] =>
+  hotLists.test(source) ? posts.map((post, i) => ({ ...post, at: now - i * 1000 })) : [...posts]
 
 /** The beginning of a post for a list, without its title and marks. */
 export function opening(post: Post, most = 160) {
@@ -191,7 +208,7 @@ const cutOff = /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读
 /** The same as a line of its own, which some feeds follow with related articles and links of the site. */
 const goesOn = /(?:^|\n|…)[「【[(（\s]*(?:请|前往|点击|点此|继续)*(?:阅读|查看)(?:全文|原文)[\s.…>»→]*(?:[」】\])）]|\n|$)/
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
-export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
+export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:') && !isQuestion(post.url)
   && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && (cutOff.test(post.text) || goesOn.test(post.text))))
 
 /** Up to three articles from the beginning, middle and end of the time looked at. */
@@ -251,6 +268,7 @@ export function readSummaries(output: unknown, posts: readonly Post[]) {
 
 /** Places worth subscribing to, offered but never added by themselves. */
 export const suggestedFeeds = [
+  { title: '知乎热榜', url: 'rsshub://zhihu/hot' },
   { title: '财联社 - 头条', url: 'rsshub://cls/depth/1000' },
   { title: '36氪 - 24小时热榜', url: 'rsshub://36kr/hot-list/24' },
   { title: '华尔街见闻 - 最热文章', url: 'rsshub://wallstreetcn/hot' },

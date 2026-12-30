@@ -1,12 +1,13 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { cleanup, cleanupEvery, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
+import { answersOf, arrived, cleanup, cleanupEvery, isQuestion, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
 import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
+import { questionReplies } from './newsAnalysis'
 import { onRestore } from './newsBackup'
 import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -30,6 +31,7 @@ export type Feed = { url: string; title: string; site?: string | null; icon?: st
 export const readerSource = {
   feed: (url: string, icon: boolean, hub?: string) => invoke<Feed>('reader_feed', { url, icon, hub }),
   comments: (url: string) => invoke<Omit<Comments, 'read'>>('reader_comments', { url }),
+  answers: questionReplies,
   article: (url: string) => invoke<{ text: string; html: string }>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
@@ -75,6 +77,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [changes, setChanges] = createSignal(0)
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
+  /** Questions whose answers are being fetched. */
+  const [answering, setAnswering] = createSignal<ReadonlySet<number>>(new Set())
   const [closed, setClosed] = createSignal<ReadonlySet<number>>(new Set())
   let ready = false
   let running = false
@@ -142,7 +146,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const known = untrack(rows).find(row => row.id === id)?.icon
       const timeline: Timeline | undefined = handle ? JSON.parse(await xSource.timeline(handle)) : undefined
       const feed = timeline ? { posts: postsOf(timeline), icon: timeline.avatar } : await readerSource.feed(id, known == null, untrack(hub) || undefined)
-      if (wanted(id)) await readerStore.put(id, feed.posts, Date.now(), feed.icon)
+      if (wanted(id)) await readerStore.put(id, arrived(id, feed.posts, Date.now()), Date.now(), feed.icon)
       return true
     } catch {
       if (wanted(id)) await readerStore.failed(id, Date.now()).catch(() => {})
@@ -251,7 +255,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       // A title alone is nothing to summarize.
       const ready = (await complete(open)).filter(post => !thin(post) || post.text.length > 60)
       if (!ready.length) return 'closed' as const
-      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(await Promise.all(ready.map(async post => isTopic(post.url) ? withComments(post, await readerStore.comments(post.id).catch(() => null)) : post))) }), await preferredModel(), AbortSignal.timeout(240000)), ready)
+      const found = readSummaries(await structuredTurn('digest', JSON.stringify({ posts: summaryInput(await Promise.all(ready.map(async post => isTopic(post.url) || isQuestion(post.url) ? withComments(post, await readerStore.comments(post.id).catch(() => null)) : post))) }), await preferredModel(), AbortSignal.timeout(240000)), ready)
       if (!found) throw new Error('Invalid summaries')
       await readerStore.summaries([...found].map(([id, summary]) => ({ id, summary })))
       changed()
@@ -290,14 +294,17 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     posts: readerStore.posts,
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
-    fetching, closed,
+    fetching, closed, answering,
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
     /** What others answered to a topic of a forum: at once what is stored, and what is new when that is some minutes old. */
     async comments(post: Pick<Post, 'id' | 'url'>, show: (comments: Comments) => void) {
-      if (!isTopic(post.url)) return
+      const question = isQuestion(post.url)
+      if (!question && !isTopic(post.url)) return
       const known = await readerStore.comments(post.id).catch(() => null)
       if (known) show(known)
+      // Answers on Zhihu are only fetched when the reader asks for them.
+      if (question) return
       if (known && Date.now() - known.read < 10 * 60000) return
       const read = await readerSource.comments(post.url)
       const comments = { ...read, read: Date.now() }
@@ -305,6 +312,17 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (known && known.rows.length > comments.rows.length) return
       show(comments)
       await readerStore.saveComments(post.id, comments).catch(() => {})
+    },
+    /** Fetches the top answers to a question. Resolves to nothing while they are on their way already. */
+    async answers(post: Pick<Post, 'id' | 'url'>) {
+      if (untrack(answering).has(post.id)) return
+      setAnswering(ids => new Set([...ids, post.id]))
+      flush()
+      try {
+        const answers = answersOf(await readerSource.answers(post.url), Date.now())
+        if (answers.rows.length) await readerStore.saveComments(post.id, answers).catch(() => {})
+        return answers
+      } finally { if (!disposed) { setAnswering(ids => without(ids, post.id)); flush() } }
     },
     /** Throws a post away for good, or brings it back. */
     async discard(id: number, gone = true) {
@@ -369,7 +387,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (!url) throw new Error('no-feed')
       const feed = await readerSource.feed(url, true, untrack(hub) || undefined)
       const added = await readerStore.subscribe({ url: feed.url, title: feed.title, site: feed.site ?? null }, Date.now())
-      if (added) await readerStore.put(feed.url, feed.posts, Date.now(), feed.icon)
+      if (added) await readerStore.put(feed.url, arrived(feed.url, feed.posts, Date.now()), Date.now(), feed.icon)
       await reload()
       changed()
       share()

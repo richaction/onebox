@@ -640,6 +640,43 @@ it('shows what others answered below the topic of a forum', async () => {
   expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
 })
 
+it('shows a question of the hot list by its description, and fetches its top answers only when asked', async () => {
+  const { host, reader, feed } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  const hot = 'rsshub://zhihu/hot'
+  const question = (id: number, text: string, at: number) => ({ key: String(id), url: 'https://www.zhihu.com/question/' + id, title: 'Question ' + id, text, html: text && `<p>${text}</p>`, at, data: {} })
+  // The first in the list is the oldest question.
+  feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [question(1, '问题描述', now - 3000 * 86400000), question(2, '', now)] })
+  const article = vi.spyOn(readerSource, 'article')
+  const answers = vi.spyOn(readerSource, 'answers').mockResolvedValue([{ author: '甲', text: '第一段\n\n<b>第二段', url: 'https://www.zhihu.com/question/1/answer/7', votes: 1234 }])
+  const save = vi.spyOn(readerStore, 'saveComments')
+  await reader().subscribe(hot)
+  await vi.waitFor(() => expect([...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)).toEqual(['Question 1', 'Question 2']))
+  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  await vi.waitFor(() => expect(host.querySelector('.reader-page > .reader-prose')!.textContent).toBe('问题描述'))
+  const ask = () => host.querySelector<HTMLButtonElement>('.reader-ask button')!
+  expect(ask().textContent).toBe('看高赞回答')
+  expect(answers).not.toHaveBeenCalled()
+  // The page of a question is no article.
+  expect(article).not.toHaveBeenCalled()
+  answers.mockRejectedValueOnce(new Error('site-blocked'))
+  afterUiEvent(() => ask().click())
+  await vi.waitFor(() => expect(host.querySelector('.reader-ask [role=status]')?.textContent).toContain('暂时不让访客读取'))
+  afterUiEvent(() => ask().click())
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-comments li')).toHaveLength(1))
+  expect(host.querySelector('.reader-ask [role=status]')).toBeNull()
+  expect(host.querySelector('.reader-comments h2')!.textContent).toBe('高赞回答 1')
+  expect(host.querySelector('.reader-comment-by')!.textContent).toMatch(/甲1,234 赞同看原回答/)
+  expect([...host.querySelectorAll('.reader-comments .reader-prose p')].map(line => line.textContent)).toEqual(['第一段', '<b>第二段'])
+  expect(save).toHaveBeenCalledOnce()
+  expect(ask().textContent).toBe('重新读取')
+  // Another question starts without them.
+  afterUiEvent(() => host.querySelectorAll<HTMLElement>('.reader-entry')[1].click())
+  await vi.waitFor(() => expect(host.querySelector('.reader-comments')).toBeNull())
+  expect(ask().textContent).toBe('看高赞回答')
+  expect(answers).toHaveBeenCalledTimes(2)
+})
+
 it('makes room for the article beside the list when there are only two columns', async () => {
   const widen = vi.fn(async (_by: number) => {})
   const { host, reader, feed } = mount(undefined, true, widen)
