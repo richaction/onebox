@@ -747,14 +747,14 @@ it('makes room for the article beside the list when there are only two columns',
   const grown = Promise.withResolvers<void>()
   widen.mockReturnValueOnce(grown.promise)
   click()
-  expect(widen).toHaveBeenCalledWith(580)
-  // The list neither gives way nor changes its width while the window grows.
+  // The list takes less than before, and the window only adds what the article still needs.
+  expect(widen).toHaveBeenCalledWith(320 + 620 - 446)
   expect(panel.hasAttribute('data-reading')).toBe(false)
-  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('320px')
   pane.style.display = ''
   grown.resolve()
   await vi.waitFor(() => expect(panel.hasAttribute('data-reading')).toBe(true))
-  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('320px')
 })
 
 it('makes the columns wider and remembers it', async () => {

@@ -22,7 +22,6 @@ import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdate
 import { documentUpdates } from './io/documentUpdates'
 import { createResearchNavigation, dailyNews, research } from './ui/researchNavigation'
 import './ui/titleBarPanels.css'
-import { createReaderHeight, type Across, type HeightChange } from './core/readerHeight'
 import { createDailyNews } from './io/dailyNews'
 import { createAiSession } from './io/aiSession'
 import { createXBriefs } from './io/xBrief'
@@ -338,7 +337,8 @@ export default function App() {
   const [sideInstant, setSideInstant] = createSignal(false)
   // The width the reader gave the document, also while the screen has no room for it.
   let documentWidth = untrack(() => savedDocumentWidth() ?? Math.max(1, window.innerWidth - (sidebarVisible() ? sidebarWidth() : 0)))
-  // What the window gained for an article beside the list of subscriptions. It never counts as the document's own width.
+  // How much wider the window is while subscriptions are open, for an article beside its list or by hand. It never
+  // counts as the document's own width.
   let readerExtra = 0
   let sideSwitching: Promise<void> | undefined
   const widthOf = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().width ?? 0
@@ -357,14 +357,6 @@ export default function App() {
   let arranging = 0
   let quietUntil = 0
   let layoutWork: Promise<unknown> = Promise.resolve()
-  /** The width, and with it the height when subscriptions are closed. */
-  const moveReader = async (to?: Across) => {
-    const across = to && { x: to.x, width: to.width }
-    try {
-      if (navigation.view() !== 'reader' && await readerHeight?.(false, across)) return
-      if (across) await glide?.(undefined, 0, across)
-    } catch { /* The window keeps its size. */ }
-  }
   /** Makes the window as wide as its columns, after `show` changed which are open. */
   const arrange = (side: Side | undefined, show: () => void, moving?: 'first' | 'side' | 'reader', animated = true) => {
     const run = async () => {
@@ -409,7 +401,7 @@ export default function App() {
           const overlap = main - (wechatReveal() ?? main)
           if (overlap > 0) flushSolid()
           await Promise.all([
-            moving === 'reader' && glide ? moveReader(frames.to)
+            moving === 'reader' && glide ? glide(frames.to)
               : within(windowGrowth!.animate(frames.from, frames.to, animated ? 200 : 0).catch(() => {}), 1000),
             overlap > 0 && slideWechat(closingWechat, overlap),
           ])
@@ -417,7 +409,6 @@ export default function App() {
         } else {
           if (closingWechat) await slideWechat(true)
           show()
-          if (moving === 'reader') await moveReader()
           if (openingWechat) {
             flushSolid()
             await slideWechat(false)
@@ -437,32 +428,23 @@ export default function App() {
     layoutWork = work
     return work
   }
-  /** Changes the size of the window in one movement of the system's own, which stays even while the page is busy. */
-  const glide = mac ? async (height: number | undefined, drop = 0, across?: Across) => {
+  /** Changes the width of the window in one movement of the system's own, which stays even while the page is busy. */
+  const glide = mac ? async ({ x, width }: { x: number; width: number }) => {
     const animated = document.visibilityState === 'visible' && !matchMedia('(prefers-reduced-motion: reduce)').matches
-    const change = await within(invoke<HeightChange | null>('glide_window', { height, drop, across, animated }), 1000) ?? null
-    if (change && animated) await new Promise(resolve => setTimeout(resolve, 280))
-    return change
+    const moved = await within(invoke<boolean>('glide_window', { x, width, animated }).catch(() => false), 1000)
+    if (moved && animated) await new Promise(resolve => setTimeout(resolve, 280))
   } : undefined
-  const readerHeight = glide && createReaderHeight(glide)
   let wasReading = false
   createEffect(() => navigation.view() === 'reader', reading => {
     if (reading === wasReading) return
     wasReading = reading
-    if (reading) {
-      // Only the last wish counts when the panel is opened and closed quickly.
-      const follow = () => disposed || untrack(navigation.view) !== 'reader' ? undefined : readerHeight?.(true).catch(() => false)
-      layoutWork = layoutWork.then(follow, follow)
-      return
-    }
+    if (reading) return
     // The document is as wide as before at once, so that it does not move while the window goes back around it.
     if (readerExtra && !untrack(currentSide)) setContentHold(documentWidth)
     readerExtra = 0
     // A side panel opened instead has arranged the width by itself.
     void layoutWork.then(async () => {
-      if (untrack(navigation.view) === 'reader') return
-      if (currentSide()) await readerHeight?.(false).catch(() => false)
-      else await arrange(undefined, () => {}, 'reader')
+      if (untrack(navigation.view) !== 'reader' && !currentSide()) await arrange(undefined, () => {}, 'reader')
     })
   })
   /** Makes room for an article beside its list, as far as the screen allows. */
@@ -583,7 +565,7 @@ export default function App() {
         if (side && side !== 'wechat') {
           saveSideWidth(side, last)
           if (side === 'ai') setAiWidth(last)
-        } else if (readerExtra) readerExtra = Math.max(0, main - documentWidth)
+        } else if (navigation.view() === 'reader') readerExtra = main ? main - documentWidth : 0
         else if (main) { documentWidth = main; saveDocumentWidth(main) }
       }), 300)
     }

@@ -31,7 +31,7 @@ mod web_page;
 #[cfg(target_os = "macos")]
 mod web_search_menu;
 mod window_drag;
-mod window_height;
+mod window_glide;
 mod workspace;
 mod workspace_links;
 
@@ -198,7 +198,7 @@ pub fn run() {
             title_bar_button_center,
             place_window,
             window_drag::arm_window_drag,
-            window_height::glide_window,
+            window_glide::glide_window,
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,

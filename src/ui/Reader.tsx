@@ -465,8 +465,8 @@ function Connect(props: { reader: Reader }) {
   </div>
 }
 
-/** How wide an article is when the window makes room for it. */
-const comfortable = 580
+/** How wide the list and an article are when the window makes room for both. */
+const comfortable = { list: 320, article: 620 }
 
 export default function ReaderPanel(props: Notes & { reader: Reader; back: () => void; open: (url: string) => void
   /** Makes the window wider by so much. Resolves when it is. */
@@ -632,18 +632,19 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     const result = await reader.summarize(needed ? rows.filter(reader.needsSummary) : rows)
     if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('GPT could not write the summaries. Try again later.'))
   }
-  /** The width the list had before the window grew. It keeps it, so that no title breaks anew. */
+  /** The width of the list beside the article that the window made room for. */
   const [kept, setKept] = createSignal<number>()
   const [widening, setWidening] = createSignal(false)
-  /** Two columns: the article comes out on the right, and the list stays. Where the window cannot grow, it takes the place of the list. */
+  /** Two columns: the article comes out on the right. The list gives it what it can spare, and the window adds the rest.
+   *  Where the window cannot grow, the article takes the place of the list. */
   function makeRoom() {
     if (!props.widen || untrack(widening) || getComputedStyle(pane).display !== 'none' || getComputedStyle(scroller).display === 'none' || getComputedStyle(sidebar).display === 'none') return
     const own = scroller.getBoundingClientRect().width
     if (!own) return
-    const list = Math.round(Math.max(columns.entries.least, Math.min(columns.entries.most, own)))
+    const list = untrack(widths).entries ?? comfortable.list
     setKept(list)
     setWidening(true)
-    void props.widen(list - own + comfortable).catch(() => {}).finally(() => { if (getComputedStyle(pane).display === 'none') setKept(undefined); setWidening(false) })
+    void props.widen(list + comfortable.article - own).catch(() => {}).finally(() => { if (getComputedStyle(pane).display === 'none') setKept(undefined); setWidening(false) })
   }
   function choose(post: ReaderPost) {
     makeRoom()
