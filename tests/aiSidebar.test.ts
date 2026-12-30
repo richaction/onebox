@@ -702,6 +702,62 @@ describe('without a selection', () => {
     expect(text()).toContain('第一段')
   })
 
+  it.each([false, true])('writes where the reader put the caret, though the focus is in the sidebar (grouped %s)', async (grouped) => {
+    const { host, page, handle, ask, reply, text } = await open('第一段\n\n第二段\n\n第三段', grouped)
+    const { editor } = handle
+    const composer = host.querySelector<HTMLTextAreaElement>('.ai-compose textarea')!
+    const put = (word: string) => {
+      let at = 0
+      editor.state.doc.descendants((node, pos) => { if (node.isText && node.text!.includes(word)) at = pos + 1 })
+      editor.view.focus()
+      editor.commands.setTextSelection(at)
+      afterUiEvent(() => composer.focus())
+      return at
+    }
+    const line = () => page.querySelector('.editor-ai-place')
+    // The caret of a document just opened was put there by nobody.
+    afterUiEvent(() => composer.focus())
+    expect(line()).toBeNull()
+    const at = put('第一段')
+    expect(line()!.previousElementSibling!.textContent).toContain('第一段')
+    expect(text()).toBe('第一段\n\n第二段\n\n第三段')
+    const asked = await ask('补充一句')
+    expect(asked.cursor).toBe(1)
+    expect(line()).toBeNull()
+    // The place is kept while the reader goes on writing elsewhere.
+    editor.view.dispatch(editor.state.tr.insertText('新', at))
+    reply('加了', { markdown: '补充', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第新一段\n\n补充\n\n第二段\n\n第三段')
+    // The next answer goes below this one.
+    await vi.waitFor(() => expect(line()?.previousElementSibling?.textContent).toContain('补充'))
+    expect((await ask('再来一句')).cursor).toBe(2)
+    reply('又加了', { markdown: '再补充', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第新一段\n\n补充\n\n再补充\n\n第二段\n\n第三段')
+  })
+
+  it('fills the empty line of the caret, and goes on below what it wrote', async () => {
+    const { handle, ask, reply, text } = await open('第一段\n\n第二段')
+    const { editor } = handle
+    editor.view.focus()
+    editor.commands.setTextSelection(4)
+    editor.commands.splitBlock()
+    editor.view.dom.blur()
+    expect((await ask('写一段')).cursor).toBe(2)
+    reply('写了', { markdown: '## 新\n\n内容', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第一段\n\n## 新\n\n内容\n\n第二段')
+    expect(editor.state.doc.childCount).toBe(4)
+    await ask('再写')
+    reply('写了', { markdown: '更多', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第一段\n\n## 新\n\n内容\n\n更多\n\n第二段')
+  })
+
+  it('writes at the end when the caret was never put anywhere and the answer names no place', async () => {
+    const { ask, reply, text } = await open('第一段\n\n第二段')
+    expect((await ask('补充')).cursor).toBeUndefined()
+    reply('加了', { markdown: '补充', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第一段\n\n第二段\n\n补充')
+  })
+
   it('does not take a document as known when sending it failed', async () => {
     const { start, ask, host } = await open('正文')
     start.mockRejectedValueOnce(new Error('offline'))

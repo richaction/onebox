@@ -30,28 +30,51 @@ type InlineSource = {
 }
 const anchors = new PluginKey<ReadonlyMap<number, Anchor>>('onebox-ai-anchors')
 const inlineSource = new PluginKey<InlineSource | null>('onebox-ai-inline-source')
-const keptSelection = new PluginKey<boolean>('onebox-ai-selection')
+const keptSelection = new PluginKey<Kept>('onebox-ai-selection')
 let nextAnchor = 0
 
-/** Marks the selection while the focus is in the AI sidebar, where the browser stops drawing it. */
+type Kept = { shown: boolean; placed: boolean }
+/** Marks the selection while the focus is in the AI sidebar, where the browser stops drawing it. Of a mere caret it
+ *  shows where an answer will go. `placed` tells a caret the reader put somewhere from that of a document just opened. */
 export function aiSelectionPlugin() {
-  return new Plugin<boolean>({
+  let view: EditorView | undefined
+  return new Plugin<Kept>({
     key: keptSelection,
-    state: { init: () => false, apply: (tr, previous) => (tr.getMeta(keptSelection) as boolean | undefined) ?? previous },
+    view: opened => { view = opened; return {} },
+    state: {
+      init: () => ({ shown: false, placed: false }),
+      apply(tr, previous) {
+        const shown = (tr.getMeta(keptSelection) as boolean | undefined) ?? previous.shown
+        const placed = previous.placed || ((tr.selectionSet || tr.docChanged) && !!view?.hasFocus())
+        return shown === previous.shown && placed === previous.placed ? previous : { shown, placed }
+      },
+    },
     props: {
       decorations(state) {
         const { doc, selection } = state
-        if (!this.getState(state) || selection.empty) return null
-        return DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'editor-ai-selection' })])
+        const { shown, placed } = this.getState(state)!
+        if (!shown || doc.attrs.gallery) return null
+        if (!selection.empty) return DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'editor-ai-selection' })])
+        if (!placed) return null
+        return DecorationSet.create(doc, [Decoration.widget(afterBlock(state, selection.to), view => {
+          const line = view.dom.ownerDocument.createElement('div')
+          line.className = 'editor-ai-place'
+          line.contentEditable = 'false'
+          line.appendChild(view.dom.ownerDocument.createElement('span')).textContent = t('The answer goes here')
+          return line
+        }, { side: -1, ignoreSelection: true, key: 'ai-place' })])
       },
     },
   })
 }
 
 export function keepAiSelection(editor: Editor, kept: boolean) {
-  if (editor.isDestroyed || keptSelection.getState(editor.state) === kept) return
+  if (editor.isDestroyed || keptSelection.getState(editor.state)?.shown === kept) return
   editor.view.dispatch(editor.state.tr.setMeta(keptSelection, kept).setMeta('addToHistory', false))
 }
+
+/** Whether the reader has put the caret somewhere in this document. */
+export const aiCaretPlaced = (editor: Editor) => !!keptSelection.getState(editor.state)?.placed
 
 export function aiDocumentPlugin() {
   return new Plugin({
@@ -395,7 +418,9 @@ export function captureAiReference(editor: Editor, kind: 'selection' | 'block' |
 }
 
 /** The document as numbered blocks, for a request that refers to no passage in particular. */
-export type AiDocument = { blocks: string[]; anchors: number[]; total: number }
+export type AiDocument = { blocks: string[]; anchors: number[]; total: number
+  /** The number of the block that the caret is in. */
+  cursor?: number }
 
 export function captureAiDocument(editor: Editor): AiDocument | undefined {
   const { doc, schema, tr } = editor.state
@@ -417,7 +442,9 @@ export function captureAiDocument(editor: Editor): AiDocument | undefined {
   }
   if (!blocks.some(Boolean)) return
   editor.view.dispatch(tr.setMeta('addToHistory', false))
-  return { blocks, anchors: tracked, total: found.length }
+  const at = afterBlock(editor.state, editor.state.selection.to)
+  const cursor = aiCaretPlaced(editor) ? found.findIndex(({ node, from }) => from + node.nodeSize === at) + 1 : 0
+  return { blocks, anchors: tracked, total: found.length, ...(cursor && { cursor }) }
 }
 
 /** The passage that blocks `from` to `to` make up, as long as nobody edited it in the meantime. */
@@ -446,9 +473,10 @@ function blockDepth(position: ReturnType<DocumentNode['resolve']>) {
   return Math.min(position.depth, position.node(1).type.name === 'viewportGroup' ? 2 : 1)
 }
 
-export function captureAiInsertion(editor: Editor) {
-  const { selection, tr } = editor.state
-  const $end = selection.$to
+/** The place for an answer: below the block of the caret, or at the end of the document. */
+export function captureAiInsertion(editor: Editor, end = false) {
+  const { doc, selection, tr } = editor.state
+  const $end = end ? Selection.atEnd(doc).$to : selection.$to
   const depth = blockDepth($end)
   const pos = depth ? $end.after(depth) : $end.pos
   const anchor = track(tr, pos, pos)
@@ -480,7 +508,9 @@ function change(editor: Editor, from: number, to: number, slice: Slice, trackUnd
   if (tr.maybeStep(step).failed || tr.doc.eq(doc)) return
   // Follow an insertion from the composer so the next reply goes after this
   // one. Leave a reader who moved elsewhere or is editing in place.
-  if (trackUndo && from === to && !editor.isFocused && from === afterBlock(editor.state, editor.state.selection.to)) {
+  const { selection } = editor.state
+  const filled = original.content.childCount === 1 && !original.content.firstChild!.content.size && selection.from > from && selection.to < to
+  if (trackUndo && !editor.isFocused && (filled || (from === to && from === afterBlock(editor.state, selection.to)))) {
     tr.setSelection(Selection.near(tr.doc.resolve(from + slice.size), -1))
   }
   const anchor = trackUndo ? track(tr, from, from + slice.size)
@@ -509,6 +539,12 @@ function afterBlock(state: EditorState, pos: number) {
   const end = state.doc.resolve(pos)
   const depth = blockDepth(end)
   return depth ? end.after(depth) : pos
+}
+
+/** An empty line at the caret, or the empty paragraph every empty document has, gives its place to an answer. */
+function lineToFill(state: EditorState, pos: number, reference: AiReference | undefined) {
+  const line = state.doc.resolve(pos).nodeBefore
+  return reference?.anchor === undefined && line?.type.name === 'paragraph' && !line.content.size ? line : undefined
 }
 
 /** The buttons that settle a preview, in the document right below it. */
@@ -544,12 +580,8 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
   }
   if (draft.live) {
     const { live } = draft
-    const start = state.doc.resolve(pos)
-    const before = start.nodeBefore
-    // The empty paragraph of an empty document is what the text will take the place of.
-    if (draft.method === 'below' && state.doc.childCount === 1 && start.parent.childCount === 1 && before?.type.name === 'paragraph' && !before.content.size) {
-      decorations.push(Decoration.node(pos - before.nodeSize, pos, { class: 'editor-ai-filled' }))
-    }
+    const line = draft.method === 'below' ? lineToFill(state, pos, draft.reference) : undefined
+    if (line) decorations.push(Decoration.node(pos - line.nodeSize, pos, { class: 'editor-ai-filled' }))
     decorations.push(Decoration.widget(pos, (view) => {
       const document = view.dom.ownerDocument
       const body = document.createElement('div')
@@ -598,12 +630,8 @@ function prepareRevision(editor: Editor, revision: AiRevision, method: AiRevisio
   if (!revision.markdown.trim()) return original ? removal(editor.state, from, to) : undefined
   const parsed = parseMarkdown(revision.markdown, schema)
   if (!original) {
-    // An empty editor contains a required paragraph. Fill it instead of leaving
-    // an extra blank line before the first heading (also in a viewport group).
-    const end = doc.resolve(from)
-    const empty = doc.childCount === 1 && end.parent.childCount === 1 &&
-      end.nodeBefore?.type === schema.nodes.paragraph && end.nodeBefore.content.size === 0
-    return { from: empty ? from - end.nodeBefore!.nodeSize : from, to, slice: new Slice(parsed.content, 0, 0) }
+    const line = lineToFill(editor.state, from, reference)
+    return { from: line ? from - line.nodeSize : from, to, slice: new Slice(parsed.content, 0, 0) }
   }
 
   const start = doc.resolve(from)

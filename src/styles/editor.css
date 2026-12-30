@@ -1617,7 +1617,7 @@ body {
 }
 
 /* Each block contains its margins, so both of them are taken back between two lists. */
-.onebox-block[data-list] + .onebox-block[data-list] { margin-block-start: -.6em; }
+.onebox-block[data-list] + .onebox-block[data-list], .onebox-block[data-list] + .editor-ai-place + .onebox-block[data-list] { margin-block-start: -.6em; }
 
 .onebox-block[data-visible='false'] {
   contain: strict;
@@ -3336,6 +3336,10 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 }
 
 .editor-ai-selection { background: var(--ob-selection); }
+/* A line below the block of the caret. It takes no room, so that nothing moves when it comes and goes. */
+.editor-ai-place { position: relative; z-index: 1; height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.editor-ai-place::before { content: ''; position: absolute; inset: -1px 0 auto; height: 2px; border-radius: 1px; background: var(--ob-accent); }
+.editor-ai-place > span { position: absolute; inset: -8px 0 auto auto; padding-inline-start: 8px; font-size: 11px; line-height: 16px; color: var(--ob-accent); background: var(--ob-bg); }
 .editor-ai-removed { color: var(--ob-text-faint); text-decoration: line-through; }
 .editor-ai-added {
   color: var(--ob-accent);

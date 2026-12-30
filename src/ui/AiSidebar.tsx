@@ -5,7 +5,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { aiAnswerHtml, decodeAiAnswer, partialAiAnswer, partialAiRevision, continueAiAnswer, keepAiAnswer, type AiKept } from '../core/aiAnswer'
 import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '../core/aiReasoning'
 import {
-  applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
+  aiCaretPlaced, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiDifferences, showAiRevisionPreview, undoAiRevision,
   aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream,
   type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
@@ -359,6 +359,8 @@ export default function AiSidebar(props: {
     updateMessage(current.index, result)
     if (ready) write(current.index, editor, { ...message, ...result })
     else if (revision && !unwritten) setNotice(t('The insertion point changed. Send your request again.'))
+    // Where the next answer goes, for whoever stays in the sidebar.
+    queueMicrotask(() => { if (!disposed && panel?.contains(document.activeElement)) showPlace() })
     scrollLatest()
   }
 
@@ -591,6 +593,7 @@ export default function AiSidebar(props: {
           number: index + 1, title: item.label, markdown: item.text, excerpt: !!item.shortened,
         })),
         document: documentInput(request.document, thread),
+        cursor: request.document?.cursor,
       })
       const id = thread
       const options = { serviceTier: serviceTier(model, fast()) }
@@ -620,7 +623,7 @@ export default function AiSidebar(props: {
       const { selection } = editor.state
       return captureAiReference(editor, selection instanceof NodeSelection ? 'block' : 'selection', props.title, selection) ?? []
     })
-    const request: Request = { text, references: quoted, insertion: captureAiInsertion(editor),
+    const request: Request = { text, references: quoted, insertion: captureAiInsertion(editor, !aiCaretPlaced(editor) && editor.state.selection.empty),
       // What is selected comes first. Without it, the request is about the whole document.
       document: quoted.some(item => !item.external) ? undefined : captureAiDocument(editor) }
     const index = messages.length
@@ -645,7 +648,7 @@ export default function AiSidebar(props: {
     clearRevisionPreview()
     const editor = props.editor()
     if (!editor) return
-    const request = { ...message.request, insertion: captureAiInsertion(editor),
+    const request = { ...message.request, insertion: captureAiInsertion(editor, !aiCaretPlaced(editor) && editor.state.selection.empty),
       document: message.request.references.some(item => !item.external) ? undefined : captureAiDocument(editor) }
     updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined, unwritten: undefined })
     void generate(request, index)
@@ -921,6 +924,12 @@ export default function AiSidebar(props: {
       if (props.open && !props.loading && !menu()) composer?.focus({ preventScroll: true })
     })
   })
+  let panel: HTMLElement | undefined
+  /** Marks what is selected, or where an answer goes, as long as the focus is not in the document. */
+  function showPlace() {
+    const editor = props.editor()
+    if (editor && !working() && !(skipped && !editor.state.selection.empty)) keepAiSelection(editor, true)
+  }
   const place = (editor: Editor) => editor.state.selection.from + ':' + editor.state.selection.to
   createEffect(() => props.open && !props.loading && props.editor(), (editor) => {
     if (!editor) { setFollowed(undefined); return }
@@ -1002,7 +1011,7 @@ export default function AiSidebar(props: {
   })
 
   return (
-    <aside id={props.active === false ? undefined : 'onebox-ai-sidebar'} hidden={props.active === false} data-activate-on-release class="ai-sidebar"
+    <aside ref={element => { panel = element }} onFocusIn={showPlace} id={props.active === false ? undefined : 'onebox-ai-sidebar'} hidden={props.active === false} data-activate-on-release class="ai-sidebar"
       aria-label="Onebox AI" inert={!props.open}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return

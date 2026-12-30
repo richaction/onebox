@@ -401,6 +401,7 @@ export const zhCN = {
   'Cannot preview this Markdown suggestion.': '无法预览这条 Markdown 建议。',
   'The original or preview changed. Preview again.': '原文或预览已变化，请重新预览。',
   'Cannot safely replace the original. It may have changed. Try inserting below.': '无法安全替换。原文可能已更改，也可以选择插入下方。',
+  'The answer goes here': '回答会写到这里',
   'The insertion point changed. Send your request again.': '插入位置已变化，请重新发起请求。',
   'Cannot apply this suggestion to Markdown.': '无法将这条建议写入 Markdown。',
   'The applied text has changed. This suggestion can no longer be undone separately.': '应用后的文字已变化，无法单独撤销这条建议。',
