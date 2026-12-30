@@ -185,9 +185,9 @@ function Answer(props: { comment: Comment; to?: string; open: (url: string) => v
   </li>
 }
 
-function Answers(props: { comments: Comments; label: string; open: (url: string) => void }) {
+function Answers(props: { comments: Comments; label: string; question?: boolean; open: (url: string) => void }) {
   const names = createMemo(() => new Map(props.comments.rows.map(row => [row.number, row.name])))
-  return <section class="reader-comments" aria-label={props.label}>
+  return <section class={['reader-comments', { 'reader-answers': !!props.question }]} aria-label={props.label}>
     <h2>{props.label} <small>{number(props.comments.total)}</small></h2>
     <ol><For each={props.comments.rows} keyed={row => row.number}>{row => <Answer comment={row()} to={row().to ? names().get(row().to!) : undefined} open={props.open} />}</For></ol>
     <Show when={props.comments.total > props.comments.rows.length}><p class="reader-end">{t('The first {0} are shown.', number(props.comments.rows.length))}</p></Show>
@@ -248,6 +248,12 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     return () => { current = false }
   })
   const question = () => isQuestion(post().url)
+  // Whoever goes through the list quickly does not visit every question.
+  createEffect(() => post().id, () => {
+    if (!untrack(question) || untrack(post).whole) return
+    const timer = setTimeout(() => void reader.question(untrack(post)), 700)
+    return () => clearTimeout(timer)
+  })
   const [issue, setIssue] = createSignal<{ id: number; text: string }>()
   async function answers() {
     const { id, url } = post()
@@ -287,7 +293,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
-    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
+    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
     <Show when={question()}><p class="reader-whole reader-ask">
       <button type="button" class="ob-button" disabled={reader.answering().has(post().id)} onClick={() => void answers()}>
         {reader.answering().has(post().id) ? t('Reading the top answers…') : comments()?.rows.length ? t('Read the answers again') : t('Get top answers')}</button>

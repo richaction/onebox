@@ -177,6 +177,40 @@ pub(crate) fn forum_html(html: &str, base: &Url) -> String {
     slim(&doc.select("body").inner_html().replace("<aside", "<div").replace("</aside>", "</div>"), base)
 }
 
+/// Text written on Zhihu. Its pictures load late, its links lead over a page of its own, and words of the text link to
+/// its search.
+fn zhihu_html(html: &str, base: &Url) -> String {
+    let doc = Document::from(html);
+    doc.select("noscript, a[data-draft-type='mcn-link-card']").remove();
+    for image in doc.select("img").iter() {
+        let sizes: Vec<_> = ["data-original", "data-actualsrc", "src"].iter().filter_map(|name| image.attr(name)).filter(|src| src.starts_with("http")).collect();
+        // The still picture of an animation is no use.
+        if let Some(src) = sizes.iter().find(|src| src.split('?').next().is_some_and(|path| path.ends_with(".gif"))).or(sizes.first()) { image.set_attr("src", src) }
+        image.remove_attr("data-original");
+    }
+    for link in doc.select("a[href]").iter() {
+        let Some(url) = link.attr("href").and_then(|href| base.join(&href).ok()) else { continue };
+        if url.host_str() == Some("zhida.zhihu.com") { link.replace_with_html(link.inner_html()) }
+        else if url.host_str() == Some("link.zhihu.com") {
+            if let Some((_, target)) = url.query_pairs().find(|(name, _)| name == "target") { link.set_attr("href", &target) }
+        }
+    }
+    slim(&doc.select("body").inner_html(), base)
+}
+
+/// What was read of a question, with the HTML of its description and answers reduced to their structure.
+pub(crate) fn question(raw: &str, base: &Url) -> String {
+    let Ok(mut page) = serde_json::from_str::<serde_json::Value>(raw) else { return raw.to_owned() };
+    if let Some(html) = page["detail"].as_str().map(|html| zhihu_html(html, base)) {
+        let text = page_text(&format!("<article>{html}</article>")).1;
+        page["detail"] = serde_json::json!({"html": html, "text": text.chars().take(20_000).collect::<String>()});
+    }
+    for item in page["items"].as_array_mut().into_iter().flatten() {
+        if let Some(html) = item["html"].as_str().map(|html| zhihu_html(html, base)) { item["html"] = html.into() }
+    }
+    page.to_string()
+}
+
 /// Blocking. The article on a page, as text and with its structure.
 pub(crate) fn read_article(href: &str) -> Result<(String, String), String> {
     let (url, body) = download(href, "Accept: text/html,application/xhtml+xml")?;
@@ -408,6 +442,20 @@ impl PageText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_how_a_question_and_its_answers_are_laid_out() {
+        let raw = serde_json::json!({"status":"ready","detail":"<p>一<br/><br/>二</p><figure><img src=\"https://pic1.zhimg.com/a_1440w.jpg\" data-original=\"https://pic1.zhimg.com/a_r.jpg\" width=\"820\"/></figure>",
+            "items":[{"excerpt":"x","html":"<h2 onclick=\"x()\">小标题</h2><p data-pid=\"1\"><b>重点</b>和<a class=\"RichContent-EntityWord\" href=\"https://zhida.zhihu.com/search?q=a\">报警器<svg></svg></a>，见<a href=\"https://link.zhihu.com/?target=https%3A//news.qq.com/a\">报道</a></p><figure><noscript><img src=\"https://pic1.zhimg.com/b.jpg\"/></noscript><img src=\"data:image/svg+xml;utf8,x\" data-original=\"https://pic1.zhimg.com/b_r.jpg?source=1\" data-actualsrc=\"https://pic1.zhimg.com/b_b.gif\"/></figure><script>x()</script>"}]});
+        let page: serde_json::Value = serde_json::from_str(&question(&raw.to_string(), &Url::parse("https://www.zhihu.com/question/1").unwrap())).unwrap();
+        let detail = page["detail"]["html"].as_str().unwrap();
+        assert!(detail.contains("一<br><br>二") && detail.contains(r#"src="https://pic1.zhimg.com/a_r.jpg""#), "{detail}");
+        assert!(page["detail"]["text"].as_str().unwrap().contains('二'));
+        let html = page["items"][0]["html"].as_str().unwrap();
+        assert!(html.contains("<h2>小标题</h2>") && html.contains("<p><b>重点</b>和报警器，见<a href=\"https://news.qq.com/a\">报道</a></p>"), "{html}");
+        assert_eq!(html.matches("<img").count(), 1);
+        assert!(html.contains(r#"src="https://pic1.zhimg.com/b_b.gif""#) && !html.contains("script"), "{html}");
+    }
 
     #[test]
     fn leaves_out_what_a_site_repeats_below_every_article() {

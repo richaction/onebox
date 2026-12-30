@@ -1,5 +1,6 @@
 // Run only inside the dedicated search view. Return plain text, preview references and permalinks,
-// never page HTML, input values, authentication data or third-party frames.
+// never input values, authentication data or third-party frames. Only for a question that is read as a visitor (`whole`),
+// the HTML of its description and answers comes along, which web_page.rs reduces to its structure.
 (() => {
   const x = location.origin === 'https://x.com'
   if (!x && location.origin !== 'https://www.zhihu.com') return null
@@ -23,6 +24,11 @@
   const question = !x && location.pathname.match(/^\/question\/(\d+)\/?$/)?.[1]
   if (question) {
     const title = text(find('.QuestionHeader-title, h1')) || document.title
+    // What the page was made from. It has the description in full, which the page itself folds.
+    let known = {}
+    if (whole) try { known = JSON.parse(document.getElementById('js-initialData').textContent).initialState.entities } catch { /* Plain text will do. */ }
+    const described = known.questions?.[question]?.detail
+    const detail = typeof described === 'string' ? { detail: described } : {}
     for (const node of document.querySelectorAll('.AnswerItem')) {
       if (node.closest('aside, .Question-sideColumn') || node.parentElement?.closest('.AnswerItem')) continue
       // The author block comes first and has a url of its own.
@@ -44,13 +50,15 @@
       const votes = Number(node.querySelector('meta[itemprop="upvoteCount"]')?.content) || 0
       const publishedAt = node.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]')?.content
       const truncated = excerpt.length > 250000 || !!node.querySelector('.RichContent.is-collapsed, .ContentItem-expandButton')
-      items.push({ title: [title, author].filter(Boolean).join(' · '), publishedAt, media, ...(votes && { metrics: { votes } }),
+      const answer = known.answers?.[id]
+      const html = whole ? { html: answer?.content || node.querySelector('.RichContent-inner .RichText, .RichText')?.innerHTML, avatar: answer?.author?.avatarUrl } : {}
+      items.push({ ...html, title: [title, author].filter(Boolean).join(' · '), publishedAt, media, ...(votes && { metrics: { votes } }),
         href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
       if (items.length >= 120) break
     }
-    if (items.length) return JSON.stringify({ status: 'ready', items, paged: true })
+    if (items.length) return JSON.stringify({ status: 'ready', items, paged: true, ...detail })
     if (find('.SignFlow, .SignContainer, .Modal-signFlow')) return state('login')
-    if (find('.EmptyState')) return state('empty')
+    if (find('.EmptyState')) return JSON.stringify({ status: 'empty', ...detail })
     return null
   }
   if (location.pathname !== '/search') return null

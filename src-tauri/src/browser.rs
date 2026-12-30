@@ -578,6 +578,7 @@ mod platform {
 
     async fn evaluate(app: &AppHandle, slot: Slot, advance: bool, detail: Option<Url>) -> Result<Option<String>, String> {
         let (send, receive) = oneshot::channel();
+        let slot_of = slot;
         on_main(app, move |_| slot.with(|slot| {
             let view = slot.borrow();
             let Some(view) = view.as_ref() else { return };
@@ -603,8 +604,10 @@ mod platform {
                     : document.querySelector('[data-onebox-qr]') ? '{"status":"qr"}' : null"#
             } else if advance {
                 include_str!("site-scroll.js")
+            } else if std::ptr::eq(slot_of, &ZHIHU_TOPIC) {
+                concat!("((mediaFor, whole) => (", include_str!("site-search.js"), "))(", include_str!("site-media.js"), ", true)")
             } else {
-                concat!("(mediaFor => (", include_str!("site-search.js"), "))(", include_str!("site-media.js"), ")")
+                concat!("((mediaFor, whole) => (", include_str!("site-search.js"), "))(", include_str!("site-media.js"), ", false)")
             });
             unsafe { view.web.evaluateJavaScript_completionHandler(&script, Some(&handler)) };
         })).await?;
@@ -857,7 +860,11 @@ fn topic_url(href: &str) -> Result<Url, String> {
 pub async fn zhihu_topic(app: AppHandle, url: String) -> Result<Option<String>, String> {
     let url = topic_url(&url)?;
     #[cfg(target_os = "macos")]
-    return platform::topic(app, url).await;
+    {
+        let raw = platform::topic(app, url.clone()).await?;
+        // Pages of answers can be long.
+        tauri::async_runtime::spawn_blocking(move || raw.map(|raw| crate::web_page::question(&raw, &url))).await.map_err(|e| e.to_string())
+    }
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, url); Ok(None) }
 }

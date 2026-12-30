@@ -225,13 +225,21 @@
 .reader-comments { margin-top: 56px; padding-top: 26px; border-top: 1px solid var(--ob-border); }
 .reader-comments > h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
 .reader-comments > h2 small { margin-inline-start: 4px; font-size: 14px; font-weight: 400; color: var(--ob-text-secondary); }
-.reader-comments ol { margin: 0; padding: 0; list-style: none; }
-.reader-comments li { display: flex; gap: 12px; padding: 16px 0; content-visibility: auto; contain-intrinsic-height: auto 96px; }
-.reader-comments li + li { border-top: 1px solid var(--ob-border); }
+.reader-comments > ol { margin: 0; padding: 0; list-style: none; }
+.reader-comments > ol > li { display: flex; gap: 12px; padding: 16px 0; content-visibility: auto; contain-intrinsic-height: auto 96px; }
+.reader-comments > ol > li + li { border-top: 1px solid var(--ob-border); }
 .reader-comments .reader-icon { --size: 30px; margin-top: 2px; border-radius: 50%; }
-.reader-comments li > div { flex: 1; min-width: 0; }
+.reader-comments > ol > li > div { flex: 1; min-width: 0; }
 .daily-body .reader-comment-by, .reader-comment-by { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 0 0 3px; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
 .reader-comment-by b { font-weight: 600; color: var(--ob-text); }
 .reader-comments .reader-prose { font-size: 15px; line-height: 1.75; }
 .reader-comments .reader-prose > :last-child { margin-bottom: 0; }
 .reader-comments .reader-prose figure img { max-height: 340px; margin: 0; }
+/* Answers are articles of their own: as wide and as large as the text of a note, below the name of who wrote them. */
+/* The list of comments around them must not make theirs lists of the second level. */
+.reader-comments .reader-prose > ul { list-style-type: disc; }
+.reader-answers > ol > li { position: relative; display: block; padding: 28px 0 32px; content-visibility: visible; }
+.reader-answers .reader-icon { position: absolute; margin: 0; }
+.reader-answers .reader-comment-by { align-items: center; min-height: 30px; margin-bottom: 18px; padding-inline-start: 42px; }
+.reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
+.reader-answers .reader-prose figure img { max-height: 78vh; margin: 0 auto; }

@@ -7,7 +7,7 @@ import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from 
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
-import { questionReplies } from './newsAnalysis'
+import { readQuestion } from './newsAnalysis'
 import { onRestore } from './newsBackup'
 import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -31,7 +31,7 @@ export type Feed = { url: string; title: string; site?: string | null; icon?: st
 export const readerSource = {
   feed: (url: string, icon: boolean, hub?: string) => invoke<Feed>('reader_feed', { url, icon, hub }),
   comments: (url: string) => invoke<Omit<Comments, 'read'>>('reader_comments', { url }),
-  answers: questionReplies,
+  question: readQuestion,
   article: (url: string) => invoke<{ text: string; html: string }>('reader_article', { url }),
 }
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
@@ -79,6 +79,24 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
   /** Questions whose answers are being fetched. */
   const [answering, setAnswering] = createSignal<ReadonlySet<number>>(new Set())
+  /** Answers that came along with a question, until they are asked for. */
+  const held = new Map<number, Comments>()
+  const visits = new Map<number, Promise<Comments>>()
+  let refused = 0
+  /** Reads the page of a question once: the description as it is laid out, and the answers. */
+  function visitQuestion({ id, url }: Pick<Post, 'id' | 'url'>) {
+    const going = visits.get(id)
+    if (going) return going
+    const visit = readerSource.question(url).then(async ({ detail, replies }) => {
+      if (detail) {
+        await readerStore.full(id, detail.text, detail.html).catch(() => {})
+        changed()
+      }
+      return answersOf(replies, Date.now())
+    }).catch(error => { refused = Date.now(); throw error }).finally(() => { visits.delete(id) })
+    visits.set(id, visit)
+    return visit
+  }
   const [closed, setClosed] = createSignal<ReadonlySet<number>>(new Set())
   let ready = false
   let running = false
@@ -313,13 +331,23 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       show(comments)
       await readerStore.saveComments(post.id, comments).catch(() => {})
     },
+    /** Gets the description of a question as it is laid out, which the hot list gives as one long line. */
+    async question(post: Post) {
+      // After a refusal the plain description has to do for a while.
+      if (!isQuestion(post.url) || post.whole || held.has(post.id) || Date.now() - refused < 10 * 60000) return
+      setFetching(ids => new Set([...ids, post.id]))
+      flush()
+      try { held.set(post.id, await visitQuestion(post)) } catch { /* The description is there without its layout. */ }
+      finally { if (!disposed) { setFetching(ids => without(ids, post.id)); flush() } }
+    },
     /** Fetches the top answers to a question. Resolves to nothing while they are on their way already. */
     async answers(post: Pick<Post, 'id' | 'url'>) {
       if (untrack(answering).has(post.id)) return
       setAnswering(ids => new Set([...ids, post.id]))
       flush()
       try {
-        const answers = answersOf(await readerSource.answers(post.url), Date.now())
+        const answers = held.get(post.id) ?? await visitQuestion(post)
+        held.delete(post.id)
         if (answers.rows.length) await readerStore.saveComments(post.id, answers).catch(() => {})
         return answers
       } finally { if (!disposed) { setAnswering(ids => without(ids, post.id)); flush() } }

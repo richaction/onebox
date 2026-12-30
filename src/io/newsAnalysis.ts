@@ -22,22 +22,24 @@ function visited() { try { localStorage.setItem(visitKey, String(Date.now())) } 
 let caution = 1
 const pause = () => pace.pause * caution
 
-async function readPage(url: string, signal: AbortSignal, gap = pause()): Promise<Source[]> {
+type Page = { items: (Source & { html?: string; avatar?: string })[]; detail?: { html: string; text: string } }
+async function visitPage(url: string, signal: AbortSignal, gap = pause()): Promise<Page> {
   const wait = Math.min(gap, lastVisit() + gap - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
   const raw = await topicPages.read(url).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
-  if (page?.status === 'empty') return []
+  if (page?.status === 'empty') return { items: [], detail: page.detail }
   // Zhihu turns visitors away for a while. More requests would not help.
   if (page?.status === 'blocked' || page?.status === 'login') {
     caution = 2
     throw new Error('site-blocked')
   }
   if (page?.status !== 'ready' || !Array.isArray(page.items)) throw new Error('Topic page unavailable')
-  return sources('zhihu', page.items)
+  return page
 }
+const readPage = async (url: string, signal: AbortSignal) => sources('zhihu', (await visitPage(url, signal)).items)
 
 /** Nothing but search terms. Without a question there is no page of answers to read. */
 const searched = (story: Story) => story.listings.every(row => row.feed === 'zhihu_search')
@@ -71,8 +73,15 @@ export function topReplies(answers: Source[]): Reply[] {
     })
 }
 
-/** The top answers to one question the reader opened. Nobody clicks through many of them, so the wait is short. */
-export const questionReplies = async (url: string) => topReplies(await readPage(url.split(/[?#]/)[0], new AbortController().signal, 3000 * caution))
+/** One question the reader opened: its description as it is laid out, and its top answers. Nobody clicks through many of them, so the wait is short. */
+export async function readQuestion(url: string): Promise<{ detail?: Page['detail']; replies: Reply[] }> {
+  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, 3000 * caution)
+  const laidOut = new Map(items.map(item => [item.href, item]))
+  return { detail, replies: topReplies(sources('zhihu', items)).map(reply => {
+    const { html, avatar, publishedAt } = laidOut.get(reply.url) ?? {}
+    return { ...reply, ...(html && { html }), ...(avatar && /^https:\/\/[\w-]+\.zhimg\.com\//.test(avatar) && { avatar }), ...(publishedAt && !Number.isNaN(Date.parse(publishedAt)) && { at: publishedAt }) }
+  }) }
+}
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
   const [status, setStatus] = createSignal<Status>('idle')

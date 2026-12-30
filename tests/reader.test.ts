@@ -648,7 +648,8 @@ it('shows a question of the hot list by its description, and fetches its top ans
   // The first in the list is the oldest question.
   feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [question(1, '问题描述', now - 3000 * 86400000), question(2, '', now)] })
   const article = vi.spyOn(readerSource, 'article')
-  const answers = vi.spyOn(readerSource, 'answers').mockResolvedValue([{ author: '甲', text: '第一段\n\n<b>第二段', url: 'https://www.zhihu.com/question/1/answer/7', votes: 1234 }])
+  const reply = { author: '甲', text: '第一段\n\n<b>第二段', url: 'https://www.zhihu.com/question/1/answer/7', votes: 1234 }
+  const answers = vi.spyOn(readerSource, 'question').mockResolvedValue({ replies: [reply] })
   const save = vi.spyOn(readerStore, 'saveComments')
   await reader().subscribe(hot)
   await vi.waitFor(() => expect([...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)).toEqual(['Question 1', 'Question 2']))
@@ -675,6 +676,32 @@ it('shows a question of the hot list by its description, and fetches its top ans
   await vi.waitFor(() => expect(host.querySelector('.reader-comments')).toBeNull())
   expect(ask().textContent).toBe('看高赞回答')
   expect(answers).toHaveBeenCalledTimes(2)
+})
+
+it('lays out a question and its answers as their authors did, with one visit for both', async () => {
+  const { host, reader, feed } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  const hot = 'rsshub://zhihu/hot'
+  feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [{ key: '1', url: 'https://www.zhihu.com/question/1', title: 'Question', text: '一 二', html: '<p>一 二</p>', at: now, data: {} }] })
+  const visit = vi.spyOn(readerSource, 'question').mockResolvedValue({ detail: { text: '一\n二', html: '<p>一<br><br>二</p><figure><img src="https://pic1.zhimg.com/a.jpg"></figure>' },
+    replies: [{ author: '甲', text: '重点', html: '<p><b>重点</b></p><ul><li>其一</li></ul><figure><img src="https://pic1.zhimg.com/b.jpg"></figure>', at: new Date(now).toISOString(), avatar: 'https://pic1.zhimg.com/c.jpg', url: 'https://www.zhihu.com/question/1/answer/7', votes: 5 }] })
+  await reader().subscribe(hot)
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
+  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  const text = () => host.querySelector('.reader-page > .reader-prose')!
+  await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy(), 3000)
+  expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
+  // The answers came along, but wait for the reader.
+  expect(host.querySelector('.reader-comments')).toBeNull()
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.reader-ask button')!.click())
+  await vi.waitFor(() => expect(host.querySelector('.reader-answers .reader-prose li')?.textContent).toBe('其一'))
+  expect(host.querySelector('.reader-answers .reader-prose b')!.textContent).toBe('重点')
+  expect(host.querySelector('.reader-answers .reader-prose figure img')).toBeTruthy()
+  expect(host.querySelector<HTMLImageElement>('.reader-answers .reader-icon img')!.src).toBe('https://pic1.zhimg.com/c.jpg')
+  expect(visit).toHaveBeenCalledOnce()
+  // Again means anew.
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.reader-ask button')!.click())
+  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(2))
 })
 
 it('makes room for the article beside the list when there are only two columns', async () => {

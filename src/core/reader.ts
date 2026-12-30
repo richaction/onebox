@@ -183,8 +183,8 @@ export const isQuestion = (url: string) => !!newsProviders.zhihu(url)
 /** Answers to a question in the shape of comments, the most liked first. */
 export function answersOf(replies: readonly Reply[], read: number): Comments {
   const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return { total: replies.length, read, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, at: '', likes: reply.votes ?? 0, url: reply.url,
-    html: reply.text.split(/\n+/).filter(line => line.trim()).map(line => `<p>${escaped(line)}</p>`).join('') })) }
+  return { total: replies.length, read, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, avatar: reply.avatar, at: reply.at ?? '', likes: reply.votes ?? 0, url: reply.url,
+    html: reply.html || reply.text.split(/\n+/).filter(line => line.trim()).map(line => `<p>${escaped(line)}</p>`).join('') })) }
 }
 const hotLists = /^rsshub:\/\/zhihu\/hot$/
 /** A hot list is about when something got there. A question on it can be years old, and would never be seen. */

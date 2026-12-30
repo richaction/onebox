@@ -26,7 +26,9 @@ export type Headline = {
 export type Quote = { text: string; url: string }
 export type Digest = { title: string; summary: string; source: string }
 /** One answer as its author wrote it. */
-export type Reply = { author: string; text: string; url: string; votes?: number }
+export type Reply = { author: string; text: string; url: string; votes?: number
+  /** For a question that was opened in the subscriptions: how the answer is laid out, who wrote it, and when. */
+  html?: string; avatar?: string; at?: string }
 // What people answered. Briefs from before version 4 hold a summary by GPT instead of the replies.
 // Text may mark key phrases as **bold**.
 export type Analysis = {
