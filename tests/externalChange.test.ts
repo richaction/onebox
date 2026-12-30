@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { research } from '../src/ui/researchNavigation'
 import { copiedMedia, rememberMedia } from '../src/core/mediaClipboard'
 import { videoParagraph } from '../src/core/video'
 import { createComponent } from 'solid-js'
@@ -7,7 +8,7 @@ import { PhysicalPosition } from '@tauri-apps/api/dpi'
 import { desktopDir } from '@tauri-apps/api/path'
 import type { DragDropEvent } from '@tauri-apps/api/webview'
 import type { Editor } from '@tiptap/core'
-import { afterEach, expect, it, vi } from 'vitest'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, type WorkspaceWatchEvent } from '../src/io/tauri'
 import { afterUiEvent } from './uiEvents'
@@ -82,6 +83,9 @@ async function openDocument(host: HTMLElement) {
 
 const host = () => document.body.appendChild(document.createElement('div'))
 let cleanup: (() => void) | undefined
+// Research is hidden for now. Its tests keep it working until it is decided on.
+beforeEach(() => { research.enabled = true })
+
 afterEach(() => {
   cleanup?.()
   cleanup = undefined
@@ -956,6 +960,18 @@ it('relinks a missing asset in its source document while preserving the page fra
   click('.asset-check-row details button + button')
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith(doc.path, expect.stringContaining('assets/new.pdf#page=3'), '第一版'))
   expect(scan).toHaveBeenCalledTimes(2)
+})
+
+it('hides every way into Research while it is switched off', async () => {
+  research.enabled = false
+  setup('第一版')
+  const element = mount()
+  await openDocument(element)
+  expect(element.querySelector('.daily-news-toggle')).toBeTruthy()
+  expect(element.querySelector('.source-search-toggle')).toBeNull()
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.daily-news-toggle')!.click())
+  await vi.waitFor(() => expect(element.querySelector('.daily-news')).toBeTruthy())
+  expect(element.querySelector('.source-research, .daily-explore')).toBeNull()
 })
 
 it('enables Research after Chinese input and searches only the selected platforms', async () => {

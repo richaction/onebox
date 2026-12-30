@@ -70,7 +70,10 @@ pub(super) fn fetch(feed: &str) -> Result<String, String> {
             Ok(json!({"data":zhihu_search(&response)}).to_string())
         }
         "zhihu" => std::thread::scope(|scope| {
-            let hot = scope.spawn(|| get_json("https://60s.viki.moe/v2/zhihu"));
+            let hot = scope.spawn(|| {
+                get_json("https://60s.viki.moe/v2/zhihu").filter(|board| board["data"].as_array().is_some_and(|rows| !rows.is_empty()))
+                    .or_else(|| crate::reader::board("rsshub://zhihu/hot"))
+            });
             let hourly = get_json("https://www.zhihu.com/api/v4/creators/rank/hot?domain=0&period=hour&limit=100&offset=0");
             let hot = hot.join().unwrap_or_default();
             let rows = zhihu(&hot.unwrap_or_default(), &hourly.unwrap_or_default());
@@ -141,5 +144,6 @@ mod tests {
             data.iter().filter(|r| r["hourly"] == true).count()
         );
         assert!(!data.is_empty());
+        assert!(data.iter().any(|row| row["detail"].is_string()));
     }
 }

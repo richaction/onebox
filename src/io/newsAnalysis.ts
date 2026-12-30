@@ -1,22 +1,16 @@
 import { createSignal, flush, onCleanup } from 'solid-js'
-import { allStories, digestKey, headlineKey, featured, newsSlot, storyTitle, topicSummary, type Analysis, type Edition, type Story } from '../core/dailyNews'
-import type { AiModel } from './ai'
-import type { AiSession } from './aiSession'
+import { allStories, digestKey, headlineKey, featured, newsSlot, type Analysis, type Edition, type Reply, type Story } from '../core/dailyNews'
 import { invoke } from './invoke'
 import { sources, type Source } from './siteSearch'
-import { preferredModel, structuredTurn } from './structuredTurn'
 
-type Status = 'idle' | 'working' | 'login' | 'blocked' | 'failed'
-type Output = { title: string; overview: string; points: string[]; views: { stance: string; detail: string; quote: string; ids: number[] }[] }
+type Status = 'idle' | 'working' | 'blocked' | 'failed'
 
-const maximumAnswers = 20
-const maximumViews = 10
-// The native bridge accepts about 40,000 Chinese characters per turn.
-const inputBudget = 32000
-const parallelTurns = 3
-const version = 3
+const maximumReplies = 5
+// Far longer than most answers. The rest is one click away on Zhihu.
+const replyLength = 4000
+const version = 4
 
-// These are pages on the reader's own account. Keep well below what a person would open.
+// Zhihu is read without an account, as any visitor sees it. Keep well below what a person would open.
 export const pace = { pause: 15000 }
 export const topicPages = { read: (url: string) => invoke<string | null>('zhihu_topic', { url }) }
 
@@ -35,10 +29,9 @@ async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
   visited()
   const raw = await topicPages.read(url).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
-  if (page?.status === 'login') throw new Error('site-login')
   if (page?.status === 'empty') return []
-  // Zhihu wants a person to confirm the visit. More requests would not help.
-  if (page?.status === 'blocked') {
+  // Zhihu turns visitors away for a while. More requests would not help.
+  if (page?.status === 'blocked' || page?.status === 'login') {
     caution = 2
     throw new Error('site-blocked')
   }
@@ -46,78 +39,39 @@ async function readPage(url: string, signal: AbortSignal): Promise<Source[]> {
   return sources('zhihu', page.items)
 }
 
-const pairs = (text: string) => {
-  const value = text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
-  return new Set(Array.from({ length: Math.max(0, value.length - 1) }, (_, i) => value.slice(i, i + 2)))
-}
+/** Nothing but search terms. Without a question there is no page of answers to read. */
+const searched = (story: Story) => story.listings.every(row => row.feed === 'zhihu_search')
 
-// A trending search has no answers of its own. Find the question it is about.
-function questionFor(term: string, results: Source[]) {
-  const wanted = pairs(term)
-  let best: { id: string; score: number } | undefined
-  for (const item of results.slice(0, 12)) {
-    const id = /\/question\/(\d+)/.exec(item.href)?.[1]
-    if (!id) continue
-    const title = pairs(item.title)
-    const score = [...wanted].filter(pair => title.has(pair)).length / Math.max(1, wanted.size)
-    if (score >= 0.4 && (!best || score > best.score)) best = { id, score }
-  }
-  return best && 'https://www.zhihu.com/question/' + best.id
-}
-
-async function collect(story: Story, signal: AbortSignal) {
-  const questions = [...new Set(story.listings.filter(row => row.feed === 'zhihu').map(row => row.url.split(/[?#]/)[0]))].slice(0, 2)
+async function collect(story: Story, signal: AbortSignal): Promise<{ title: string; answers: Source[] }> {
+  const rows = story.listings.filter(row => row.feed === 'zhihu')
+  if (!rows.length) return { title: '', answers: [] }
   const found = new Map<string, Source>()
-  const add = (items: Source[]) => { for (const item of items) if (!found.has(item.href)) found.set(item.href, item) }
-  if (!questions.length) {
-    const search = story.listings.find(row => row.feed === 'zhihu_search')
-    if (!search) return []
-    const results = await readPage(search.url, signal)
-    const question = questionFor(search.title, results)
-    // Search cards hold only an opening excerpt, so prefer the full answers.
-    if (question) add(await readPage(question, signal).catch(() => []))
-    add(results)
+  for (const url of [...new Set(rows.map(row => row.url.split(/[?#]/)[0]))].slice(0, 2)) {
+    for (const item of await readPage(url, signal)) found.set(item.href, item)
   }
-  for (const question of questions) add(await readPage(question, signal))
-  return [...found.values()].filter(item => item.excerpt.length >= 20)
-    .sort((a, b) => (b.metrics?.votes ?? 0) - (a.metrics?.votes ?? 0)).slice(0, maximumAnswers)
+  return { title: rows[0].title, answers: [...found.values()] }
 }
 
-const clean = (value: unknown, limit: number) => typeof value === 'string'
-  ? value.replace(/https?:\/\/\S+|[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, limit) : ''
-// Quotes are shown as someone's words, so they must appear in a cited answer.
-const letters = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
-const chinese = (text: string) => /\p{Script=Han}/u.test(text)
-
-async function analyze(story: Story, answers: Source[], model: AiModel, signal: AbortSignal): Promise<Analysis | null> {
-  const answerLength = Math.min(1800, Math.floor(inputBudget / answers.length))
-  // Only public posts are sent. Author names are not needed to compare opinions.
-  const output = await structuredTurn<Output>('topic', JSON.stringify({
-    titles: [...new Set([storyTitle(story, story.listings[0]), ...story.listings.map(row => row.title)])],
-    description: topicSummary(story, story.listings[0]) ?? '',
-    previous: story.trend?.before,
-    answers: answers.map((item, id) => ({ id: id + 1, votes: item.metrics?.votes, question: item.title.slice(0, 120), text: item.excerpt.slice(0, answerLength) })),
-  }), model, signal)
-  const title = clean(output?.title, 60)
-  const overview = clean(output?.overview, 700)
-  if (!title && !overview) return null
-  if (!chinese(title) || !chinese(overview) || overview.length < 20 || !Array.isArray(output.points) || !Array.isArray(output.views)) throw new Error('Invalid analysis')
-  const views = output.views.slice(0, maximumViews).flatMap(view => {
-    const stance = clean(view?.stance, 40)
-    const detail = clean(view?.detail, 320)
-    // An opinion that no answer supports is not reported.
-    const cited = [...new Set(Array.isArray(view?.ids) ? view.ids : [])].flatMap(id => answers[id - 1] ?? []).slice(0, 3)
-    if (!stance || !detail || !cited.length) return []
-    const quote = clean(view.quote, 120).replace(/^[“"「]+|[”"」]+$/g, '')
-    const words = letters(quote)
-    const origin = words.length >= 6 ? cited.find(item => letters(item.excerpt).includes(words)) : undefined
-    return [{ stance, detail, sources: cited.map(item => item.href), ...(origin && { quote: { text: quote, url: origin.href, ...(origin.metrics?.votes && { votes: origin.metrics.votes }) } }) }]
-  })
-  return { version, title, overview, points: output.points.map(point => clean(point, 180)).filter(Boolean).slice(0, 5), views,
-    answers: answers.length }
+// A page names each answer "question · author".
+function byline(item: Source) {
+  const cut = item.title.lastIndexOf(' · ')
+  return cut < 0 ? { question: item.title, author: '' } : { question: item.title.slice(0, cut), author: item.title.slice(cut + 3).replace(/\u200b/g, '').trim() }
 }
 
-export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void, session: AiSession) {
+/** The answers most people agreed with, in their authors' own words. Nothing is rewritten. */
+export function topReplies(answers: Source[]): Reply[] {
+  const votes = (item: Source) => item.metrics?.votes ?? 0
+  return answers.filter(item => item.excerpt.length >= 4).sort((a, b) => votes(b) - votes(a))
+    // Below the first few, an answer hardly anyone agreed with is not worth the place.
+    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, maximumReplies)
+    .map(item => {
+      const text = item.excerpt.replace(/\u200b/g, '').replace(/[^\S\n]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+      return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href,
+        ...(votes(item) && { votes: votes(item) }) }
+    })
+}
+
+export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {
   const [status, setStatus] = createSignal<Status>('idle')
   // Topics the reader asked for by hand. Scheduled work stays silent.
   const [asked, setAsked] = createSignal<readonly string[]>([])
@@ -132,19 +86,18 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
   const readable = (story: Story) => story.listings.some(row => row.feed !== 'x')
   const outdated = ({ analysis }: Story) => analysis === undefined || (analysis !== null && (analysis.version ?? 1) < version)
 
-  /** Whether summaries of the shown topics are still to come. Only signing in or a check at Zhihu needs the reader;
-   *  an account that does not answer for a while is no reason to call a brief finished. */
+  /** Whether answers for the shown topics are still to come. */
   function pending(edition: Edition) {
-    return session.state() !== 'signedOut' && status() !== 'login' && status() !== 'blocked' && featured(edition).some(story => readable(story) && outdated(story))
+    return featured(edition).some(story => readable(story) && outdated(story))
   }
 
-  /** Whether a topic is about to get its summary, or a newer one. */
+  /** Whether a topic is about to get its answers. */
   function expected(story: Story) {
     failures()
     return status() === 'working' && readable(story) && outdated(story) && !failed.has(key(story))
   }
 
-  /** How far the summaries of the latest brief are, while they are being written. */
+  /** How far the latest brief is, while its answers are being read. */
   function progress() {
     const edition = latest()
     if (status() !== 'working' || !edition) return
@@ -175,13 +128,6 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
       failed.clear()
       setFailures(count => count + 1)
     }
-    // Merged topics should be read once, not once per headline.
-    if (!asked().length && edition.stories.length > 1 && edition.matched !== edition.fetched) {
-      // The reader has done their part. The topics are merged first, and then the summaries begin.
-      if (retry) setStatus('idle')
-      void session.check()
-      return
-    }
     if (!queue(edition).length) {
       if (retry) setStatus('idle')
       return
@@ -191,83 +137,58 @@ export function createNewsAnalysis(latest: () => Edition | undefined, save: (edi
     setStatus('working')
     let misses = 0
     let stop: Status | undefined
-    const turns = new Set<Promise<void>>()
-    const active = new Set<string>()
     try {
-      if (!await session.check() || task.signal.aborted) return setStatus('idle')
-      const model = await preferredModel()
       while (!stop && !task.signal.aborted) {
         flush()
         const current = latest()
         if (current?.slot !== edition.slot || newsSlot(Date.now()) !== edition.slot) break
-        const waiting = queue(current).filter(story => !active.has(key(story)))
-        const story = waiting[0]
-        if (!story) {
-          if (!turns.size) break
-          await Promise.race(turns)
-          continue
-        }
+        const waiting = queue(current)
+        // Those without a question need no visit. They make place for the next ones at once.
+        const story = waiting.find(searched) ?? waiting[0]
+        if (!story) break
         const id = key(story)
-        active.add(id)
-        const finish = (analysis?: Analysis | null) => {
-          active.delete(id)
-          if (task.signal.aborted) return
-          setAsked(ids => ids.filter(value => value !== id))
-          if (analysis === undefined) {
-            failed.add(id)
-            setFailures(count => count + 1)
-            return
-          }
-          flush()
-          const now = latest()
-          if (now?.slot !== edition.slot) return
-          // Ranks may have changed while GPT was reading. Follow the topic, not its position.
-          const apply = (item: Story) => item.listings.some(row => headlineKey(row) === id) || digestKey(item) === digestKey(story)
-            ? { ...item, analysis } : item
-          save({ ...now, stories: now.stories.map(apply), extra: now.extra?.map(apply) })
-        }
-        let answers: Source[]
+        let analysis: Analysis | null | undefined
         try {
-          answers = await collect(story, task.signal)
+          const { title, answers } = await collect(story, task.signal)
+          const replies = topReplies(answers)
+          // null: nobody has answered yet, so the next topic takes the place.
+          analysis = replies.length ? { version, title, overview: '', points: [], views: [], answers: answers.length, replies } : null
           misses = 0
         } catch (error) {
-          if (error instanceof Error && error.message === 'site-login') stop = 'login'
-          else if (error instanceof Error && error.message === 'site-blocked') stop = 'blocked'
+          if (error instanceof Error && error.message === 'site-blocked') stop = 'blocked'
           // Do not keep opening pages when the site or the connection refuses them.
           else if (++misses >= 3) stop = 'failed'
-          finish()
-          continue
         }
         if (task.signal.aborted) return
-        if (!answers.length) { finish(null); continue }
-        const signal = AbortSignal.any([task.signal, AbortSignal.timeout(150000)])
-        const turn: Promise<void> = analyze(story, answers, model, signal).catch(session.report).then(finish).finally(() => turns.delete(turn))
-        turns.add(turn)
-        if (turns.size >= parallelTurns) await Promise.race(turns)
+        setAsked(ids => ids.filter(value => value !== id))
+        if (analysis === undefined) {
+          failed.add(id)
+          setFailures(count => count + 1)
+          continue
+        }
+        flush()
+        const now = latest()
+        if (now?.slot !== edition.slot) break
+        // Ranks may have changed meanwhile. Follow the topic, not its position.
+        const apply = (item: Story) => item.listings.some(row => headlineKey(row) === id) || digestKey(item) === digestKey(story)
+          ? { ...item, analysis } : item
+        save({ ...now, stories: now.stories.map(apply), extra: now.extra?.map(apply) })
       }
-      await Promise.all(turns)
       if (!task.signal.aborted) setStatus(stop ?? (failed.size ? 'failed' : 'idle'))
-    } catch (error) {
-      if (!task.signal.aborted) session.report(error)
+    } catch {
       if (!task.signal.aborted) setStatus('failed')
     } finally {
       if (controller === task) { controller = undefined; setAsked([]) }
     }
   }
 
-  session.onPause(() => {
-    controller?.abort()
-    controller = undefined
-    setAsked([])
-    setStatus('idle')
-  })
   onCleanup(() => {
     disposed = true
     controller?.abort()
   })
   return { status, start, pending, expected, progress, manual: () => asked().length > 0, waiting: (story: Story) => asked().includes(key(story)), retry: () => void start(true),
     request(story: Story) {
-      if (session.state() !== 'ready' || latest()?.slot !== newsSlot(Date.now())) return
+      if (latest()?.slot !== newsSlot(Date.now())) return
       const current = allStories(latest()).find(item => item.listings.some(row => headlineKey(row) === key(story)))
       if (!current || !readable(current) || (current.analysis && !outdated(current))) return
       story = current

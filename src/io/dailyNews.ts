@@ -1,11 +1,10 @@
 import { createEffect, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { allStories, boardExtras, compose, feeds, headlineKey, isBoard, minimumStories, mostlySummarized, newsSlot, quoteSite, readFeed, type Board, type Edition, type Quote, type Topic } from '../core/dailyNews'
 import { invoke } from './invoke'
-import { signedInEvent } from './siteSearch'
 import { onRestore } from './newsBackup'
 import { createAiSession } from './aiSession'
 import { createNewsAnalysis } from './newsAnalysis'
-import { createNewsDigest } from './newsDigest'
+import { createNewsMatch } from './newsMatch'
 import { createArchive, newsKey as key } from './newsArchive'
 
 const readKey = key + '.read'
@@ -13,7 +12,8 @@ const retryDelay = 15 * 60000
 // Leave out the summaries that take longer than their retries.
 const longestWait = 45 * 60000
 
-export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }) }
+const signedOutKey = 'onebox.zhihu-signed-out'
+export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }), forget: () => invoke<void>('forget_zhihu') }
 export type DailyNews = ReturnType<typeof createDailyNews>
 
 // One scheduler for the desktop window, independent of opening/closing Research.
@@ -52,15 +52,14 @@ export function createDailyNews() {
   }
   const latest = () => archive.recent()[0]
   const session = createAiSession()
-  const analysis = createNewsAnalysis(latest, archive.annotate, session)
-  const digest = createNewsDigest(latest, archive.annotate, edition => {
-    archive.save(edition)
-    queueMicrotask(() => { flush(); void analysis.start() })
-  }, archive.recent, session)
-  session.onReady(() => {
-    void digest.start(true)
-    void analysis.start(true)
+  const analysis = createNewsAnalysis(latest, archive.annotate)
+  const matching = createNewsMatch(latest, archive.save, archive.recent, session)
+  // One event is read once, not once per headline, so the topics are joined first if GPT is there to do it.
+  const advance = (retry = false) => matching.start(retry).then(() => {
+    flush()
+    return analysis.start()
   })
+  session.onReady(() => void advance(true))
   createEffect(() => latest()?.slot, slot => { if (slot) setSince({ slot, at: Date.now() }) })
   createEffect(() => {
     const e = latest()
@@ -149,26 +148,31 @@ export function createDailyNews() {
       if (!disposed) setBusy(false)
     }
   }
-  // Summaries that failed are tried again later, a few times per brief, without asking the reader.
-  const tries = { slot: 0, digest: { count: 0, at: 0 }, analysis: { count: 0, at: 0 } }
+  // Topics that failed are tried again later, a few times per brief, without asking the reader.
+  const tries = { slot: 0, count: 0, at: 0 }
   function work() {
     const slot = latest()?.slot ?? 0
-    if (tries.slot !== slot) Object.assign(tries, { slot, digest: { count: 0, at: 0 }, analysis: { count: 0, at: 0 } })
-    if (latest() && session.state() !== 'ready' && session.state() !== 'unknown') { void session.check(); return }
-    for (const [name, job] of [['digest', digest], ['analysis', analysis]] as const) {
-      const last = tries[name]
-      if (job.status() !== 'failed') {
-        last.at = 0
-        void job.start()
-      } else if (!last.at) last.at = Date.now()
-      else if (last.count < 2 && Date.now() - last.at >= retryDelay) {
-        last.count++
-        last.at = 0
-        void job.start(true)
-      }
+    if (tries.slot !== slot) Object.assign(tries, { slot, count: 0, at: 0 })
+    if (analysis.status() !== 'failed' && analysis.status() !== 'blocked') {
+      tries.at = 0
+      void advance()
+    } else if (!tries.at) tries.at = Date.now()
+    else if (tries.count < 2 && Date.now() - tries.at >= retryDelay) {
+      tries.count++
+      tries.at = 0
+      void analysis.start(true)
     }
   }
+  /** Zhihu is read without an account now. What an earlier version signed in to is forgotten once. */
+  async function signOut() {
+    try {
+      if (localStorage.getItem(signedOutKey)) return
+      await newsFeed.forget()
+      localStorage.setItem(signedOutKey, '1')
+    } catch { /* Tried again at the next start. */ }
+  }
   onSettled(() => {
+    void signOut()
     const tick = () => {
       setClock(Date.now())
       void check().then(() => { if (!running) work() })
@@ -178,21 +182,16 @@ export function createDailyNews() {
     window.addEventListener('focus', tick)
     const online = () => { retryAt = 0; tick() }
     window.addEventListener('online', online)
-    const signedIn = (event: Event) => {
-      if ((event as CustomEvent).detail === 'zhihu' && ['login', 'blocked'].includes(untrack(analysis.status))) analysis.retry()
-    }
-    window.addEventListener(signedInEvent, signedIn)
     const offRestore = onRestore(() => void archive.reload())
     return () => {
       offRestore()
       clearInterval(timer)
       window.removeEventListener('focus', tick)
       window.removeEventListener('online', online)
-      window.removeEventListener(signedInEvent, signedIn)
     }
   })
   onCleanup(() => { disposed = true })
-  const update = (refresh: boolean) => void check(true, refresh).then(() => digest.start())
-  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, done, markRead, busy, failed, addQuote, removeQuote, digest, analysis,
+  const update = (refresh: boolean) => void check(true, refresh).then(() => advance())
+  return { session, editions, slots, select, pin: archive.pin, search, storageError, unread, done, markRead, busy, failed, addQuote, removeQuote, matching, analysis,
     retry: () => update(failed()), refresh: () => update(true) }
 }

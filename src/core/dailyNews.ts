@@ -25,7 +25,9 @@ export type Headline = {
 }
 export type Quote = { text: string; url: string }
 export type Digest = { title: string; summary: string; source: string }
-// What happened and how people argue about it, read from the public answers.
+/** One answer as its author wrote it. */
+export type Reply = { author: string; text: string; url: string; votes?: number }
+// What people answered. Briefs from before version 4 hold a summary by GPT instead of the replies.
 // Text may mark key phrases as **bold**.
 export type Analysis = {
   version?: number
@@ -34,6 +36,7 @@ export type Analysis = {
   points: string[]
   views: { stance: string; detail: string; sources: string[]; quote?: Quote & { votes?: number } }[]
   answers: number
+  replies?: Reply[]
 }
 // A topic keeps one place while it lasts. Ranks are board positions, by feed, oldest first.
 export type Trend = {
@@ -95,8 +98,8 @@ export type Topic = { slot: number; row: Headline; story: Story; scroll: number;
 // Interleave original sentences so one long introduction cannot bury the
 // second source. Keep different figures and qualifications intact.
 export function topicSummary(story: Story, row: Headline) {
-  if (story.analysis) return story.analysis.overview.replaceAll('**', '')
-  if (story.digest) return story.digest.summary
+  if (story.analysis?.overview) return story.analysis.overview.replaceAll('**', '')
+  if (story.digest && !story.analysis?.replies) return story.digest.summary
   const sources = [row, ...story.listings.filter(item => item.url !== row.url)].map(item =>
     !foreign(item) ? item : { ...item, summary: story.translation || (item.url === row.url ? item.summary : '') })
   const parts = sources.map(item => item.summary.split(/(?<=[。！？!?])|(?<=\.)\s+/u))
@@ -128,6 +131,7 @@ export function foreign(row: Headline) {
 export const needsTranslation = (story: Story) => !story.digest && story.translation === undefined && story.listings.some(foreign)
 
 export function storyTitle(story: Story, row: Headline) {
+  if (story.analysis?.replies) return story.analysis.title || row.title
   const title = story.digest?.title ?? story.analysis?.title
   if (title) return title
   if (!story.translation || !foreign(row)) return row.title
@@ -338,7 +342,7 @@ function follow({ slot: last, story }: Covered, listings: Headline[], slot: numb
   const trend: Trend = { state: update ? 'update' : 'hot', since: old?.since ?? last,
     editions: returned ? 1 : (old?.editions ?? 1) + 1, quiet, path: [...path, { slot, ranks }].slice(-4) }
   if (returned) trend.returned = true
-  const before = story.analysis?.overview ?? story.digest?.summary ?? old?.before
+  const before = story.analysis?.overview || (story.digest?.summary ?? old?.before)
   if (before) trend.before = before
   if (update) return trend
   // Only a public board can show lasting interest. The same X post ranking twice does not.
@@ -445,7 +449,9 @@ export function compose(rows: Headline[], history: Edition[], now: number): { st
     const translation = listings.map(row => translations.get(rowKey(row))).find(text => text !== undefined)
     if (translation !== undefined) story.translation = translation
     const read = listings.map(row => analyses.get(rowKey(row))).filter(value => value !== undefined)
-    if (read.length) story.analysis = read.find(Boolean) ?? null
+    // A search term without answers says nothing about a question that joined it.
+    const answered = read.find(Boolean)
+    if (answered || read.length === listings.length) story.analysis = answered ?? null
     if (trend) story.trend = trend
     if (trend?.state !== 'hot') stories.push(story)
     else {

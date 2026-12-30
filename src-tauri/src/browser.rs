@@ -68,10 +68,10 @@ mod platform {
         MainThreadMarker, MainThreadOnly,
     };
     use objc2_app_kit::{NSView, NSWindow};
-    use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID};
+    use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID};
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-        WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+        WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataRecord, WKWebsiteDataStore,
         WKAudiovisualMediaTypes, WKUserScript, WKUserScriptInjectionTime, WKWindowFeatures,
     };
     use std::cell::RefCell;
@@ -94,6 +94,8 @@ mod platform {
         static X_FOLLOWING: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_ARTICLE: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
+        // What Zhihu gives any visitor. Kept while Onebox runs, and never signed in.
+        static VISITOR: RefCell<Option<Retained<WKWebsiteDataStore>>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     }
@@ -328,7 +330,11 @@ mod platform {
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
             // Leave proxyConfigurations unset. Login and search use the same
             // system proxy rules (including PAC and exceptions) and site store.
-            unsafe { config.setWebsiteDataStore(&data_store(mtm)) };
+            // Topics of Zhihu are read as a visitor, apart from every sign-in.
+            let store = if std::ptr::eq(slot, &ZHIHU_TOPIC) {
+                VISITOR.with(|visitor| visitor.borrow_mut().get_or_insert_with(|| unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }).clone())
+            } else { data_store(mtm) };
+            unsafe { config.setWebsiteDataStore(&store) };
             if let Some(source) = script {
                 let source = NSString::from_str(source);
                 unsafe {
@@ -503,33 +509,50 @@ mod platform {
         result
     }
 
-    // Read a question or search page for the daily brief. It has a view of its
-    // own, so a background brief never takes over the user's search.
+    /// Forgets the sign-in to Zhihu that earlier versions kept. X and other sites keep theirs.
+    pub async fn forget_zhihu(app: &AppHandle) -> Result<(), String> {
+        let (send, receive) = oneshot::channel();
+        on_main(app, move |mtm| {
+            let store = data_store(mtm);
+            let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+            let (kept, all) = (store.clone(), types.clone());
+            let send = std::rc::Rc::new(RefCell::new(Some(send)));
+            let found = block2::RcBlock::new(move |records: std::ptr::NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let records: Vec<_> = unsafe { records.as_ref() }.iter().filter(|record| super::of_zhihu(&unsafe { record.displayName() }.to_string())).collect();
+                let send = send.clone();
+                let done = block2::RcBlock::new(move || { if let Some(send) = send.borrow_mut().take() { let _ = send.send(()); } });
+                unsafe { kept.removeDataOfTypes_forDataRecords_completionHandler(&all, &NSArray::from_retained_slice(&records), &done) };
+            });
+            unsafe { store.fetchDataRecordsOfTypes_completionHandler(&types, &found) };
+        }).await?;
+        tokio::time::timeout(std::time::Duration::from_secs(20), receive).await.ok().and_then(Result::ok).ok_or_else(|| "知乎的登录信息没有清除".into())
+    }
+
+    // Read a question for the daily brief, in a view of its own and without an account.
+    // A visitor gets the first few answers in full.
     pub async fn topic(app: AppHandle, url: Url) -> Result<Option<String>, String> {
         static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _lock = READER.lock().await;
-        let question = url.path() != "/search";
         load_source(app.clone(), url, None, &ZHIHU_TOPIC).await?;
         let mut best: Option<(usize, String)> = None;
-        let mut idle = 0;
-        let read = tokio::time::timeout(std::time::Duration::from_secs(32), async {
+        let (mut idle, mut refused) = (0, 0);
+        let read = tokio::time::timeout(std::time::Duration::from_secs(25), async {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(600)).await;
                 let Some(raw) = evaluate(&app, &ZHIHU_TOPIC, false, None).await? else { continue };
                 let page: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
                 let count = page["items"].as_array().map_or(0, Vec::len);
-                if count == 0 { return Ok::<_, String>(Some(raw)) }
+                if count == 0 {
+                    // The invitation to sign in can be there before the answers are.
+                    if page["status"] == "login" && refused < 12 { refused += 1; continue }
+                    return Ok::<_, String>(Some(raw));
+                }
                 if best.as_ref().is_none_or(|(old, _)| count > *old) {
                     best = Some((count, raw));
                     idle = 0;
                 } else { idle += 1 }
-                // A question keeps earlier answers mounted while more load below.
-                if !question || count >= 20 || idle >= 7 { return Ok(None) }
-                // Long answers fill several screens. Reach the end, where more are loaded.
-                for _ in 0..4 {
-                    let step = evaluate(&app, &ZHIHU_TOPIC, true, None).await?;
-                    if !step.is_some_and(|raw| raw.contains("true")) { break }
-                }
+                if count >= 20 || idle >= 3 { return Ok(None) }
+                evaluate(&app, &ZHIHU_TOPIC, true, None).await?;
             }
         }).await;
         let path = on_main(&app, |_| {
@@ -538,6 +561,8 @@ mod platform {
             path
         }).await?;
         if best.is_none() && path.is_some_and(|path| path.starts_with("/account/unhuman")) {
+            // The next attempt comes as a new visitor.
+            on_main(&app, |_| VISITOR.with(|visitor| visitor.replace(None)).is_some()).await?;
             return Ok(Some(r#"{"status":"blocked"}"#.into()));
         }
         match read {
@@ -803,6 +828,19 @@ pub async fn x_following(app: AppHandle, updates: tauri::ipc::Channel<u64>) -> R
     { let _ = (app, updates); Err("当前平台不支持读取关注列表".into()) }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn of_zhihu(site: &str) -> bool {
+    ["zhihu.com", "zhimg.com"].iter().any(|own| site == *own || site.ends_with(&format!(".{own}")))
+}
+
+#[tauri::command]
+pub async fn forget_zhihu(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return platform::forget_zhihu(&app).await;
+    #[cfg(not(target_os = "macos"))]
+    { let _ = app; Ok(()) }
+}
+
 fn topic_url(href: &str) -> Result<Url, String> {
     let url = parse(href)?;
     let query: Vec<_> = url.query_pairs().collect();
@@ -810,7 +848,6 @@ fn topic_url(href: &str) -> Result<Url, String> {
         && url.username().is_empty() && url.password().is_none() && url.fragment().is_none()
         && match url.path().split('/').skip(1).collect::<Vec<_>>().as_slice() {
             ["question", id] => query.is_empty() && !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()),
-            ["search"] => query.len() == 2 && query[0] == ("type".into(), "content".into()) && query[1].0 == "q" && !query[1].1.trim().is_empty(),
             _ => false,
         };
     if valid { Ok(url) } else { Err("无效的热点链接".into()) }
@@ -885,9 +922,9 @@ mod tests {
     #[test]
     fn reads_topics_only_from_public_zhihu_pages() {
         assert!(topic_url("https://www.zhihu.com/question/2118660103784158077").is_ok());
-        assert!(topic_url("https://www.zhihu.com/search?type=content&q=%E4%B8%8A%E6%B5%B7").is_ok());
+        assert!(of_zhihu("zhihu.com") && of_zhihu("www.zhihu.com") && !of_zhihu("x.com") && !of_zhihu("notzhihu.com"));
         for href in ["https://www.zhihu.com/", "https://www.zhihu.com/question/12a", "https://www.zhihu.com/question/12?next=/settings",
-            "https://www.zhihu.com/search?type=people&q=a", "https://www.zhihu.com.evil.org/question/12", "http://www.zhihu.com/question/12"] {
+            "https://www.zhihu.com/search?type=content&q=a", "https://www.zhihu.com.evil.org/question/12", "http://www.zhihu.com/question/12"] {
             assert!(topic_url(href).is_err(), "{href}");
         }
     }

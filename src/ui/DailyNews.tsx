@@ -1,12 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
-import { featured, allStories, foreign, headlineKey, hours, newsSlot, quoteSite, shownStories, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Topic } from '../core/dailyNews'
+import { featured, allStories, foreign, headlineKey, hours, newsSlot, quoteSite, shownStories, storyTitle, topicSummary, type Analysis, type Edition, type Feed, type Headline, type Reply, type Topic } from '../core/dailyNews'
 import { locale, t } from '../i18n'
 import { siteName } from '../io/researchSites'
 import type { DailyNews } from '../io/dailyNews'
 import type { XBrief } from '../core/xBrief'
 import type { XBriefs } from '../io/xBrief'
 import { Rich } from './RichText'
-import { SignInPrompt } from './SiteLogin'
 import { XBriefView } from './XBrief'
 import { createReadingPlaces, holdCard } from './readingPlaces'
 import ContextMenu, { type ContextAction } from './ContextMenu'
@@ -68,6 +67,24 @@ function Discussion(props: { analysis: Analysis; open: (url: string) => void }) 
   </div>
 }
 
+// Longer than about eight lines, an answer starts folded.
+const long = (text: string) => text.length > 320 || text.split('\n').filter(Boolean).length > 8
+
+function TopReply(props: { reply: Reply; open: (url: string) => void }) {
+  const [full, setFull] = createSignal(false)
+  return <section class="daily-reply">
+    <header>
+      <strong>{props.reply.author || t('Zhihu user')}</strong>
+      <Show when={props.reply.votes}>{votes => <span>{t('{0} upvotes', votes().toLocaleString(locale))}</span>}</Show>
+      <a class="daily-source" href={props.reply.url} onClick={event => { event.preventDefault(); props.open(props.reply.url) }}>{t('Original answer')} ↗</a>
+    </header>
+    <div class={['daily-reply-text', { 'daily-reply-folded': long(props.reply.text) && !full() }]}>{props.reply.text}</div>
+    <Show when={long(props.reply.text)}>
+      <button type="button" class="daily-toggle" aria-expanded={full() ? 'true' : 'false'} onClick={() => setFull(!full())}>{full() ? t('Collapse') : t('Show full answer')}</button>
+    </Show>
+  </section>
+}
+
 /** Keeps the order the reader is in the middle of, but not from getting its summaries. */
 function withSummaries(edition: Edition, latest?: Edition): Edition {
   if (!latest || latest === edition) return edition
@@ -86,7 +103,7 @@ export default function DailyNewsPanel(props: {
   back: () => void
   open: (url: string) => void
   resume?: Topic
-  explore: (topic: Topic) => void
+  explore?: (topic: Topic) => void
 }) {
   const news = untrack(() => props.news)
   const x = untrack(() => props.x)
@@ -172,19 +189,18 @@ export default function DailyNewsPanel(props: {
   function matches(story: Topic['story']) {
     const needle = keyword().toLowerCase()
     return !needle || [story.digest?.title, story.digest?.summary, story.translation, story.quote?.text, story.analysis?.title, story.analysis?.overview,
-      ...story.analysis?.points ?? [], ...(story.analysis?.views ?? []).flatMap(view => [view.stance, view.detail, view.quote?.text]),
+      ...story.analysis?.points ?? [], ...story.analysis?.replies?.map(reply => reply.text) ?? [], ...(story.analysis?.views ?? []).flatMap(view => [view.stance, view.detail, view.quote?.text]),
       ...story.listings.flatMap(item => [item.title, item.summary])].some(value => value?.toLowerCase().includes(needle))
   }
   const latest = () => !!current() && current()?.slot === newest()?.slot
   const progress = () => latest() ? news.analysis.progress() : undefined
-  /** GPT first joins headlines about the same event. The summaries follow. */
-  const preparing = () => latest() && !progress() && news.digest.status() === 'working'
+  /** GPT first joins headlines about the same event. The answers follow. */
+  const preparing = () => latest() && !progress() && news.matching.working()
   // While summaries are coming in, every topic keeps its place and fills up there.
   const stories = createMemo(() => (keyword() ? allStories(current()).filter(matches) : progress() || preparing() ? featured(current()) : shownStories(current())).map(story => {
     const row = story.listings[0]
     return { story, row, summary: topicSummary(story, row) }
   }))
-  const firstQuestion = () => allStories(current()).flatMap(story => story.listings).find(row => row.feed === 'zhihu')?.url.match(/\/question\/(\d+)/)?.[1]
   let scroller!: HTMLDivElement
   function actions() {
     const items: ContextAction[] = []
@@ -332,20 +348,16 @@ export default function DailyNewsPanel(props: {
             <button onClick={news.retry}>{t('Retry')}</button>
           </div>
         </Show>
-        <Show when={preparing()}><div class="daily-progress" role="status"><span>{t('Sorting the topics of this brief. Summaries follow.')}</span></div></Show>
+        <Show when={preparing()}><div class="daily-progress" role="status"><span>{t('Sorting the topics of this brief. Answers follow.')}</span></div></Show>
         <Show when={progress()}>{state =>
           <div class="daily-progress" role="status">
-            <span>{t('Reading the discussions on Zhihu and writing summaries')} · {state().done}/{state().total}</span>
+            <span>{t('Collecting the top answers on Zhihu')} · {state().done}/{state().total}</span>
             <small>{t('About {0} min left. One topic every {1} seconds, so that Zhihu does not ask for a check. You can read on or close this.', state().minutes, state().seconds)}</small>
           </div>
         }</Show>
-        <Show when={latest() && ['login', 'blocked'].includes(news.analysis.status())}>
-          <div class="daily-reading">
-            <SignInPrompt site="zhihu" verify={news.analysis.status() === 'blocked' ? firstQuestion() : undefined} onDone={() => { setReading(undefined); news.analysis.retry() }}
-              reason={news.analysis.status() === 'login' ? t('Sign in to Zhihu to summarize the discussions.')
-                : t('Zhihu asks you to confirm that you are human. Reading has stopped.')}
-              action={news.analysis.status() === 'login' ? undefined : t('Verify on Zhihu')} />
-          </div>
+        <Show when={latest() && news.analysis.status() === 'blocked'}>
+          <div class="daily-info" role="status">{t('Zhihu does not let visitors read just now. Onebox tries again later.')}
+            <button onClick={() => { setReading(undefined); news.analysis.retry() }}>{t('Retry')}</button></div>
         </Show>
         <Show when={current() && !stories().length && !news.busy()}><p>{t('No new stories this time.')}</p></Show>
         <For each={stories()} keyed={item => headlineKey(item.row)}>{(item, i) => {
@@ -361,25 +373,29 @@ export default function DailyNewsPanel(props: {
                   <Show when={!summary() && !story().quote}><small>{row().feed === 'zhihu' ? t('View question') : t('View topic')} ↗</small></Show>
                 </a>
               </h3>
-              <Show when={summary() && !story().quote && !story().analysis}><p>{summary()}</p></Show>
-              <Show when={story().analysis}>{analysis => <p><Rich text={analysis().overview} /></p>}</Show>
+              <Show when={summary() && (story().analysis?.replies || !story().quote) && !story().analysis?.overview}><p class={{ 'daily-background': !!story().analysis?.replies }}>{summary()}</p></Show>
+              <Show when={story().analysis?.overview}>{overview => <p><Rich text={overview()} /></p>}</Show>
+              <Show when={story().analysis?.replies?.[0]}>{reply => <TopReply reply={reply()} open={props.open} />}</Show>
               <Show when={latest() && !story().analysis && (preparing() ? story().analysis === undefined : news.analysis.expected(story()))}>
                 <div class="daily-expected" aria-hidden="true"><i /><i /></div>
               </Show>
-              <Show when={story().quote}>{quote => <p>
+              <Show when={!story().analysis?.replies && story().quote}>{quote => <p>
                 <a class="daily-quote" href={quote().url} onClick={event => { event.preventDefault(); props.open(quote().url) }}>
                   {t('{0} excerpt', siteName(quoteSite(quote().url)!))} ↗
                 </a> {quote().text}
               </p>}</Show>
+              <Show when={expanded(headlineKey(row()))}>
+                <For each={story().analysis?.replies?.slice(1) ?? []}>{reply => <TopReply reply={reply} open={props.open} />}</For>
+              </Show>
               <button type="button" class="daily-toggle" aria-expanded={expanded(headlineKey(row())) ? 'true' : 'false'}
                 onClick={() => places.toggle(slot()!, headlineKey(row()))}>
-                {expanded(headlineKey(row())) ? t('Collapse') : story().analysis?.views.length ? t('{0} viewpoints', story().analysis!.views.length) : t('Details')}
+                {expanded(headlineKey(row())) ? (story().analysis?.replies?.length ?? 0) > 1 ? t('Hide the other answers') : t('Collapse') : (story().analysis?.replies?.length ?? 0) > 1 ? t('{0} more top answers', story().analysis!.replies!.length - 1) : story().analysis?.views.length ? t('{0} viewpoints', story().analysis!.views.length) : t('Details')}
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="m4 6 4 4 4-4" />
                 </svg>
               </button>
               <Show when={expanded(headlineKey(row()))}>
-                <Show when={story().analysis}>{analysis => <Discussion analysis={analysis()} open={props.open} />}</Show>
+                <Show when={!story().analysis?.replies && story().analysis}>{analysis => <Discussion analysis={analysis()} open={props.open} />}</Show>
                 <div class="daily-meta">
                   <For each={story().listings}>{listing =>
                     <a data-feed={listing.feed} href={listing.url} onClick={event => { event.preventDefault(); props.open(listing.url) }}>
@@ -390,10 +406,10 @@ export default function DailyNewsPanel(props: {
                       <Show when={metric[listing.feed](listing)}>{value => <span> · {value()}</span>}</Show>
                     </a>
                   }</For>
-                  <Show when={story().analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
-                  <Show when={!story().analysis && row().feed !== 'x' && news.session.state() === 'ready' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
+                  <Show when={!story().analysis?.replies && story().analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
+                  <Show when={!story().analysis && row().feed !== 'x' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
                     <button type="button" class="daily-analyze" disabled={news.analysis.waiting(story())}
-                      onClick={() => { setReading(undefined); news.analysis.request(story()) }}>{news.analysis.waiting(story()) ? t('Summarizing…') : t('Summarize discussion')}</button>
+                      onClick={() => { setReading(undefined); news.analysis.request(story()) }}>{news.analysis.waiting(story()) ? t('Reading…') : t('Get top answers')}</button>
                   </Show>
                   <Show when={!story().analysis && story().digest}>{digest =>
                     <span>{t('GPT summary')}
@@ -403,17 +419,19 @@ export default function DailyNewsPanel(props: {
                     </span>
                   }</Show>
                   <Show when={!story().digest && story().translation && foreign(row())}><span>{t('Translated by GPT')}</span></Show>
-                  <button type="button" class="daily-explore" onClick={e => {
-                    const card = e.currentTarget.closest('article')!
-                    props.explore({ slot: current()!.slot, row: row(), story: story(), scroll: scroller.scrollTop,
-                      offset: card.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
-                      keyword: keyword(), matchingSlots: matching() })
-                  }}>
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                      <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
-                    </svg>
-                    {t('Search related')}
-                  </button>
+                  <Show when={props.explore}>{explore =>
+                    <button type="button" class="daily-explore" onClick={e => {
+                      const card = e.currentTarget.closest('article')!
+                      explore()({ slot: current()!.slot, row: row(), story: story(), scroll: scroller.scrollTop,
+                        offset: card.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+                        keyword: keyword(), matchingSlots: matching() })
+                    }}>
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                        <circle cx="6.7" cy="6.7" r="4.6" /><path d="m10.2 10.2 3.8 3.8" stroke-linecap="round" />
+                      </svg>
+                      {t('Search related')}
+                    </button>
+                  }</Show>
                 </div>
               </Show>
             </div>

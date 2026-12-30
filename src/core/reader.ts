@@ -142,9 +142,12 @@ export function dueSources(sources: readonly Source[], now: number, most: number
   return sources.filter(row => now - row.checked >= wait(row)).sort((a, b) => a.checked - b.checked).slice(0, most)
 }
 
-/** In the order the reader made. What has no place in it, like a new subscription, comes first, the latest updated on top. */
+/** In the order the reader made. What has no place in it, like a new subscription, follows at the end, the oldest first,
+ *  so that nothing in the list moves by itself. Without such an order, the latest updated comes first. */
 export function arrange(sources: readonly Source[]) {
-  return [...sources].sort((a, b) => (a.position ?? -1) - (b.position ?? -1) || (b.latest ?? 0) - (a.latest ?? 0) || a.name.localeCompare(b.name))
+  const made = sources.some(source => source.position != null)
+  const place = (source: Source) => source.position ?? Number.MAX_SAFE_INTEGER
+  return [...sources].sort((a, b) => (made ? place(a) - place(b) || a.added - b.added : (b.latest ?? 0) - (a.latest ?? 0)) || a.name.localeCompare(b.name))
 }
 /** The whole order after one source was put before another, or at the end. */
 export function moved(sources: readonly Source[], id: string, before?: string) {
@@ -183,9 +186,13 @@ export function readingTime(text: string) {
   return Math.max(1, Math.round(characters / 400 + words / 220))
 }
 
+/** Ends a text that goes on elsewhere. */
+const cutOff = /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文|查看原文)\s*[>»→]*\s*$/i
+/** The same as a line of its own, which some feeds follow with related articles and links of the site. */
+const goesOn = /(?:^|\n|…)[「【[(（\s]*(?:请|前往|点击|点此|继续)*(?:阅读|查看)(?:全文|原文)[\s.…>»→]*(?:[」】\])）]|\n|$)/
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
 export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:')
-  && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && /(?:…|\.{3}|\[(?:…|\.{3})\]|read more|continue reading|阅读全文|阅读原文|查看全文)\s*[>»→]*\s*$/i.test(post.text)))
+  && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && (cutOff.test(post.text) || goesOn.test(post.text))))
 
 /** Up to three articles from the beginning, middle and end of the time looked at. */
 export function sampleOf(posts: readonly Post[], since: number) {

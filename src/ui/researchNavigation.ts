@@ -1,6 +1,9 @@
 import { createSignal } from 'solid-js'
 import type { Topic } from '../core/dailyNews'
 
+/** Research is being rethought. Its entries stay hidden meanwhile; the code and everything saved are kept. */
+export const research = { enabled: false }
+
 export function createResearchNavigation() {
   const [view, setView] = createSignal<'search' | 'news' | 'reader'>()
   const [entry, setEntry] = createSignal<'home' | 'results' | Topic>()

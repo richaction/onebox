@@ -39,6 +39,11 @@ it('knows which feed posts lack their article, and shows GPT fair excerpts of fe
   const text = 'x'.repeat(300)
   const post = (id: number, text: string, more: Partial<Post> = {}): Post => ({ id, source: blog, key: '' + id, url: 'https://blog.example/' + id, title: 'T', text, at: now - hour, data: {}, read: false, ...more })
   const of = (text: string, more = {}) => thin(post(1, text, { source: blog, ...more }))
+  // The way to the article can be followed by others, but a mention of one is no such line.
+  const start = '开头的一段。'.repeat(40)
+  expect(of(start + '……\n「 前往查看原文.... 」\n相关文章\n首页 | 微信公众号', { rich: true })).toBe(true)
+  expect(of(start + '……「 前往查看原文.... 」首页 | 微信公众号', { rich: true })).toBe(true)
+  expect(of(start + '感兴趣的朋友可以查看原文了解细节。\n完', { rich: true })).toBe(false)
   expect([of(''), of('short'), of(text + ' Read more »'), of(text + '…')]).toEqual([true, true, true, true])
   expect([of(text), of('', { whole: true }), of('short', { source: 'x:a' }), of('A short post.', { rich: true })]).toEqual([false, false, false, false])
   expect(of('Beginning… Read more', { rich: true })).toBe(true)
@@ -112,12 +117,18 @@ it('looks at everyone in turn, and less often at what keeps failing', () => {
   expect(dueSources(sources, now, 1)).toHaveLength(1)
   const score = (value: number) => ({ score: { handle: '', at: 1, state: 'scored' as const, score: value } })
   const rows = sourcesOf([row('x:a', { unread: 0, latest: 9 }), row('x:b', { unread: 2, latest: 5, ...score(30) }), row('x:c', { unread: 1, latest: 7, ...score(90) })], now)
-  // The latest updated first, until the reader makes an order. A new one then comes on top.
+  // The latest updated first, until the reader makes an order. A new one then comes last.
   expect(arrange(rows).map(source => source.handle)).toEqual(['a', 'c', 'b'])
   expect(moved(rows, 'x:b', 'x:a')).toEqual(['x:b', 'x:a', 'x:c'])
   expect(moved(rows, 'x:a')).toEqual(['x:c', 'x:b', 'x:a'])
   const placed = rows.map(source => ({ ...source, position: { a: 1, b: 0 }[source.handle!] }))
-  expect(arrange(placed).map(source => source.handle)).toEqual(['c', 'b', 'a'])
+  expect(arrange(placed).map(source => source.handle)).toEqual(['b', 'a', 'c'])
+  // Neither new posts nor the end of another subscription moves anything, also not what has no place yet.
+  const some = (latest: number[]) => rows.map((source, i) => ({ ...source, added: i, latest: latest[i], position: source.handle === 'c' ? 2 : null }))
+  for (const latest of [[1, 2, 3], [9, 1, 5], [1, 9, 5]]) {
+    expect(arrange(some(latest)).map(source => source.handle)).toEqual(['c', 'a', 'b'])
+    expect(arrange(some(latest).filter(source => source.handle !== 'a')).map(source => source.handle)).toEqual(['c', 'b'])
+  }
 })
 
 it('asks GPT only about posts that need it, and takes over nothing else', () => {
@@ -174,7 +185,7 @@ function fakeStore(saved?: Following) {
 
 const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
 const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
-function mount(saved?: Following, signedIn = true) {
+function mount(saved?: Following, signedIn = true, widen?: (by: number) => Promise<void>) {
   let emit!: (event: AiEvent) => void
   const store = fakeStore(saved)
   vi.spyOn(xStore, 'enabled').mockReturnValue(true)
@@ -224,7 +235,7 @@ function mount(saved?: Following, signedIn = true) {
   let reader!: Reader
   dispose = render(() => {
     reader = createReader(createAiSession())
-    return createComponent(ReaderPanel, { reader, back() {}, open, save, noteFolder, openNote })
+    return createComponent(ReaderPanel, { reader, back() {}, open, save, noteFolder, openNote, widen })
   }, host)
   const press = (label: string, root: ParentNode = host) => {
     const button = [...root.querySelectorAll('button')].find(node => node.textContent!.trim().startsWith(label))
@@ -297,7 +308,7 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   submit('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
   expect(feed).toHaveBeenLastCalledWith('https://blog.example/', true, undefined)
-  press('＋ 添加订阅')
+  press('添加订阅')
   submit('@Strong')
   await vi.waitFor(() => expect(reader().sources().map(source => [source.id, source.name, source.page])).toEqual([[blog, '某博客', 'https://blog.example/'], ['x:strong', 'Name Strong', 'https://x.com/Strong']]))
   expect(timeline).toHaveBeenCalledWith('Strong')
@@ -627,6 +638,34 @@ it('shows what others answered below the topic of a forum', async () => {
   expect(save).toHaveBeenCalledWith(1, { ...comments, read: Date.now() })
   const text = withComments({ text: '问题' } as Post, { ...comments, read: 1 }).text
   expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
+})
+
+it('makes room for the article beside the list when there are only two columns', async () => {
+  const widen = vi.fn(async (_by: number) => {})
+  const { host, reader, feed } = mount(undefined, true, widen)
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  feed.mockResolvedValueOnce({ url: blog, title: 'Blog', site: null, posts: [{ key: 'a', url: 'https://a.example/a', title: 'A', text: '正文'.repeat(200), at: now, data: {} }] })
+  await reader().subscribe('blog.example')
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
+  const panel = host.querySelector<HTMLElement>('.reader')!
+  const pane = host.querySelector<HTMLElement>('.reader-reading')!
+  vi.spyOn(host.querySelector('.reader-posts')!, 'getBoundingClientRect').mockReturnValue({ width: 446 } as DOMRect)
+  const click = () => afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  // Three columns have room already.
+  click()
+  expect(widen).not.toHaveBeenCalled()
+  pane.style.display = 'none'
+  const grown = Promise.withResolvers<void>()
+  widen.mockReturnValueOnce(grown.promise)
+  click()
+  expect(widen).toHaveBeenCalledWith(580)
+  // The list neither gives way nor changes its width while the window grows.
+  expect(panel.hasAttribute('data-reading')).toBe(false)
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
+  pane.style.display = ''
+  grown.resolve()
+  await vi.waitFor(() => expect(panel.hasAttribute('data-reading')).toBe(true))
+  expect(host.querySelector<HTMLElement>('.reader-columns')!.style.getPropertyValue('--reader-entries')).toBe('446px')
 })
 
 it('makes the columns wider and remembers it', async () => {

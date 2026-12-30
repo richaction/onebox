@@ -28,7 +28,10 @@ mod thumbnail;
 mod subtitles;
 mod web_preview;
 mod web_page;
+#[cfg(target_os = "macos")]
+mod web_search_menu;
 mod window_drag;
+mod window_height;
 mod workspace;
 mod workspace_links;
 
@@ -185,6 +188,8 @@ pub fn run() {
         .manage(staging::Staging::default())
         .setup(|app| {
             attachments::tidy_unfinished(app.handle());
+            #[cfg(target_os = "macos")]
+            web_search_menu::install();
             Ok(())
         })
         .plugin(tauri_plugin_fs::init())
@@ -193,6 +198,7 @@ pub fn run() {
             title_bar_button_center,
             place_window,
             window_drag::arm_window_drag,
+            window_height::glide_window,
             set_menu_locale,
             research::research_page,
             web_page::daily_news_feed,
@@ -292,6 +298,7 @@ pub fn run() {
             browser::site_results,
             browser::site_detail,
             browser::zhihu_topic,
+            browser::forget_zhihu,
             browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,

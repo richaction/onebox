@@ -191,11 +191,20 @@ pub(crate) fn read_article(href: &str) -> Result<(String, String), String> {
     Ok((page_text(&format!("<article>{content}</article>")).1, slim(&content, &url)))
 }
 
+/// What a site puts below every article: its account to follow, a request for donations, who the author is.
+fn repeated(url: &Url) -> Option<&'static str> {
+    match url.host_str()?.trim_start_matches("www.") {
+        "iplaysoft.com" => Some(".post_wechat_qr, .donate, .entry-author"),
+        _ => None,
+    }
+}
+
 /// The HTML of the story alone, found like the reader view of a browser does it: by where the text is, not by
 /// names for menus and footers. Nothing when the page has no text without its scripts.
 fn story(html: &str, url: &Url) -> Option<String> {
     let doc = Document::from(html);
     doc.select("script, style, noscript, template").remove();
+    if let Some(same) = repeated(url) { doc.select(same).remove() }
     let named = doc.select("#js_content");
     if named.exists() { return Some(named.html().to_string()) }
     let readable = |text: &str| {
@@ -399,6 +408,18 @@ impl PageText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaves_out_what_a_site_repeats_below_every_article() {
+        let said = "这款软件的介绍，说明它能做什么、怎么用，以及值不值得装。".repeat(12);
+        let page = format!(r#"<html><body><div class="entry"><div class="entry-content"><p>{said}</p><p>{said}</p></div><div class="post_wechat_qr"><p>关注微信公众号，获取最新软件推送</p></div>
+            <div class="entry-author"><span>网站创始人。</span><div>本来名字很酷，但很无辜地被叫成小X，瞬间被萌化了，各种控，各种宅。</div><div>本文作者</div></div></div></body></html>"#);
+        let read = |address: &str| story(&page, &Url::parse(address).unwrap()).unwrap();
+        let own = read("https://www.iplaysoft.com/p/showcal");
+        assert!(own.contains("这款软件的介绍") && !own.contains("公众号") && !own.contains("创始人") && !own.contains("本文作者"));
+        // Other sites may mean something else by the same names.
+        assert!(repeated(&Url::parse("https://blog.example/a").unwrap()).is_none());
+    }
 
     #[test]
     fn keeps_article_figures_and_video_links_without_fetching_embeds() {
