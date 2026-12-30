@@ -178,8 +178,7 @@ function Answer(props: { comment: Comment; to?: string; open: (url: string) => v
     <div>
       <p class="reader-comment-by"><b>{props.comment.name || t('Zhihu user')}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
-        <Show when={props.comment.likes}>{likes => <span>{t(props.comment.url ? '{0} upvotes' : '{0} likes', number(likes()))}</span>}</Show>
-        <Show when={props.comment.url}>{url => <a class="daily-source" href={url()} onClick={event => { event.preventDefault(); props.open(url()) }}>{t('Original answer')} ↗</a>}</Show></p>
+        <Show when={props.comment.likes}>{likes => <span>{t(props.comment.url ? '{0} upvotes' : '{0} likes', number(likes()))}</span>}</Show></p>
       <div class="reader-prose" ref={page} />
     </div>
   </li>
@@ -248,25 +247,19 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     return () => { current = false }
   })
   const question = () => isQuestion(post().url)
+  const [issue, setIssue] = createSignal('')
   // Whoever goes through the list quickly does not visit every question.
   createEffect(() => post().id, () => {
-    if (!untrack(question) || untrack(post).whole) return
-    const timer = setTimeout(() => void reader.question(untrack(post)), 700)
-    return () => clearTimeout(timer)
+    setIssue('')
+    if (!untrack(question)) return
+    let current = true
+    const timer = setTimeout(() => {
+      reader.question(untrack(post)).then(found => { if (current && found) setComments(found) }, error => {
+        if (current) setIssue(error instanceof Error && error.message === 'site-blocked' ? t('Zhihu does not let visitors read just now. The answers appear here when you open this again later.') : t('The answers could not be read. They appear here when you open this again.'))
+      })
+    }, 700)
+    return () => { current = false; clearTimeout(timer) }
   })
-  const [issue, setIssue] = createSignal<{ id: number; text: string }>()
-  async function answers() {
-    const { id, url } = post()
-    setIssue(undefined)
-    try {
-      const found = await reader.answers({ id, url })
-      if (!found || untrack(post).id !== id) return
-      if (found.rows.length) setComments(found)
-      else setIssue({ id, text: t('Nobody has answered yet.') })
-    } catch (error) {
-      setIssue({ id, text: error instanceof Error && error.message === 'site-blocked' ? t('Zhihu does not let visitors read just now. Try again later.') : t('The answers could not be read. Try again.') })
-    }
-  }
   return <article class="reader-page" data-post={post().id}>
     <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
       <Show when={heads().length > 1}><nav aria-label={t('Contents')}><For each={heads()}>{(head, index) =>
@@ -274,7 +267,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
       <Show when={progress() !== undefined}><small>{progress()}%</small></Show>
     </div></aside></Show>
     <header>
-      <h1>{titleOf(post())}</h1>
+      <h1><Show when={question()} fallback={titleOf(post())}><a href={post().url} title={post().url} onClick={link}>{titleOf(post())}</a></Show></h1>
       <p>
         <Show when={props.source}>{source => <button type="button" onClick={() => props.show(source().id)}><Icon source={source()} />{source().name}</button>}</Show>
         <Show when={post().data.author}>{author => <span><Glyph name="person" />{author()}</span>}</Show>
@@ -294,11 +287,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
     <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
-    <Show when={question()}><p class="reader-whole reader-ask">
-      <button type="button" class="ob-button" disabled={reader.answering().has(post().id)} onClick={() => void answers()}>
-        {reader.answering().has(post().id) ? t('Reading the top answers…') : comments()?.rows.length ? t('Read the answers again') : t('Get top answers')}</button>
-      <a href={post().url} onClick={link}>{t('View question')} ↗</a>
-      <Show when={issue()?.id === post().id && issue()}>{found => <span role="status">{found().text}</span>}</Show></p></Show>
+    <Show when={issue()}><p class="reader-end" role="status">{issue()}</p></Show>
     <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
 }

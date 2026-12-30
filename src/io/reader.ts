@@ -77,23 +77,31 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [changes, setChanges] = createSignal(0)
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
-  /** Questions whose answers are being fetched. */
-  const [answering, setAnswering] = createSignal<ReadonlySet<number>>(new Set())
-  /** Answers that came along with a question, until they are asked for. */
-  const held = new Map<number, Comments>()
   const visits = new Map<number, Promise<Comments>>()
   let refused = 0
-  /** Reads the page of a question once: the description as it is laid out, and the answers. */
+  /** Reads the page of a question: the description as it is laid out, and the top answers. */
   function visitQuestion({ id, url }: Pick<Post, 'id' | 'url'>) {
     const going = visits.get(id)
     if (going) return going
-    const visit = readerSource.question(url).then(async ({ detail, replies }) => {
-      if (detail) {
-        await readerStore.full(id, detail.text, detail.html).catch(() => {})
-        changed()
+    const visit = (async () => {
+      setFetching(ids => new Set([...ids, id]))
+      flush()
+      try {
+        const blocked = (error: unknown) => error instanceof Error && error.message === 'site-blocked'
+        // A page that did not load gets a second chance, a refusal does not.
+        const { detail, replies } = await readerSource.question(url).catch(error => { if (blocked(error)) { refused = Date.now(); throw error } return readerSource.question(url) })
+        const answers = answersOf(replies, Date.now())
+        await readerStore.saveComments(id, answers).catch(() => {})
+        if (detail) {
+          await readerStore.full(id, detail.text, detail.html).catch(() => {})
+          changed()
+        }
+        return answers
+      } finally {
+        visits.delete(id)
+        if (!disposed) { setFetching(ids => without(ids, id)); flush() }
       }
-      return answersOf(replies, Date.now())
-    }).catch(error => { refused = Date.now(); throw error }).finally(() => { visits.delete(id) })
+    })()
     visits.set(id, visit)
     return visit
   }
@@ -312,7 +320,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     posts: readerStore.posts,
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
-    fetching, closed, answering,
+    fetching, closed,
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
     /** What others answered to a topic of a forum: at once what is stored, and what is new when that is some minutes old. */
@@ -321,7 +329,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (!question && !isTopic(post.url)) return
       const known = await readerStore.comments(post.id).catch(() => null)
       if (known) show(known)
-      // Answers on Zhihu are only fetched when the reader asks for them.
+      // Its own page is read by `question`.
       if (question) return
       if (known && Date.now() - known.read < 10 * 60000) return
       const read = await readerSource.comments(post.url)
@@ -331,26 +339,14 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       show(comments)
       await readerStore.saveComments(post.id, comments).catch(() => {})
     },
-    /** Gets the description of a question as it is laid out, which the hot list gives as one long line. */
-    async question(post: Post) {
-      // After a refusal the plain description has to do for a while.
-      if (!isQuestion(post.url) || post.whole || held.has(post.id) || Date.now() - refused < 10 * 60000) return
-      setFetching(ids => new Set([...ids, post.id]))
-      flush()
-      try { held.set(post.id, await visitQuestion(post)) } catch { /* The description is there without its layout. */ }
-      finally { if (!disposed) { setFetching(ids => without(ids, post.id)); flush() } }
-    },
-    /** Fetches the top answers to a question. Resolves to nothing while they are on their way already. */
-    async answers(post: Pick<Post, 'id' | 'url'>) {
-      if (untrack(answering).has(post.id)) return
-      setAnswering(ids => new Set([...ids, post.id]))
-      flush()
-      try {
-        const answers = held.get(post.id) ?? await visitQuestion(post)
-        held.delete(post.id)
-        if (answers.rows.length) await readerStore.saveComments(post.id, answers).catch(() => {})
-        return answers
-      } finally { if (!disposed) { setAnswering(ids => without(ids, post.id)); flush() } }
+    /** Reads a question from its own page, once. Resolves to its answers, or to nothing when all of it is here. */
+    async question(post: Pick<Post, 'id' | 'url' | 'whole'>) {
+      if (!isQuestion(post.url)) return
+      const known = await readerStore.comments(post.id).catch(() => null)
+      // Somebody may have answered meanwhile where nobody had.
+      if (post.whole && known?.layout && (known.rows.length || Date.now() - known.read < 30 * 60000)) return
+      if (Date.now() - refused < 2 * 60000) throw new Error('site-blocked')
+      return visitQuestion(post)
     },
     /** Throws a post away for good, or brings it back. */
     async discard(id: number, gone = true) {

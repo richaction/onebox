@@ -174,16 +174,18 @@ export type Comment = { number: number; name: string; avatar?: string | null; at
   /** Where it is, when it has a page of its own. */
   url?: string }
 /** `total` can be more than were read, `read` is when. */
-export type Comments = { total: number; rows: Comment[]; read: number }
+export type Comments = { total: number; rows: Comment[]; read: number
+  /** Answers that were read with their layout. The first ones were plain text. */
+  layout?: boolean }
 /** Whether an address is a topic of a Discourse forum, such as LINUX DO. */
 export const isTopic = (url: string) => /^https?:\/\/[^/]+(?:\/[^/]+)*\/t\/(?:[^/]+\/)?\d{1,11}(?:[/?#]|$)/.test(url)
 
-/** Whether an address is a question on Zhihu. Its description is all there is to read, and the answers are fetched on request. */
+/** Whether an address is a question on Zhihu. Its description and top answers are read from its own page. */
 export const isQuestion = (url: string) => !!newsProviders.zhihu(url)
 /** Answers to a question in the shape of comments, the most liked first. */
 export function answersOf(replies: readonly Reply[], read: number): Comments {
   const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  return { total: replies.length, read, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, avatar: reply.avatar, at: reply.at ?? '', likes: reply.votes ?? 0, url: reply.url,
+  return { total: replies.length, read, layout: true, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, avatar: reply.avatar, at: reply.at ?? '', likes: reply.votes ?? 0, url: reply.url,
     html: reply.html || reply.text.split(/\n+/).filter(line => line.trim()).map(line => `<p>${escaped(line)}</p>`).join('') })) }
 }
 const hotLists = /^rsshub:\/\/zhihu\/hot$/

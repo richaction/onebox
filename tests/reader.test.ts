@@ -640,68 +640,57 @@ it('shows what others answered below the topic of a forum', async () => {
   expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
 })
 
-it('shows a question of the hot list by its description, and fetches its top answers only when asked', async () => {
+it('reads a question of the hot list from its own page, laid out and with its top answers', async () => {
   const { host, reader, feed } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   const hot = 'rsshub://zhihu/hot'
-  const question = (id: number, text: string, at: number) => ({ key: String(id), url: 'https://www.zhihu.com/question/' + id, title: 'Question ' + id, text, html: text && `<p>${text}</p>`, at, data: {} })
+  const question = (id: number, at: number) => ({ key: String(id), url: 'https://www.zhihu.com/question/' + id, title: 'Question ' + id, text: '一 二', html: '<p>一 二</p>', at, data: {} })
   // The first in the list is the oldest question.
-  feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [question(1, '问题描述', now - 3000 * 86400000), question(2, '', now)] })
+  feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [question(1, now - 3000 * 86400000), question(2, now), question(3, now)] })
+  const answer = (id: number) => 'https://www.zhihu.com/question/1/answer/' + id
+  const laidOut = { detail: { text: '一\n二', html: '<p>一<br><br>二</p><figure><img src="https://pic1.zhimg.com/a.jpg"></figure>' },
+    replies: [{ author: '甲', text: '重点', html: '<p><b>重点</b></p><ul><li>其一</li></ul><figure><img src="https://pic1.zhimg.com/b.jpg"></figure>', at: new Date(now).toISOString(), avatar: 'https://pic1.zhimg.com/c.jpg', url: answer(7), votes: 1234 },
+      { author: '乙', text: '第一段\n\n<b>第二段', url: answer(8) }] }
   const article = vi.spyOn(readerSource, 'article')
-  const reply = { author: '甲', text: '第一段\n\n<b>第二段', url: 'https://www.zhihu.com/question/1/answer/7', votes: 1234 }
-  const answers = vi.spyOn(readerSource, 'question').mockResolvedValue({ replies: [reply] })
-  const save = vi.spyOn(readerStore, 'saveComments')
+  // One page that does not load is tried again at once.
+  const visit = vi.spyOn(readerSource, 'question').mockRejectedValueOnce(new Error('Topic page unavailable')).mockResolvedValue(laidOut)
+  const kept = new Map<number, unknown>()
+  vi.spyOn(readerStore, 'saveComments').mockImplementation(async (id, comments) => { kept.set(id, comments) })
+  vi.spyOn(readerStore, 'comments').mockImplementation(async id => (kept.get(id) ?? null) as never)
   await reader().subscribe(hot)
-  await vi.waitFor(() => expect([...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)).toEqual(['Question 1', 'Question 2']))
-  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
-  await vi.waitFor(() => expect(host.querySelector('.reader-page > .reader-prose')!.textContent).toBe('问题描述'))
-  const ask = () => host.querySelector<HTMLButtonElement>('.reader-ask button')!
-  expect(ask().textContent).toBe('看高赞回答')
-  expect(answers).not.toHaveBeenCalled()
-  // The page of a question is no article.
-  expect(article).not.toHaveBeenCalled()
-  answers.mockRejectedValueOnce(new Error('site-blocked'))
-  afterUiEvent(() => ask().click())
-  await vi.waitFor(() => expect(host.querySelector('.reader-ask [role=status]')?.textContent).toContain('暂时不让访客读取'))
-  afterUiEvent(() => ask().click())
-  await vi.waitFor(() => expect(host.querySelectorAll('.reader-comments li')).toHaveLength(1))
-  expect(host.querySelector('.reader-ask [role=status]')).toBeNull()
-  expect(host.querySelector('.reader-comments h2')!.textContent).toBe('高赞回答 1')
-  expect(host.querySelector('.reader-comment-by')!.textContent).toMatch(/甲1,234 赞同看原回答/)
-  expect([...host.querySelectorAll('.reader-comments .reader-prose p')].map(line => line.textContent)).toEqual(['第一段', '<b>第二段'])
-  expect(save).toHaveBeenCalledOnce()
-  expect(ask().textContent).toBe('重新读取')
-  // Another question starts without them.
-  afterUiEvent(() => host.querySelectorAll<HTMLElement>('.reader-entry')[1].click())
-  await vi.waitFor(() => expect(host.querySelector('.reader-comments')).toBeNull())
-  expect(ask().textContent).toBe('看高赞回答')
-  expect(answers).toHaveBeenCalledTimes(2)
-})
-
-it('lays out a question and its answers as their authors did, with one visit for both', async () => {
-  const { host, reader, feed } = mount()
-  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
-  const hot = 'rsshub://zhihu/hot'
-  feed.mockResolvedValueOnce({ url: hot, title: '知乎热榜', site: null, posts: [{ key: '1', url: 'https://www.zhihu.com/question/1', title: 'Question', text: '一 二', html: '<p>一 二</p>', at: now, data: {} }] })
-  const visit = vi.spyOn(readerSource, 'question').mockResolvedValue({ detail: { text: '一\n二', html: '<p>一<br><br>二</p><figure><img src="https://pic1.zhimg.com/a.jpg"></figure>' },
-    replies: [{ author: '甲', text: '重点', html: '<p><b>重点</b></p><ul><li>其一</li></ul><figure><img src="https://pic1.zhimg.com/b.jpg"></figure>', at: new Date(now).toISOString(), avatar: 'https://pic1.zhimg.com/c.jpg', url: 'https://www.zhihu.com/question/1/answer/7', votes: 5 }] })
-  await reader().subscribe(hot)
-  await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
-  afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
+  await vi.waitFor(() => expect([...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)).toEqual(['Question 1', 'Question 2', 'Question 3']))
+  const choose = (at: number) => afterUiEvent(() => host.querySelectorAll<HTMLElement>('.reader-entry')[at].click())
+  // Passing over a question does not visit it.
+  choose(1)
+  choose(0)
+  expect(visit).not.toHaveBeenCalled()
   const text = () => host.querySelector('.reader-page > .reader-prose')!
-  await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy(), 3000)
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
+  await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
+  expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
-  // The answers came along, but wait for the reader.
-  expect(host.querySelector('.reader-comments')).toBeNull()
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.reader-ask button')!.click())
-  await vi.waitFor(() => expect(host.querySelector('.reader-answers .reader-prose li')?.textContent).toBe('其一'))
+  expect(host.querySelector('.reader-comments h2')!.textContent).toBe('高赞回答 2')
+  expect(host.querySelector('.reader-comment-by')!.textContent).toMatch(/甲.*1,234 赞同$/)
+  expect(host.querySelector('.reader-answers .reader-prose li')!.textContent).toBe('其一')
   expect(host.querySelector('.reader-answers .reader-prose b')!.textContent).toBe('重点')
-  expect(host.querySelector('.reader-answers .reader-prose figure img')).toBeTruthy()
   expect(host.querySelector<HTMLImageElement>('.reader-answers .reader-icon img')!.src).toBe('https://pic1.zhimg.com/c.jpg')
-  expect(visit).toHaveBeenCalledOnce()
-  // Again means anew.
-  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.reader-ask button')!.click())
-  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(2))
+  expect([...host.querySelectorAll('.reader-answers > ol > li:last-child .reader-prose p')].map(line => line.textContent)).toEqual(['第一段', '<b>第二段'])
+  // The title is the way to the original, and nothing has to be pressed.
+  expect(host.querySelector<HTMLAnchorElement>('.reader-page h1 a')!.href).toBe('https://www.zhihu.com/question/1')
+  expect(host.querySelector('.reader-page > .reader-whole, .reader-comments a, .reader-comments button')).toBeNull()
+  expect(article).not.toHaveBeenCalled()
+  // Another one is refused. That is said, and the next opening tries again.
+  visit.mockRejectedValueOnce(new Error('site-blocked'))
+  choose(1)
+  expect(host.querySelector('.reader-comments')).toBeNull()
+  await vi.waitFor(() => expect(host.querySelector('.reader-end[role=status]')?.textContent).toContain('暂时不让访客读取'), 3000)
+  expect(visit).toHaveBeenCalledTimes(3)
+  // What was read stays, without another visit.
+  choose(0)
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2))
+  await new Promise(resolve => setTimeout(resolve, 900))
+  expect(visit).toHaveBeenCalledTimes(3)
+  expect(host.querySelector('.reader-end[role=status]')).toBeNull()
 })
 
 it('makes room for the article beside the list when there are only two columns', async () => {
