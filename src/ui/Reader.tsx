@@ -311,7 +311,8 @@ function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number
       </>}</Show>
     </section></Show>
     <div class="reader-prose" ref={page} />
-    <Show when={reading() || pending()}><div class="daily-expected" role="status" aria-label={t('Reading the article…')}><i /><i /><i /><i /></div></Show>
+    <Show when={reading() || pending()}><div role="status"><p class="reader-loading"><i class="reader-spin" />{question() ? t('Loading the question and its answers…') : t('Reading the article…')}</p>
+      <div class="daily-expected" aria-hidden="true"><i /><i /><i /><i /></div></div></Show>
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>

@@ -90,7 +90,7 @@
 .reader-entry small i { flex: none; font-style: normal; }
 .reader-entry strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 14.5px; font-weight: 600; line-height: 1.42; }
 /* Read titles step back a little, The weight stays, so that no line breaks anew. */
-.reader-entry[data-read]:not([aria-current]) strong { color: color-mix(in srgb, var(--ob-text) 72%, transparent); }
+.reader-entry[data-read] strong { color: color-mix(in srgb, var(--ob-text) 52%, transparent); }
 /* One height for all, and one shape for each source, see pictureShape.ts. */
 .reader-entry > img { flex: none; box-sizing: border-box; width: calc(48px * var(--shape, 1.333)); height: 48px; border-radius: 8px; object-fit: cover; background: var(--ob-bg-hover); }
 .reader-entry > img[hidden] { display: none; }
@@ -159,7 +159,7 @@
 .reader-prose blockquote > * + * { margin-top: .5em; }
 .reader-prose blockquote > p { margin-bottom: .5em; }
 .reader-prose :is(blockquote, details, td, th, li) > :last-child { margin-bottom: 0; }
-.reader-prose hr { height: 1px; margin: 2.4em 0; border: 0; background: var(--ob-border); }
+.reader-prose hr { height: 1px; margin: 1.6em 0; border: 0; background: var(--ob-border); }
 .reader-prose figure { margin-block: calc(var(--ob-paragraph-inset) * 2.4); text-align: center; }
 .reader-prose :is(img, video) { max-width: 100%; height: auto; border-radius: 8px; }
 .reader-prose figure :is(img, video) { display: block; max-height: 78vh; margin: 0 auto; }
@@ -239,8 +239,8 @@
 /* The list of comments around them must not make theirs lists of the second level. */
 .reader-comments .reader-prose > ul { list-style-type: disc; }
 /* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them does not matter. */
-.reader-answers { margin-top: 44px; padding-top: 0; }
-.reader-answers > ol > li { display: block; padding: 36px 0; content-visibility: visible; scroll-margin-top: 8px; }
+.reader-answers { margin-top: 26px; padding-top: 0; }
+.reader-answers > ol > li { display: block; padding: 24px 0; content-visibility: visible; scroll-margin-top: 8px; }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
 /* Their headings stand below the title of the question. */
 .reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }
@@ -252,6 +252,7 @@
 .reader-spin { flex: none; box-sizing: border-box; width: 12px; height: 12px; border: 1.5px solid var(--ob-border); border-top-color: var(--ob-text-secondary); border-radius: 50%; }
 @keyframes reader-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .reader-tool[aria-busy=true] svg, .reader-spin { animation-duration: 2.400s; } }
+.reader-loading { display: flex; align-items: center; gap: 8px; margin: 4px 0 16px; font-size: 14px; color: var(--ob-text-secondary); }
 .reader-outcome { font-size: 12px; color: var(--ob-text-secondary); white-space: nowrap; }
 .reader .reader-refresh[aria-busy=true] { opacity: 1; }
 /* Over the top of the list, without moving what is being read. */

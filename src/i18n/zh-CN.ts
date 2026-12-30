@@ -1226,6 +1226,7 @@ export const zhCN = {
   'New': '新',
   'The article could not be read here. Open the original.': '这里读不到全文，请打开原文。',
   'Reading the article…': '正在读取全文…',
+  'Loading the question and its answers…': '正在加载问题和回答…',
   'Read the whole article': '读取全文',
   'Try again': '重试',
   'Discussion': '讨论',

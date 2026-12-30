@@ -670,7 +670,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
   // The description of the feed has no layout. It does not flash up before the right one.
   await new Promise(resolve => setTimeout(resolve, 50))
   expect(text().textContent).toBe('')
-  expect(host.querySelector('.reader-page > .daily-expected')).toBeTruthy()
+  expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载问题和回答…')
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
@@ -692,7 +692,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await vi.waitFor(() => expect(host.querySelector('.reader-end[role=status]')?.textContent).toContain('暂时不让访客读取'), 3000)
   // Then the plain description has to do.
   await vi.waitFor(() => expect(text().textContent).toBe('一 二'))
-  expect(host.querySelector('.reader-page > .daily-expected')).toBeNull()
+  expect(host.querySelector('.reader-loading')).toBeNull()
   expect(visit).toHaveBeenCalledTimes(3)
   // What was read stays, without another visit.
   choose(0)
