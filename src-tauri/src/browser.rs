@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Url};
 
 const EVENT: &str = "onebox-browser";
+/// The same for a local HTML file that runs in its preview.
+const LOCAL_EVENT: &str = "onebox-local-page";
 /// Keeps the side browser's cookies and storage apart from the app's own web view (macOS 14+).
 #[cfg(target_os = "macos")]
 const DATA_STORE: [u8; 16] = *b"onebox-browser-1";
@@ -50,8 +52,16 @@ fn hand_to_system(url: &Url) {
     });
 }
 
-fn emit(app: &AppHandle, event: BrowserEvent) {
-    let _ = app.emit_to("main", EVENT, event);
+fn emit(app: &AppHandle, local: bool, event: BrowserEvent) {
+    let _ = app.emit_to("main", if local { LOCAL_EVENT } else { EVENT }, event);
+}
+
+/// An HTML file to run, and the folder it may load its scripts, styles and pictures from.
+fn local_page(path: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    let file = std::fs::canonicalize(path).map_err(|_| "找不到这个文件。".to_string())?;
+    let html = file.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| ["html", "htm", "xhtml"].contains(&kind.to_ascii_lowercase().as_str()));
+    let folder = file.parent().map(std::path::Path::to_path_buf).filter(|_| html && file.is_file()).ok_or("只能运行 HTML 文件。")?;
+    Ok((file, folder))
 }
 
 /// Onebox's own page address: the side browser must never load it.
@@ -62,6 +72,7 @@ fn own_origin(app: &AppHandle) -> Url {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{emit, hand_to_system, web_address, Bounds, BrowserEvent, DATA_STORE};
+    use std::path::PathBuf;
     use block2::DynBlock;
     use objc2::{
         define_class, msg_send, rc::Retained, runtime::{AnyClass, ProtocolObject}, sel, ClassType, DefinedClass,
@@ -71,7 +82,7 @@ mod platform {
     use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, NSUUID};
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-        WKNavigationResponsePolicy, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataRecord, WKWebsiteDataStore,
+        WKNavigationResponsePolicy, WKNavigationType, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataRecord, WKWebsiteDataStore,
         WKAudiovisualMediaTypes, WKUserScript, WKUserScriptInjectionTime, WKWindowFeatures,
     };
     use std::cell::RefCell;
@@ -98,12 +109,16 @@ mod platform {
         static VISITOR: RefCell<Option<Retained<WKWebsiteDataStore>>> = const { RefCell::new(None) };
         static LOGIN: RefCell<Option<View>> = const { RefCell::new(None) };
         static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
+        // A local HTML file that runs in its preview. Gone with the preview, and all it stored with it.
+        static LOCAL: RefCell<Option<View>> = const { RefCell::new(None) };
     }
 
     struct Ivars {
         app: AppHandle,
         own: Url,
         search_host: Option<String>,
+        /// Of a local file that runs: the folder it may use.
+        folder: Option<PathBuf>,
     }
 
     fn url_of(url: Option<Retained<NSURL>>) -> Option<Url> {
@@ -141,6 +156,21 @@ mod platform {
                         return;
                     }
                 }
+                if let Some(folder) = &self.ivars().folder {
+                    // Nobody vouches for this page. It stays in its place, opens no apps, and only a link that
+                    // was clicked leads to the web, in the default browser.
+                    let frame = unsafe { action.targetFrame() };
+                    let whole = frame.is_none_or(|frame| unsafe { frame.isMainFrame() });
+                    let web = web_address(&url, &self.ivars().own);
+                    let allowed = match url.scheme() {
+                        "about" | "blob" | "data" => !whole || url.scheme() == "about",
+                        "file" => url.to_file_path().is_ok_and(|path| path.starts_with(folder)),
+                        _ => web && !whole,
+                    };
+                    if whole && web && unsafe { action.navigationType() } == WKNavigationType::LinkActivated { hand_to_system(&url) }
+                    decide.call((if allowed { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel },));
+                    return;
+                }
                 if matches!(url.scheme(), "about" | "blob" | "data") {
                     decide.call((WKNavigationActionPolicy::Allow,));
                 } else if web_address(&url, &self.ivars().own) {
@@ -166,7 +196,7 @@ mod platform {
                     decide.call((WKNavigationResponsePolicy::Allow,));
                 } else {
                     if let Some(url) = url_of(unsafe { response.response().URL() }) {
-                        if self.ivars().search_host.is_none() { hand_to_system(&url); }
+                        if self.ivars().search_host.is_none() && self.ivars().folder.is_none() { hand_to_system(&url); }
                     }
                     decide.call((WKNavigationResponsePolicy::Cancel,));
                 }
@@ -176,7 +206,7 @@ mod platform {
             fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
                 if self.ivars().search_host.is_some() { return; }
                 if let Some(url) = url_of(unsafe { web.URL() }) {
-                    emit(&self.ivars().app, BrowserEvent::Loading { url: url.to_string() });
+                    emit(&self.ivars().app, self.ivars().folder.is_some(), BrowserEvent::Loading { url: url.to_string() });
                 }
             }
 
@@ -199,7 +229,7 @@ mod platform {
         unsafe impl WKUIDelegate for Delegate {
             #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
             fn create(&self, web: &WKWebView, _configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> *mut WKWebView {
-                if self.ivars().search_host.is_some() { return std::ptr::null_mut(); }
+                if self.ivars().search_host.is_some() || self.ivars().folder.is_some() { return std::ptr::null_mut(); }
                 // window.open() and target=_blank: load here instead of opening a window.
                 if let Some(url) = url_of(unsafe { action.request().URL() }) {
                     if web_address(&url, &self.ivars().own) {
@@ -213,20 +243,20 @@ mod platform {
     );
 
     impl Delegate {
-        fn new(mtm: MainThreadMarker, app: AppHandle, own: Url, search_host: Option<String>) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(Ivars { app, own, search_host });
+        fn new(mtm: MainThreadMarker, app: AppHandle, own: Url, search_host: Option<String>, folder: Option<PathBuf>) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(Ivars { app, own, search_host, folder });
             unsafe { msg_send![super(this), init] }
         }
 
         /// Loading stopped (finished or failed): report where the page is and its title.
         fn settle(&self, web: &WKWebView) {
             if self.ivars().search_host.is_some() { return; }
-            let app = &self.ivars().app;
+            let (app, local) = (&self.ivars().app, self.ivars().folder.is_some());
             if let Some(url) = url_of(unsafe { web.URL() }) {
-                emit(app, BrowserEvent::Loaded { url: url.to_string() });
+                emit(app, local, BrowserEvent::Loaded { url: url.to_string() });
             }
             if let Some(title) = unsafe { web.title() } {
-                emit(app, BrowserEvent::Title { title: title.to_string() });
+                emit(app, local, BrowserEvent::Title { title: title.to_string() });
             }
         }
     }
@@ -261,8 +291,11 @@ mod platform {
         NSRect::new(NSPoint::new(bounds.x, y), NSSize::new(bounds.width.max(1.0), bounds.height.max(1.0)))
     }
 
-    fn with_view<T>(f: impl FnOnce(&WKWebView) -> T) -> Option<T> {
-        VIEW.with(|view| view.borrow().as_ref().map(|view| f(&view.web)))
+    fn with_view<T>(f: impl FnOnce(&WKWebView) -> T) -> Option<T> { with_page(false, f) }
+
+    /// The page of the side browser, or the local one.
+    fn with_page<T>(local: bool, f: impl FnOnce(&WKWebView) -> T) -> Option<T> {
+        (if local { &LOCAL } else { &VIEW }).with(|view| view.borrow().as_ref().map(|view| f(&view.web)))
     }
 
     /// Hands keyboard focus back to the editor when the side browser had it.
@@ -348,7 +381,7 @@ mod platform {
                 unsafe { config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All) };
             }
             let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), rect, &config) };
-            let delegate = Delegate::new(mtm, app.clone(), super::own_origin(&app), url.host_str().map(String::from));
+            let delegate = Delegate::new(mtm, app.clone(), super::own_origin(&app), url.host_str().map(String::from), None);
             unsafe {
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -632,7 +665,7 @@ mod platform {
             let web = unsafe {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame(&content, bounds), &configuration)
             };
-            let delegate = Delegate::new(mtm, app.clone(), own, None);
+            let delegate = Delegate::new(mtm, app.clone(), own, None, None);
             unsafe {
                 web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -646,17 +679,17 @@ mod platform {
         .await?
     }
 
-    pub async fn bounds(app: &AppHandle, bounds: Bounds) -> Result<(), String> {
+    pub async fn bounds(app: &AppHandle, local: bool, bounds: Bounds) -> Result<(), String> {
         on_main(app, move |_| {
-            with_view(|web| if let Some(parent) = unsafe { web.superview() } { web.setFrame(frame(&parent, bounds)) });
+            with_page(local, |web| if let Some(parent) = unsafe { web.superview() } { web.setFrame(frame(&parent, bounds)) });
         })
         .await
     }
 
-    pub async fn visible(app: &AppHandle, visible: bool) -> Result<(), String> {
+    pub async fn visible(app: &AppHandle, local: bool, visible: bool) -> Result<(), String> {
         let app = app.clone();
         on_main(&app.clone(), move |_| {
-            with_view(|web| {
+            with_page(local, |web| {
                 if !visible {
                     release_focus(&app, web);
                 }
@@ -677,20 +710,47 @@ mod platform {
         on_main(app, |_| { with_view(|web| unsafe { web.reload() }); }).await
     }
 
-    pub async fn close(app: &AppHandle) -> Result<(), String> {
+    fn discard(app: &AppHandle, local: bool) {
+        let Some(view) = (if local { &LOCAL } else { &VIEW }).with(|view| view.borrow_mut().take()) else { return };
+        release_focus(app, &view.web);
+        unsafe {
+            view.web.stopLoading();
+            view.web.setNavigationDelegate(None);
+            view.web.setUIDelegate(None);
+        }
+        view.web.removeFromSuperview();
+    }
+
+    pub async fn close(app: &AppHandle, local: bool) -> Result<(), String> {
         let app = app.clone();
-        on_main(&app.clone(), move |_| {
-            if let Some(view) = VIEW.with(|view| view.borrow_mut().take()) {
-                release_focus(&app, &view.web);
-                unsafe {
-                    view.web.stopLoading();
-                    view.web.setNavigationDelegate(None);
-                    view.web.setUIDelegate(None);
-                }
-                view.web.removeFromSuperview();
+        on_main(&app.clone(), move |_| discard(&app, local)).await
+    }
+
+    /// Runs a local HTML file, with its scripts, in a view of its own: without the sign-ins of the side browser, and
+    /// with a storage that is gone afterwards. The system lets it load from its folder and the web, but not read files.
+    pub async fn run_local(app: &AppHandle, file: PathBuf, folder: PathBuf, bounds: Bounds, own: Url) -> Result<(), String> {
+        let app = app.clone();
+        on_main(&app.clone(), move |mtm| {
+            discard(&app, true);
+            let (content, editor) = editor_views(&app).ok_or("找不到编辑器窗口。")?;
+            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+            unsafe {
+                configuration.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+                configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             }
+            let web = unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame(&content, bounds), &configuration) };
+            let delegate = Delegate::new(mtm, app.clone(), own, None, Some(folder.clone()));
+            let address = |path: &PathBuf, directory: bool| NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&path.to_string_lossy()), directory);
+            unsafe {
+                web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+                web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            }
+            content.addSubview_positioned_relativeTo(&web, objc2_app_kit::NSWindowOrderingMode::Above, Some(&editor));
+            unsafe { web.loadFileURL_allowingReadAccessToURL(&address(&file, false), &address(&folder, true)) };
+            LOCAL.with(|view| *view.borrow_mut() = Some(View { web, _delegate: delegate, login: false }));
+            Ok(())
         })
-        .await
+        .await?
     }
 }
 
@@ -701,11 +761,12 @@ mod platform {
 
     const UNSUPPORTED: &str = "当前平台暂不支持侧栏浏览器。";
     pub async fn open(_: &AppHandle, _: Url, _: Bounds, _: Url) -> Result<(), String> { Err(UNSUPPORTED.into()) }
-    pub async fn bounds(_: &AppHandle, _: Bounds) -> Result<(), String> { Ok(()) }
-    pub async fn visible(_: &AppHandle, _: bool) -> Result<(), String> { Ok(()) }
+    pub async fn run_local(_: &AppHandle, _: std::path::PathBuf, _: std::path::PathBuf, _: Bounds, _: Url) -> Result<(), String> { Err(UNSUPPORTED.into()) }
+    pub async fn bounds(_: &AppHandle, _: bool, _: Bounds) -> Result<(), String> { Ok(()) }
+    pub async fn visible(_: &AppHandle, _: bool, _: bool) -> Result<(), String> { Ok(()) }
     pub async fn history(_: &AppHandle, _: i8) -> Result<(), String> { Ok(()) }
     pub async fn reload(_: &AppHandle) -> Result<(), String> { Ok(()) }
-    pub async fn close(_: &AppHandle) -> Result<(), String> { Ok(()) }
+    pub async fn close(_: &AppHandle, _: bool) -> Result<(), String> { Ok(()) }
 }
 
 #[tauri::command]
@@ -717,13 +778,13 @@ pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds) -> Result
 
 #[tauri::command]
 pub async fn browser_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String> {
-    platform::bounds(&app, bounds).await
+    platform::bounds(&app, false, bounds).await
 }
 
 /// Hidden, not destroyed: reopening keeps the page and its history.
 #[tauri::command]
 pub async fn browser_visible(app: AppHandle, visible: bool) -> Result<(), String> {
-    platform::visible(&app, visible).await
+    platform::visible(&app, false, visible).await
 }
 
 #[tauri::command]
@@ -739,7 +800,30 @@ pub async fn browser_reload(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn browser_close(app: AppHandle) -> Result<(), String> {
-    platform::close(&app).await
+    platform::close(&app, false).await
+}
+
+/// Runs a local HTML file in the place of its preview.
+#[tauri::command]
+pub async fn local_page_open(app: AppHandle, path: String, bounds: Bounds) -> Result<(), String> {
+    let (file, folder) = local_page(&path)?;
+    let own = own_origin(&app);
+    platform::run_local(&app, file, folder, bounds, own).await
+}
+
+#[tauri::command]
+pub async fn local_page_bounds(app: AppHandle, bounds: Bounds) -> Result<(), String> {
+    platform::bounds(&app, true, bounds).await
+}
+
+#[tauri::command]
+pub async fn local_page_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    platform::visible(&app, true, visible).await
+}
+
+#[tauri::command]
+pub async fn local_page_close(app: AppHandle) -> Result<(), String> {
+    platform::close(&app, true).await
 }
 
 #[tauri::command]
@@ -892,6 +976,17 @@ pub async fn site_search_frame(app: AppHandle, bounds: Option<Bounds>, site: Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_only_html_files_and_only_with_their_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for name in ["a.HTML", "note.md"] { std::fs::write(root.join(name), "x").unwrap() }
+        std::fs::create_dir(root.join("folder.html")).unwrap();
+        let run = |name: &str| super::local_page(root.join(name).to_str().unwrap());
+        assert_eq!(run("a.HTML").unwrap(), (root.join("a.HTML"), root.clone()));
+        for name in ["note.md", "folder.html", "missing.html"] { assert!(run(name).is_err(), "{name}") }
+    }
 
     #[test]
     fn keeps_pages_on_the_web_and_away_from_onebox() {

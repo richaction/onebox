@@ -2870,7 +2870,7 @@ export default function App() {
               </For>
             </div>
             <Show when={!openingEntry() && preview()}>
-              <FilePreview root={preview()?.workspaceRoot} entry={preview()} back={fileBackAction(preview()?.path)}
+              <FilePreview canRun={sideBrowserAvailable} root={preview()?.workspaceRoot} entry={preview()} back={fileBackAction(preview()?.path)}
                 titleEdit={preview() && preview()?.accessible !== false ? titleEdit(preview()!) : undefined}
                 onOpenExternal={(application) => {
                   const entry = preview()

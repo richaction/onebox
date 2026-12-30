@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
-import { browserAddress, sideBrowser, type BrowserBounds } from '../io/browser'
+import { browserAddress, sideBrowser } from '../io/browser'
+import { followPage, pageBounds } from './nativePage'
 import PanelDivider from './PanelDivider'
 import './browserPanel.css'
 
@@ -19,9 +20,6 @@ function Icon(props: { name: keyof typeof icons }) {
   return <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
     stroke-linecap="round" stroke-linejoin="round"><path d={icons[props.name]} /></svg>
 }
-
-/** App popups that may reach over the panel: menus, listboxes and popover cards. */
-const POPUPS = '.onebox-popup, [role="menu"], [role="listbox"]'
 
 /**
  * The side browser's chrome. The page itself is a native system web view that Rust lays over
@@ -49,51 +47,19 @@ export default function BrowserPanel(props: {
   let disposed = false
   let opened = false
 
-  const bounds = (): BrowserBounds => {
-    const rect = page.getBoundingClientRect()
-    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
-  }
   const fail = (reason: unknown) => { if (!disposed) setError(reason instanceof Error ? reason.message : String(reason)) }
   const open = (url: string) => {
     setError('')
     setLoading(true)
     setCurrent(url)
     setAddress(url)
-    void sideBrowser.open(url, bounds()).then(() => { opened = true }, fail)
+    void sideBrowser.open(url, pageBounds(page)).then(() => { opened = true }, fail)
   }
 
   createEffect(() => props.request, (request) => { if (!disposed) open(request.url) })
 
   onSettled(() => {
-    let frame = 0
-    const place = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => { if (opened && !disposed) void sideBrowser.bounds(bounds()).catch(() => {}) })
-    }
-    const resize = new ResizeObserver(place)
-    resize.observe(page)
-    window.addEventListener('resize', place)
-    // A native view covers anything drawn over it, so step aside while a modal dialog is up or a
-    // menu or popup reaches into the page. (Link cards keep clear of it on their own.)
-    let covered = false
-    const check = () => {
-      const area = page.getBoundingClientRect()
-      const overlaps = (element: Element) => {
-        const rect = element.getBoundingClientRect()
-        return rect.width > 0 && rect.right > area.left && rect.left < area.right && rect.bottom > area.top && rect.top < area.bottom
-      }
-      const hide = !!document.querySelector('dialog[open]') ||
-        [...document.querySelectorAll(POPUPS)].some((element) => !page.contains(element) && overlaps(element))
-      if (hide === covered) return
-      covered = hide
-      void sideBrowser.visible(!hide).catch(() => {})
-    }
-    let pending = 0
-    const dialogs = new MutationObserver(() => {
-      cancelAnimationFrame(pending)
-      pending = requestAnimationFrame(check)
-    })
-    dialogs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'style', 'hidden'] })
+    const leave = followPage(page, sideBrowser, () => opened && !disposed)
     const listening = sideBrowser.events((event) => {
       if (disposed) return
       if (event.kind === 'title') {
@@ -106,11 +72,7 @@ export default function BrowserPanel(props: {
     })
     return () => {
       disposed = true
-      cancelAnimationFrame(frame)
-      cancelAnimationFrame(pending)
-      resize.disconnect()
-      window.removeEventListener('resize', place)
-      dialogs.disconnect()
+      leave()
       void listening.then((stop) => stop())
       // Hidden, not destroyed: reopening keeps the page and its history.
       void sideBrowser.visible(false).catch(() => {})

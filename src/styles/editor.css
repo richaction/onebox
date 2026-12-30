@@ -980,6 +980,7 @@ body {
 
 .file-preview-toolbar:has(> .file-preview-actions) { --file-header-actions: 66px; }
 .file-preview-toolbar:has(.file-preview-outline-toggle) { --file-header-actions: 104px; }
+.file-preview-toolbar:has(.file-preview-run) { --file-header-actions: 190px; }
 .file-preview-toolbar:has(.file-preview-image-tools) { --file-header-actions: 234px; }
 .file-preview-dialog .file-preview-toolbar {
   display: grid;
@@ -1055,6 +1056,7 @@ body {
   border-radius: 9px;
 }
 
+.file-preview-toolbar .file-preview-run { display: inline-flex; flex: none; align-items: center; gap: 5px; block-size: 30px; padding: 0 11px; border-radius: 9px; white-space: nowrap; cursor: pointer; }
 .file-preview-outline-toggle:enabled { cursor: pointer; }
 .file-preview-outline-toggle[aria-expanded='true'] { background: var(--ob-bg-active); }
 .file-preview-outline-toggle .sidebar-toggle-symbol::before {

@@ -95,3 +95,6 @@
   background: color-mix(in srgb, var(--ob-accent) 16%, transparent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ob-accent) 16%, transparent);
 }
+
+/* In the place of a file preview. Pages without a background of their own are white. */
+.local-page { position: relative; background: white; }

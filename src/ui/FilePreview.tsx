@@ -2,11 +2,14 @@ import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js'
 import { desktopWorkspace, type FileApplications, type WorkspaceEntry } from '../io/tauri'
 import ViewerFrame from './ViewerFrame'
+import LocalPage from './LocalPage'
 import FileName, { type FileBackAction, type TitleEdit } from './FileName'
 import { isImagePreview, type ImagePreviewAction, type ImagePreviewState } from './previewImage'
 
 const previewRequest = (entry: WorkspaceEntry, root?: string) => ({
   entry, root, ready: createSignal(false), image: createSignal<ImagePreviewState>(), outline: createSignal(false),
+  /** Counts the times an HTML file was started. 0 is the safe preview. */
+  run: createSignal(0),
 })
 
 function AppIcon(props: { src?: string | null }) {
@@ -28,6 +31,8 @@ interface FilePreviewProps {
   onClose: () => void
   back?: FileBackAction
   titleEdit?: TitleEdit
+  /** HTML files can run here, with their scripts. */
+  canRun?: boolean
 }
 
 export function FilePreviewDialog(props: FilePreviewProps & { trigger: HTMLButtonElement }) {
@@ -78,6 +83,10 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
   const previewReady = () => requested()?.ready[0]() ?? false
   const pdfOutlineOpen = () => requested()?.outline[0]() ?? false
   const setPdfOutlineOpen = (open: boolean) => requested()?.outline[1](open)
+  const runs = () => requested()?.run[0]() ?? 0
+  const setRuns = (count: number) => requested()?.run[1](count)
+  // Another one for every start, so that the page begins anew.
+  const page = createMemo(() => runs() && requested() ? { path: requested()!.entry.path } : undefined)
   const imagePreview = () => isImagePreview(props.entry?.name ?? '')
   const pdfPreview = () => /\.pdf$/iu.test(props.entry?.name ?? '')
   let openWithButton!: HTMLButtonElement
@@ -176,6 +185,14 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
                 onClick={() => setImageCommand({ action: 'zoom-in' })}>+</button>
             </div>
           </Show>
+          <Show when={props.canRun && /\.(?:x?html|htm)$/iu.test(props.entry?.name ?? '')}>
+            <Show when={runs()} fallback={<button type="button" class="file-preview-run" title={t('Runs the page with its scripts, apart from your notes and sign-ins')} onClick={() => setRuns(1)}>
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M4 2.6v10.8a.6.6 0 0 0 .92.5l8.400-5.400a.6.6 0 0 0 0-1L4.920 2.100A.6.6 0 0 0 4 2.600Z" /></svg>{t('Run')}</button>}>
+              <button type="button" class="file-preview-run" title={t('Run again')} aria-label={t('Run again')} onClick={() => setRuns(runs() + 1)}>
+                <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.500 8a4.500 4.500 0 1 1-1.300-3.200M12.500 3v2.600H9.900" /></svg></button>
+              <button type="button" class="file-preview-run" onClick={() => setRuns(0)}>{t('Stop running')}</button>
+            </Show>
+          </Show>
           <Show when={pdfPreview()}>
             <button type="button" ref={outlineButton} class="file-preview-outline-toggle" title={t('PDF outline')} aria-label={t('PDF outline')}
               aria-expanded={pdfOutlineOpen() ? 'true' : 'false'} disabled={!previewReady()} onClick={() => setPdfOutlineOpen(!pdfOutlineOpen())}
@@ -220,7 +237,8 @@ export default function FilePreview(props: FilePreviewProps & { showClose?: bool
           <Show when={!applications()}><span class="file-open-with-loading" role="status">{t('Finding other apps…')}</span></Show>
         </div>
       </header>
-      <Show when={requested()} keyed>{(frame) => (
+      <Show when={page()} keyed>{started => <LocalPage path={started.path} />}</Show>
+      <Show when={runs() ? undefined : requested()} keyed>{(frame) => (
           <ViewerFrame root={frame.root} entry={frame.entry} onClose={closePreview} onSaveHint={props.onSaveHint}
             onInteract={dismissOpenWith}
             onSettled={(ready) => {
