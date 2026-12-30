@@ -75,7 +75,7 @@ export function topReplies(answers: Source[]): Reply[] {
 
 /** One question the reader opened: its description as it is laid out, and its top answers. Nobody clicks through many of them, so the wait is short. */
 export async function readQuestion(url: string): Promise<{ detail?: Page['detail']; replies: Reply[] }> {
-  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, 3000 * caution)
+  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, 1000 * caution)
   const laidOut = new Map(items.map(item => [item.href, item]))
   return { detail, replies: topReplies(sources('zhihu', items)).map(reply => {
     const { html, avatar, publishedAt } = laidOut.get(reply.url) ?? {}

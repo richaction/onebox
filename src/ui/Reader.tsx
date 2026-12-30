@@ -36,6 +36,7 @@ const ago = (at: number) => {
     : minutes < 7 * 24 * 60 ? relative.format(-Math.round(minutes / 1440), 'day') : day.format(at)
 }
 const drawings = {
+  refresh: 'M13.200 8a5.200 5.200 0 1 1-1.600-3.750M13.200 2.400v2.800h-2.800',
   note: 'M4 2.6h8v11l-4-2.8-4 2.8Z',
   talk: 'M2.6 3.4h10.8v7.4H7.6l-3 2.6v-2.6h-2Z',
   spark: 'M7 2.6c.5 3 1.5 4 4.4 4.5C8.500 7.600 7.500 8.600 7 11.600 6.500 8.600 5.500 7.600 2.600 7.100 5.500 6.600 6.500 5.600 7 2.600ZM12.200 10.200c.2 1.100.6 1.500 1.700 1.700-1.100.2-1.500.6-1.700 1.700-.2-1.100-.6-1.500-1.700-1.700 1.100-.2 1.500-.6 1.700-1.700Z',
@@ -176,11 +177,9 @@ function Answer(props: { comment: Comment; brief?: boolean; to?: string; open: (
     <Show when={!props.brief}><span class="reader-icon" aria-hidden="true"><Show when={!broken() && props.comment.avatar} fallback={<i style={{ background: 'var(--ob-text-secondary)' }}>{[...props.comment.name][0]?.toUpperCase()}</i>}>
       {avatar => <img src={avatar()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show></span></Show>
     <div>
-      <Show when={props.brief} fallback={<p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
+      <Show when={!props.brief}><p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
-        <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p>}><p class="reader-comment-by">{props.comment.number}<Show when={props.comment.url}>{url =>
-        <a href={url()} title={t('Original answer')} onClick={event => { event.preventDefault(); props.open(url()) }}>{props.comment.name || t('Zhihu user')}</a>}</Show>
-        <Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show></p></Show>
+        <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p></Show>
       <div class="reader-prose" ref={page} />
     </div>
   </li>
@@ -195,8 +194,11 @@ function Answers(props: { comments: Comments; label: string; question?: boolean;
   </section>
 }
 
+/** Requests to read a question again that were met. */
+const met = new WeakSet<object>()
+
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
-function Article(props: { reader: Reader; post: ReaderPost; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
+function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   const post = () => props.post
   let page!: HTMLDivElement
@@ -229,10 +231,10 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
   const [settled, setSettled] = createSignal<number>()
   /** The feed has a description without its layout, which is only shown when the page cannot be read. */
   const pending = () => question() && !post().whole && settled() !== post().id
-  /** What can be jumped to: the headings, and the answers by who wrote them. */
+  /** What can be jumped to: the headings, and the answers. */
   function outline() {
     setHeads([...page.querySelectorAll<HTMLElement>('h2, h3'), ...page.closest('article')!.querySelectorAll<HTMLElement>('.reader-answers > ol > li')]
-      .map(at => at.localName === 'li' ? { at, text: `${[...at.parentElement!.children].indexOf(at) + 1} ${at.querySelector('.reader-comment-by a')?.textContent ?? ''}`, level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
+      .map(at => at.localName === 'li' ? { at, text: t('Answer {0}', [...at.parentElement!.children].indexOf(at) + 1), level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
     measure()
   }
   createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending() }), ({ id, text, title, wait }) => {
@@ -256,7 +258,9 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
   })
   const [comments, setComments] = createSignal<Comments>()
   const [asking, setAsking] = createSignal(false)
-  createEffect(() => post().id, () => {
+  // An effect runs with every update of the list, a memo only passes on another article.
+  const opened = createMemo(() => post().id)
+  createEffect(() => opened(), () => {
     let current = true
     setComments(undefined)
     setAsking(isTopic(untrack(post).url))
@@ -266,19 +270,23 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
   createEffect(() => comments(), () => { if (untrack(question)) outline() })
   const [issue, setIssue] = createSignal('')
   // Whoever goes through the list quickly does not visit every question.
-  createEffect(() => post().id, () => {
+  const visit = createMemo(() => `${post().id} ${props.again?.id === post().id ? props.again.count : 0}`)
+  createEffect(() => visit(), () => {
     setIssue('')
+    const again = untrack(() => props.again)
+    const { id } = untrack(post)
     if (!untrack(question)) return
     let current = true
-    const { id } = untrack(post)
+    const wanted = !!again && again.id === id && !met.has(again)
+    if (wanted) met.add(again)
     const settle = () => { if (current) setSettled(id) }
     const enough = setTimeout(settle, 10000)
     const timer = setTimeout(() => {
-      reader.question(untrack(post)).then(found => { if (current && found) setComments(found); settle() }, error => {
+      reader.question(untrack(post), wanted).then(found => { if (current && found) setComments(found); settle() }, error => {
         settle()
         if (current) setIssue(error instanceof Error && error.message === 'site-blocked' ? t('Zhihu does not let visitors read just now. The answers appear here when you open this again later.') : t('The answers could not be read. They appear here when you open this again.'))
       })
-    }, 700)
+    }, wanted ? 0 : 250)
     return () => { current = false; clearTimeout(timer); clearTimeout(enough) }
   })
   return <article class="reader-page" data-post={post().id}>
@@ -307,8 +315,8 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
-    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
     <Show when={issue()}><p class="reader-end" role="status">{issue()}</p></Show>
+    <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
     <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
 }
@@ -537,7 +545,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     if (post) void reader.discard(post.id, false)
   }
   const postActions = (post: ReaderPost): ContextAction[] => [
-    { label: t('Refresh'), run: () => refresh(chosen()) },
+    { label: t('Refresh'), run: () => refresh(chosen(), post) },
     { label: t('Delete'), separator: true, run: () => discard(post) },
   ]
   /** For one source, or without a name for all of them. */
@@ -550,7 +558,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     const last = listed().length - 1
     return [
       ...(source.unread ? [{ label: t('Mark all as read'), run: () => markAll(id) }] : []),
-      { label: t('Refresh'), run: () => void reader.refresh(id) },
+      { label: t('Refresh'), run: () => refresh(id) },
       { label: t('Rename'), run: () => void rename(source) },
       ...(at > 0 ? [{ label: t('Move to top'), separator: true, run: () => shift(id, -at) }, { label: t('Move up'), run: () => shift(id, -1) }] : []),
       ...(at < last ? [{ label: t('Move down'), separator: at === 0, run: () => shift(id, 1) }] : []),
@@ -571,6 +579,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     flush()
   }
   let task = 0
+  /** How many new posts wait above the list. */
+  const [newer, setNewer] = createSignal(0)
 
   async function load(source: string | undefined, count: number, first: boolean) {
     const id = ++task
@@ -578,7 +588,12 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     try {
       const rows = (await reader.posts({ source, unread: false, limit: count })).filter(post => source || names().has(post.source))
       if (id !== task) return
-      setPosts(rows)
+      const shown = untrack(posts)
+      const known = new Set(shown.map(post => post.id))
+      // Whoever has scrolled down keeps the place. What is new waits above until it is asked for.
+      const news = !first && shown.length && scroller.scrollTop > 80 ? rows.filter(post => !known.has(post.id) && post.at >= shown[0].at) : []
+      setNewer(news.length)
+      setPosts(news.length ? rows.filter(post => !news.includes(post)) : rows)
       setMore(rows.length >= count && count < 500)
       const unread = rows.filter(post => !post.read)
       if (unread.length) setFresh(old => new Set([...old, ...unread.map(post => post.id)]))
@@ -587,9 +602,15 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     } catch { if (id === task) setNotice(t('Could not read the saved posts.')) }
     finally { if (id === task) setLoading(false) }
   }
+  function showNewer() {
+    scroller.scrollTop = 0
+    setNewer(0)
+    void load(untrack(chosen), Math.max(page, untrack(posts).length), false)
+  }
   /** Shows older posts of the same source as the end of the list comes near. They are read from this computer, nothing is fetched. */
   let extending = false
   async function extend() {
+    if (untrack(newer) && scroller.scrollTop < 8) return showNewer()
     if (extending || !untrack(more) || untrack(loading) || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 900) return
     extending = true
     try { await load(untrack(chosen), untrack(posts).length + page, false) } finally { extending = false }
@@ -601,6 +622,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     setFresh(new Set<number>())
     setNotice('')
     setPosts([])
+    setNewer(0)
     setOpened(undefined)
     scroller.scrollTop = 0
     void load(source, page, true)
@@ -667,13 +689,35 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </p>
       </div>
       <div class="reader-tools">
-        <button type="button" disabled={busy()} onClick={() => void reader.refresh(source().id)}>{busy() ? t('Updating…') : t('Refresh')}</button>
+        <button type="button" disabled={busy()} onClick={() => void refresh(source().id)}>{busy() ? t('Updating…') : t('Refresh')}</button>
         <button type="button" aria-pressed={source().keep ? 'true' : 'false'} onClick={() => void reader.keep(source().id, !source().keep)}>{source().keep ? t('Undo keep') : t('Keep')}</button>
         <button type="button" onClick={() => void leave(source())}>{t('Unsubscribe')}</button>
       </div>
     </header>
   }
-  const refresh = (id?: string) => { void (id ? reader.refresh(id) : reader.refreshAll()) }
+  const [pulling, setPulling] = createSignal<{ source?: string }>()
+  const [outcome, setOutcome] = createSignal('')
+  const [again, setAgain] = createSignal<{ id: number; count: number }>()
+  let telling: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(telling))
+  const updating = () => !!pulling() || (!!article() && isQuestion(article()!.url) && reader.fetching().has(article()!.id))
+  /** Looks for new posts by hand, and says what came of it. An open question is read again as well. */
+  async function refresh(id?: string, post = untrack(article)) {
+    if (untrack(pulling)) return
+    clearTimeout(telling)
+    setOutcome('')
+    setPulling({ source: id })
+    if (post && isQuestion(post.url)) {
+      if (untrack(opened) !== post.id) choose(post)
+      setAgain(last => ({ id: post.id, count: (last?.count ?? 0) + 1 }))
+    }
+    // Quicker than that, nobody would see that something was done.
+    const [found] = await Promise.all([(id ? reader.refresh(id) : reader.refreshAll()).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 500))])
+    setPulling(undefined)
+    setOutcome(found === undefined ? t('Could not update') : found ? t('{0} new', number(found)) : t('Up to date'))
+    telling = setTimeout(() => { setOutcome('') }, 4000)
+  }
+  const checked = () => { const times = (current() ? [current()!] : reader.sources()).map(row => row.checked).filter(at => at > 1); return times.length ? Math.max(...times) : undefined }
   function markAll(id?: string) {
     setPosts(rows => rows.map(row => !id || row.source === id ? { ...row, read: true } : row))
     void reader.markAll(id)
@@ -696,6 +740,11 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </span>
       }}</Show>
       <span class="reader-heading-tools">
+        <Show when={reader.sources().length && !adding()}>
+          <Show when={updating() ? t('Updating…') : outcome()}>{text => <span class="reader-outcome" role="status">{text()}</span>}</Show>
+          <button type="button" class="reader-tool reader-refresh" aria-label={t('Refresh')} aria-busy={updating() ? 'true' : undefined} disabled={!!pulling()} title={[t('Refresh'), checked() && t('updated {0}', ago(checked()!))].filter(Boolean).join(' · ')} onClick={() => void refresh(chosen())}>
+            <Glyph name="refresh" /></button>
+        </Show>
         <button type="button" class="reader-tool" onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
       </span>
     </header>
@@ -712,7 +761,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
               title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ') + '\n' + t('Drag to reorder')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
               <Icon source={row()} />
               <span><strong>{row().name}</strong></span>
-              <Show when={row().unread}><em>{number(row().unread)}</em></Show>
+              <Show when={pulling() && (!pulling()!.source || pulling()!.source === row().id) && reader.refreshing().has(row().id)} fallback={<Show when={row().unread}><em>{number(row().unread)}</em></Show>}><i class="reader-spin" role="status" aria-label={t('Updating…')} /></Show>
             </button>
           )}</For></div>
           <Show when={!listed().length}><p class="daily-info">{t('No subscriptions yet.')}</p></Show>
@@ -722,6 +771,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={at.post ? titleOf(at.post) : names().get(at.id)?.name ?? t('Latest from everyone')} actions={untrack(() => at.post ? postActions(at.post) : actions(at.id))}
         close={restore => { setMenuAt(undefined); if (restore) (at.post ? scroller.querySelector<HTMLElement>(`[data-post="${at.post.id}"]`) : accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`))?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller} onScroll={() => void extend()}>
+        <Show when={newer()}>{count => <div class="reader-newer" role="status"><button type="button" onClick={showNewer}>{t('{0} new posts', number(count()))} ↑</button></div>}</Show>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>
           <Show when={reader.cleanupDue()}>{count => <div class="reader-cleanup" role="status">
@@ -753,7 +803,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
-          <Article reader={reader} post={post()} source={names().get(post().source)} show={show} open={open} />}</Show>
+          <Article reader={reader} post={post()} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
       </div>
     </div>
   </section>

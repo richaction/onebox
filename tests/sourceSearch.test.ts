@@ -790,12 +790,14 @@ it('identifies separate Zhihu answers within a question and ignores unrelated li
 
 it('hands out how a question is laid out only when it is read as a visitor', () => {
   const page = document.implementation.createHTMLDocument('')
-  const known = { initialState: { entities: { questions: { 12: { detail: '<p>all of it</p>' } }, answers: { 34: { content: '<p>from the data</p>', author: { avatarUrl: 'https://pic1.zhimg.com/a.jpg' } } } } } }
+  const known = { initialState: { entities: { questions: { 12: { detail: '<p>all of it</p>' } }, answers: { 34: { content: '<p>from the data</p>', question: { id: 12 }, author: { avatarUrl: 'https://pic1.zhimg.com/a.jpg' } } } } } }
   page.body.innerHTML = `<h1 class="QuestionHeader-title">Q</h1><script id="js-initialData" type="text/json">${JSON.stringify(known)}</script>` + [34, 56].map(id =>
     `<div class="AnswerItem"><meta itemprop="url" content="https://www.zhihu.com/question/12/answer/${id}"><div class="RichContent-inner"><span class="RichText"><p>on the page</p></span></div></div>`).join('')
   const at = new URL('https://www.zhihu.com/question/12')
   const visitor = JSON.parse(reader(code, true)(page, at))
   expect(visitor.detail).toBe('<p>all of it</p>')
+  // All that the page was made from is there, so nobody has to wait for more.
+  expect(visitor.complete).toBe(true)
   expect(visitor.items.map((item: { html: string }) => item.html)).toEqual(['<p>from the data</p>', '<p>on the page</p>'])
   expect(visitor.items[0].avatar).toBe('https://pic1.zhimg.com/a.jpg')
   expect(reader(code)(page, at)).not.toContain('<p>')

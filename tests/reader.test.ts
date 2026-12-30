@@ -153,8 +153,10 @@ function fakeStore(saved?: Following) {
     posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !post.gone && (!id || post.source === id)).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post, rich: /<(?:a href|img |blockquote)/.test(post.html ?? '') })),
     put: async (id: string, fresh: NewPost[], at: number) => {
       if (!rows.has(id)) return 0
-      for (const post of fresh) if (!posts.some(old => old.source === id && old.key === post.key)) posts.push({ ...post, id: posts.length + 1, source: id, read: false })
+      const added = fresh.filter(post => !posts.some(old => old.source === id && old.key === post.key))
+      for (const post of added) posts.push({ ...post, id: posts.length + 1, source: id, read: false })
       Object.assign(source(id), { checked: at, failed: 0 })
+      return added.length
     },
     failed: async (id: string) => { source(id).failed++ },
     read: async (ids: number[]) => { for (const post of posts) if (ids.includes(post.id)) post.read = true },
@@ -673,14 +675,12 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
-  // The answers count, not who wrote them: a number, a name that leads to the original, and the time.
-  expect([...host.querySelectorAll('.reader-comment-by')].map(line => line.textContent)).toEqual([expect.stringMatching(/^1甲(?!.*赞)/), '2乙'])
-  expect(host.querySelector<HTMLAnchorElement>('.reader-comment-by a')!.href).toBe(answer(7))
-  expect(host.querySelector('.reader-answers .reader-icon, .reader-answers > h2, .reader-page > header p')).toBeNull()
+  // The answers count, not who wrote them.
+  expect(host.querySelector('.reader-answers .reader-icon, .reader-comment-by, .reader-answers > h2, .reader-page > header p')).toBeNull()
   expect(host.querySelector('.reader-answers .reader-prose li')!.textContent).toBe('其一')
   expect(host.querySelector('.reader-answers .reader-prose b')!.textContent).toBe('重点')
   expect([...host.querySelectorAll('.reader-answers > ol > li:last-child .reader-prose p')].map(line => line.textContent)).toEqual(['第一段', '<b>第二段'])
-  expect([...host.querySelectorAll('.reader-toc nav button')].map(button => button.textContent)).toEqual(['1 甲', '2 乙'])
+  expect([...host.querySelectorAll('.reader-toc nav button')].map(button => button.textContent)).toEqual(['回答 1', '回答 2'])
   // The title is the way to the original, and nothing has to be pressed.
   expect(host.querySelector<HTMLAnchorElement>('.reader-page h1 a')!.href).toBe('https://www.zhihu.com/question/1')
   expect(host.querySelector('.reader-page > .reader-whole, .reader-comments button')).toBeNull()
@@ -700,6 +700,33 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await new Promise(resolve => setTimeout(resolve, 900))
   expect(visit).toHaveBeenCalledTimes(3)
   expect(host.querySelector('.reader-end[role=status]')).toBeNull()
+  // Refreshing by hand reads the open question again, too, and shows that it does.
+  let arrive!: (value: Awaited<ReturnType<typeof readerSource.question>>) => void
+  visit.mockReturnValueOnce(new Promise(resolve => { arrive = resolve }))
+  feed.mockResolvedValue({ url: hot, title: '知乎热榜', site: null, posts: [question(4, now), question(1, now)] })
+  const button = () => host.querySelector<HTMLButtonElement>('.reader-refresh')!
+  expect(button().title).toMatch(/^刷新 · .*更新$/)
+  afterUiEvent(() => button().click())
+  expect(button().getAttribute('aria-busy')).toBe('true')
+  expect(host.querySelector('.reader-outcome')!.textContent).toBe('正在更新…')
+  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(4))
+  arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
+  await vi.waitFor(() => expect(host.querySelector('.reader-outcome')!.textContent).toBe('新增 1 条'), 3000)
+  expect(button().getAttribute('aria-busy')).toBeNull()
+  // What comes while the reader is further down waits above the list.
+  const list = host.querySelector<HTMLElement>('.reader-posts')!
+  const titles = () => [...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)
+  const before = titles()
+  Object.defineProperty(list, 'scrollTop', { value: 500, writable: true, configurable: true })
+  feed.mockResolvedValue({ url: hot, title: '知乎热榜', site: null, posts: [question(5, now)] })
+  await reader().refresh(hot)
+  await vi.waitFor(() => expect(host.querySelector('.reader-newer')?.textContent).toContain('1 条新内容'))
+  expect(titles()).toEqual(before)
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.reader-newer button')!.click())
+  await vi.waitFor(() => expect(titles()).toHaveLength(before.length + 1))
+  expect(list.scrollTop).toBe(0)
+  expect(host.querySelector('.reader-newer')).toBeNull()
 })
 
 it('makes room for the article beside the list when there are only two columns', async () => {

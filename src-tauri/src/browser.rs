@@ -538,20 +538,20 @@ mod platform {
         let (mut idle, mut refused) = (0, 0);
         let read = tokio::time::timeout(std::time::Duration::from_secs(25), async {
             loop {
-                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
                 let Some(raw) = evaluate(&app, &ZHIHU_TOPIC, false, None).await? else { continue };
                 let page: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
                 let count = page["items"].as_array().map_or(0, Vec::len);
                 if count == 0 {
                     // The invitation to sign in can be there before the answers are.
-                    if page["status"] == "login" && refused < 12 { refused += 1; continue }
+                    if page["status"] == "login" && refused < 48 { refused += 1; continue }
                     return Ok::<_, String>(Some(raw));
                 }
                 if best.as_ref().is_none_or(|(old, _)| count > *old) {
                     best = Some((count, raw));
                     idle = 0;
                 } else { idle += 1 }
-                if count >= 20 || idle >= 3 { return Ok(None) }
+                if page["complete"] == true || count >= 20 || idle >= 12 { return Ok(None) }
                 evaluate(&app, &ZHIHU_TOPIC, true, None).await?;
             }
         }).await;

@@ -238,15 +238,23 @@
 .reader-comments .reader-prose figure img { max-height: 340px; margin: 0; }
 /* The list of comments around them must not make theirs lists of the second level. */
 .reader-comments .reader-prose > ul { list-style-type: disc; }
-/* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them matters little. */
+/* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them does not matter. */
 .reader-answers { margin-top: 44px; padding-top: 0; }
-.reader-answers > ol > li { display: block; padding: 28px 0 40px; content-visibility: visible; scroll-margin-top: 8px; }
-.reader-answers .reader-comment-by { margin-bottom: 14px; }
-.reader-answers .reader-comment-by a { color: inherit; text-decoration: none; }
-.reader-answers .reader-comment-by a:hover { color: var(--ob-text); text-decoration: underline; text-underline-offset: 2px; }
+.reader-answers > ol > li { display: block; padding: 36px 0; content-visibility: visible; scroll-margin-top: 8px; }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
 /* Their headings stand below the title of the question. */
 .reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }
 .reader-answers .reader-prose h2 { font-size: var(--ob-h3-size); }
 .reader-answers .reader-prose > :first-child { margin-top: 0; }
 .reader-answers .reader-prose figure img { max-height: 78vh; margin: 0 auto; }
+
+.reader-tool[aria-busy=true] svg, .reader-spin { animation: reader-spin .8s linear infinite; }
+.reader-spin { flex: none; box-sizing: border-box; width: 12px; height: 12px; border: 1.5px solid var(--ob-border); border-top-color: var(--ob-text-secondary); border-radius: 50%; }
+@keyframes reader-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .reader-tool[aria-busy=true] svg, .reader-spin { animation-duration: 2.400s; } }
+.reader-outcome { font-size: 12px; color: var(--ob-text-secondary); white-space: nowrap; }
+.reader .reader-refresh[aria-busy=true] { opacity: 1; }
+/* Over the top of the list, without moving what is being read. */
+.reader-newer { position: sticky; top: 10px; z-index: 3; display: flex; justify-content: center; height: 0; }
+.reader .reader-newer button { flex: none; width: auto; height: 30px; padding: 0 14px; border: 0; border-radius: 15px; background: var(--ob-accent); color: white; font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: var(--ob-shadow-menu); cursor: pointer; }
+.reader .reader-newer button:hover { filter: brightness(1.06); }

@@ -91,6 +91,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         // A page that did not load gets a second chance, a refusal does not.
         const { detail, replies } = await readerSource.question(url).catch(error => { if (blocked(error)) { refused = Date.now(); throw error } return readerSource.question(url) })
         const answers = answersOf(replies, Date.now())
+        // A page without answers does not take back those that were there.
+        const before = answers.rows.length ? null : await readerStore.comments(id).catch(() => null)
+        if (before?.rows.length) return before
         await readerStore.saveComments(id, answers).catch(() => {})
         if (detail) {
           await readerStore.full(id, detail.text, detail.html).catch(() => {})
@@ -162,9 +165,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   /** Whether a source is still subscribed to. It may have been removed while its posts were on their way. */
   const wanted = (id: string) => untrack(rows).some(row => row.id === id)
 
-  /** Looks at one source now. Resolves to whether that worked. */
+  /** Looks at one source now. Resolves to how many posts are new, or to nothing when that failed. */
   async function look(id: string) {
-    if (untrack(refreshing).has(id)) return false
+    if (untrack(refreshing).has(id)) return 0
     setRefreshing(ids => new Set([...ids, id]))
     flush()
     try {
@@ -172,11 +175,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const known = untrack(rows).find(row => row.id === id)?.icon
       const timeline: Timeline | undefined = handle ? JSON.parse(await xSource.timeline(handle)) : undefined
       const feed = timeline ? { posts: postsOf(timeline), icon: timeline.avatar } : await readerSource.feed(id, known == null, untrack(hub) || undefined)
-      if (wanted(id)) await readerStore.put(id, arrived(id, feed.posts, Date.now()), Date.now(), feed.icon)
-      return true
+      return wanted(id) ? await readerStore.put(id, arrived(id, feed.posts, Date.now()), Date.now(), feed.icon) || 0 : 0
     } catch {
       if (wanted(id)) await readerStore.failed(id, Date.now()).catch(() => {})
-      return false
+      return
     } finally {
       if (!disposed) { setRefreshing(ids => new Set([...ids].filter(other => other !== id))); flush() }
     }
@@ -184,13 +186,16 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
 
   async function lookAt(ids: string[]) {
     const waiting = [...ids]
+    const found: (number | undefined)[] = []
     await Promise.all(Array.from({ length: parallel }, async () => {
-      for (let id; !disposed && (id = waiting.shift());) await look(id)
+      for (let id; !disposed && (id = waiting.shift());) found.push(await look(id))
     }))
     // What was read on another computer may have arrived only now.
     await synced()
     await reload()
     changed()
+    // Nothing when none of them could be read.
+    return found.some(count => count !== undefined) ? found.reduce<number>((sum, count) => sum + (count ?? 0), 0) : undefined
   }
 
   const without = <T,>(ids: ReadonlySet<T>, id: T) => new Set([...ids].filter(other => other !== id))
@@ -340,9 +345,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       show(comments)
       await readerStore.saveComments(post.id, comments).catch(() => {})
     },
-    /** Reads a question from its own page, once. Resolves to its answers, or to nothing when all of it is here. */
-    async question(post: Pick<Post, 'id' | 'url' | 'whole'>) {
+    /** Reads a question from its own page, once, or `again` when the reader wants that. Resolves to its answers, or to nothing when all of it is here. */
+    async question(post: Pick<Post, 'id' | 'url' | 'whole'>, again = false) {
       if (!isQuestion(post.url)) return
+      if (again) return visitQuestion(post)
       const known = await readerStore.comments(post.id).catch(() => null)
       // Somebody may have answered meanwhile where nobody had.
       if (post.whole && known?.layout && (known.rows.length || Date.now() - known.read < 30 * 60000)) return

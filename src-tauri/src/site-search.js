@@ -56,7 +56,10 @@
         href: location.origin + '/question/' + question + '/answer/' + id, excerpt: excerpt.slice(0, 250000), truncated })
       if (items.length >= 120) break
     }
-    if (items.length) return JSON.stringify({ status: 'ready', items, paged: true, ...detail })
+    // A visitor gets the answers the page was made from, and no others by scrolling.
+    const given = Object.entries(known.answers ?? {}).filter(([, answer]) => String(answer?.question?.id ?? question) === question)
+    const complete = given.length > 0 && 'detail' in detail && given.every(([id]) => items.some(item => item.href.endsWith('/answer/' + id)))
+    if (items.length) return JSON.stringify({ status: 'ready', items, paged: true, ...detail, ...(complete && { complete }) })
     if (find('.SignFlow, .SignContainer, .Modal-signFlow')) return state('login')
     if (find('.EmptyState')) return JSON.stringify({ status: 'empty', ...detail })
     return null
