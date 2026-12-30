@@ -673,16 +673,17 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
-  expect(host.querySelector('.reader-comments h2')!.textContent).toBe('高赞回答 2')
-  expect(host.querySelector('.reader-comment-by')!.textContent).toMatch(/甲.*1,234 赞同$/)
+  // The answers count, not who wrote them: a number, a name that leads to the original, and the time.
+  expect([...host.querySelectorAll('.reader-comment-by')].map(line => line.textContent)).toEqual([expect.stringMatching(/^1甲(?!.*赞)/), '2乙'])
+  expect(host.querySelector<HTMLAnchorElement>('.reader-comment-by a')!.href).toBe(answer(7))
+  expect(host.querySelector('.reader-answers .reader-icon, .reader-answers > h2, .reader-page > header p')).toBeNull()
   expect(host.querySelector('.reader-answers .reader-prose li')!.textContent).toBe('其一')
   expect(host.querySelector('.reader-answers .reader-prose b')!.textContent).toBe('重点')
-  expect(host.querySelector<HTMLImageElement>('.reader-answers .reader-icon img')!.src).toBe('https://pic1.zhimg.com/c.jpg')
   expect([...host.querySelectorAll('.reader-answers > ol > li:last-child .reader-prose p')].map(line => line.textContent)).toEqual(['第一段', '<b>第二段'])
-  expect([...host.querySelectorAll('.reader-toc nav button')].map(button => button.textContent)).toEqual(['甲', '乙'])
+  expect([...host.querySelectorAll('.reader-toc nav button')].map(button => button.textContent)).toEqual(['1 甲', '2 乙'])
   // The title is the way to the original, and nothing has to be pressed.
   expect(host.querySelector<HTMLAnchorElement>('.reader-page h1 a')!.href).toBe('https://www.zhihu.com/question/1')
-  expect(host.querySelector('.reader-page > .reader-whole, .reader-comments a, .reader-comments button')).toBeNull()
+  expect(host.querySelector('.reader-page > .reader-whole, .reader-comments button')).toBeNull()
   expect(article).not.toHaveBeenCalled()
   // Another one is refused. That is said, and the next opening tries again.
   visit.mockRejectedValueOnce(new Error('site-blocked'))

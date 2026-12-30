@@ -164,7 +164,7 @@ function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose
   </button>
 }
 
-function Answer(props: { comment: Comment; to?: string; open: (url: string) => void }) {
+function Answer(props: { comment: Comment; brief?: boolean; to?: string; open: (url: string) => void }) {
   let page!: HTMLDivElement
   const [broken, setBroken] = createSignal(false)
   createEffect(() => props.comment.html, html => {
@@ -173,12 +173,14 @@ function Answer(props: { comment: Comment; to?: string; open: (url: string) => v
     void made.highlight()
   })
   return <li id={`reader-comment-${props.comment.number}`}>
-    <span class="reader-icon" aria-hidden="true"><Show when={!broken() && props.comment.avatar} fallback={<i style={{ background: 'var(--ob-text-secondary)' }}>{[...props.comment.name][0]?.toUpperCase()}</i>}>
-      {avatar => <img src={avatar()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show></span>
+    <Show when={!props.brief}><span class="reader-icon" aria-hidden="true"><Show when={!broken() && props.comment.avatar} fallback={<i style={{ background: 'var(--ob-text-secondary)' }}>{[...props.comment.name][0]?.toUpperCase()}</i>}>
+      {avatar => <img src={avatar()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show></span></Show>
     <div>
-      <p class="reader-comment-by"><b>{props.comment.name || t('Zhihu user')}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
+      <Show when={props.brief} fallback={<p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
-        <Show when={props.comment.likes}>{likes => <span>{t(props.comment.url ? '{0} upvotes' : '{0} likes', number(likes()))}</span>}</Show></p>
+        <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p>}><p class="reader-comment-by">{props.comment.number}<Show when={props.comment.url}>{url =>
+        <a href={url()} title={t('Original answer')} onClick={event => { event.preventDefault(); props.open(url()) }}>{props.comment.name || t('Zhihu user')}</a>}</Show>
+        <Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show></p></Show>
       <div class="reader-prose" ref={page} />
     </div>
   </li>
@@ -187,8 +189,8 @@ function Answer(props: { comment: Comment; to?: string; open: (url: string) => v
 function Answers(props: { comments: Comments; label: string; question?: boolean; open: (url: string) => void }) {
   const names = createMemo(() => new Map(props.comments.rows.map(row => [row.number, row.name])))
   return <section class={['reader-comments', { 'reader-answers': !!props.question }]} aria-label={props.label}>
-    <h2>{props.label} <small>{number(props.comments.total)}</small></h2>
-    <ol><For each={props.comments.rows} keyed={row => row.number}>{row => <Answer comment={row()} to={row().to ? names().get(row().to!) : undefined} open={props.open} />}</For></ol>
+    <Show when={!props.question}><h2>{props.label} <small>{number(props.comments.total)}</small></h2></Show>
+    <ol><For each={props.comments.rows} keyed={row => row.number}>{row => <Answer comment={row()} brief={props.question} to={row().to ? names().get(row().to!) : undefined} open={props.open} />}</For></ol>
     <Show when={props.comments.total > props.comments.rows.length}><p class="reader-end">{t('The first {0} are shown.', number(props.comments.rows.length))}</p></Show>
   </section>
 }
@@ -230,7 +232,7 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
   /** What can be jumped to: the headings, and the answers by who wrote them. */
   function outline() {
     setHeads([...page.querySelectorAll<HTMLElement>('h2, h3'), ...page.closest('article')!.querySelectorAll<HTMLElement>('.reader-answers > ol > li')]
-      .map(at => at.localName === 'li' ? { at, text: at.querySelector('b')!.textContent!.trim(), level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
+      .map(at => at.localName === 'li' ? { at, text: `${[...at.parentElement!.children].indexOf(at) + 1} ${at.querySelector('.reader-comment-by a')?.textContent ?? ''}`, level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
     measure()
   }
   createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending() }), ({ id, text, title, wait }) => {
@@ -287,11 +289,11 @@ function Article(props: { reader: Reader; post: ReaderPost; source?: Source; sho
     </div></aside></Show>
     <header>
       <h1><Show when={question()} fallback={titleOf(post())}><a href={post().url} title={post().url} onClick={link}>{titleOf(post())}</a></Show></h1>
-      <p>
+      <Show when={!question()}><p>
         <Show when={props.source}>{source => <button type="button" onClick={() => props.show(source().id)}><Icon source={source()} />{source().name}</button>}</Show>
         <Show when={post().data.author}>{author => <span><Glyph name="person" />{author()}</span>}</Show>
         <span title={moment.format(post().at)}><Glyph name="time" />{ago(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></span>
-      </p>
+      </p></Show>
     </header>
     <Show when={post().summary || reader.summarizing().has(post().id)}><section class="reader-summary" aria-label={t('AI summary')}>
       <h2><Glyph name="spark" /><span>{t('AI summary')}</span></h2>

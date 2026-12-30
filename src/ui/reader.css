@@ -238,17 +238,14 @@
 .reader-comments .reader-prose figure img { max-height: 340px; margin: 0; }
 /* The list of comments around them must not make theirs lists of the second level. */
 .reader-comments .reader-prose > ul { list-style-type: disc; }
-/* Answers are articles of their own: as wide and as large as the text of a note, below who wrote them. */
-.reader-answers > h2 { margin-bottom: 0; font-size: var(--ob-h2-size); }
-.reader-answers > ol > li { position: relative; display: block; padding: 32px 0 44px; content-visibility: visible; scroll-margin-top: 8px; }
-.reader-answers > ol > li + li { padding-top: 40px; }
-.reader-answers .reader-icon { --size: 40px; position: absolute; margin: 0; }
-.reader-answers .reader-comment-by { align-content: center; gap: 0 10px; min-height: 40px; margin-bottom: 20px; padding-inline-start: 52px; }
-.reader-answers .reader-comment-by b { flex: 0 0 100%; order: -2; font-size: 15px; }
-/* How many agreed comes before when it was written. */
-.reader-answers .reader-comment-by span:last-child { order: -1; }
+/* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them matters little. */
+.reader-answers { margin-top: 44px; padding-top: 0; }
+.reader-answers > ol > li { display: block; padding: 28px 0 40px; content-visibility: visible; scroll-margin-top: 8px; }
+.reader-answers .reader-comment-by { margin-bottom: 14px; }
+.reader-answers .reader-comment-by a { color: inherit; text-decoration: none; }
+.reader-answers .reader-comment-by a:hover { color: var(--ob-text); text-decoration: underline; text-underline-offset: 2px; }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
-/* Their headings stand below the one above all answers. */
+/* Their headings stand below the title of the question. */
 .reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }
 .reader-answers .reader-prose h2 { font-size: var(--ob-h3-size); }
 .reader-answers .reader-prose > :first-child { margin-top: 0; }
