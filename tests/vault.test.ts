@@ -5,13 +5,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import { isNote, isSealed, plainName } from '../src/core/sealedNote'
 import { desktopDocuments, desktopWorkspace } from '../src/io/tauri'
-import { lockRequest } from '../src/io/vault'
+import { vaultLocked } from '../src/io/vault'
 import { splitName } from '../src/ui/FileName'
+import { changePassword } from '../src/ui/vaultDialogs'
 import { afterUiEvent } from './uiEvents'
 
-const native = vi.hoisted(() => ({ call: vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => null) }))
+const native = vi.hoisted(() => ({ heard: new Map<string, () => void>(), call: vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => null) }))
 vi.mock('@tauri-apps/api/core', async (load) => ({
   ...await load<typeof import('@tauri-apps/api/core')>(), isTauri: () => true, invoke: native.call,
+}))
+vi.mock('@tauri-apps/api/event', async (load) => ({
+  ...await load<typeof import('@tauri-apps/api/event')>(), listen: async (name: string, run: () => void) => { native.heard.set(name, run); return () => {} },
 }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
   onCloseRequested: async () => () => {}, minimize: async () => {}, isFullscreen: async () => true,
@@ -105,9 +109,9 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   expect(menu('账号.md.age').map(item => item.textContent)).toContain('取消加密')
   expect(menu('账号.md.age').some(item => item.textContent!.includes('AI'))).toBe(false)
 
-  // Locking saves first. Then nothing of the note is left on the screen.
+  // The screen is locked. That saves first. Then nothing of the note is left on the screen.
   afterUiEvent(() => page().editor.commands.insertContent('新增 '))
-  afterUiEvent(() => window.dispatchEvent(new Event(lockRequest)))
+  afterUiEvent(() => native.heard.get(vaultLocked)!())
   await vi.waitFor(() => expect(host.querySelector('.editor-locked')?.textContent).toContain('“账号.md”已锁定'))
   expect(write.mock.lastCall![0]).toBe(root + '/账号.md.age')
   expect(disk.get(root + '/账号.md.age')).toContain('新增')
@@ -128,4 +132,32 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   afterUiEvent(() => menu('账号.md.age').find(item => item.textContent === '取消加密')!.click())
   await vi.waitFor(() => expect(disk.has(root + '/账号.md')).toBe(true))
   await vi.waitFor(() => expect(host.querySelector('.ai-toggle')).toBeTruthy())
+})
+
+it('changes the password with the present one, or with the recovery code when that is forgotten', async () => {
+  const calls: unknown[] = []
+  native.call.mockImplementation(async (command, args) => {
+    if (command !== 'vault_change_password') return null
+    calls.push(args)
+    if (args!.secret === 'wrong') throw '原密码不对'
+    return null
+  })
+  const changed = changePassword()
+  const dialog = document.querySelector('dialog')!
+  const inputs = [...dialog.querySelectorAll('input')]
+  const fill = (...values: string[]) => { values.forEach((value, i) => { inputs[i].value = value }); dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })) }
+  const status = () => dialog.querySelector('[role=status]')!.textContent
+  expect(inputs.map(input => input.placeholder)).toEqual(['原密码', '新密码', '再输入一次新密码'])
+  fill('', 'battery staple', 'battery staple')
+  expect(status()).toBe('请把每一项都填上')
+  fill('correct horse', 'battery staple', 'battery stapler')
+  expect(status()).toBe('两次输入的密码不一样')
+  expect(calls).toEqual([])
+  fill('wrong', 'battery staple', 'battery staple')
+  await vi.waitFor(() => expect(status()).toBe('原密码不对'))
+  dialog.querySelector<HTMLButtonElement>('.vault-other')!.click()
+  expect([inputs[0].placeholder, inputs[0].value, inputs[1].value]).toEqual(['恢复码', '', 'battery staple'])
+  fill('AAAA-BBBB', 'battery staple', 'battery staple')
+  expect(await changed).toBe(true)
+  expect(calls).toEqual([{ secret: 'wrong', recovery: false, password: 'battery staple' }, { secret: 'AAAA-BBBB', recovery: true, password: 'battery staple' }])
 })

@@ -5,7 +5,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { newsBackup } from '../io/newsBackup'
 import { readerSync } from '../io/readerSync'
-import { lockRequest, vault } from '../io/vault'
+import { vault } from '../io/vault'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
 import './settings.css'
@@ -275,10 +275,9 @@ function vaultRow(panel: HTMLElement) {
     const { changePassword } = await import('./vaultDialogs')
     if (await changePassword()) detail.textContent = t('The password was changed.')
   })
-  const lock = dialogButton(t('Lock now'), () => { window.dispatchEvent(new Event(lockRequest)); detail.textContent = t('Locked.') })
-  change.hidden = lock.hidden = true
-  void vault.status().then(({ exists, open }) => { change.hidden = !exists; lock.hidden = !open }).catch(() => {})
-  row.append(change, lock)
+  change.hidden = true
+  void vault.status().then(({ exists }) => { change.hidden = !exists }).catch(() => {})
+  row.append(change)
   panel.append(row)
 }
 

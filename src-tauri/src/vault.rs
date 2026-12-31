@@ -338,16 +338,26 @@ fn unlock(places: &Places, secret: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn change_password(places: &Places, password: &str) -> Result<(), String> {
+/// Asks for the present password, or for the recovery code when that is forgotten, even while the notes are open: who
+/// finds them open must not be able to shut out their owner.
+fn change_password(places: &Places, secret: &str, recovery: bool, password: &str) -> Result<(), String> {
     check_password(password)?;
-    let open = state().open.clone();
-    if open.is_empty() { return Err(LOCKED.into()) }
     let keys = places.keys();
-    for identity in open {
-        let id = identity.to_public().to_string();
-        let Some(key) = keys.iter().find(|key| key.id == id) else { continue };
+    if keys.is_empty() { return Err("找不到密码箱钥匙。如果笔记刚同步过来，请等网盘同步完成".into()) }
+    let code = recovery_code(secret);
+    let known = |key: &KeyFile, identity: &Identity| identity.to_public().to_string() == key.id;
+    let mut found: Vec<Option<Identity>> = keys.iter().map(|key| {
+        let opened = if recovery { code.as_deref().and_then(|code| unwrap_key(&key.recovery, code)) } else { unwrap_key(&key.password, secret) };
+        opened.filter(|identity| known(key, identity))
+    }).collect();
+    if found.iter().all(Option::is_none) { return Err(if recovery { "恢复码不对" } else { "原密码不对" }.into()) }
+    // Keys that are open with another password get the new one, too, so that one opens them all from now on.
+    let open = state().open.clone();
+    for (key, found) in keys.iter().zip(&mut found) {
+        if found.is_none() { *found = open.iter().find(|identity| known(key, identity)).cloned() }
+        let Some(identity) = found else { continue };
         let text = |error: io::Error| error.to_string();
-        places.keep(&KeyFile { id, password: wrap(&identity, password).map_err(text)?, recovery: key.recovery.clone() }).map_err(text)?;
+        places.keep(&KeyFile { id: key.id.clone(), password: wrap(identity, password).map_err(text)?, recovery: key.recovery.clone() }).map_err(text)?;
     }
     Ok(())
 }
@@ -557,8 +567,8 @@ pub(crate) async fn vault_unlock(app: AppHandle, password: String) -> Result<(),
 pub(crate) fn vault_lock() { lock() }
 
 #[tauri::command]
-pub(crate) async fn vault_change_password(app: AppHandle, password: String) -> Result<(), String> {
-    run(move || change_password(&Places::of(&app)?, &password)).await
+pub(crate) async fn vault_change_password(app: AppHandle, secret: String, recovery: bool, password: String) -> Result<(), String> {
+    run(move || change_password(&Places::of(&app)?, &secret, recovery, &password)).await
 }
 
 fn checked(app: &AppHandle, path: String) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -715,8 +725,15 @@ pub(crate) mod tests {
         lock();
         // The code opens it as well, however it is typed, and then a new password can be set.
         unlock(&home.places, &code.to_lowercase().replace('-', " ")).unwrap();
-        change_password(&home.places, "new password").unwrap();
+        // Not by someone who merely finds the notes open.
+        assert_eq!(change_password(&home.places, "a guess", false, "new password"), Err("原密码不对".into()));
+        assert_eq!(change_password(&home.places, "correct horse", true, "new password"), Err("恢复码不对".into()));
+        assert!(change_password(&home.places, "correct horse", false, "short").is_err());
+        change_password(&home.places, "correct horse", false, "next password").unwrap();
         lock();
+        // Nor do they have to be open for it. The code does when the password is forgotten.
+        change_password(&home.places, &code.to_lowercase(), true, "new password").unwrap();
+        assert!(state().open.is_empty() && unlock(&home.places, "next password").is_err());
         assert!(unlock(&home.places, "correct horse").is_err());
         unlock(&home.places, "new password").unwrap();
         assert_eq!(read_text(&sealed).unwrap(), "from here");
@@ -736,7 +753,7 @@ pub(crate) mod tests {
         assert_eq!(read_text(&home.root.join("b.md.age")).unwrap(), "from there");
         assert_eq!(read_text(&sealed).unwrap(), "from here");
         // One password for both from now on.
-        change_password(&home.places, "one for both").unwrap();
+        change_password(&home.places, "other password", false, "one for both").unwrap();
         lock();
         unlock(&home.places, "one for both").unwrap();
         assert_eq!(state().open.len(), 2);

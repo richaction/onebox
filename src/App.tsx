@@ -56,7 +56,7 @@ import { serializeDocument } from './core/serializeDocument'
 import { showMediaDetails } from './ui/mediaDetails'
 import WorkspaceEntryIcon from './ui/WorkspaceEntryIcon'
 import { isNote, isSealed, plainName } from './core/sealedNote'
-import { lockRequest, needsUnlock, vault, vaultLocked } from './io/vault'
+import { needsUnlock, vault, vaultLocked } from './io/vault'
 import { confirmSeal, openVault } from './ui/vaultDialogs'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
@@ -891,7 +891,6 @@ export default function App() {
     const events = ['pointerdown', 'keydown', 'wheel'] as const
     for (const name of events) window.addEventListener(name, touch, { capture: true, passive: true })
     const lock = () => void lockVault()
-    window.addEventListener(lockRequest, lock)
     const timer = setInterval(() => {
       if (Date.now() - used < idle) return
       touch()
@@ -901,7 +900,6 @@ export default function App() {
     const stop = listen(vaultLocked, lock).catch(() => undefined)
     return () => {
       clearInterval(timer)
-      window.removeEventListener(lockRequest, lock)
       for (const name of events) window.removeEventListener(name, touch, { capture: true })
       void stop.then(end => end?.())
     }

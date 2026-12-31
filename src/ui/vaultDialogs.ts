@@ -6,7 +6,9 @@ import './vault.css'
 const shortest = 8
 
 /** Fields for passwords, sent with Return or the button. `run` keeps the dialog open by throwing. */
-function ask(options: { title: string; description?: string; fields: string[]; action: string; check?: (values: string[]) => string | undefined; run: (values: string[]) => Promise<unknown>; hint?: string }) {
+function ask(options: { title: string; description?: string; fields: string[]; action: string; check?: (values: string[]) => string | undefined; run: (values: string[], other: boolean) => Promise<unknown>; hint?: string
+  /** Something else that the first field can take, and the words to change between the two. */
+  other?: { offer: string; field: string; back: string } }) {
   return new Promise<boolean>(resolve => {
     let done = false
     let busy = false
@@ -24,28 +26,42 @@ function ask(options: { title: string; description?: string; fields: string[]; a
     const status = document.createElement('p')
     status.setAttribute('role', 'status')
     status.textContent = options.hint ?? ''
+    let other = false
+    const change = document.createElement('button')
+    change.type = 'button'
+    change.className = 'vault-other'
+    const name = () => {
+      const label = other ? options.other!.field : options.fields[0]
+      inputs[0].placeholder = label
+      inputs[0].setAttribute('aria-label', label)
+      change.textContent = other ? options.other!.back : options.other!.offer
+    }
+    if (options.other) {
+      name()
+      change.onclick = () => { other = !other; inputs[0].value = ''; status.textContent = ''; name(); inputs[0].focus() }
+    }
     const submit = dialogButton(options.action, () => form.requestSubmit(), 'primary')
     const cancel = dialogButton(t('Cancel'), () => dialog.close())
-    form.append(...inputs, status)
+    form.append(...inputs, ...options.other ? [change] : [], status)
     body.append(form)
     footer.append(cancel, submit)
     form.onsubmit = async event => {
       event.preventDefault()
       if (busy) return
       const values = inputs.map(input => input.value)
-      const problem = values.some(value => !value) ? t('Enter the password') : options.check?.(values)
+      const problem = values.some(value => !value) ? options.fields.length > 2 ? t('Fill in all fields') : t('Enter the password') : options.check?.(values)
       if (problem) { status.textContent = problem; return }
       busy = true
-      for (const element of [...inputs, submit, cancel]) element.disabled = true
+      for (const element of [...inputs, change, submit, cancel]) element.disabled = true
       status.textContent = t('One moment…')
       try {
-        await options.run(values)
+        await options.run(values, other)
         done = true
       } catch (error) {
         status.textContent = String(error instanceof Error ? error.message : error)
       }
       busy = false
-      for (const element of [...inputs, submit, cancel]) element.disabled = false
+      for (const element of [...inputs, change, submit, cancel]) element.disabled = false
       if (done) dialog.close()
       else { inputs[0].focus(); inputs[0].select() }
     }
@@ -96,10 +112,9 @@ export const openVault = (again = false) => opening ??= (async () => {
   return askUnlock(again ? t('This note was encrypted with another password.') : undefined)
 })().finally(() => { opening = undefined })
 
-export async function changePassword() {
-  if (!await openVault()) return false
-  return ask({ title: t('Change password'), fields: [t('New password'), t('Password again')], action: t('Change password'), check: pair, run: ([password]) => vault.changePassword(password) })
-}
+export const changePassword = () => ask({ title: t('Change password'), fields: [t('Present password'), t('New password'), t('New password again')], action: t('Change password'),
+  other: { offer: t('Forgotten? Use the recovery code'), field: t('Recovery code'), back: t('Use the present password') },
+  check: ([, ...both]) => pair(both), run: ([secret, password], recovery) => vault.changePassword(secret, recovery, password) })
 
 /** Says what will happen to a note, and what encryption does not reach. */
 export function confirmSeal(name: string, { images, shared, videos }: NoteContents) {

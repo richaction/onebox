@@ -7,3 +7,6 @@
 .editor-locked { display: grid; gap: 12px; justify-items: center; }
 .file-lock { display: inline-flex; margin-inline-end: 6px; color: var(--ob-text-secondary); }
 .note-search-unlock { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+
+.vault-dialog .vault-other { align-self: start; padding: 2px 0; border: 0; background: none; color: var(--ob-accent); font: inherit; font-size: 13px; cursor: pointer; }
+.vault-dialog .vault-other:hover { text-decoration: underline; text-underline-offset: 2px; }

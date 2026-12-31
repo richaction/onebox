@@ -13,7 +13,8 @@ export const vault = {
   /** Takes the password or the recovery code. */
   unlock: (password: string) => invoke<void>('vault_unlock', { password }),
   lock: () => invoke<void>('vault_lock'),
-  changePassword: (password: string) => invoke<void>('vault_change_password', { password }),
+  /** `secret` is the present password, or the recovery code. */
+  changePassword: (secret: string, recovery: boolean, password: string) => invoke<void>('vault_change_password', { secret, recovery, password }),
   inspect: (path: string) => invoke<NoteContents>('vault_inspect', { path }),
   /** Encrypts a note with its pictures, or decrypts it. Resolves to its new path. */
   seal: (path: string, seal: boolean) => invoke<string>('vault_seal', { path, seal }),
@@ -21,6 +22,4 @@ export const vault = {
 
 /** What the native side answers when the password is needed. It is also the event for a locked screen. */
 export const vaultLocked = 'vault-locked'
-/** Asks the window to put encrypted notes away now. */
-export const lockRequest = 'onebox:lock-vault'
 export const needsUnlock = (error: unknown) => String(error instanceof Error ? error.message : error).includes(vaultLocked)
