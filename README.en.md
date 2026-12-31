@@ -22,10 +22,10 @@ Notes are plain `.md` or `.markdown` files on disk. Images and videos use relati
 
 Check the chip or processor in Apple menu → About This Mac. Onebox requires macOS 12 or later.
 
-| Your Mac | Download Onebox 0.1.5 |
+| Your Mac | Download Onebox 0.1.6 |
 | --- | --- |
-| Apple silicon (M series) | [Apple silicon DMG · 50.45 MB](https://github.com/richaction/onebox/releases/download/v0.1.5/Onebox-0.1.5-macOS-arm64.dmg) |
-| Intel processor | [Intel DMG · 52.11 MB](https://github.com/richaction/onebox/releases/download/v0.1.5/Onebox-0.1.5-macOS-x86_64.dmg) |
+| Apple silicon (M series) | [Apple silicon DMG · 42.92 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-arm64.dmg) |
+| Intel processor | [Intel DMG · 44.72 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-x86_64.dmg) |
 
 Open the DMG and drag Onebox into Applications. Both apps are Developer ID signed and notarized by Apple. Open Onebox and drag your notes folder into the sidebar. [Release notes and checksums](https://github.com/richaction/onebox/releases/latest)
 
@@ -34,6 +34,8 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 1. Open **Subscriptions → Subscribe**. Paste a website or an RSS, Atom or JSON Feed URL, enter an RSSHub route, or type `@` to choose an X account. Onebox reads only the accounts you subscribe to here. Your following list on X stays unchanged.
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
+
+Add **Zhihu Hot** to Subscriptions and pick a question to read top answers available to visitors. Import or export your feed list with OPML. Each computer fetches the articles separately.
 
 You can specify your own RSSHub server. Operators of public servers can see which routes you request.
 
@@ -47,11 +49,19 @@ Press **⌘⇧F** or choose **Search notes** in the sidebar to search filenames,
 | `"release notes"` | The exact phrase |
 | `folder:Projects after:2026-12-01` | A path containing Projects and a modification date on or after December 1, 2026 |
 
-Choose **Ask AI** to have GPT suggest search terms for your question. Onebox searches locally, sends matching passages to GPT for an answer and checks each quote against your notes. Click a citation to compare the answer with the original passage. Right-click a note and choose **Keep from Ask AI** to exclude it from answers while keeping it searchable locally.
+Choose **Ask AI** to have GPT suggest search terms for your question. Onebox searches locally, sends matching passages to GPT for an answer and checks each quote against your notes. Click a citation to compare the answer with the original passage. Onebox excludes notes whose names or paths suggest passwords, keys or identification documents by default. To include one, right-click it and choose **Allow for Ask AI**.
+
+## Encrypted notes
+
+Right-click a note and choose **Encrypt**. Set a password and write down the recovery code when it appears. Onebox shows it only once. You can search unlocked notes locally. Ask AI excludes their contents.
+
+Check how many images will be encrypted before confirming. Filenames remain visible, videos stay unencrypted and other notes retain a readable copy of any shared images. Manage older copies in your cloud drive separately.
 
 ## Backup and restore
 
-Go to **Settings → Data** to save daily news, X account records, search results, research reports and settings in a single `.onebox-backup` file. Restoring adds missing data. **Back up your Markdown files and attachments separately.** App backups exclude those files, AI chats and passwords. Onebox can rebuild the local search index from your folders.
+On each Mac, open **Settings → Data → Sync computers** and choose the same folder in your cloud drive. Onebox merges subscriptions and read status across computers.
+
+Go to **Settings → Data** to save subscriptions, daily news, X account records, search results, research reports and settings in a single `.onebox-backup` file. Restoring adds missing data. **Back up your Markdown files and attachments separately.** App backups exclude those files, AI chats and passwords. Onebox can rebuild the local search index from your folders.
 
 ## Features
 
@@ -61,7 +71,7 @@ Onebox follows your system language by default. Chinese locales use Simplified C
 
 ### Markdown editing
 
-Open a `.md` or `.markdown` file and choose **Export** in the document header to save DOCX, standalone HTML, or A4 PDF. Exports include current edits, local images, and charts. HTML and DOCX embed a subset of the Chinese font. PDFs are typeset by the system web engine, so nothing extra is downloaded and export works offline.
+Open a `.md` or `.markdown` file and choose **Export** in the document header to save DOCX, standalone HTML, or A4 PDF. Exports include current edits, local images, and charts. HTML and DOCX use system fonts. PDFs are typeset by the system web engine, so nothing extra is downloaded and export works offline.
 
 - **Text and blocks.** Drag to select text. Type `/` or right-click to open the block menu for headings, tasks, quotes, code blocks, tables, and attachments. Edit table rows and columns, and use footnotes, nested lists, and common inline formatting.
 - **Code blocks.** Hover over a code block to choose a language, copy the code, or continue writing below it. The language picker is searchable and the editor highlights the code as you work.
@@ -72,6 +82,8 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 - **Keep the original link.** Paste an HTTPS URL in the video, image or article dialog and choose **Insert original link** to add a standard Markdown link without saving a local attachment.
 
 ### Video and subtitles
+
+Paste a YouTube link into the video dialog to choose an available resolution. You can resume interrupted downloads.
 
 - **Video playback.** Click the video to play or pause. Drag its edge to resize it in the document, even during playback.
 - **Video subtitles.** Use **CC** to import SRT or WebVTT, switch between Chinese, English and bilingual captions, adjust timing or export WebVTT. “Generate bilingual captions · GPT” uses an installed local engine (Whisper first, then Qwen) and translates only the subtitle text using the AI sidebar’s ChatGPT login. Video and audio stay local.
@@ -124,7 +136,7 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 
 ### Research
 
-Browse X picks and Zhihu briefs in **Daily news**, or open **Research** to look up a topic. You can browse and search without signing in to ChatGPT. Connect ChatGPT for AI summaries.
+> Daily news and Research are temporarily disabled. Saved material remains on disk. Find Zhihu Hot in Subscriptions. The following describes previous Research features.
 
 - **Search.** On macOS, selected sources on X and Zhihu run in parallel, with up to 50 new results per site per run. Each Zhihu answer counts separately. Follow the sign-in prompt for a site if needed. Zhihu supports QR sign-in. Other desktop platforms support official sources.
 - **Recent searches.** Open Research from the toolbar to see a blank search field, sources and recent searches. Select a keyword to view saved results without running the search again. A background search notification opens its results directly.
@@ -140,7 +152,7 @@ In **Settings → General → Search translation**, choose GPT or local HY-MT1.5
 
 - **Edit inline.** Select text or a block and choose **AI → Edit inline** from the context menu. Enter your revision request in the document.
 - **Send a reference to the sidebar.** Choose **Send to AI Sidebar** to use the selection as context. With an empty selection, the same action clears the current reference. The plus button next to the prompt also lets you change the reference.
-- **Write into a document.** Ask AI to draft text or change specific passages. Switch to another note while it writes, then return to review the result or undo the edit.
+- **Write into a document.** Place the cursor where you want AI to insert an answer, or select a passage for revision. Switch to another note while it writes, then return to review the result or undo the edit.
 - **Update an existing note.** Right-click a Markdown file in the sidebar and choose **Check for updates with AI**. Verified additions appear at the top with sources. Use **Update history** to review or restore an earlier version.
 - **Switch conversations.** Use the plus button at the top of the sidebar to start a conversation. Open the title dropdown to browse, search, and switch conversations for the current document. Conversations persist until Onebox quits, and the app remembers the sidebar width.
 

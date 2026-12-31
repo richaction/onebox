@@ -1,6 +1,6 @@
 [package]
 name = "onebox"
-version = "0.1.5"
+version = "0.1.6"
 description = "onebox markdown editor"
 edition = "2021"
 
