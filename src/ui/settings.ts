@@ -180,7 +180,6 @@ function account(panel: HTMLElement, openAi?: () => void) {
   return () => { disposed = true; off?.(); cancel() }
 }
 
-const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
 /** Everything besides the documents is backed up by itself: here every day, and in a folder of a cloud drive, which also
  *  keeps several computers the same. */
 function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
@@ -194,14 +193,6 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
   const dialog = () => panel.closest('dialog')!
   const applied = t('They apply after reloading, which clears AI chats.')
 
-  const restore = document.createElement('select')
-  restore.setAttribute('aria-label', t('Restore a backup'))
-  const option = (value: string, text: string) => {
-    const made = document.createElement('option')
-    made.value = value
-    made.textContent = text
-    return made
-  }
   const show = async () => {
     const backups = await newsBackup.list().catch(() => [])
     const { last, error } = readerSync.state()
@@ -215,16 +206,9 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     choose.textContent = last ? t('Change folder…') : t('Choose folder…')
     stop.hidden = !last
     stop.textContent = last?.paused ? t('Resume syncing') : t('Stop syncing')
-    const label = option('', t('Restore from a backup…'))
-    label.disabled = true
-    const days = document.createElement('optgroup')
-    days.label = t('Backups on this computer')
-    days.append(...backups.map(({ path, at }) => option(path, moment(at))))
-    restore.replaceChildren(label, ...backups.length ? [days] : [], option('file', t('From a file…')))
-    restore.value = ''
   }
   const run = async (work: () => Promise<string | undefined>) => {
-    choose.disabled = stop.disabled = restore.disabled = true
+    choose.disabled = stop.disabled = true
     dialog().inert = true
     apply.remove()
     result.textContent = ''
@@ -232,7 +216,7 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     catch (error) { result.textContent = error instanceof Error ? error.message : String(error) }
     finally {
       dialog().inert = false
-      choose.disabled = stop.disabled = restore.disabled = false
+      choose.disabled = stop.disabled = false
     }
     await show()
   }
@@ -256,30 +240,9 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
   })
   const stop = dialogButton(t('Stop syncing'), () => void run(() => readerSync.state().last?.paused
     ? readerSync.resume().then(({ settings }) => took(settings), () => undefined) : readerSync.choose(null).then(() => undefined, () => undefined)))
-  restore.onchange = async () => {
-    const chosen = restore.value
-    const name = [...restore.options].find(({ value }) => value === chosen)?.textContent ?? ''
-    restore.value = ''
-    const path = chosen === 'file' ? await open({ multiple: false, filters: [backupFilter] }) : chosen
-    if (typeof path !== 'string' || !path) return
-    apply.remove()
-    // Said before it is done, because the list alone does not tell what it does.
-    result.textContent = t('Restore {0}? It brings back what is missing here and deletes nothing.', chosen === 'file' ? path.split(/[\\/]/).at(-1)! : t('the backup of {0}', name)) + ' '
-    const confirm = dialogButton(t('Restore'), () => restoreFrom(path), 'primary')
-    const cancel = dialogButton(t('Cancel'), () => { result.textContent = '' })
-    result.append(confirm, ' ', cancel)
-  }
-  async function restoreFrom(path: string) {
-    await run(async () => {
-      const { zhihu, x, accounts, sources, posts, reading, reports, settings } = await newsBackup.restore(path)
-      return [zhihu + x + accounts + sources + posts && t('Restored: {0}.', t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)),
-        reading && t('Subscriptions and reading marks: {0} changes.', reading), reports && t('Research reports: {0}.', reports), took(settings)].filter(Boolean).join(' ')
-        || t('Everything in this backup is already here.')
-    })
-  }
   const controls = document.createElement('div')
   controls.className = 'language-controls'
-  controls.append(choose, stop, restore)
+  controls.append(stop, choose)
   row.append(controls)
   panel.append(row)
   void show()
