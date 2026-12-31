@@ -1,5 +1,6 @@
 // Turns an article into a note of its own: the title, who wrote it and where, and the text as it was published.
 import { DOMParser as NodeParser, type Node } from '@tiptap/pm/model'
+import { splitParagraphs } from './paragraphs'
 import { byline, leadsAway, type Comments, type Post, type Source } from './reader'
 import { serializeMarkdown, serializeMarkdownForFile } from './markdown'
 import { schema } from './schema'
@@ -22,6 +23,7 @@ export function noteName(title: string) {
 /** Leaves only what belongs to the text, with addresses that work outside of the page. */
 function tidy(html: string, base: string, title: string) {
   const body = new DOMParser().parseFromString(html, 'text/html').body
+  splitParagraphs(body)
   const address = (value: string | null, schemes: RegExp) => {
     try {
       let url = new URL(value ?? '', base)

@@ -1,6 +1,7 @@
 // Shows the text of an article. It comes from the web, so nothing of its HTML is taken over: every element is
 // made here from a short list, with only the attributes that are named here.
 import { codeLanguage } from '../core/codeLanguages'
+import { splitParagraphs } from '../core/paragraphs'
 import { byline, leadsAway } from '../core/reader'
 import { t } from '../i18n'
 
@@ -24,6 +25,7 @@ export function articleBody(html: string, title: string, open: (url: string) => 
   const source = new DOMParser().parseFromString(html, 'text/html').body
   // Their text is not for readers.
   for (const other of source.querySelectorAll('script, style, noscript, template, svg, math, object, form, title')) other.remove()
+  splitParagraphs(source)
   const codes: { code: HTMLElement; language?: string }[] = []
 
   function image(from: Element) {
