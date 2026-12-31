@@ -2,8 +2,8 @@ import { languages, locale, preference, readPreference, resolveLocale, savePrefe
 import { ai } from '../io/ai'
 import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
-import { open, save } from '@tauri-apps/plugin-dialog'
-import { newsBackup, type BackupCount } from '../io/newsBackup'
+import { open } from '@tauri-apps/plugin-dialog'
+import { newsBackup } from '../io/newsBackup'
 import { readerSync } from '../io/readerSync'
 import { lockRequest, vault } from '../io/vault'
 import { createDialog, dialogButton, icon } from './dialogKit'
@@ -181,38 +181,90 @@ function account(panel: HTMLElement, openAi?: () => void) {
 }
 
 const backupFilter = { name: t('Onebox backup'), extensions: ['onebox-backup'] }
-/** Keeps the subscriptions of several computers the same through a folder of a cloud drive. */
-function syncRow(panel: HTMLElement) {
-  const hint = t('Choose a folder that your cloud drive copies, the same one on every computer. Subscriptions, what you have read, daily news and search results come together by themselves.')
-  const { row, detail } = setting(t('Sync computers'), hint)
-  detail.setAttribute('role', 'status')
+/** Everything besides the documents is backed up by itself: here every day, and in a folder of a cloud drive, which also
+ *  keeps several computers the same. */
+function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
+  const { row, detail } = setting(t('Backup and sync'), t('Subscriptions, what you have read, X accounts, search results, reports and settings are backed up automatically. Documents, AI chats and passwords are not included.'))
+  row.classList.add('settings-backup')
+  const status = document.createElement('p')
+  const result = document.createElement('p')
+  for (const line of [status, result]) line.setAttribute('role', 'status')
+  detail.after(status, result)
   const moment = (at: number) => new Date(at).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-  const show = () => {
+  const dialog = () => panel.closest('dialog')!
+  const applied = t('They apply after reloading, which clears AI chats.')
+
+  const restore = document.createElement('select')
+  restore.setAttribute('aria-label', t('Restore a backup'))
+  const option = (value: string, text: string) => {
+    const made = document.createElement('option')
+    made.value = value
+    made.textContent = text
+    return made
+  }
+  const show = async () => {
+    const backups = await newsBackup.list().catch(() => [])
     const { last, error } = readerSync.state()
-    detail.textContent = error ? t('Not synced: {0}', error) : !last ? hint
-      : t('Synced through {0}.', last.folder) + ' ' + (last.others.length
-        ? t('Other computers: {0}.', last.others.map(({ name, at }) => `${name} (${moment(at)})`).join(', '))
-        : t('No other computer yet. Choose the same folder there.'))
+    status.textContent = [
+      backups.length ? t('This computer: last backed up {0}.', moment(backups[0].at)) : t('This computer: the first backup follows shortly.'),
+      error ? t('Not synced: {0}', error) : !last ? t('Choose a folder of your cloud drive to have a copy there, too, and to keep several computers the same.')
+        : t('Synced through {0}.', last.folder) + ' ' + (last.others.length ? t('Other computers: {0}.', last.others.map(({ name, at }) => `${name} (${moment(at)})`).join(', '))
+          : t('No other computer yet. Choose the same folder there.')),
+    ].join(' ')
     choose.textContent = last ? t('Change folder…') : t('Choose folder…')
     stop.hidden = !last
+    restore.replaceChildren(option('', t('Restore…')), ...backups.map(({ path, at }) => option(path, moment(at))), option('file', t('From a file…')))
   }
-  const run = async (folder: string | null) => {
-    choose.disabled = stop.disabled = true
-    try { await readerSync.choose(folder) } catch { /* Shown below. */ }
-    finally { choose.disabled = stop.disabled = false }
-    show()
+  const run = async (work: () => Promise<string | undefined>) => {
+    choose.disabled = stop.disabled = restore.disabled = true
+    dialog().inert = true
+    apply.remove()
+    result.textContent = ''
+    try { result.textContent = await work() ?? '' }
+    catch (error) { result.textContent = error instanceof Error ? error.message : String(error) }
+    finally {
+      dialog().inert = false
+      choose.disabled = stop.disabled = restore.disabled = false
+    }
+    await show()
   }
+  /** Settings are read when the window loads. */
+  const took = (settings: number) => {
+    if (settings && reload) controls.append(apply)
+    return settings ? t('Settings: {0}.', settings) + ' ' + applied : ''
+  }
+  const apply = dialogButton(t('Reload now'), async () => {
+    dialog().inert = true
+    try {
+      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+      await reload!()
+    } catch (error) { result.textContent = error instanceof Error ? error.message : String(error) }
+    finally { dialog().inert = false }
+  }, 'primary')
   const choose = dialogButton('', async () => {
     const folder = await open({ directory: true, multiple: false })
-    if (typeof folder === 'string') await run(folder)
+    // What went wrong stands in the line above.
+    if (typeof folder === 'string') await run(() => readerSync.choose(folder).then(({ settings }) => took(settings), () => undefined))
   })
-  const stop = dialogButton(t('Stop syncing'), () => void run(null))
+  const stop = dialogButton(t('Stop syncing'), () => void run(() => readerSync.choose(null).then(() => undefined, () => undefined)))
+  restore.onchange = async () => {
+    const chosen = restore.value
+    restore.value = ''
+    const path = chosen === 'file' ? await open({ multiple: false, filters: [backupFilter] }) : chosen
+    if (typeof path !== 'string' || !path) return
+    await run(async () => {
+      const { zhihu, x, accounts, sources, posts, reading, reports, settings } = await newsBackup.restore(path)
+      return [zhihu + x + accounts + sources + posts && t('Restored: {0}.', t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)),
+        reading && t('Subscriptions and reading marks: {0} changes.', reading), reports && t('Research reports: {0}.', reports), took(settings)].filter(Boolean).join(' ')
+        || t('Everything in this backup is already here.')
+    })
+  }
   const controls = document.createElement('div')
   controls.className = 'language-controls'
-  controls.append(stop, choose)
+  controls.append(choose, stop, restore)
   row.append(controls)
   panel.append(row)
-  show()
+  void show()
   void readerSync.now().then(show)
 }
 
@@ -231,53 +283,7 @@ function vaultRow(panel: HTMLElement) {
 }
 
 function data(panel: HTMLElement, reload?: ApplyLanguage) {
-  syncRow(panel)
-  const summary = ({ zhihu, x, accounts, sources, posts }: BackupCount) => t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)
-  const add = (label: string, description: string, action: string, run: () => Promise<string | undefined>) => {
-    const { row, detail } = setting(label, description)
-    detail.setAttribute('role', 'status')
-    const button = dialogButton(action, async () => {
-      const dialog = panel.closest('dialog')!
-      button.disabled = true
-      dialog.inert = true
-      try { detail.textContent = await run() ?? description }
-      catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
-      finally {
-        dialog.inert = false
-        button.disabled = false
-      }
-    })
-    row.append(button)
-    panel.append(row)
-    return row
-  }
-  const now = new Date()
-  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-')
-  add(t('Back up Onebox'), t('Saves subscriptions, daily news, X accounts, search results, research reports and settings to one file. Documents, AI chats and passwords are not included.'), t('Back up…'), async () => {
-    const path = await save({ defaultPath: `Onebox-${day}.onebox-backup`, filters: [backupFilter] })
-    return path ? t('Backed up: {0}.', summary(await newsBackup.save(path))) : undefined
-  })
-  const apply = dialogButton(t('Reload now'), async () => {
-    const detail = restoreRow.querySelector<HTMLElement>('[role=status]')!
-    const dialog = panel.closest('dialog')!
-    dialog.inert = true
-    try {
-      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
-      await reload!()
-    } catch (error) { detail.textContent = error instanceof Error ? error.message : String(error) }
-    finally { dialog.inert = false }
-  }, 'primary')
-  const restoreRow = add(t('Restore a backup'), t('Brings the data of two computers together. Where they differ, the later change counts. To make both the same, back up here afterwards and restore that on the other one.'), t('Restore…'), async () => {
-    const path = await open({ multiple: false, filters: [backupFilter] })
-    if (typeof path !== 'string') return
-    const count = await newsBackup.restore(path)
-    const parts = [count.zhihu + count.x + count.accounts + count.sources + count.posts && t('Restored: {0}.', summary(count)),
-      count.reading && t('Subscriptions and reading marks: {0} changes.', count.reading),
-      count.reports && t('Research reports: {0}.', count.reports),
-      count.settings && t('Settings: {0}. They apply after reloading, which clears AI chats.', count.settings)].filter(Boolean)
-    if (count.settings && reload) restoreRow.append(apply)
-    return parts.join(' ') || t('Everything in this backup is already here.')
-  })
+  backupRow(panel, reload)
   vaultRow(panel)
 }
 

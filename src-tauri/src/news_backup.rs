@@ -201,6 +201,7 @@ pub(crate) fn save(backup: &Value, path: &Path) -> std::result::Result<(), Strin
     file.persist(path).map(|_| ()).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 fn write(db: &mut Connection, sources: &mut Connection, window: Value, path: &Path) -> Reply {
     let backup = content(db, sources, window)?;
     save(&backup, path)?;
@@ -230,11 +231,6 @@ async fn run(webview: Webview, job: impl FnOnce(&mut Connection, &mut Connection
     }
     let dir = webview.path().app_data_dir().map_err(|e| e.to_string())?;
     tokio::task::spawn_blocking(move || job(&mut connect(&dir)?, &mut source_store::connect(&dir)?)).await.map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn news_backup(webview: Webview, path: String, window: Value) -> Reply {
-    run(webview, move |db, sources| write(db, sources, window, Path::new(&path))).await
 }
 
 #[tauri::command]

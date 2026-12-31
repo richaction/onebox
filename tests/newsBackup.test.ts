@@ -9,8 +9,10 @@ vi.mock('@tauri-apps/api/core', () => ({ Channel: class {}, isTauri: () => true,
 vi.mock('@tauri-apps/plugin-dialog', () => dialogs)
 afterEach(() => { document.querySelector<HTMLButtonElement>('.ob-dialog-close')?.click(); vi.clearAllMocks() })
 
-it('backs up to a chosen file, and tells the panels once a restore changed the database', async () => {
-  invoke.mockImplementation(async (command: string) => command === 'reader_sync' ? null : command === 'news_backup' ? { zhihu: 6, x: 3, accounts: 2, sources: 116, reading: 0, posts: 18 }
+it('backs up by itself, and restores one of the backups or a file', async () => {
+  const at = new Date(2026, 11, 30, 9, 30).getTime()
+  invoke.mockImplementation(async (command: string) => command === 'reader_sync' ? null
+    : command === 'local_backups' ? [{ day: '2026-12-31', path: '/b/Onebox-2026-12-31.onebox-backup', at: at + 86400000 }, { day: '2026-12-30', path: '/b/Onebox-2026-12-30.onebox-backup', at }]
     : command === 'news_restore' ? { zhihu: 1, x: 0, accounts: 0, sources: 0, reading: 3, posts: 0, window: { 'onebox.theme': 'dark', 'onebox:workspace-order:/a': '[]' } } : { supported: false })
   const reload = vi.fn()
   const off = onRestore(reload)
@@ -18,39 +20,38 @@ it('backs up to a chosen file, and tells the panels once a restore changed the d
   localStorage.removeItem('onebox.theme')
   void openSettings(undefined, apply)
   document.querySelector<HTMLButtonElement>('#settings-data')!.click()
-  const [, ...rows] = [...document.querySelectorAll<HTMLElement>('#settings-data-panel .settings-row')]
-  const run = (row: number) => rows[row].querySelector('button')!.click()
-  const status = (row: number) => rows[row].querySelector('[role=status]')!.textContent
+  const row = document.querySelector<HTMLElement>('#settings-data-panel .settings-row')!
+  const select = row.querySelector('select')!
+  await vi.waitFor(() => expect(row.textContent).toMatch(/本机：上次备份 12月31日/))
+  // What the window keeps goes along. There is nothing to press for a backup.
+  expect(invoke).toHaveBeenCalledWith('reader_sync', { window: expect.any(Object) })
+  expect([...row.querySelectorAll('button')].filter(button => !button.hidden).map(button => button.textContent)).toEqual(['选择文件夹…'])
+  expect([...select.options].map(option => option.textContent)).toEqual(['恢复…', expect.stringContaining('12月31日'), expect.stringContaining('12月30日'), '从文件选择…'])
+  const pick = (value: string) => { select.value = value; select.dispatchEvent(new Event('change')) }
 
-  dialogs.save.mockResolvedValueOnce(null)
-  run(0)
-  await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('.settings-window')!.inert).toBe(false))
-  expect(invoke).not.toHaveBeenCalledWith('news_backup', expect.anything())
+  dialogs.open.mockResolvedValueOnce(null)
+  pick('file')
+  await vi.waitFor(() => expect(dialogs.open).toHaveBeenCalledOnce())
+  expect(invoke).not.toHaveBeenCalledWith('news_restore', expect.anything())
 
-  dialogs.save.mockResolvedValueOnce('/tmp/a.onebox-backup')
-  run(0)
-  await vi.waitFor(() => expect(status(0)).toContain('6 期知乎、3 期 X、2 条账号记录、116 条搜索资料、18 篇订阅文章'))
-  expect(invoke).toHaveBeenCalledWith('news_backup', { path: '/tmp/a.onebox-backup', window: expect.any(Object) })
-  expect(dialogs.save.mock.calls[1][0].defaultPath).toMatch(/^Onebox-\d{4}-\d\d-\d\d\.onebox-backup$/)
-  expect(reload).not.toHaveBeenCalled()
-
-  dialogs.open.mockResolvedValue('/tmp/a.onebox-backup')
-  run(1)
-  await vi.waitFor(() => expect(status(1)).toContain('已恢复：1 期知乎'))
+  pick('/b/Onebox-2026-12-30.onebox-backup')
+  await vi.waitFor(() => expect(row.textContent).toContain('已恢复：1 期知乎'))
+  expect(invoke).toHaveBeenCalledWith('news_restore', { path: '/b/Onebox-2026-12-30.onebox-backup' })
+  expect(select.value).toBe('')
   expect(reload).toHaveBeenCalledTimes(1)
   // Settings are read when the window loads.
-  expect(status(1)).toContain('设置：1 项')
-  expect(status(1)).toContain('订阅和已读：3 处更新')
+  expect(row.textContent).toContain('设置：1 项')
+  expect(row.textContent).toContain('订阅和已读：3 处更新')
   expect(localStorage.getItem('onebox.theme')).toBe('dark')
   expect(localStorage.getItem('onebox:workspace-order:/a')).toBeNull()
-  ;[...rows[1].querySelectorAll('button')].at(-1)!.click()
+  ;[...row.querySelectorAll('button')].at(-1)!.click()
   await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce())
   await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('.settings-window')!.inert).toBe(false))
   localStorage.removeItem('onebox.theme')
 
   invoke.mockRejectedValue('备份内容不完整，没有改动任何数据。')
-  run(1)
-  await vi.waitFor(() => expect(status(1)).toBe('备份内容不完整，没有改动任何数据。'))
+  pick('/b/Onebox-2026-12-31.onebox-backup')
+  await vi.waitFor(() => expect(row.textContent).toContain('备份内容不完整，没有改动任何数据。'))
   expect(reload).toHaveBeenCalledTimes(1)
   off()
 })

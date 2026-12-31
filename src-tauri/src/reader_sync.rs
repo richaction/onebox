@@ -3,6 +3,8 @@
 //! - `reading-<computer>`: the subscriptions and what was read. Small, and written whenever something changed.
 //! - `backup-<computer>`: everything a backup holds. Larger, and written a few times a day at most.
 //!
+//! Besides, every computer keeps a backup of its own for each of the last days, with a folder or without.
+//!
 //! Both are merged like a backup that is restored by hand. A missing or damaged file never counts as a deletion.
 use crate::{facts::{self, Fact}, fs::content_version, news_backup, news_store::connect, reader, source_store};
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
@@ -19,11 +21,17 @@ const FOLDER: &str = "Onebox Sync";
 const LARGEST: u64 = 256 * 1024 * 1024;
 /// Cloud drives count what is uploaded.
 const BACKUP_EVERY: i64 = 8 * 3_600_000;
+/// The backups on this computer: one of each day, and further back one of each week.
+const LOCAL: &str = "Backups";
+const LOCAL_EVERY: i64 = 20 * 3_600_000;
+const DAYS: usize = 7;
+const WEEKS: usize = 4;
 
 pub(crate) fn initialize(db: &Connection) -> Result<()> {
     // `reading` and `backup` name what was written last, `seen` the files of others that are merged already.
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_folder(id INTEGER PRIMARY KEY CHECK(id=1), folder TEXT NOT NULL, reading TEXT, backup TEXT, backup_at INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS sync_seen(file TEXT PRIMARY KEY, stamp TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL)")
+        CREATE TABLE IF NOT EXISTS sync_seen(file TEXT PRIMARY KEY, stamp TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS local_backup(id INTEGER PRIMARY KEY CHECK(id=1), at INTEGER NOT NULL, version TEXT NOT NULL)")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,7 +89,40 @@ fn write_reading(folder: &Path, machine: &Machine, reading: &Reading) -> std::re
     file.persist(folder.join(format!("reading-{}.gz", machine.id))).map(|_| ()).map_err(|e| e.to_string())
 }
 
-fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i64) -> Reply {
+/// The backups in a folder, the latest first.
+fn kept(folder: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<_> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|entry| {
+        let day = entry.file_name().to_str()?.strip_prefix("Onebox-")?.strip_suffix(".onebox-backup")?.to_owned();
+        let dated = day.len() == 10 && day.bytes().enumerate().all(|(i, byte)| if i == 4 || i == 7 { byte == b'-' } else { byte.is_ascii_digit() });
+        (dated && entry.path().is_file()).then(|| (day, entry.path()))
+    }).collect();
+    found.sort_by(|a, b| b.cmp(a));
+    found
+}
+
+/// Writes the backup of the day when it is time and something changed, and lets go of old ones.
+fn keep(db: &mut Connection, sources: &mut Connection, window: &Value, folder: &Path, now: i64) -> std::result::Result<(), String> {
+    let sql = |e: rusqlite::Error| e.to_string();
+    let last = db.query_row("SELECT at,version FROM local_backup", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional().map_err(sql)?;
+    let there = !kept(folder).is_empty();
+    if there && last.as_ref().is_some_and(|(at, _)| (0..LOCAL_EVERY).contains(&(now - at))) { return Ok(()) }
+    let content = news_backup::content(db, sources, window.clone())?;
+    let version = content_version(content.to_string().as_bytes());
+    if !there || last.is_none_or(|(_, before)| before != version) {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        let day: String = db.query_row("SELECT date(?/1000,'unixepoch','localtime')", [now], |r| r.get(0)).map_err(sql)?;
+        news_backup::save(&content, &folder.join(format!("Onebox-{day}.onebox-backup")))?;
+        let mut weeks = Vec::new();
+        for (day, path) in kept(folder).into_iter().skip(DAYS) {
+            let week = db.query_row("SELECT CAST(julianday(?) AS INTEGER)/7", [&day], |r| r.get::<_, Option<i64>>(0)).map_err(sql)?;
+            if weeks.contains(&week) || weeks.len() == WEEKS { let _ = std::fs::remove_file(path); } else { weeks.push(week) }
+        }
+    }
+    db.execute("INSERT OR REPLACE INTO local_backup VALUES(1,?,?)", params![now, version]).map_err(sql)?;
+    Ok(())
+}
+
+fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, window: Value, now: i64) -> Reply {
     let sql = |e: rusqlite::Error| e.to_string();
     let setup = db.query_row("SELECT folder,reading,backup,backup_at FROM sync_folder", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?))
@@ -92,6 +133,8 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
         .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path()))).collect();
     files.sort();
     let mut changed = false;
+    // Settings and reports of the others. The window takes them in when the folder is new here.
+    let mut windows = Vec::new();
     for (name, path) in files {
         let small = name.starts_with("reading-") && name.ends_with(".gz");
         if !(small || name.starts_with("backup-") && name.ends_with(".onebox-backup")) || name.contains(&machine.id) { continue }
@@ -114,6 +157,7 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
             let Ok(other) = news_backup::read(&path) else { continue };
             let Ok(count) = news_backup::merge(db, sources, &other) else { continue };
             changed |= count.as_object().into_iter().flatten().any(|(_, count)| count.as_u64().unwrap_or(0) > 0);
+            windows.extend(other.get("window").filter(|window| window.is_object()).cloned());
             (String::new(), 0)
         };
         db.execute("INSERT OR REPLACE INTO sync_seen VALUES(?,?,?,?)", params![name, stamp, computer, at]).map_err(sql)?;
@@ -125,7 +169,7 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
         db.execute("UPDATE sync_folder SET reading=?", [version]).map_err(sql)?;
     }
     if now - backup_at >= BACKUP_EVERY {
-        let content = news_backup::content(db, sources, Value::Null)?;
+        let content = news_backup::content(db, sources, window)?;
         let version = content_version(content.to_string().as_bytes());
         let path = folder.join(format!("backup-{}.onebox-backup", machine.id));
         if backup.as_ref() != Some(&version) || !path.exists() { news_backup::save(&content, &path)? }
@@ -134,7 +178,7 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, now: i6
     let others = db.prepare("SELECT name,at FROM sync_seen WHERE name!='' ORDER BY at DESC,name").and_then(|mut stmt| {
         stmt.query_map([], |r| Ok(json!({"name": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)?})))?.collect::<Result<Vec<_>>>()
     }).map_err(sql)?;
-    Ok(json!({"folder": folder, "changed": changed, "others": others}))
+    Ok(json!({"folder": folder, "changed": changed, "others": others, "windows": windows}))
 }
 
 /// Begins with a folder inside of the cloud drive, or stops. Stopping leaves all data and files as they are.
@@ -243,18 +287,40 @@ pub async fn note_folders_set(webview: Webview, folders: Opened) -> Reply {
     }).await
 }
 
-/// Brings this computer and the folder up to date. Nothing without a folder.
+fn local(webview: &Webview) -> std::result::Result<PathBuf, String> {
+    use tauri::Manager;
+    Ok(webview.path().app_data_dir().map_err(|e| e.to_string())?.join(LOCAL))
+}
+
+/// Backs up here, and brings this computer and the folder up to date when there is one. `window` is what the window
+/// keeps by itself: settings and reports.
 #[tauri::command]
-pub async fn reader_sync(webview: Webview) -> Reply {
-    with_stores(webview, |db, sources| run(db, sources, machine(), now())).await
+pub async fn reader_sync(webview: Webview, window: Value) -> Reply {
+    let folder = local(&webview)?;
+    with_stores(webview, move |db, sources| {
+        // Neither of the two keeps the other from being done.
+        let backup = keep(db, sources, &window, &folder, now());
+        let synced = run(db, sources, machine(), window, now())?;
+        backup.map(|()| synced)
+    }).await
 }
 
 #[tauri::command]
-pub async fn reader_sync_folder(webview: Webview, folder: Option<PathBuf>) -> Reply {
+pub async fn reader_sync_folder(webview: Webview, folder: Option<PathBuf>, window: Value) -> Reply {
     with_stores(webview, move |db, sources| {
         choose(db, folder.as_deref())?;
-        run(db, sources, machine(), now())
+        run(db, sources, machine(), window, now())
     }).await
+}
+
+/// The backups on this computer, the latest first.
+#[tauri::command]
+pub async fn local_backups(webview: Webview) -> Reply {
+    let folder = local(&webview)?;
+    with_stores(webview, move |_, _| Ok(json!(kept(&folder).into_iter().map(|(day, path)| {
+        let at = path.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |at| at.as_millis() as i64);
+        json!({"day": day, "path": path, "at": at})
+    }).collect::<Vec<_>>()))).await
 }
 
 #[cfg(test)]
@@ -284,7 +350,7 @@ mod tests {
         fn deletes(&mut self, at: i64, key: &str, gone: bool) { let id = self.id(key); self.does(at, json!({"action":"discard","ids":[id],"gone":gone})); }
         fn renames(&mut self, at: i64, url: &str, name: &str) { self.does(at, json!({"action":"rename","source":url,"name":name})); }
         fn joins(&self, folder: &Path) { choose(&self.db, Some(folder)).unwrap() }
-        fn sync(&mut self, now: i64) -> Reply { TEST_CLOCK.set(Some(now)); run(&mut self.db, &mut self.shelf, &self.machine, now) }
+        fn sync(&mut self, now: i64) -> Reply { TEST_CLOCK.set(Some(now)); run(&mut self.db, &mut self.shelf, &self.machine, json!({"onebox.theme": self.machine.id}), now) }
         fn syncs(&mut self, now: i64) -> bool { self.sync(now).unwrap()["changed"].as_bool().unwrap() }
         fn backup(&mut self) -> Value { serde_json::from_str(&news_backup::content(&mut self.db, &mut self.shelf, Value::Null).unwrap().to_string()).unwrap() }
         fn restores(&mut self, backup: &Value) { news_backup::merge(&mut self.db, &mut self.shelf, backup).unwrap(); }
@@ -566,6 +632,35 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn keeps_a_backup_of_each_day_and_fewer_of_the_weeks_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(LOCAL);
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::news_store::initialize(&db).unwrap();
+        let mut shelf = source_store::connect(dir.path()).unwrap();
+        let day = 86_400_000;
+        let start = 20_000 * day + day / 2;
+        let mut back_up = |n: i64, theme: &str| keep(&mut db, &mut shelf, &json!({"onebox.theme": theme}), &folder, start + n).unwrap();
+        back_up(0, "a");
+        assert_eq!(kept(&folder).len(), 1);
+        assert_eq!(news_backup::read(&kept(&folder)[0].1).unwrap()["window"]["onebox.theme"], "a");
+        // Not again on the same day, and not when nothing changed.
+        back_up(3_600_000, "b");
+        back_up(day, "a");
+        assert_eq!(kept(&folder).len(), 1);
+        std::fs::write(folder.join("mine.onebox-backup"), "x").unwrap();
+        for n in 2..=60 { back_up(n * day, &n.to_string()) }
+        let days: Vec<_> = kept(&folder).into_iter().map(|(day, _)| day).collect();
+        assert_eq!(days.len(), DAYS + WEEKS, "{days:?}");
+        assert!(folder.join("mine.onebox-backup").exists());
+        assert_eq!(news_backup::read(&kept(&folder)[0].1).unwrap()["window"]["onebox.theme"], "60");
+        // One that was removed by hand is made again.
+        std::fs::remove_dir_all(&folder).unwrap();
+        back_up(60 * day + 1, "60");
+        assert_eq!(kept(&folder).len(), 1);
+    }
+
     #[test]
     fn knows_the_computer_it_runs_on() {
         assert!(machine().id.len() == 12 && machine().id.bytes().all(|b| b.is_ascii_hexdigit()));

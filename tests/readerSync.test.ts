@@ -34,9 +34,12 @@ it('asks once at a time, and says when another computer changed something', asyn
 
 it('is set up in the settings with a folder, and stopped there', async () => {
   let folder: string | null = null
+  localStorage.removeItem('onebox.theme')
   invoke.mockImplementation(async (command: string, args?: { folder?: string | null }) => {
+    if (command === 'local_backups') return []
     if (command === 'reader_sync_folder') folder = args!.folder ? args!.folder + '/Onebox Sync' : null
-    return command.startsWith('reader_sync') && folder ? { folder, changed: false, others: [{ name: '公司的电脑', at: new Date(2026, 11, 28, 9, 30).getTime() }] } : null
+    return command.startsWith('reader_sync') && folder ? { folder, changed: false, others: [{ name: '公司的电脑', at: new Date(2026, 11, 28, 9, 30).getTime() }],
+      ...(command === 'reader_sync_folder' && { windows: [{ 'onebox.theme': 'dark' }] }) } : null
   })
   void openSettings()
   document.querySelector<HTMLButtonElement>('#settings-data')!.click()
@@ -50,7 +53,11 @@ it('is set up in the settings with a folder, and stopped there', async () => {
   button('选择文件夹…')!.click()
   await vi.waitFor(() => expect(row.textContent).toContain('正在通过 /drive/Onebox Sync 同步。'))
   expect(row.textContent).toContain('公司的电脑')
+  // New to the folder, this computer also takes the settings it has none of its own for.
+  await vi.waitFor(() => expect(row.textContent).toContain('设置：1 项'))
+  expect(localStorage.getItem('onebox.theme')).toBe('dark')
+  localStorage.removeItem('onebox.theme')
   button('停止同步')!.click()
   await vi.waitFor(() => expect(button('选择文件夹…')).toBeTruthy())
-  expect(invoke).toHaveBeenLastCalledWith('reader_sync_folder', { folder: null })
+  expect(invoke).toHaveBeenCalledWith('reader_sync_folder', { folder: null, window: expect.any(Object) })
 })

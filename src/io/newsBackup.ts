@@ -1,11 +1,12 @@
 import { invoke } from './invoke'
-import { collectWindow, mergeWindow, type WindowCount } from './windowBackup'
+import { mergeWindow, type WindowCount } from './windowBackup'
 
 export type BackupCount = { zhihu: number; x: number; accounts: number; sources: number
   /** Subscriptions and reading marks that changed, and articles that came along. */
   reading: number; posts: number }
 export const newsBackup = {
-  save: (path: string) => invoke<BackupCount>('news_backup', { path, window: collectWindow() }),
+  /** The backups Onebox made on this computer, the latest first. */
+  list: () => invoke<{ day: string; path: string; at: number }[]>('local_backups'),
   async restore(path: string): Promise<BackupCount & WindowCount> {
     const { window, ...count } = await invoke<BackupCount & { window?: unknown }>('news_restore', { path })
     // The databases have changed by now, even if the window has no room for its part.
