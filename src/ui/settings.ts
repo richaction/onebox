@@ -208,12 +208,20 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     status.textContent = [
       backups.length ? t('This computer: last backed up {0}.', moment(backups[0].at)) : t('This computer: the first backup follows shortly.'),
       error ? t('Not synced: {0}', error) : !last ? t('Choose a folder of your cloud drive to have a copy there, too, and to keep several computers the same.')
+        : last.paused ? t('Syncing is stopped ({0}). Nothing was deleted.', last.folder)
         : t('Synced through {0}.', last.folder) + ' ' + (last.others.length ? t('Other computers: {0}.', last.others.map(({ name, at }) => `${name} (${moment(at)})`).join(', '))
           : t('No other computer yet. Choose the same folder there.')),
     ].join(' ')
     choose.textContent = last ? t('Change folder…') : t('Choose folder…')
     stop.hidden = !last
-    restore.replaceChildren(option('', t('Restore…')), ...backups.map(({ path, at }) => option(path, moment(at))), option('file', t('From a file…')))
+    stop.textContent = last?.paused ? t('Resume syncing') : t('Stop syncing')
+    const label = option('', t('Restore from a backup…'))
+    label.disabled = true
+    const days = document.createElement('optgroup')
+    days.label = t('Backups on this computer')
+    days.append(...backups.map(({ path, at }) => option(path, moment(at))))
+    restore.replaceChildren(label, ...backups.length ? [days] : [], option('file', t('From a file…')))
+    restore.value = ''
   }
   const run = async (work: () => Promise<string | undefined>) => {
     choose.disabled = stop.disabled = restore.disabled = true
@@ -246,12 +254,22 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     // What went wrong stands in the line above.
     if (typeof folder === 'string') await run(() => readerSync.choose(folder).then(({ settings }) => took(settings), () => undefined))
   })
-  const stop = dialogButton(t('Stop syncing'), () => void run(() => readerSync.choose(null).then(() => undefined, () => undefined)))
+  const stop = dialogButton(t('Stop syncing'), () => void run(() => readerSync.state().last?.paused
+    ? readerSync.resume().then(({ settings }) => took(settings), () => undefined) : readerSync.choose(null).then(() => undefined, () => undefined)))
   restore.onchange = async () => {
     const chosen = restore.value
+    const name = [...restore.options].find(({ value }) => value === chosen)?.textContent ?? ''
     restore.value = ''
     const path = chosen === 'file' ? await open({ multiple: false, filters: [backupFilter] }) : chosen
     if (typeof path !== 'string' || !path) return
+    apply.remove()
+    // Said before it is done, because the list alone does not tell what it does.
+    result.textContent = t('Restore {0}? It brings back what is missing here and deletes nothing.', chosen === 'file' ? path.split(/[\\/]/).at(-1)! : t('the backup of {0}', name)) + ' '
+    const confirm = dialogButton(t('Restore'), () => restoreFrom(path), 'primary')
+    const cancel = dialogButton(t('Cancel'), () => { result.textContent = '' })
+    result.append(confirm, ' ', cancel)
+  }
+  async function restoreFrom(path: string) {
     await run(async () => {
       const { zhihu, x, accounts, sources, posts, reading, reports, settings } = await newsBackup.restore(path)
       return [zhihu + x + accounts + sources + posts && t('Restored: {0}.', t('{0} Zhihu briefs, {1} X briefs, {2} account records, {3} search results and {4} articles', zhihu, x, accounts, sources, posts)),

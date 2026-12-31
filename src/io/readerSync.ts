@@ -3,7 +3,9 @@ import { announceRestore } from './newsBackup'
 import { collectWindow, mergeWindow } from './windowBackup'
 
 /** `others` are the computers that use the same folder, and when each of them changed something last. */
-export type SyncState = { folder: string; changed: boolean; others: { name: string; at: number }[]
+export type SyncState = { folder: string; changed: boolean
+  /** Stopped by the reader. The folder is remembered to go on with. */
+  paused?: boolean; others: { name: string; at: number }[]
   /** Settings and reports of the others, as far as they were not seen before. */
   windows?: unknown[] }
 
@@ -32,5 +34,7 @@ export const readerSync = {
     if (error) throw new Error(error)
     return { settings: (state?.windows ?? []).reduce<number>((sum, window) => sum + mergeWindow(window).settings, 0) }
   },
+  /** Goes on with the folder that syncing was stopped for. */
+  resume: () => readerSync.choose(last!.folder),
   state: () => ({ last, error }),
 }

@@ -34,11 +34,12 @@ it('asks once at a time, and says when another computer changed something', asyn
 
 it('is set up in the settings with a folder, and stopped there', async () => {
   let folder: string | null = null
+  let paused = false
   localStorage.removeItem('onebox.theme')
   invoke.mockImplementation(async (command: string, args?: { folder?: string | null }) => {
     if (command === 'local_backups') return []
-    if (command === 'reader_sync_folder') folder = args!.folder ? args!.folder + '/Onebox Sync' : null
-    return command.startsWith('reader_sync') && folder ? { folder, changed: false, others: [{ name: '公司的电脑', at: new Date(2026, 11, 28, 9, 30).getTime() }],
+    if (command === 'reader_sync_folder') { paused = !args!.folder; if (args!.folder) folder = args!.folder.replace(/\/Onebox Sync$/, '') + '/Onebox Sync' }
+    return command.startsWith('reader_sync') && folder ? { folder, paused, changed: false, others: [{ name: '公司的电脑', at: new Date(2026, 11, 28, 9, 30).getTime() }],
       ...(command === 'reader_sync_folder' && { windows: [{ 'onebox.theme': 'dark' }] }) } : null
   })
   void openSettings()
@@ -58,6 +59,11 @@ it('is set up in the settings with a folder, and stopped there', async () => {
   expect(localStorage.getItem('onebox.theme')).toBe('dark')
   localStorage.removeItem('onebox.theme')
   button('停止同步')!.click()
-  await vi.waitFor(() => expect(button('选择文件夹…')).toBeTruthy())
+  // The folder is remembered to go on with.
+  await vi.waitFor(() => expect(button('恢复同步')).toBeTruthy())
+  expect(row.textContent).toContain('已停止同步（/drive/Onebox Sync）')
+  button('恢复同步')!.click()
+  await vi.waitFor(() => expect(button('停止同步')).toBeTruthy())
+  expect(invoke).toHaveBeenCalledWith('reader_sync_folder', { folder: '/drive/Onebox Sync', window: expect.any(Object) })
   expect(invoke).toHaveBeenCalledWith('reader_sync_folder', { folder: null, window: expect.any(Object) })
 })

@@ -31,7 +31,12 @@ pub(crate) fn initialize(db: &Connection) -> Result<()> {
     // `reading` and `backup` name what was written last, `seen` the files of others that are merged already.
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_folder(id INTEGER PRIMARY KEY CHECK(id=1), folder TEXT NOT NULL, reading TEXT, backup TEXT, backup_at INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS sync_seen(file TEXT PRIMARY KEY, stamp TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS local_backup(id INTEGER PRIMARY KEY CHECK(id=1), at INTEGER NOT NULL, version TEXT NOT NULL)")
+        CREATE TABLE IF NOT EXISTS local_backup(id INTEGER PRIMARY KEY CHECK(id=1), at INTEGER NOT NULL, version TEXT NOT NULL)")?;
+    // Stopped by the reader, who may go on with the same folder.
+    if !db.prepare("SELECT 1 FROM pragma_table_info('sync_folder') WHERE name='paused'")?.exists([])? {
+        db.execute_batch("ALTER TABLE sync_folder ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -124,10 +129,11 @@ fn keep(db: &mut Connection, sources: &mut Connection, window: &Value, folder: &
 
 fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, window: Value, now: i64) -> Reply {
     let sql = |e: rusqlite::Error| e.to_string();
-    let setup = db.query_row("SELECT folder,reading,backup,backup_at FROM sync_folder", [], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?))
+    let setup = db.query_row("SELECT folder,reading,backup,backup_at,paused FROM sync_folder", [], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?, r.get::<_, bool>(4)?))
     }).optional().map_err(sql)?;
-    let Some((folder, reading, backup, backup_at)) = setup else { return Ok(Value::Null) };
+    let Some((folder, reading, backup, backup_at, paused)) = setup else { return Ok(Value::Null) };
+    if paused { return Ok(json!({"folder": folder, "paused": true, "changed": false, "others": []})) }
     let folder = PathBuf::from(folder);
     let mut files: Vec<_> = std::fs::read_dir(&folder).map_err(|_| "找不到同步文件夹".to_string())?.flatten()
         .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path()))).collect();
@@ -181,27 +187,24 @@ fn run(db: &mut Connection, sources: &mut Connection, machine: &Machine, window:
     Ok(json!({"folder": folder, "changed": changed, "others": others, "windows": windows}))
 }
 
-/// Begins with a folder inside of the cloud drive, or stops. Stopping leaves all data and files as they are.
+/// Begins with a folder inside of the cloud drive, or stops. Stopping leaves all data and files as they are, and
+/// remembers the folder.
 fn choose(db: &Connection, folder: Option<&Path>) -> std::result::Result<(), String> {
     let missing = || "找不到同步文件夹".to_string();
-    let target = match folder {
-        Some(folder) if !folder.is_dir() => return Err(missing()),
-        Some(folder) if folder.file_name().is_some_and(|name| name == FOLDER) => Some(folder.to_path_buf()),
-        Some(folder) => {
-            let target = folder.join(FOLDER);
-            if let Err(e) = std::fs::create_dir(&target) {
-                if e.kind() != std::io::ErrorKind::AlreadyExists { return Err(e.to_string()) }
-            }
-            if !target.symlink_metadata().is_ok_and(|meta| meta.is_dir()) { return Err(missing()) }
-            Some(target)
+    let Some(folder) = folder else {
+        return db.execute("UPDATE sync_folder SET paused=1", []).map(|_| ()).map_err(|e| e.to_string());
+    };
+    if !folder.is_dir() { return Err(missing()) }
+    let target = if folder.file_name().is_some_and(|name| name == FOLDER) { folder.to_path_buf() } else {
+        let target = folder.join(FOLDER);
+        if let Err(e) = std::fs::create_dir(&target) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists { return Err(e.to_string()) }
         }
-        None => None,
+        if !target.symlink_metadata().is_ok_and(|meta| meta.is_dir()) { return Err(missing()) }
+        target
     };
     db.execute_batch("DELETE FROM sync_folder; DELETE FROM sync_seen").map_err(|e| e.to_string())?;
-    if let Some(target) = target {
-        db.execute("INSERT INTO sync_folder(id,folder) VALUES(1,?)", [target.to_string_lossy()]).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    db.execute("INSERT INTO sync_folder(id,folder) VALUES(1,?)", [target.to_string_lossy()]).map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn now() -> i64 {
@@ -611,8 +614,18 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(work.sync(BACKUP_EVERY + 9).is_err());
         assert_eq!(work.list(), [A]);
+        // Stopped, it does not look for the folder, but knows it to go on with. Meanwhile only that is not there.
         choose(&work.db, None).unwrap();
-        assert_eq!((work.sync(BACKUP_EVERY + 10).unwrap(), work.list().len()), (Value::Null, 1));
+        let stopped = work.sync(BACKUP_EVERY + 10).unwrap();
+        assert_eq!((&stopped["paused"], &stopped["folder"], work.list().len()), (&json!(true), &json!(folder), 1));
+        assert!(choose(&work.db, Some(&folder)).is_err());
+        assert_eq!(work.sync(BACKUP_EVERY + 11).unwrap()["paused"], true);
+        std::fs::create_dir(&folder).unwrap();
+        home.renames(BACKUP_EVERY + 12, A, "Later");
+        home.syncs(BACKUP_EVERY + 13);
+        work.joins(&folder);
+        assert!(work.syncs(BACKUP_EVERY + 14) && work.sync(BACKUP_EVERY + 15).unwrap()["paused"].is_null());
+        assert_eq!(work.list(), home.list());
     }
 
     #[test]

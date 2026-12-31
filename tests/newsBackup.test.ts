@@ -26,7 +26,7 @@ it('backs up by itself, and restores one of the backups or a file', async () => 
   // What the window keeps goes along. There is nothing to press for a backup.
   expect(invoke).toHaveBeenCalledWith('reader_sync', { window: expect.any(Object) })
   expect([...row.querySelectorAll('button')].filter(button => !button.hidden).map(button => button.textContent)).toEqual(['选择文件夹…'])
-  expect([...select.options].map(option => option.textContent)).toEqual(['恢复…', expect.stringContaining('12月31日'), expect.stringContaining('12月30日'), '从文件选择…'])
+  expect([...select.options].map(option => option.textContent)).toEqual(['从备份恢复…', expect.stringContaining('12月31日'), expect.stringContaining('12月30日'), '从文件选择…'])
   const pick = (value: string) => { select.value = value; select.dispatchEvent(new Event('change')) }
 
   dialogs.open.mockResolvedValueOnce(null)
@@ -34,7 +34,15 @@ it('backs up by itself, and restores one of the backups or a file', async () => 
   await vi.waitFor(() => expect(dialogs.open).toHaveBeenCalledOnce())
   expect(invoke).not.toHaveBeenCalledWith('news_restore', expect.anything())
 
+  // It says what it does before it does it.
+  const press = (label: string) => [...row.querySelectorAll('button')].find(button => button.textContent === label)!.click()
   pick('/b/Onebox-2026-12-30.onebox-backup')
+  expect(row.textContent).toMatch(/要恢复 12月30日.* 的备份吗？只补回这里缺少的内容/)
+  press('取消')
+  expect(row.textContent).not.toContain('要恢复')
+  pick('/b/Onebox-2026-12-30.onebox-backup')
+  expect(invoke).not.toHaveBeenCalledWith('news_restore', expect.anything())
+  press('恢复')
   await vi.waitFor(() => expect(row.textContent).toContain('已恢复：1 期知乎'))
   expect(invoke).toHaveBeenCalledWith('news_restore', { path: '/b/Onebox-2026-12-30.onebox-backup' })
   expect(select.value).toBe('')
@@ -51,6 +59,7 @@ it('backs up by itself, and restores one of the backups or a file', async () => 
 
   invoke.mockRejectedValue('备份内容不完整，没有改动任何数据。')
   pick('/b/Onebox-2026-12-31.onebox-backup')
+  press('恢复')
   await vi.waitFor(() => expect(row.textContent).toContain('备份内容不完整，没有改动任何数据。'))
   expect(reload).toHaveBeenCalledTimes(1)
   off()
