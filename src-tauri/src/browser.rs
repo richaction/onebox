@@ -448,15 +448,22 @@ mod platform {
     }
 
     // Open one X post in the reader's own session.
+    /// How long the page of a post may take to begin, in milliseconds, before it is asked for anew.
+    const CONNECTING: [u64; 3] = [2_000, 3_000, 5_000];
+
     pub async fn x_post(app: &AppHandle, page: &str, article: bool, stop: &std::sync::atomic::AtomicBool) -> Result<Option<serde_json::Value>, String> {
         static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         // An article needs the whole post, which takes longer than its media alone.
-        let read = format!("window.__oneboxArticle = {article};\n{}", include_str!("x-post-read.js"));
+        let read = format!("location.origin === 'https://x.com' ? (() => {{ window.__oneboxArticle = {article}; return {} }})() : 'waiting'",
+            include_str!("x-post-read.js").trim_start_matches(|c| c != '('));
         let stopped = || stop.load(std::sync::atomic::Ordering::Relaxed);
         let _lock = READER.lock().await;
         if stopped() { return Ok(None) }
         let url = Url::parse(page).map_err(|e| e.to_string())?;
-        load_with(app.clone(), url, None, &X_POST, Some(include_str!("x-post-capture.js"))).await?;
+        load_with(app.clone(), url.clone(), None, &X_POST, Some(include_str!("x-post-capture.js"))).await?;
+        let mut started = std::time::Instant::now();
+        let mut again = CONNECTING.iter();
+        let mut patience = again.next();
         let mut state = None;
         for _ in 0..160 {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -474,6 +481,19 @@ mod platform {
                 unsafe { view.web.evaluateJavaScript_completionHandler(&NSString::from_str(&read), Some(&handler)) };
             })).await?;
             let raw = tokio::time::timeout(std::time::Duration::from_secs(3), receive).await.ok().and_then(Result::ok).flatten();
+            if raw.as_deref() == Some("waiting") {
+                // Not even the page is there yet. WebKit would wait a minute for a connection that never comes.
+                if patience.is_some_and(|limit| started.elapsed() > std::time::Duration::from_millis(*limit)) {
+                    let url = url.clone();
+                    on_main(app, move |_| X_POST.with(|slot| if let Some(view) = slot.borrow().as_ref() {
+                        unsafe { view.web.stopLoading() };
+                        load(&view.web, &url);
+                    })).await?;
+                    started = std::time::Instant::now();
+                    patience = again.next();
+                }
+                continue;
+            }
             if let Some(value) = raw.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) {
                 state = Some(value);
                 break;

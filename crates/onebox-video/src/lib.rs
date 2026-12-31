@@ -89,6 +89,7 @@ fn request(
     url: &Url,
     referer: Option<&str>,
     task: &dyn Task,
+    patience: Duration,
 ) -> Result<Easy, String> {
     if url.scheme() != "https"
         || url.port_or_known_default() != Some(443)
@@ -117,7 +118,7 @@ fn request(
     let setup = || -> Result<Easy, curl::Error> {
         easy.url(url.as_str())?;
         easy.useragent(MOBILE)?;
-        easy.connect_timeout(Duration::from_secs(12))?;
+        easy.connect_timeout(patience)?;
         easy.timeout(Duration::from_secs(300))?;
         easy.low_speed_limit(1)?;
         easy.low_speed_time(Duration::from_secs(25))?;
@@ -161,7 +162,10 @@ fn http_error(status: u32) -> String {
     format!("服务器返回 HTTP {status}")
 }
 
-const ATTEMPTS: usize = 3;
+/// How long each attempt may take to connect, in milliseconds. Through a proxy a connection is there in a moment or,
+/// every now and then, never. A new one is then quicker than waiting. The later ones have time for slow networks.
+const CONNECTING: [u64; 5] = [1_200, 2_000, 4_000, 8_000, 12_000];
+const ATTEMPTS: usize = CONNECTING.len();
 const UNREACHABLE: &str = "连接失败";
 
 /// Whether an operation failed for the route to the server, not for what the server answered.
@@ -188,7 +192,7 @@ fn fetch(
         if task.cancelled() {
             return Err("已取消".into());
         }
-        let mut easy = request(&url, referer, task)?;
+        let mut easy = request(&url, referer, task, Duration::from_millis(CONNECTING[failures]))?;
         file.set_len(0)
             .and_then(|_| file.seek(SeekFrom::Start(0)))
             .map_err(|e| e.to_string())?;

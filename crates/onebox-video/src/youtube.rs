@@ -56,11 +56,11 @@ fn ask(id: &str, visitor: Option<&str>, task: &dyn Task) -> Result<Value, String
     let body = json!({"context": {"client": client}, "videoId": id, "contentCheckOk": true, "racyCheckOk": true}).to_string();
     let url = Url::parse("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").unwrap();
     let mut failure = String::new();
-    for _ in 0..3 {
+    for patience in &super::CONNECTING[..4] {
         if task.cancelled() {
             return Err("已取消".into());
         }
-        let mut easy = request(&url, None, task)?;
+        let mut easy = request(&url, None, task, Duration::from_millis(*patience))?;
         let mut answer = Vec::new();
         let sent = (|| -> Result<u32, curl::Error> {
             let mut headers = curl::easy::List::new();
