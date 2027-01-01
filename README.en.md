@@ -16,7 +16,7 @@ Notes are plain `.md` or `.markdown` files on disk. Images and videos use relati
 
 [Install](#install-on-macos) · [Subscriptions](#subscriptions) · [Search your notes](#search-your-notes) · [Backup and sync](#backup-and-sync) · [Edit Markdown](#markdown-editing) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
-![Onebox demo workspace with a file tree on the left and a Markdown table in the editor](docs/screenshots/editor-workspace-en.png)
+![Onebox with AI summaries and gallery thumbnails in the file list, and a Markdown note with a table, tasks and a formula](docs/screenshots/editor-workspace-en.png)
 
 ## Install on macOS
 
@@ -33,9 +33,13 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 
 ## Subscriptions
 
+![Subscriptions with feeds, articles and the open article side by side, and an AI summary above the text](docs/screenshots/subscriptions-en.jpg)
+
 1. Open **Subscriptions** and click **Add a subscription** beside the title. Search by name, or paste a website, an RSS, Atom or JSON Feed URL, an RSSHub route, or the link of an X profile or post. Results show the latest articles. Choose **Preview** to browse the list and read full articles in Onebox before you subscribe. Names you search for are sent to Feedly. Onebox searches the RSSHub directory locally. A short list of suggestions is on the same page. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read. The button above the article list refreshes only that list.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
+
+![Searching for feeds by name. Each result shows its latest articles, subscribers and posts per week](docs/screenshots/feed-search-en.jpg)
 
 A red dot appears on **Subscriptions** in the title bar when articles have arrived since you last opened it. It clears once you open Subscriptions. **Summarize with AI** at the top right of an article calls AI only when you click it. The summary appears below the title.
 
@@ -117,10 +121,10 @@ Right-click in the document and choose **Gallery mode**, or press ⌘⇧G. Image
 
 Use **＋ Add video** or paste a supported video link. For X and Douyin posts, Onebox tries to show a cover before downloading the video. Direct video files have no automatic preview. Click a video card to play it and press Esc to return.
 
-![Gallery mode: the gallery sample in portrait tiles, grouped under Nebulae and Earth and Auroras, with the gallery controls in the title bar](docs/screenshots/gallery-mode-en.jpg)
+![Gallery mode with portrait tiles, gallery controls in the title bar and thumbnails in the file list](docs/screenshots/gallery-mode-en.jpg)
 
 - **Two layouts.** Portrait tiles, the default, crop every image to the same 3:4 upright frame, which suits portraits and phone photos; proportional rows keep each image's aspect ratio at a common row height. Choose small, medium or large tiles.
-- **Document order.** Headings become section titles and paragraphs become captions. Tables, code and other blocks show as a card that takes you to that spot in the editor.
+- **Only pictures and videos.** The gallery shows images, animations and videos in document order. Headings, text and tables stay in the file and reappear when you leave the gallery.
 - **Browse and organize.** The gallery loads thumbnails first. Click an image for the same enlarged preview as in the editor and page with ← / →. Drag to reorder, press Delete to remove, right-click to edit a caption, and use **＋ Add images** to pick photos from a link. Every change can be undone and saves automatically.
 - **Copy and paste.** Press ⌘V (Ctrl+V on Windows and Linux) to append clipboard images in order. Onebox stores them in `assets/`. On macOS, right-click a tile and choose **Copy image** or press ⌘C in the enlarged preview to copy the current image.
 - **Other editors are unaffected.** Gallery mode only writes a `<!--onebox:gallery-->` comment on the first line. Renderers that allow HTML, such as GitHub, Typora and Obsidian, show nothing for it, so the file stays an ordinary Markdown document with its images in order. A renderer with raw HTML switched off shows that line as text.
@@ -178,7 +182,7 @@ The screenshot shows a sample document and conversation. The current version als
 
 ### PDF preview and outline
 
-![The workspace tree beside a PDF preview with a navigable outline on the right](docs/screenshots/file-preview-en.png)
+![The workspace tree beside a PDF preview with a navigable outline on the right](docs/screenshots/file-preview-en.jpg)
 
 ### File selection and thumbnails
 
