@@ -77,3 +77,11 @@
   .settings-window .ob-dialog-close { top: 12px; right: 12px; }
   .settings-window [role=tabpanel] > h2 { display: none; }
 }
+
+/* Stopping is asked about once more, where the button is filled. */
+.settings-window .settings-danger { border-color: light-dark(#e5484d, #ff6369); background: light-dark(#fff0f0, #3b1a1c); color: light-dark(#c62a2f, #ff8b8f); }
+.settings-window .settings-danger:hover:enabled { background: light-dark(#ffe2e2, #4c2023); }
+.settings-confirm { inline-size: min(400px, calc(100vw - 40px)); }
+.settings-confirm p { margin: 0; font-size: 13px; line-height: 1.65; color: var(--ob-text-secondary); }
+.settings-confirm .settings-danger-sure { border-color: transparent; background: #d93036; color: #fff; }
+.settings-confirm .settings-danger-sure:hover { background: #c4262c; }

@@ -58,7 +58,16 @@ it('is set up in the settings with a folder, and stopped there', async () => {
   await vi.waitFor(() => expect(row.textContent).toContain('设置：1 项'))
   expect(localStorage.getItem('onebox.theme')).toBe('dark')
   localStorage.removeItem('onebox.theme')
+  expect(button('停止同步')!.classList.contains('settings-danger')).toBe(true)
+  const sure = () => document.querySelector<HTMLDialogElement>('dialog.settings-confirm')!
+  const answer = (label: string) => [...sure().querySelectorAll('button')].find(button => button.textContent === label)!.click()
   button('停止同步')!.click()
+  answer('取消')
+  await new Promise(resolve => setTimeout(resolve, 5))
+  expect(paused).toBe(false)
+  expect(sure()).toBeNull()
+  button('停止同步')!.click()
+  answer('停止同步')
   // The folder is remembered to go on with.
   await vi.waitFor(() => expect(button('恢复同步')).toBeTruthy())
   expect(row.textContent).toContain('已停止同步（/drive/Onebox Sync）')

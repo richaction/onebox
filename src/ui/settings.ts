@@ -111,12 +111,11 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
   panel.append(language.row, row, translation.row)
 }
 
-function account(panel: HTMLElement, openAi?: () => void) {
+function account(panel: HTMLElement) {
   const { row, detail } = setting('ChatGPT', t('Loading account…'))
   panel.append(row)
   const action = dialogButton(t('Sign in with ChatGPT'))
   row.append(action)
-  if (openAi) row.append(dialogButton(t('Open AI sidebar'), openAi))
   const note = document.createElement('p')
   note.textContent = t('ChatGPT enables AI writing, search terms, summaries and translation. You can use Onebox without signing in.')
   panel.append(note)
@@ -180,6 +179,24 @@ function account(panel: HTMLElement, openAi?: () => void) {
   return () => { disposed = true; off?.(); cancel() }
 }
 
+function confirmStopSyncing() {
+  return new Promise<boolean>(resolve => {
+    let sure = false
+    const { dialog, body, footer } = createDialog({ className: 'settings-confirm', title: t('Stop syncing?'), onClose: () => dialog.close() })
+    const text = document.createElement('p')
+    text.textContent = t('Changes on this computer and on the others no longer reach each other. Nothing is deleted, and you can resume at any time.')
+    body.append(text)
+    const cancel = dialogButton(t('Cancel'), () => dialog.close())
+    const stop = dialogButton(t('Stop syncing'), () => { sure = true; dialog.close() })
+    stop.classList.add('settings-danger-sure')
+    footer.append(cancel, stop)
+    dialog.onclose = () => { dialog.remove(); resolve(sure) }
+    document.body.append(dialog)
+    dialog.showModal()
+    cancel.focus()
+  })
+}
+
 /** Everything besides the documents is backed up by itself: here every day, and in a folder of a cloud drive, which also
  *  keeps several computers the same. */
 function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
@@ -206,6 +223,7 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     choose.textContent = last ? t('Change folder…') : t('Choose folder…')
     stop.hidden = !last
     stop.textContent = last?.paused ? t('Resume syncing') : t('Stop syncing')
+    stop.classList.toggle('settings-danger', !!last && !last.paused)
   }
   const run = async (work: () => Promise<string | undefined>) => {
     choose.disabled = stop.disabled = true
@@ -238,8 +256,10 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     // What went wrong stands in the line above.
     if (typeof folder === 'string') await run(() => readerSync.choose(folder).then(({ settings }) => took(settings), () => undefined))
   })
-  const stop = dialogButton(t('Stop syncing'), () => void run(() => readerSync.state().last?.paused
-    ? readerSync.resume().then(({ settings }) => took(settings), () => undefined) : readerSync.choose(null).then(() => undefined, () => undefined)))
+  const stop = dialogButton(t('Stop syncing'), async () => {
+    if (readerSync.state().last?.paused) return run(() => readerSync.resume().then(({ settings }) => took(settings), () => undefined))
+    if (await confirmStopSyncing()) await run(() => readerSync.choose(null).then(() => undefined, () => undefined))
+  })
   const controls = document.createElement('div')
   controls.className = 'language-controls'
   controls.append(stop, choose)
@@ -267,7 +287,7 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
   vaultRow(panel)
 }
 
-export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage) {
+export function openSettings(applyLanguage?: ApplyLanguage) {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
     const { dialog, header, body, footer } = createDialog({
@@ -313,7 +333,7 @@ export function openSettings(openAi?: () => void, applyLanguage?: ApplyLanguage)
         if (!selected || panel.childElementCount > 1) return
         switch (key) {
           case 'general': general(panel, applyLanguage); break
-          case 'account': closeAccount = account(panel, openAi && (() => { close(); openAi() })); break
+          case 'account': closeAccount = account(panel); break
           case 'data': data(panel, applyLanguage); break
           case 'plugins': unmount = mountPlugins(panel); break
         }

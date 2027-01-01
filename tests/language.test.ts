@@ -42,7 +42,7 @@ it('keeps the same placeholders and treats user text as literal data', () => {
 
 async function settings(apply?: () => Promise<void>) {
   const { openSettings } = await import('../src/ui/settings')
-  const done = openSettings(undefined, apply)
+  const done = openSettings(apply)
   const general = document.querySelector<HTMLButtonElement>('#settings-general')!
   general.click()
   const select = document.querySelector<HTMLSelectElement>('#settings-general-panel select')!
