@@ -307,6 +307,7 @@ pub fn run() {
             attachments::plan_document_transfer,
             attachments::transfer_document,
             knowledge::knowledge_scan,
+            knowledge::summary::knowledge_previews,
             knowledge::knowledge_search,
             knowledge::knowledge_passages,
             workspace::select_workspace_root,

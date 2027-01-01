@@ -1,5 +1,6 @@
 //! Search index over the Markdown notes of the workspace. The files are the only source of truth:
 //! this database can be deleted at any time and is built again from them.
+pub(crate) mod summary;
 use crate::{attachments::document_name, markdown::relocation_parser, vault, workspace};
 use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{params, params_from_iter, types::Value, Connection, Result};
@@ -65,6 +66,9 @@ fn build(db: Connection) -> Result<Connection> {
         }
         tx.commit()?;
     }
+    db.execute_batch("CREATE TABLE IF NOT EXISTS note_summaries(
+        file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+        locale TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(file,locale))")?;
     Ok(db)
 }
 
@@ -261,6 +265,7 @@ fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
          RETURNING id",
     )?.query_row(params![root, note.path, note.name, folders, note.modified, note.stamp, note.size as i64], |row| row.get(0))?;
 
+    db.prepare_cached("DELETE FROM note_summaries WHERE file=?")?.execute([file])?;
     // Unchanged passages keep their id and their index entry.
     let mut before: HashMap<Vec<u8>, Vec<i64>> = HashMap::new();
     let mut known = db.prepare_cached("SELECT hash, id FROM passages WHERE file=? ORDER BY seq DESC")?;

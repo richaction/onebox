@@ -5,6 +5,8 @@ export interface ContextAction {
   label: string
   run: () => void
   separator?: boolean
+  checked?: boolean
+  detail?: string
 }
 
 export default function ContextMenu(props: {
@@ -63,8 +65,12 @@ export default function ContextMenu(props: {
       <For each={props.actions}>{(action) => (
         <>
           <Show when={action.separator}><div class="context-menu-separator" role="separator" /></Show>
-          <button type="button" role="menuitem" tabindex={-1}
-            onClick={() => { props.close(true); action.run() }}>{action.label}</button>
+          <button type="button" role={action.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={action.checked === undefined ? undefined : action.checked ? 'true' : 'false'} tabindex={-1}
+            onClick={() => { props.close(true); action.run() }}>
+            {action.label}
+            <Show when={action.detail}><small>{action.detail}</small></Show>
+          </button>
         </>
       )}</For>
     </div>

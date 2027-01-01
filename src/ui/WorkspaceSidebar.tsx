@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
 import { showAssets } from '../io/assetMaintenance'
+import { watchNoteSummaries, type NoteDescription } from '../io/noteSummaries'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
@@ -43,6 +44,7 @@ const nameOf = (path: string) => path.split(/[/\\]/u).filter(Boolean).at(-1) ?? 
 const isAssetsFolder = (entry: WorkspaceEntry) => entry.directory && entry.name.toLowerCase() === 'assets'
 
 interface SidebarContext {
+  view?: boolean
   x: number
   y: number
   trigger: HTMLElement
@@ -99,6 +101,7 @@ export default function WorkspaceSidebar(props: {
   }
   /** Whether the AI is at work on a note, also while another one is open. */
   aiWorking?: (path: string) => boolean
+  canSummarize?: () => boolean
   onOpenFile: (folder?: string) => Promise<string | undefined>
   onUpdateFolder?: (removePath?: string) => Promise<void>
   /** Renames a root folder on disk; resolves to its new path. */
@@ -210,6 +213,14 @@ export default function WorkspaceSidebar(props: {
   const [clipboardHint, setClipboardHint] = createSignal<ClipboardNotice & { label: string; fromOverview?: boolean }>()
   const [overviewCopyError, setOverviewCopyError] = createSignal<ClipboardNotice>()
   const [pasting, setPasting] = createSignal(false)
+  const modeKey = 'onebox:workspace-summaries:' + JSON.stringify([...rootPaths].sort())
+  const [summaryMode, setSummaryMode] = createSignal(localStorage.getItem(modeKey) === 'true')
+  const [descriptions, setDescriptions] = createSignal(new Map<string, NoteDescription>())
+  const [summaryRevision, refreshSummaries] = createSignal(0)
+  const chooseMode = (summaries: boolean) => {
+    setSummaryMode(summaries)
+    localStorage.setItem(modeKey, String(summaries))
+  }
   const [context, setContext] = createSignal<SidebarContext>()
   const [creation, setCreation] = createSignal<Creation>()
   const [renaming, setRenaming] = createSignal<string>()
@@ -345,6 +356,7 @@ export default function WorkspaceSidebar(props: {
         const parent = path.slice(0, path.lastIndexOf(sep))
         if (watched.has(parent)) changed.add(parent)
       }
+      if (summaryMode() && paths.some(path => /\.(md|markdown)$/iu.test(path))) refreshSummaries(n => n + 1)
       // The watcher may report a different spelling of the path (for example a resolved symlink).
       queue(changed.size ? changed : folders)
     }).then((unwatch) => {
@@ -483,6 +495,18 @@ export default function WorkspaceSidebar(props: {
     return items
   }
   const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path), undefined, rootExpanded()))
+  createEffect(() => {
+    if (!summaryMode() || !props.visible || props.restoring) return
+    summaryRevision()
+    void props.revision
+    return visibleFiles().filter(({ entry }) => entry.markdown).map(({ entry }) => entry.path)
+  }, paths => {
+    if (!paths?.length) {
+      setDescriptions(new Map())
+      return
+    }
+    return watchNoteSummaries(paths, owner, () => !moving() && !pasting() && (props.canSummarize?.() ?? true), setDescriptions)
+  })
   const selectedEntries = createMemo(() => {
     const paths = selection()
     if (!paths.size) return []
@@ -670,7 +694,7 @@ export default function WorkspaceSidebar(props: {
   }
   createEffect(() => props.visible, (visible) => { if (!visible) untrack(() => closeContext(false)) })
 
-  const showContext = (event: MouseEvent | KeyboardEvent, entry?: WorkspaceEntry) => {
+  const showContext = (event: MouseEvent | KeyboardEvent, entry?: WorkspaceEntry, view = false) => {
     event.preventDefault()
     event.stopPropagation()
     if (event.type === 'contextmenu' && entry?.path === controlClick && controlClick !== undefined) return
@@ -687,6 +711,7 @@ export default function WorkspaceSidebar(props: {
     const bounds = trigger.getBoundingClientRect()
     const pointer = 'clientX' in event && event.type === 'contextmenu' && (event.clientX || event.clientY) ? event : undefined
     setContext({
+      view,
       x: pointer?.clientX ?? bounds.left,
       y: pointer?.clientY ?? bounds.bottom + 4,
       trigger,
@@ -870,7 +895,12 @@ export default function WorkspaceSidebar(props: {
     else props.onOpenWorkspace()
   }
 
-  const actionsFor = ({ entry, trigger }: SidebarContext) => {
+  const actionsFor = ({ entry, trigger, view }: SidebarContext): ContextAction[] => {
+    if (view) return [
+      { label: t('Standard list'), checked: !summaryMode(), run: () => chooseMode(false) },
+      { label: t('AI summaries'), checked: summaryMode(), run: () => chooseMode(true),
+        detail: t('Send note excerpts to ChatGPT while idle.') },
+    ]
     if (!entry) return [{ label: t('Add folder…'), run: addFolder }]
     const actions: ContextAction[] = []
     const available = entry.accessible !== false
@@ -909,6 +939,7 @@ export default function WorkspaceSidebar(props: {
     if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path) && !isSealed(entry.path) && isPrivate(entry.path, owner(entry.path)!)) {
       actions.push({ label: t('Allow for Ask AI'), separator: true, run: () => {
         setPrivate(entry.path, false)
+        refreshSummaries(n => n + 1)
         showClipboardHint(new Set([entry.path]), t('Ask AI may use this'))
       } })
     }
@@ -1263,7 +1294,12 @@ export default function WorkspaceSidebar(props: {
                   }}
                 >
                   <EntryIcons entry={entry} />
-                  <span class="workspace-entry-name">{props.displayName?.(entry) ?? entry.name}</span>
+                  <span class="workspace-entry-label">
+                    <span class="workspace-entry-name">{props.displayName?.(entry) ?? entry.name}</span>
+                    <Show when={summaryMode() && descriptions().get(entry.path)}>{row =>
+                      <span class="workspace-note-summary" title={(row().generated ? t('AI summaries') : t('Local excerpt')) + ' · ' + row().text}>{row().text}</span>
+                    }</Show>
+                  </span>
                   <ClipboardHint path={entry.path} />
                   <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>
                   <Show when={!entry.directory && isSealed(entry.path)}>
@@ -1454,6 +1490,15 @@ export default function WorkspaceSidebar(props: {
         <strong>{t('Workspace')}</strong>
         <button type="button" class="workspace-add-folder" data-activate-on-release
           disabled={moving() || props.restoring} onClick={addFolder}>{t('Add or drop a folder')}</button>
+        <Show when={root}>
+          <button type="button" class="workspace-view-mode" title={t('List display')} aria-label={t('List display')}
+            aria-haspopup="menu" aria-expanded={context()?.view ? 'true' : 'false'} data-activate-on-release
+            onClick={event => showContext(event, undefined, true)}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+              <path d={summaryMode() ? 'M2 3h12M2 6h8M2 10h12M2 13h8' : 'M2 4h.5M5.5 4H14M2 8h.5M5.5 8H14M2 12h.5M5.5 12H14'} />
+            </svg>
+          </button>
+        </Show>
       </div>
       <Show when={root} fallback={
         <div class="workspace-start">
@@ -1494,7 +1539,7 @@ export default function WorkspaceSidebar(props: {
       <span class="workspace-clipboard-announcement" role="status">{clipboardHint()?.message}</span>
       <Show when={context()} keyed>
         {(current) => <ContextMenu class="workspace-context-menu" at={current} actions={actionsFor(current)} close={closeContext}
-          label={current.entry ? t('Actions for {0}', current.entry.name) : t('Workspace actions')} />}
+          label={current.view ? t('List display') : current.entry ? t('Actions for {0}', current.entry.name) : t('Workspace actions')} />}
       </Show>
       <Show when={trashEntry()} keyed>{(entry) => <TrashDialog entry={entry} />}</Show>
       <Show when={renamingRoot()} keyed>{(entry) => <RootRenameDialog entry={entry} />}</Show>

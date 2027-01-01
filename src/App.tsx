@@ -1578,14 +1578,14 @@ export default function App() {
     if (!deleted) throw cause ?? new Error(t('Delete failed'))
   }
 
-  const canCheckAssets = () => !!workspace() && !!handle && !disposed && !busy && !developmentPreparing
+  const workspaceIdle = () => !!workspace() && !!handle && !disposed && !busy && !developmentPreparing
     && !workspaceImporting() && !workspaceMoving() && !restoringWorkspace() && !openingTask
     && !writer && !saveTimer && !conflictPath && !aiWorking().length
 
   const maintainAssets = async () => {
     // The background scan need not block editing. Lock only for the final
     // save and recheck, since an unsaved note may contain the only reference.
-    if (!await desktopWorkspace.checkAssets() || !canCheckAssets() || !autoCleanAssets()) return
+    if (!await desktopWorkspace.checkAssets() || !workspaceIdle() || !autoCleanAssets()) return
     await runFileAction(async () => {
       if (!await flush() || disposed || !autoCleanAssets()) return false
       const result = await desktopWorkspace.trashUnused()
@@ -2443,7 +2443,7 @@ export default function App() {
       })
     }
     // Opening Research or the daily news does not have to wait for its code then.
-    const stopMaintenance = scheduleAssetMaintenance(canCheckAssets, maintainAssets)
+    const stopMaintenance = scheduleAssetMaintenance(workspaceIdle, maintainAssets)
     const preload = desktop ? setTimeout(() => void loadResearch().catch(() => {}), 3000) : undefined
     const settingsMenu = mac ? listen('onebox-settings', openSettings).catch(() => undefined) : undefined
     window.addEventListener('keydown', onKeydown)
@@ -2675,7 +2675,7 @@ export default function App() {
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
       onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined}
-      updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
+      canSummarize={workspaceIdle} updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
       onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}

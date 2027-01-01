@@ -1117,3 +1117,41 @@ it('opens the folders that were open last time, and leaves a closed one closed',
     await vi.waitFor(() => expect((JSON.parse(localStorage.getItem('onebox:workspace-expanded:' + root)!) as string[]).sort()).toEqual([root + '/a', root + '/c']))
   } finally { dispose(); localStorage.removeItem('onebox:workspace-expanded:' + root) }
 })
+
+it('switches between standard rows and cached summaries from the view menu', async () => {
+  const { knowledge } = await import('../src/io/knowledge')
+  const root = '/view-mode'
+  const entry = { path: root + '/topic.md', name: 'topic.md', markdown: true, directory: false }
+  const key = 'onebox:workspace-summaries:' + JSON.stringify([root])
+  const previews = vi.spyOn(knowledge, 'previews').mockResolvedValue([
+    { path: entry.path, version: '1', text: '', summary: 'Cached summary' },
+  ])
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, entries: [entry] }, visible: true, restoring: false, active: null, revision: 0,
+    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  const menu = () => {
+    afterUiEvent(() => host.querySelector<HTMLButtonElement>('.workspace-view-mode')!.click())
+    return host.querySelectorAll<HTMLButtonElement>('[role=menuitemradio]')
+  }
+  try {
+    expect(previews).not.toHaveBeenCalled()
+    const actions = menu()
+    expect(actions[0].getAttribute('aria-checked')).toBe('true')
+    afterUiEvent(() => actions[1].click())
+    await vi.waitFor(() => expect(host.querySelector('.workspace-note-summary')?.textContent).toBe('Cached summary'))
+    expect(localStorage.getItem(key)).toBe('true')
+    const back = menu()
+    expect(back[1].getAttribute('aria-checked')).toBe('true')
+    afterUiEvent(() => back[0].click())
+    expect(host.querySelector('.workspace-note-summary')).toBeNull()
+    expect(localStorage.getItem(key)).toBe('false')
+  } finally {
+    dispose()
+    previews.mockRestore()
+    host.remove()
+    localStorage.removeItem(key)
+  }
+})
