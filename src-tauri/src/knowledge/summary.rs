@@ -18,6 +18,65 @@ pub(crate) struct Summary {
     text: String,
 }
 
+fn excerpt(db: &Connection, file: i64) -> Result<String> {
+    db.prepare_cached(
+        "SELECT substr(coalesce(group_concat(part, char(10)), ''), 1, 3200)
+               FROM (SELECT trim(heading || char(10) || text) AS part FROM passages
+                     WHERE file=? AND seq>0 ORDER BY seq LIMIT 6)",
+    )?
+    .query_row([file], |row| row.get(0))
+}
+
+pub(super) fn cached_input(db: &Connection, file: i64) -> Result<Option<String>> {
+    let cached: bool = db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM note_summaries WHERE file=?)")?
+        .query_row([file], |row| row.get(0))?;
+    cached.then(|| excerpt(db, file)).transpose()
+}
+
+// Only the words sent to the model matter. Saving, changing a link target or
+// reformatting the same text should not discard a usable summary.
+pub(super) fn refresh(
+    db: &Connection,
+    file: i64,
+    root: &str,
+    previous: Option<String>,
+) -> Result<()> {
+    if let Some(before) = previous {
+        if before
+            .split_whitespace()
+            .eq(excerpt(db, file)?.split_whitespace())
+        {
+            return Ok(());
+        }
+        db.prepare_cached("DELETE FROM note_summaries WHERE file=?")?
+            .execute([file])?;
+    }
+    // The first passage narrows the lookup. Compare the full excerpt before
+    // reusing anything, since many notes start with the same heading.
+    let mut lookup = db.prepare_cached(
+        "SELECT p.file FROM passages p JOIN files f ON f.id=p.file
+         WHERE p.seq=1 AND p.hash=(SELECT hash FROM passages WHERE file=? AND seq=1)
+           AND p.file<>? AND f.root=? AND EXISTS(SELECT 1 FROM note_summaries WHERE file=p.file)",
+    )?;
+    let mut input = None;
+    for candidate in lookup.query_map(params![file, file, root], |row| row.get::<_, i64>(0))? {
+        let other = candidate?;
+        if input.is_none() {
+            input = Some(excerpt(db, file)?);
+        }
+        if input.as_deref() == Some(&excerpt(db, other)?) {
+            db.prepare_cached(
+                "INSERT INTO note_summaries(file,locale,text)
+                SELECT ?,locale,text FROM note_summaries WHERE file=?",
+            )?
+            .execute([file, other])?;
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn previews(
     db: &mut Connection,
     roots: &[PathBuf],
@@ -56,7 +115,9 @@ fn previews(
             tx.prepare_cached(
                 "SELECT id FROM files WHERE path=? AND root=? AND stamp=? AND size=?",
             )?
-            .query_row(params![path, base, stamp, size as i64], |row| row.get::<_, i64>(0))
+            .query_row(params![path, base, stamp, size as i64], |row| {
+                row.get::<_, i64>(0)
+            })
             .optional()
         };
         let file = match current()? {
@@ -91,12 +152,7 @@ fn previews(
             .query_row(params![file, locale], |row| row.get(0))
             .optional()?;
         let text = if summary.is_none() {
-            tx.prepare_cached(
-                "SELECT substr(coalesce(group_concat(part, char(10)), ''), 1, 3200)
-               FROM (SELECT trim(heading || char(10) || text) AS part FROM passages
-                     WHERE file=? AND seq>0 ORDER BY seq LIMIT 6)",
-            )?
-            .query_row([file], |row| row.get::<_, String>(0))?
+            excerpt(&tx, file)?
         } else {
             String::new()
         };
@@ -133,6 +189,53 @@ pub(crate) async fn knowledge_previews(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuses_summaries_after_formatting_and_moving_but_checks_the_whole_excerpt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let roots = [root.clone()];
+        let path = root.join("note.md");
+        let mut db = in_memory().unwrap();
+        let read = |db: &mut Connection, path: &Path| {
+            previews(db, &roots, &[path.display().to_string()], "en", &[])
+                .unwrap()
+                .remove(0)
+        };
+        fs::write(&path, "# Topic\nIntro\n## Details\nA link").unwrap();
+        let first = read(&mut db, &path);
+        previews(
+            &mut db,
+            &roots,
+            &[first.path.clone()],
+            "en",
+            &[Summary {
+                path: first.path,
+                version: first.version,
+                text: "Cached".into(),
+            }],
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            "# Topic\nIntro\n## Details\n**A** [link](assets/test.pdf)",
+        )
+        .unwrap();
+        assert_eq!(read(&mut db, &path).summary.as_deref(), Some("Cached"));
+        let target = root.join("folder/renamed.md");
+        fs::create_dir(root.join("folder")).unwrap();
+        fs::rename(&path, &target).unwrap();
+        scan(&mut db, &roots).unwrap();
+        assert_eq!(read(&mut db, &target).summary.as_deref(), Some("Cached"));
+        fs::write(&path, "# Topic\nIntro\n## Details\nAnother body").unwrap();
+        assert!(read(&mut db, &path).summary.is_none());
+        fs::write(&target, "").unwrap();
+        assert!(
+            previews(&mut db, &roots, &[target.display().to_string()], "en", &[])
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn caches_by_language_and_rejects_stale_summaries_and_outside_files() {

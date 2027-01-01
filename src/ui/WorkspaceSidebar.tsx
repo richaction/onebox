@@ -9,7 +9,7 @@ import { watchNoteSummaries, type NoteDescription } from '../io/noteSummaries'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
-import { isPrivate, setPrivate } from '../core/aiPrivacy'
+import { isPrivate, privacyRules, setPrivate } from '../core/aiPrivacy'
 import { isSealed } from '../core/sealedNote'
 import { desktopWorkspace, workspaceFolderFor, type WorkspaceEntry, type WorkspaceRoot } from '../io/tauri'
 
@@ -216,6 +216,7 @@ export default function WorkspaceSidebar(props: {
   const modeKey = 'onebox:workspace-summaries:' + JSON.stringify([...rootPaths].sort())
   const [summaryMode, setSummaryMode] = createSignal(localStorage.getItem(modeKey) === 'true')
   const [descriptions, setDescriptions] = createSignal(new Map<string, NoteDescription>())
+  const [updatingSummaries, setUpdatingSummaries] = createSignal(new Set<string>())
   const [summaryRevision, refreshSummaries] = createSignal(0)
   const chooseMode = (summaries: boolean) => {
     setSummaryMode(summaries)
@@ -337,6 +338,7 @@ export default function WorkspaceSidebar(props: {
     const watched = new Set(folders)
     const sep = separator(root)
     const due = new Set<string>()
+    let summariesChanged = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let watching = true
     let stop: (() => Promise<void>) | undefined
@@ -346,6 +348,10 @@ export default function WorkspaceSidebar(props: {
       timer = setTimeout(() => {
         for (const folder of due) void load(folder, true)
         due.clear()
+        if (summariesChanged) {
+          summariesChanged = false
+          refreshSummaries(n => n + 1)
+        }
       }, 120)
     }
     void desktopWorkspace.watchDirectories(folders, ({ paths, type }) => {
@@ -356,7 +362,7 @@ export default function WorkspaceSidebar(props: {
         const parent = path.slice(0, path.lastIndexOf(sep))
         if (watched.has(parent)) changed.add(parent)
       }
-      if (summaryMode() && paths.some(path => /\.(md|markdown)$/iu.test(path))) refreshSummaries(n => n + 1)
+      if (summaryMode() && paths.some(path => /\.(md|markdown)$/iu.test(path))) summariesChanged = true
       // The watcher may report a different spelling of the path (for example a resolved symlink).
       queue(changed.size ? changed : folders)
     }).then((unwatch) => {
@@ -495,18 +501,33 @@ export default function WorkspaceSidebar(props: {
     return items
   }
   const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path), undefined, rootExpanded()))
-  createEffect(() => {
-    if (!summaryMode() || !props.visible || props.restoring) return
+  const summaryPaths = createMemo(() => {
+    const paths = new Set<string>()
+    if (!summaryMode()) return paths
     summaryRevision()
     void props.revision
-    return visibleFiles().filter(({ entry }) => entry.markdown).map(({ entry }) => entry.path)
-  }, paths => {
-    if (!paths?.length) {
-      setDescriptions(new Map())
-      return
+    const rules = privacyRules()
+    for (const { entry } of visibleFiles()) {
+      const folder = owner(entry.path)
+      if (folder && entry.markdown && !isSealed(entry.path) && !isPrivate(entry.path, folder, rules)) paths.add(entry.path)
     }
-    return watchNoteSummaries(paths, owner, () => !moving() && !pasting() && (props.canSummarize?.() ?? true), setDescriptions)
+    return paths
   })
+  // Selecting a different file can recreate the expanded-folder set. Keep an
+  // in-flight summary batch when the actual list and revision haven't changed.
+  createEffect(() => props.visible && !props.restoring && summaryPaths().size
+    ? JSON.stringify([props.revision, summaryRevision(), [...summaryPaths()]]) : '', key => {
+    if (!key) return
+    const paths = [...untrack(summaryPaths)]
+    return watchNoteSummaries(paths, owner, () => !moving() && !pasting() && (props.canSummarize?.() ?? true),
+      setDescriptions, { previous: untrack(descriptions), updating: setUpdatingSummaries })
+  })
+  const summaryTitle = (path: string) => {
+    const row = descriptions().get(path)
+    if (!row) return ''
+    const source = row.stale ? t('Previous summary') : row.generated ? t('AI summaries') : t('Local excerpt')
+    return source + ' · ' + row.text
+  }
   const selectedEntries = createMemo(() => {
     const paths = selection()
     if (!paths.size) return []
@@ -1313,9 +1334,13 @@ export default function WorkspaceSidebar(props: {
                   <EntryIcons entry={entry} />
                   <span class="workspace-entry-label">
                     <span class="workspace-entry-name">{props.displayName?.(entry) ?? entry.name}</span>
-                    <Show when={summaryMode() && descriptions().get(entry.path)}>{row =>
-                      <span class="workspace-note-summary" title={(row().generated ? t('AI summaries') : t('Local excerpt')) + ' · ' + row().text}>{row().text}</span>
-                    }</Show>
+                    <Show when={summaryPaths().has(entry.path)}>
+                      <Show when={updatingSummaries().has(entry.path)}>
+                        <span class="workspace-entry-working workspace-summary-working" role="img"
+                          aria-label={t('Updating summary…')} title={t('Updating summary…')} />
+                      </Show>
+                      <span class="workspace-note-summary" title={summaryTitle(entry.path)}>{descriptions().get(entry.path)?.text ?? ''}</span>
+                    </Show>
                   </span>
                   <ClipboardHint path={entry.path} />
                   <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>

@@ -7,6 +7,7 @@ import WorkspaceResizeHandle from '../src/ui/WorkspaceResizeHandle'
 import FileName from '../src/ui/FileName'
 import { setShowAssets } from '../src/io/assetMaintenance'
 import { desktopWorkspace } from '../src/io/tauri'
+import type { NotePreview } from '../src/io/knowledge'
 import { noteOrder } from '../src/io/noteOrder'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
 import WorkspaceSelectionPreview from '../src/ui/WorkspaceSelectionPreview'
@@ -1171,9 +1172,8 @@ it('switches between standard rows and cached summaries from the view menu', asy
   const root = '/view-mode'
   const entry = { path: root + '/topic.md', name: 'topic.md', markdown: true, directory: false }
   const key = 'onebox:workspace-summaries:' + JSON.stringify([root])
-  const previews = vi.spyOn(knowledge, 'previews').mockResolvedValue([
-    { path: entry.path, version: '1', text: '', summary: 'Cached summary' },
-  ])
+  const cached = Promise.withResolvers<NotePreview[]>()
+  const previews = vi.spyOn(knowledge, 'previews').mockReturnValue(cached.promise)
   const host = document.body.appendChild(document.createElement('div'))
   const dispose = render(() => createComponent(WorkspaceSidebar, {
     workspace: { root, entries: [entry] }, visible: true, restoring: false, active: null, revision: 0,
@@ -1189,7 +1189,11 @@ it('switches between standard rows and cached summaries from the view menu', asy
     const actions = menu()
     expect(actions[0].getAttribute('aria-checked')).toBe('true')
     afterUiEvent(() => actions[1].click())
+    const placeholder = host.querySelector('.workspace-note-summary')
+    expect(placeholder?.textContent).toBe('')
+    cached.resolve([{ path: entry.path, version: '1', text: '', summary: 'Cached summary' }])
     await vi.waitFor(() => expect(host.querySelector('.workspace-note-summary')?.textContent).toBe('Cached summary'))
+    expect(host.querySelector('.workspace-note-summary')).toBe(placeholder)
     expect(localStorage.getItem(key)).toBe('true')
     const back = menu()
     expect(back[1].getAttribute('aria-checked')).toBe('true')
@@ -1201,5 +1205,50 @@ it('switches between standard rows and cached summaries from the view menu', asy
     previews.mockRestore()
     host.remove()
     localStorage.removeItem(key)
+  }
+})
+
+it('shows activity beside the filename only while generating and keeps the summary in place', async () => {
+  const { knowledge } = await import('../src/io/knowledge')
+  const { ai } = await import('../src/io/ai')
+  const turns = await import('../src/io/structuredTurn')
+  vi.useFakeTimers()
+  const root = '/summary-activity'
+  const entry = { path: root + '/topic.md', name: 'topic.md', markdown: true, directory: false }
+  const key = 'onebox:workspace-summaries:' + JSON.stringify([root])
+  localStorage.setItem(key, 'true')
+  const result = Promise.withResolvers<{ items: { id: number; summary: string }[] }>()
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: 'test', plan: 'test' })
+  vi.spyOn(turns, 'preferredModel').mockResolvedValue({ model: 'test' })
+  vi.spyOn(turns, 'structuredTurn').mockReturnValue(result.promise)
+  vi.spyOn(knowledge, 'previews')
+    .mockResolvedValueOnce([{ path: entry.path, version: '1', text: 'Local excerpt', summary: null }])
+    .mockResolvedValueOnce([{ path: entry.path, version: '1', text: '', summary: 'New summary' }])
+  const host = document.body.appendChild(document.createElement('div'))
+  const dispose = render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, entries: [entry] }, visible: true, restoring: false, active: null, revision: 0,
+    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  const indicator = () => host.querySelector<HTMLElement>('.workspace-summary-working')
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    const summary = host.querySelector('.workspace-note-summary')
+    expect(summary?.textContent).toBe('Local excerpt')
+    expect(indicator()).toBeNull()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(indicator()?.title).toBeTruthy()
+    expect(summary?.textContent).toBe('Local excerpt')
+    result.resolve({ items: [{ id: 0, summary: 'New summary' }] })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(indicator()).toBeNull()
+    expect(host.querySelector('.workspace-note-summary')).toBe(summary)
+    expect(summary?.textContent).toBe('New summary')
+  } finally {
+    dispose()
+    host.remove()
+    localStorage.removeItem(key)
+    vi.useRealTimers()
+    vi.restoreAllMocks()
   }
 })

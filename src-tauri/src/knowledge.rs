@@ -68,7 +68,8 @@ fn build(db: Connection) -> Result<Connection> {
     }
     db.execute_batch("CREATE TABLE IF NOT EXISTS note_summaries(
         file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-        locale TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(file,locale))")?;
+        locale TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(file,locale));
+        CREATE INDEX IF NOT EXISTS summary_first_passage ON passages(hash) WHERE seq=1;")?;
     Ok(db)
 }
 
@@ -265,7 +266,7 @@ fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
          RETURNING id",
     )?.query_row(params![root, note.path, note.name, folders, note.modified, note.stamp, note.size as i64], |row| row.get(0))?;
 
-    db.prepare_cached("DELETE FROM note_summaries WHERE file=?")?.execute([file])?;
+    let previous_summary_input = summary::cached_input(db, file)?;
     // Unchanged passages keep their id and their index entry.
     let mut before: HashMap<Vec<u8>, Vec<i64>> = HashMap::new();
     let mut known = db.prepare_cached("SELECT hash, id FROM passages WHERE file=? ORDER BY seq DESC")?;
@@ -298,7 +299,7 @@ fn index_note(db: &Connection, root: &str, note: &Found) -> Result<()> {
         db.prepare_cached("DELETE FROM passages_fts WHERE rowid=?")?.execute([id])?;
         db.prepare_cached("DELETE FROM passages WHERE id=?")?.execute([id])?;
     }
-    Ok(())
+    summary::refresh(db, file, root, previous_summary_input)
 }
 
 /// Brings the index up to date with the files. Returns whether anything changed.
@@ -329,19 +330,21 @@ fn scan_for(db: &mut Connection, roots: &[PathBuf], wanted: fn(&Path) -> bool) -
             || !unread.iter().any(|folder| Path::new(path).starts_with(folder))
     });
     let any = !changed.is_empty() || !known.is_empty();
-    if !known.is_empty() {
-        let tx = db.transaction()?;
-        for (id, ..) in known.into_values() {
-            tx.prepare_cached("DELETE FROM passages_fts WHERE rowid IN (SELECT id FROM passages WHERE file=?)")?.execute([id])?;
-            tx.prepare_cached("DELETE FROM files WHERE id=?")?.execute([id])?;
-        }
-        tx.commit()?;
-    }
+    // Index new paths before pruning vanished ones, so a rename or move
+    // can reuse its summary without keeping an orphaned cache on disk.
     // Commit in parts, so that a first scan of many notes can already be searched.
     for part in changed.chunks(200) {
         let tx = db.transaction()?;
         for (root, note) in part {
             index_note(&tx, root, note)?;
+        }
+        tx.commit()?;
+    }
+    if !known.is_empty() {
+        let tx = db.transaction()?;
+        for (id, ..) in known.into_values() {
+            tx.prepare_cached("DELETE FROM passages_fts WHERE rowid IN (SELECT id FROM passages WHERE file=?)")?.execute([id])?;
+            tx.prepare_cached("DELETE FROM files WHERE id=?")?.execute([id])?;
         }
         tx.commit()?;
     }

@@ -442,7 +442,12 @@ body {
   padding-block: 7px;
 }
 .workspace-row:has(.workspace-note-summary) .workspace-entry-icon { margin-top: 2px; }
+.workspace-entry-label:has(.workspace-note-summary) { position: relative; flex: 1; }
+.workspace-entry-label:has(.workspace-note-summary) .workspace-entry-name { padding-inline-end: 18px; }
+.workspace-summary-working { position: absolute; inset-inline-end: 0; top: 4px; }
 .workspace-note-summary {
+  /* Reserve both lines before the first cache read and throughout AI updates. */
+  block-size: 2lh;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

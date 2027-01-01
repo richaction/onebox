@@ -1060,6 +1060,8 @@ export const zhCN = {
   'List display': '列表显示模式',
   'Standard list': '普通列表',
   'AI summaries': 'AI 摘要',
+  'Updating summary…': '正在更新摘要…',
+  'Previous summary': '上次摘要',
   'Local excerpt': '本地摘录',
   'Send note excerpts to ChatGPT while idle.': '空闲时将笔记摘录发给 ChatGPT。',
   'Show assets folders': '显示 assets 文件夹',
