@@ -180,7 +180,7 @@ function Answer(props: { comment: Comment; brief?: boolean; to?: string; open: (
       <Show when={!props.brief}><p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
         <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p></Show>
-      <Show when={props.brief}><p class="reader-answer-number">{t('Answer {0}', props.comment.number)}</p></Show>
+      <Show when={props.brief}><span class="reader-answer-number" role="img" aria-label={t('Answer {0}', props.comment.number)}>{String(props.comment.number).padStart(2, '0')}</span></Show>
       <div class="reader-prose" ref={page} />
     </div>
   </li>

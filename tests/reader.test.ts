@@ -715,7 +715,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
   // Each one has its number, as in the contents. The answers count, not who wrote them.
-  expect([...host.querySelectorAll('.reader-answer-number')].map(label => label.textContent)).toEqual(['回答 1', '回答 2'])
+  expect([...host.querySelectorAll('.reader-answer-number')].map(label => [label.textContent, label.getAttribute('aria-label')])).toEqual([['01', '回答 1'], ['02', '回答 2']])
   // Short as the question is, its answers can be summarized.
   expect(tool('用 GPT 总结')?.disabled).toBe(false)
   expect(tool('存为笔记')?.disabled).toBe(false)
