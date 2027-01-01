@@ -199,8 +199,11 @@ const met = new WeakSet<object>()
 /** The sign-in window for Zhihu comes up by itself once. After that there is the button. */
 let offered = false
 
+/** A question is mostly its answers, so what is done with it waits for them. */
+const awaited = (reader: Reader, post: ReaderPost) => isQuestion(post.url) && reader.fetching().has(post.id) ? t('Available once the answers are here') : undefined
+
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
-function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
+function Article(props: { reader: Reader; post: ReaderPost; summarize: () => void; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   const post = () => props.post
   let page!: HTMLDivElement
@@ -313,6 +316,8 @@ function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number
         <span title={moment.format(post().at)}><Glyph name="time" />{ago(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></span>
       </p></Show>
     </header>
+    <Show when={!post().summary && !reader.summarizing().has(post().id) && (reader.needsSummary(post()) || post().text.length > 100 || (question() && (post().whole || reading())))}>
+      <button type="button" class="reader-tool reader-summarize" disabled={!!awaited(reader, post())} title={awaited(reader, post())} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
     <Show when={post().summary || reader.summarizing().has(post().id)}><section class="reader-summary" aria-label={t('AI summary')}>
       <h2><Glyph name="spark" /><span>{t('AI summary')}</span></h2>
       <Show when={post().summary} fallback={<div class="daily-expected" role="status" aria-label={t('Summarizing…')}><i /><i /></div>}>{summary => <>
@@ -747,10 +752,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <strong>{t('Subscriptions')}</strong>
       <Show when={article()?.id} keyed>{id => {
         const post = () => article() ?? posts().find(row => row.id === id)!
-        // A question is mostly its answers, so both tools wait for them.
-        const wait = () => isQuestion(post().url) && reader.fetching().has(id) ? t('Available once the answers are here') : undefined
+        const wait = () => awaited(reader, post())
         return <span class="reader-article-tools">
-          <Show when={!post().summary && (reader.needsSummary(post()) || post().text.length > 100 || (isQuestion(post().url) && (post().whole || !!wait()))) && !reader.summarizing().has(id)}><button type="button" class="reader-tool" disabled={!!wait()} title={wait() ?? t('Summarize with GPT')} onClick={() => { setNotice(''); void write([post()], false) }}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
           <Show when={props.save}><SaveNote icon wait={wait()} reader={reader} post={post()} source={names().get(post().source)} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show>
           <Show when={post().data.comments}>{url => <button type="button" class="reader-tool" title={t('Discussion')} onClick={() => props.open(url())}><Glyph name="talk" /><span>{t('Discussion')}</span></button>}</Show>
         </span>
@@ -819,7 +822,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
-          <Article reader={reader} post={post()} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
+          <Article reader={reader} post={post()} summarize={() => { setNotice(''); void write([post()], false) }} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
       </div>
     </div>
   </section>

@@ -111,6 +111,9 @@
 .reader-page > header .reader-icon { --size: 18px; }
 .reader .reader-page > header button { padding: 0; font: inherit; font-weight: 500; color: inherit; }
 .reader .reader-page > header button:hover { background: none; color: var(--ob-text); }
+/* It stands where the summary will, its mark in line with the text. */
+.reader .reader-summarize { margin: -12px 0 20px -8px; color: var(--ob-text-secondary); }
+.reader .reader-summarize:hover:not(:disabled) { color: var(--ob-text); }
 .reader-summary { margin: 0 0 34px; padding: 18px 21px 20px; border: 1px solid light-dark(#eeebfa, #35313f); border-radius: 16px; background: linear-gradient(172deg, light-dark(#fdf9ff, #231f2a), light-dark(#fff, #1e1e20) 45%, light-dark(#f6fbff, #1c2228)); box-shadow: 0 1px 3px light-dark(rgb(60 40 120 / .07), transparent); font-size: 14px; line-height: 1.75; user-select: text; }
 .reader-summary h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 12px; font-size: 15px; font-weight: 600; line-height: 1.4; color: light-dark(#8b3fd9, #c79af5); }
 .reader-summary h2 span { background: linear-gradient(90deg, light-dark(#8b3fd9, #c79af5), light-dark(#2f6fe0, #8db8ff)); background-clip: text; -webkit-background-clip: text; color: transparent; }
