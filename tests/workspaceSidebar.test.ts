@@ -43,8 +43,10 @@ it('remembers a collapsed primary root without hiding other roots', () => {
   const body = () => host.querySelector<HTMLElement>('.workspace-root-entries')!
   try {
     for (const [name, icon] of Object.entries(icons)) {
-      expect(host.querySelector(`[data-workspace-entry="${root}/${name}"] [data-file-icon]`)?.getAttribute('data-file-icon')).toBe(icon)
+      const file = host.querySelector(`[data-workspace-entry="${root}/${name}"] .workspace-row-button`)!
+      expect(file.firstElementChild?.getAttribute('data-file-icon')).toBe(icon)
     }
+    expect(button().firstElementChild?.classList.contains('workspace-chevron')).toBe(true)
     expect(button().getAttribute('aria-expanded')).toBe('true')
     expect(button().querySelector('[data-file-icon="folder-open"]')).not.toBeNull()
     afterUiEvent(() => button().click())
@@ -358,6 +360,46 @@ it('keeps the sidebar steady on open and remembers contextual placement after re
     host.remove()
   }
 })
+
+it.each([['near the top', 37, true], ['near the bottom', 59, true], ['without a final pointermove', 48, false]] as const)(
+  'moves a file into a folder on the first drag %s', (_, y, withMove) => {
+    const file = { path: '/work/note.md', name: 'note.md', directory: false, markdown: true }
+    const folder = { path: '/work/docs', name: 'docs', directory: true, markdown: false }
+    const host = document.body.appendChild(document.createElement('div'))
+    const onMove = vi.fn(async () => {})
+    const dispose = render(() => createComponent(WorkspaceSidebar, {
+      workspace: { root: '/work', entries: [file, folder] },
+      visible: true, restoring: false, active: null, revision: 0,
+      onMove, onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+      onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onPaste: vi.fn(),
+    }), host)
+    const source = host.querySelector<HTMLElement>('[data-workspace-entry="/work/note.md"]')!
+    const target = host.querySelector<HTMLElement>('[data-workspace-entry="/work/docs"]')!
+    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 32))
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 32, 200, 32))
+    const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(target.querySelector('.workspace-entry-name'))
+    const send = (type: string, clientY: number) => afterUiEvent(() => source.querySelector('button')!.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX: 50, clientY,
+        button: 0, buttons: type === 'pointerup' ? 0 : 1 })))
+    try {
+      send('pointerdown', 30)
+      send('pointerup', 33)
+      expect(onMove).not.toHaveBeenCalled()
+      send('pointerdown', 16)
+      if (withMove) {
+        send('pointermove', y)
+        expect(target.classList.contains('workspace-drop-target')).toBe(true)
+      }
+      send('pointerup', y)
+      expect(onMove.mock.calls).toEqual([[file, folder.path]])
+      expect(target.classList.contains('workspace-drop-target')).toBe(false)
+    } finally {
+      hit.mockRestore()
+      dispose()
+      host.remove()
+    }
+  },
+)
 
 it('marks a valid drop folder before moving and clears the mark on release', () => {
   const folder = (name: string) => ({ path: `/work/${name}`, name, directory: true, markdown: false })

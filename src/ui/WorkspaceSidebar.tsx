@@ -1080,8 +1080,11 @@ export default function WorkspaceSidebar(props: {
     const { workspaceEntry: anchor, workspaceFolder: folder, workspaceParent: parent } = hovered.dataset
     if (anchor === entry.path || owner(folder ?? parent ?? root) !== owner(entry.path)) return
     const row = hovered.getBoundingClientRect()
-    const ratio = (event.clientY - row.top) / Math.max(row.height, 1)
-    if (folder && (!anchor || (ratio >= 0.25 && ratio <= 0.75))) {
+    const y = event.clientY - row.top
+    // Reserve just the edges for sorting. Root rows have no sibling sort
+    // positions when dragging a file, so the whole row accepts it.
+    const sortEdge = 3
+    if (folder && (!anchor || isRoot(anchor) || (y >= sortEdge && y <= row.height - sortEdge))) {
       if (canMoveTo(entry, folder)) return { folder, anchor: folder, edge: 'inside' }
       return
     }
@@ -1092,7 +1095,17 @@ export default function WorkspaceSidebar(props: {
       return
     }
     if (folder && nameOf(folder).toLowerCase() === 'assets') return { folder: parent, anchor, edge: 'before' }
-    return { folder: parent, anchor, edge: ratio < 0.5 ? 'before' : 'after' }
+    return { folder: parent, anchor, edge: y < row.height / 2 ? 'before' : 'after' }
+  }
+
+  const dragSource = (event: PointerEvent) => {
+    if (!press || press.pointer !== event.pointerId) return
+    if (dragged()) return press.entry
+    if (!reachesDragThreshold(event.clientX - press.x, event.clientY - press.y, event.pointerType)) return
+    const row = press.row.getBoundingClientRect()
+    if (event.clientY >= row.top && event.clientY < row.bottom &&
+      event.clientX >= row.left && event.clientX < row.right) return
+    return press.entry
   }
 
   const movePointer = (event: PointerEvent) => {
@@ -1101,15 +1114,13 @@ export default function WorkspaceSidebar(props: {
       clearDrag()
       return
     }
+    const source = dragSource(event)
+    if (!source) return
     if (!dragged()) {
-      const row = press.row.getBoundingClientRect()
-      const stillOnRow = event.clientY >= row.top && event.clientY < row.bottom
-        && event.clientX >= row.left && event.clientX < row.right
-      if (stillOnRow || !reachesDragThreshold(event.clientX - press.x, event.clientY - press.y, event.pointerType)) return
-      setDragged(press.entry)
+      setDragged(source)
       setError(undefined)
     }
-    const target = locationAt(event, press.entry)
+    const target = locationAt(event, source)
     const previous = dropTarget()
     if (target?.anchor === previous?.anchor && target?.edge === previous?.edge) return
     setDropTarget(target)
@@ -1121,7 +1132,8 @@ export default function WorkspaceSidebar(props: {
 
   const releasePointer = (event: PointerEvent) => {
     if (!press || press.pointer !== event.pointerId) return
-    const source = dragged()
+    // WebKit can deliver the first movement outside the row with pointerup.
+    const source = dragSource(event)
     const target = source && locationAt(event, source)
     clearDrag()
     if (!source) return
@@ -1168,7 +1180,9 @@ export default function WorkspaceSidebar(props: {
 
   const EntryIcons = ({ entry }: { entry: WorkspaceEntry }) => (
     <>
-      <span class={{ 'workspace-chevron': true, 'has-folder': entry.directory, 'is-open': entry.directory && folderExpanded(entry.path) }} aria-hidden="true" />
+      <Show when={entry.directory}>
+        <span class={{ 'workspace-chevron': true, 'is-open': folderExpanded(entry.path) }} aria-hidden="true" />
+      </Show>
       <WorkspaceEntryIcon name={entry.name} directory={entry.directory}
         open={entry.directory && folderExpanded(entry.path)} />
     </>

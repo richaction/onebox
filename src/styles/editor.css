@@ -389,13 +389,16 @@ body {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 5px 3px;
+  padding: 5px 3px 5px 0;
   font-size: 13px;
   text-align: start;
 }
 
+/* Center the 10px chevron on the same axis as a 16px file icon.
+   With the gap it takes one level of indentation (18px + the guide). */
 .workspace-chevron {
   position: relative;
+  margin-inline-start: 3px;
   inline-size: 10px;
   flex: 0 0 10px;
   color: var(--ob-text-secondary);
@@ -405,7 +408,7 @@ body {
   transition: transform 100ms ease;
 }
 
-.workspace-chevron.has-folder::before {
+.workspace-chevron::before {
   position: absolute;
   top: calc(50% - 4px);
   left: 3px;
@@ -482,37 +485,29 @@ body {
   background: color-mix(in srgb, var(--ob-accent) 8%, var(--ob-bg-sidebar));
 }
 
-.workspace-drop-target,
 .workspace-drop-before,
 .workspace-drop-after {
   position: relative;
 }
 
-.workspace-drop-target {
+.workspace .workspace-drop-target {
   background: var(--ob-table-selected);
+  box-shadow: inset 0 0 0 1px var(--ob-accent);
 }
 
-:is(.workspace-drop-target, .workspace-drop-before, .workspace-drop-after)::after {
+:is(.workspace-drop-before, .workspace-drop-after)::after {
   content: '';
   position: absolute;
   z-index: 1;
-  inset-inline: 21px 4px;
-  inset-block-end: 0;
+  inset-inline: 3px 4px;
   block-size: 2px;
   border-radius: 1px;
   background: var(--ob-accent);
   pointer-events: none;
-  transform-origin: left center;
-  animation: workspace-drop-line 120ms ease-out both;
 }
 
-.workspace-title.workspace-drop-target::after { inset-inline-start: 4px; }
-.workspace-drop-before::after { inset: -1px 4px auto 3px; }
-.workspace-drop-after::after { inset-inline-start: 3px; inset-block-end: -1px; }
-@keyframes workspace-drop-line {
-  from { opacity: 0; transform: scaleX(0.65); }
-  to { opacity: 1; transform: scaleX(1); }
-}
+.workspace-drop-before::after { inset-block-start: -1px; }
+.workspace-drop-after::after { inset-block-end: -1px; }
 
 .workspace-dragged {
   opacity: 0.45;
@@ -2380,7 +2375,6 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   .app { --sidebar-transition: 0ms; }
   .workspace-chevron { transition: none; }
   .workspace-branch { transition: none; }
-  :is(.workspace-drop-target, .workspace-drop-before, .workspace-drop-after)::after { animation: none; }
 }
 
 /* Keep the divider's visual spacing outside its click target. */
