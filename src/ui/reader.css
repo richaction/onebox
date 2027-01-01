@@ -4,14 +4,16 @@
 .reader :is(.reader-prose, .reader-summary, .reader-page > header h1, .x-post-text, .x-post-summary, .x-original, input) { -webkit-user-select: text; user-select: text; }
 .reader-prose :is(button, .reader-copy) { -webkit-user-select: none; user-select: none; }
 .reader :is(.reader-icon, .reader-entry) img { -webkit-user-drag: none; }
-.reader-heading-tools { display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
-.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:not(.reader-tool) { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
-.reader :is(.reader-heading-tools, .reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }
+.reader :is(.reader-tools, .reader-summaries) button:not(.reader-tool) { width: auto; height: auto; padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--ob-text); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.reader :is(.reader-tools, .reader-summaries) button:enabled:hover { background: var(--ob-bg-hover); }
 .reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
 .reader-columns { position: relative; display: flex; flex: 1; min-height: 0; }
-.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
-.reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 0 8px; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
+/* As high as the head of the list beside it. */
+.reader-list-add { display: flex; flex: none; align-items: center; box-sizing: border-box; height: 38px; margin-inline: -8px; padding-inline: 9px; border-bottom: 1px solid var(--ob-border); }
+.reader .reader-list-add [aria-pressed=true] { background: var(--ob-bg-active); }
+.reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 8px 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; }
 .reader-row { position: relative; -webkit-user-drag: none; }
 /* The row in hand follows the pointer, and the others make room. */
@@ -100,7 +102,6 @@
 /* The article is set like a note: the same type, measure and spacing, so that it looks the same once it is saved. */
 .reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
 .reader-article-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-start: auto; }
-.reader-article-tools + .reader-heading-tools { margin-inline-start: 0; }
 .reader-issue { overflow: hidden; font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
 .reader-page > header { margin: 40px 0 30px; }
 .reader-page > header h1 { margin: 0; font-size: calc(var(--ob-h1-size) * 1); font-weight: 700; line-height: var(--ob-heading-line-height); letter-spacing: -.01em; text-autospace: normal; text-wrap: pretty; overflow-wrap: anywhere; }

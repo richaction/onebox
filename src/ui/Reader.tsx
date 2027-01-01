@@ -765,12 +765,10 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <Show when={post().data.comments}>{url => <button type="button" class="reader-tool" title={t('Discussion')} onClick={() => props.open(url())}><Glyph name="talk" /><span>{t('Discussion')}</span></button>}</Show>
         </span>
       }}</Show>
-      <span class="reader-heading-tools">
-        <button type="button" class="reader-tool" onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
-      </span>
     </header>
     <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': (kept() ?? widths().entries) && `${kept() ?? widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
+        <div class="reader-list-add"><button type="button" class="reader-tool" aria-pressed={adding() ? 'true' : 'false'} onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button></div>
         <div class="reader-accounts" ref={accounts}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}
             onContextMenu={event => { event.preventDefault(); setMenuAt({ id: '', x: event.clientX, y: event.clientY }) }}>
