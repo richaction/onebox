@@ -172,6 +172,22 @@ export default function App() {
   const [exportStatus, setExportStatus] = createSignal('')
   const [gallery, setGallery] = createSignal<GalleryControl>()
   const [galleryTools, setGalleryTools] = createSignal<HTMLElement>()
+  // Only an open encrypted note tells that it is a gallery. The list goes on showing it afterwards.
+  const sealedGalleriesKey = 'onebox:sealed-galleries'
+  const [sealedGalleries, setSealedGalleries] = createSignal<readonly string[]>((() => {
+    try { const saved: unknown = JSON.parse(localStorage.getItem(sealedGalleriesKey) ?? '[]'); return Array.isArray(saved) ? saved.filter(file => typeof file === 'string') : [] }
+    catch { return [] }
+  })())
+  const shownAsGallery = (entry: WorkspaceEntry) => entry.path === path() && !loading() && gallery() ? !!gallery()!.layout()
+    : isSealed(entry.path) ? sealedGalleries().includes(entry.path) : !!entry.gallery
+  createEffect(() => [path(), !loading() && gallery() ? !!gallery()!.layout() : undefined] as const, ([file, shown]) => {
+    if (!file || shown === undefined || !isSealed(file)) return
+    const known = untrack(sealedGalleries)
+    if (known.includes(file) === shown) return
+    const next = shown ? [...known, file] : known.filter(other => other !== file)
+    setSealedGalleries(next)
+    try { localStorage.setItem(sealedGalleriesKey, JSON.stringify(next)) } catch { /* This session only. */ }
+  })
   createEffect(path, () => { setExportStatus('') })
   const [saving, setSaving] = createSignal(false)
   const [autoSaveHint, setAutoSaveHint] = createSignal(false)
@@ -2668,7 +2684,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
-      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined}
+      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined} gallery={shownAsGallery}
       canSummarize={workspaceIdle} updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
       onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}

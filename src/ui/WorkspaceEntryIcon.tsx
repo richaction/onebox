@@ -16,6 +16,7 @@ const paths = {
   code: 'M5 5 2 8l3 3 M11 5l3 3-3 3 M9.5 3.5l-3 9',
   lock: 'M4 7h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M5.2 7V5.3a2.8 2.8 0 0 1 5.6 0V7 M8 9.6v1.4',
   'lock-open': 'M4 7h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M5.2 7V4.6a2.8 2.8 0 0 1 5.3-1.200 M8 9.6v1.4',
+  gallery: 'M3.3 2.5h2.900a.8.8 0 0 1 .8.8v2.900a.8.8 0 0 1-.8.8H3.300a.8.8 0 0 1-.8-.8V3.300a.8.8 0 0 1 .8-.8z M9.800 2.5h2.900a.8.8 0 0 1 .8.8v2.900a.8.8 0 0 1-.8.8H9.800a.8.8 0 0 1-.8-.8V3.300a.8.8 0 0 1 .8-.8z M3.300 9h2.900a.8.8 0 0 1 .8.8v2.900a.8.8 0 0 1-.8.8H3.300a.8.8 0 0 1-.8-.8V9.800a.8.8 0 0 1 .8-.8z M9.800 9h2.900a.8.8 0 0 1 .8.8v2.900a.8.8 0 0 1-.8.8H9.800a.8.8 0 0 1-.8-.8V9.800a.8.8 0 0 1 .8-.8z',
   file: 'M3.5 2.5H9l3.5 3.5v7a.8.8 0 0 1-.8.8H4.3a.8.8 0 0 1-.8-.8z M9 2.5V6h3.5',
 }
 
@@ -36,8 +37,10 @@ function fileKind(name: string): keyof typeof paths {
 
 export default function WorkspaceEntryIcon(props: { name?: string; directory?: boolean; open?: boolean
   /** The lock of an encrypted note instead of an icon for the file. `open` while the note can be read. */
-  lock?: boolean }) {
-  const kind = () => props.lock ? (props.open ? 'lock-open' : 'lock') : props.directory ? (props.open ? 'folder-open' : 'folder') : fileKind(props.name ?? '')
+  lock?: boolean
+  /** The mark of a note in gallery mode. */
+  gallery?: boolean }) {
+  const kind = () => props.gallery ? 'gallery' : props.lock ? (props.open ? 'lock-open' : 'lock') : props.directory ? (props.open ? 'folder-open' : 'folder') : fileKind(props.name ?? '')
   return (
     <svg class="workspace-entry-icon" data-file-icon={kind()} aria-hidden="true"
       viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"

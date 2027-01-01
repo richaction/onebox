@@ -27,6 +27,9 @@ pub(crate) struct WorkspaceEntry {
     directory: bool,
     markdown: bool,
     accessible: bool,
+    /// The note opens in gallery mode. Of an encrypted one only its reader knows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    gallery: bool,
 }
 
 #[derive(Serialize)]
@@ -76,8 +79,10 @@ fn list_entries(path: &Path) -> io::Result<Vec<WorkspaceEntry>> {
         }
         let kind = entry.file_type()?;
         let path = entry.path();
+        let markdown = kind.is_file() && vault::note(&path);
         entries.push(WorkspaceEntry {
-            markdown: kind.is_file() && vault::note(&path),
+            gallery: markdown && document_name(&path) && crate::markdown::opens_as_gallery(&path),
+            markdown,
             path,
             name,
             directory: kind.is_dir(),
@@ -443,6 +448,7 @@ fn create_entry(
         directory,
         markdown,
         accessible: true,
+        gallery: false,
     })
 }
 

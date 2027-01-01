@@ -62,6 +62,8 @@ export interface WorkspaceEntry {
   directory: boolean
   markdown: boolean
   accessible?: boolean
+  /** The note opens in gallery mode. Not known of an encrypted one. */
+  gallery?: boolean
 }
 
 export interface WorkspaceRoot {

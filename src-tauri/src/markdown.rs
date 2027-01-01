@@ -480,6 +480,21 @@ pub(crate) struct DocumentStart {
     gallery: Option<&'static str>,
 }
 
+/// Whether a note opens in gallery mode, judging by its first line alone. A file that is only in the cloud is not fetched for it.
+pub(crate) fn opens_as_gallery(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const DATALESS: u32 = 0x4000_0000;
+        if path.symlink_metadata().is_ok_and(|meta| meta.st_flags() & DATALESS != 0) { return false }
+    }
+    let mut start = Vec::new();
+    std::fs::File::open(path).and_then(|file| file.take(64).read_to_end(&mut start)).is_ok()
+        && start.starts_with(b"<!--onebox:gallery")
+        && split_gallery(&String::from_utf8_lossy(&start)).0.is_some()
+}
+
 /// Splits the gallery-mode marker (an invisible first-line HTML comment) off a
 /// Markdown file, along with the blank lines after it. Matches the editor's
 /// `splitGalleryMarker`; only the very first line counts.
@@ -671,6 +686,17 @@ $$
         assert_eq!(blocks[0].content[1].attrs, json!({"latex": r"A=\pi r^2", "display": false}));
         assert_eq!(blocks[1].content[0].attrs, json!({"latex": "\n\\begin{bmatrix}a & b \\\\ c & d\\end{bmatrix}\n", "display": true}));
         assert_eq!(blocks[2].attrs["language"], "echarts");
+    }
+
+    #[test]
+    fn tells_a_gallery_by_the_first_line_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tell = |text: &str| { let file = dir.path().join("a.md"); std::fs::write(&file, text).unwrap(); opens_as_gallery(&file) };
+        assert!(tell("<!--onebox:gallery-->\n\n![a](a.png)\n"));
+        assert!(tell(&format!("<!--onebox:gallery rows-->\r\n{}", "照片".repeat(200))));
+        assert!(!tell("# T\n\n<!--onebox:gallery-->\n"));
+        assert!(!tell("<!--onebox:gallery-->x\n") && !tell(""));
+        assert!(!opens_as_gallery(&dir.path().join("gone.md")));
     }
 
     #[test]

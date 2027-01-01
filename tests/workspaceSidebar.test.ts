@@ -22,6 +22,25 @@ function tapToolbar(button: HTMLButtonElement) {
   }
 }
 
+it('marks notes in gallery mode on the right, as the window or the file says', () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const entry = (name: string, gallery?: boolean) => ({ path: '/work/' + name, name, directory: false, markdown: true, gallery })
+  const marks = (known?: (entry: { path: string }) => boolean) => {
+    const dispose = render(() => createComponent(WorkspaceSidebar, {
+      workspace: { root: '/work', entries: [entry('a.md', true), entry('b.md'), entry('c.md.age')] }, gallery: known,
+      visible: true, restoring: false, active: null, revision: 0,
+      onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+      onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+    }), host)
+    const found = ['a.md', 'b.md', 'c.md.age'].map(name => [...host.querySelectorAll(`[data-workspace-entry="/work/${name}"] [data-file-icon]`)].map(icon => icon.getAttribute('data-file-icon')))
+    dispose()
+    return found
+  }
+  expect(marks()).toEqual([['document', 'gallery'], ['document'], ['document', 'lock']])
+  expect(marks(({ path }) => path !== '/work/a.md')).toEqual([['document'], ['document', 'gallery'], ['document', 'gallery', 'lock']])
+  host.remove()
+})
+
 it('remembers a collapsed primary root without hiding other roots', () => {
   const host = document.body.appendChild(document.createElement('div'))
   const root = '/work'

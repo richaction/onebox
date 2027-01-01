@@ -99,6 +99,8 @@ export default function WorkspaceSidebar(props: {
     checking: (path: string) => boolean
     check: (entry: WorkspaceEntry) => void
   }
+  /** Whether a note is in gallery mode, where the window knows better than the file. */
+  gallery?: (entry: WorkspaceEntry) => boolean
   /** Whether the AI is at work on a note, also while another one is open. */
   aiWorking?: (path: string) => boolean
   canSummarize?: () => boolean
@@ -1344,6 +1346,9 @@ export default function WorkspaceSidebar(props: {
                   </span>
                   <ClipboardHint path={entry.path} />
                   <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>
+                  <Show when={entry.markdown && (props.gallery?.(entry) ?? entry.gallery)}>
+                    <span class="workspace-entry-lock" role="img" aria-label={t('Gallery')} title={t('Gallery')}><WorkspaceEntryIcon gallery /></span>
+                  </Show>
                   <Show when={!entry.directory && isSealed(entry.path)}>
                     <span class="workspace-entry-lock" role="img" aria-label={props.onLock ? t('Encrypted, unlocked now') : t('Encrypted')} title={props.onLock ? t('Encrypted, unlocked now') : t('Encrypted')}><WorkspaceEntryIcon lock open={!!props.onLock} /></span>
                   </Show>

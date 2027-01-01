@@ -472,6 +472,7 @@ body {
 }
 
 .workspace-entry-lock { display: inline-flex; flex: none; margin-inline-start: auto; }
+.workspace-entry-lock + .workspace-entry-lock { margin-inline-start: 0; }
 .workspace-entry-lock .workspace-entry-icon { inline-size: 14px; block-size: 14px; flex-basis: 14px; }
 
 .workspace .workspace-row-action {
