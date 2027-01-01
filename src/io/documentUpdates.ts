@@ -5,17 +5,13 @@ import { invoke } from './invoke'
 import { researchPages } from './research'
 import { preferredModel, structuredTurn, type StepUpdate } from './structuredTurn'
 
-export type UpdateHistory = { version: string; rows: { id: number; created: number; restoring: boolean }[] }
-export type UpdateRequest = { action: 'update'; section: string } | { action: 'restore'; id: number }
 type Item = { text: string; url: string; quote: string }
 type Result = { checked: boolean; items: Item[] }
 const request = <T,>(path: string, request: object) => invoke<T>('document_updates', { path, request })
 
 export const documentUpdates = {
   read: (path: string) => request<{ text: string; version: string }>(path, { action: 'read' }),
-  history: (path: string) => request<UpdateHistory>(path, { action: 'history' }),
-  preview: (path: string, id: number) => request<string>(path, { action: 'preview', id }),
-  write: (path: string, expected: string, change: UpdateRequest) => request<string>(path, { ...change, expected }),
+  write: (path: string, expected: string, section: string) => request<string>(path, { action: 'update', section, expected }),
   check: checkUpdates,
 }
 

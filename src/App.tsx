@@ -17,7 +17,6 @@ import DocumentFind from './ui/DocumentFind'
 import WorkspaceSearch from './ui/WorkspaceSearch'
 import { knowledge, type FoundNote } from './io/knowledge'
 import { locate, type NotePlace } from './core/noteSearch'
-import UpdateHistoryDialog from './ui/UpdateHistoryDialog'
 import { createDocumentUpdateActions, UpdateConflict } from './ui/documentUpdateActions'
 import { documentUpdates } from './io/documentUpdates'
 import { createResearchNavigation, dailyNews, research } from './ui/researchNavigation'
@@ -57,7 +56,7 @@ import { showMediaDetails } from './ui/mediaDetails'
 import WorkspaceEntryIcon from './ui/WorkspaceEntryIcon'
 import { isNote, isSealed, plainName } from './core/sealedNote'
 import { needsUnlock, vault, vaultLocked } from './io/vault'
-import { confirmSeal, openVault } from './ui/vaultDialogs'
+import { confirmSeal, openVault as askVault } from './ui/vaultDialogs'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
@@ -818,6 +817,13 @@ export default function App() {
     }
   }
 
+  /** Whether encrypted notes can be read at the moment, and so can be locked. */
+  const [vaultOpen, setVaultOpen] = createSignal(false)
+  const openVault = async (again = false) => {
+    const open = await askVault(again)
+    if (open) setVaultOpen(true)
+    return open
+  }
   /** Opens a document. An empty quick note that is left this way goes away. */
   const readDocument = async (editor: EditorHandle, picked: string, reveal = true) => {
     const locked = isSealed(picked)
@@ -858,6 +864,7 @@ export default function App() {
       }
     }
     await vault.lock().catch(() => {})
+    setVaultOpen(false)
   }
   const sealNote = async (entry: WorkspaceEntry) => {
     const seal = !isSealed(entry.path)
@@ -886,6 +893,8 @@ export default function App() {
     }, 'Attachment operation failed')
   }
   if (desktop) onSettled(() => {
+    // It stays open when only the window is reloaded.
+    void vault.status().then(state => { if (state?.open) setVaultOpen(true) }).catch(() => {})
     const idle = 5 * 60_000
     let used = Date.now()
     const touch = () => { used = Date.now() }
@@ -1293,13 +1302,13 @@ export default function App() {
   }, async target => {
     if (busy || loading() || pendingOpen() || !folderFor(target)) throw new UpdateConflict()
     if (path() === target && (readonly() || loadedPath !== target || !await flush())) throw new UpdateConflict()
-  }, async (target, expected, change) => {
+  }, async (target, expected, section) => {
     const ok = await runFileAction(async current => {
       if (disposed || pendingOpen() || loading() || !folderFor(target) || (aiWorking().includes(target) && !updates.checking(target))) return false
       const active = path() === target
       if (active && (readonly() || loadedPath !== target || !await flush() || knownVersion(target) !== expected)) return false
       try {
-        await documentUpdates.write(target, expected, change)
+        await documentUpdates.write(target, expected, section)
       } catch (error) {
         if (error === 'changed on disk') return false
         throw error
@@ -2688,7 +2697,7 @@ export default function App() {
       displayName={displayedName} renamed={workspaceRename()}
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
-      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined}
+      onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined}
       updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
@@ -2781,7 +2790,7 @@ export default function App() {
               <div class="editor-document-main">
                 <Show when={path()}>
                   <header class="file-preview-toolbar">
-                    <Show when={isSealed(path() ?? '')}><span class="file-lock" title={t('Encrypted')}><WorkspaceEntryIcon name="a.md.age" /></span></Show>
+                    <Show when={isSealed(path() ?? '')}><button type="button" class="file-lock" title={t('Lock now')} aria-label={t('Lock now')} onClick={() => void lockVault()}><WorkspaceEntryIcon name="a.md.age" /></button></Show>
                     <FileName name={plainName(nameOf(path() ?? ''))} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
@@ -2924,10 +2933,6 @@ export default function App() {
           <button type="button" aria-label={t('Dismiss notification')} onClick={() => setNoticeVisible(false)}>×</button>
         </div>
       </Show>
-      <Show when={updates.dialog()} keyed>{current => (
-        <UpdateHistoryDialog name={current.entry.name} path={current.entry.path} history={current.history}
-          restore={updates.restore} close={updates.close} />
-      )}</Show>
       <Show when={noteSearch()} keyed>{scope => (
         <WorkspaceSearch unlock={() => openVault()} folder={scope.folder} close={() => setNoteSearch(undefined)} onOpen={openFoundNote}
           prepare={() => runFileAction(flush, 'Could not save')} />

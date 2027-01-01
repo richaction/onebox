@@ -1,7 +1,7 @@
 import { createSignal, onCleanup } from 'solid-js'
 import { t } from '../i18n'
 import { aiFailure } from '../io/aiSession'
-import { documentUpdates, type UpdateHistory, type UpdateRequest } from '../io/documentUpdates'
+import { documentUpdates } from '../io/documentUpdates'
 import { addStep, type AiStep } from '../io/ai'
 import type { WorkspaceEntry } from '../io/tauri'
 
@@ -13,14 +13,13 @@ export function createDocumentUpdateActions(
   /** Brings the note and its AI sidebar up, where the check can be followed. */
   show: (entry: WorkspaceEntry) => Promise<void>,
   prepare: (path: string) => Promise<void>,
-  apply: (path: string, expected: string, change: UpdateRequest) => Promise<void>,
+  apply: (path: string, expected: string, section: string) => Promise<void>,
 ) {
   const jobs = new Map<string, AbortController>()
   const [running, setRunning] = createSignal<string[]>([])
   const [checks, setChecks] = createSignal<Readonly<Record<string, UpdateCheck>>>({})
   let count = 0
   const [message, setMessage] = createSignal('')
-  const [dialog, setDialog] = createSignal<{ entry: WorkspaceEntry; history: UpdateHistory }>()
   let timer: ReturnType<typeof setTimeout>
   let disposed = false
   onCleanup(() => {
@@ -72,7 +71,7 @@ export function createDocumentUpdateActions(
       signal.throwIfAborted()
       if (!result.count) return finish('done', result.missed ? t('No new information could be verified.') : t('No new information found.'))
       clearTimeout(deadline)
-      await apply(path, version, { action: 'update', section: result.section })
+      await apply(path, version, result.section)
       finish('done', result.missed ? t('Added {0} updates. Unverified items were skipped.', result.count) : t('Added {0} updates.', result.count))
     } catch (error) {
       if (signal.aborted) {
@@ -91,24 +90,7 @@ export function createDocumentUpdateActions(
       if (!disposed) setRunning([...jobs.keys()])
     }
   }
-  async function history(entry: WorkspaceEntry) {
-    try {
-      await prepare(entry.path)
-      const history = await documentUpdates.history(entry.path)
-      if (!disposed) setDialog({ entry, history })
-    } catch (error) {
-      notify(entry, error instanceof UpdateConflict ? error.message : t('Could not load update history.'))
-    }
-  }
-  async function restore(id: number) {
-    const current = dialog()
-    if (!current) return
-    const { entry, history } = current
-    jobs.get(entry.path)?.abort()
-    await apply(entry.path, history.version, { action: 'restore', id })
-    notify(entry, t('Version restored.'))
-  }
-  return { running, checks, checking: (path: string) => running().includes(path), check, history, dialog, restore, close: () => setDialog(undefined), message }
+  return { running, checks, checking: (path: string) => running().includes(path), check, message }
 }
 
 export class UpdateConflict extends Error {

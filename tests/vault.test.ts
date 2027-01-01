@@ -109,6 +109,27 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   expect(menu('账号.md.age').map(item => item.textContent)).toContain('取消加密')
   expect(menu('账号.md.age').some(item => item.textContent!.includes('AI'))).toBe(false)
 
+  // Locked by hand, from the menu or the lock beside the title. An open note is saved and put away.
+  expect(menu('other.md').map(item => item.textContent)).not.toContain('立即锁定')
+  afterUiEvent(() => page().editor.commands.insertContent('手动 '))
+  afterUiEvent(() => menu('账号.md.age').find(item => item.textContent === '立即锁定')!.click())
+  await vi.waitFor(() => expect(state.open).toBe(false))
+  expect(disk.get(root + '/账号.md.age')).toContain('手动')
+  expect(page().textContent).toBe('')
+  // There is nothing more to lock.
+  await vi.waitFor(() => expect(menu('账号.md.age').map(item => item.textContent)).not.toContain('立即锁定'))
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())
+  await answer('解锁加密笔记', ['correct horse'], '解锁')
+  await vi.waitFor(() => expect(page().textContent).toContain('手动'))
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.file-lock')!.click())
+  await vi.waitFor(() => expect(state.open).toBe(false))
+  expect(page().textContent).toBe('')
+  await vi.waitFor(() => expect(host.querySelector('.editor-locked button')).toBeTruthy())
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())
+  await answer('解锁加密笔记', ['correct horse'], '解锁')
+  await vi.waitFor(() => expect(page().textContent).toContain('手动'))
+  await vi.waitFor(() => expect(page().getAttribute('contenteditable')).toBe('true'))
+
   // The screen is locked. That saves first. Then nothing of the note is left on the screen.
   afterUiEvent(() => page().editor.commands.insertContent('新增 '))
   afterUiEvent(() => native.heard.get(vaultLocked)!())

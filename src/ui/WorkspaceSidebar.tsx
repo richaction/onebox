@@ -96,7 +96,6 @@ export default function WorkspaceSidebar(props: {
   updates?: {
     checking: (path: string) => boolean
     check: (entry: WorkspaceEntry) => void
-    history: (entry: WorkspaceEntry) => void
   }
   /** Whether the AI is at work on a note, also while another one is open. */
   aiWorking?: (path: string) => boolean
@@ -109,6 +108,8 @@ export default function WorkspaceSidebar(props: {
   onNewNote?: () => void
   /** Encrypts a note with its pictures, or decrypts it. */
   onSeal?: (entry: WorkspaceEntry) => void
+  /** Locks the encrypted notes. Only given while they are open. */
+  onLock?: () => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
   assetCheck?: AssetCheckActions
@@ -905,11 +906,12 @@ export default function WorkspaceSidebar(props: {
       const updates = props.updates
       actions.push(
         { label: updates.checking(entry.path) ? t('Cancel AI update check') : t('Check for updates with AI'), separator: true, run: () => updates.check(entry) },
-        { label: t('Update history'), run: () => updates.history(entry) },
       )
     }
     if (available && !entry.directory && entry.markdown && items.length === 1 && props.onSeal) {
-      actions.push({ label: isSealed(entry.path) ? t('Decrypt') : t('Encrypt…'), separator: true, run: () => props.onSeal!(entry) })
+      const lock = isSealed(entry.path) ? props.onLock : undefined
+      if (lock) actions.push({ label: t('Lock now'), separator: true, run: lock })
+      actions.push({ label: isSealed(entry.path) ? t('Decrypt') : t('Encrypt…'), separator: !lock, run: () => props.onSeal!(entry) })
     }
     // Only for what was kept from the AI before. It stays so until the reader changes it here.
     if (available && props.onSearch && items.length === 1 && (entry.directory || entry.markdown) && owner(entry.path) && !isSealed(entry.path) && isPrivate(entry.path, owner(entry.path)!)) {

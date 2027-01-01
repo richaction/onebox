@@ -734,27 +734,20 @@ function noteAction(element: HTMLElement, label: string) {
   afterUiEvent(() => sidebarAction(element, label)!.click())
 }
 
-it('updates the selected note from its context menu and previews and restores a saved version', async () => {
+it('updates the selected note from its context menu', async () => {
   const { disk } = setup('第一版')
   const element = mount()
   await openDocument(element)
   vi.spyOn(documentUpdates, 'read').mockResolvedValue({ text: '第一版', version: '第一版' })
   vi.spyOn(documentUpdates, 'check').mockResolvedValue({ count: 1, section: '## 新内容', missed: false })
-  const write = vi.spyOn(documentUpdates, 'write').mockImplementation(async (_path, expected, change) => {
+  const write = vi.spyOn(documentUpdates, 'write').mockImplementation(async (_path, expected) => {
     expect(expected).toBe(disk.text)
-    disk.text = change.action === 'update' ? '更新和第一版' : '第一版'
+    disk.text = '更新和第一版'
     return disk.text
   })
   noteAction(element, 'AI 检查更新')
   await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('更新和第一版'))
-  expect(write).toHaveBeenCalledWith(doc.path, '第一版', { action: 'update', section: '## 新内容' })
-  vi.spyOn(documentUpdates, 'history').mockResolvedValue({ version: disk.text, rows: [{ id: 1, created: Date.now(), restoring: false }] })
-  vi.spyOn(documentUpdates, 'preview').mockResolvedValue('第一版')
-  noteAction(element, '更新历史')
-  await vi.waitFor(() => expect(element.querySelector('.update-history pre')?.textContent).toBe('第一版'))
-  afterUiEvent(() => element.querySelector<HTMLButtonElement>('.update-history footer button:last-child')!.click())
-  await vi.waitFor(() => expect(element.querySelector('.ProseMirror')?.textContent).toBe('第一版'))
-  expect(write).toHaveBeenLastCalledWith(doc.path, '更新和第一版', { action: 'restore', id: 1 })
+  expect(write).toHaveBeenCalledWith(doc.path, '第一版', '## 新内容')
 })
 
 it('allows cancelling a background note check without writing a late result', async () => {

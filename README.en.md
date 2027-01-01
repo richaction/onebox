@@ -153,7 +153,7 @@ In **Settings → General → Search translation**, choose GPT or local HY-MT1.5
 - **Edit inline.** Select text or a block and choose **AI → Edit inline** from the context menu. Enter your revision request in the document.
 - **Send a reference to the sidebar.** Choose **Send to AI Sidebar** to use the selection as context. With an empty selection, the same action clears the current reference. The plus button next to the prompt also lets you change the reference.
 - **Write into a document.** Place the cursor where you want AI to insert an answer, or select a passage for revision. Switch to another note while it writes, then return to review the result or undo the edit.
-- **Update an existing note.** Right-click a Markdown file in the sidebar and choose **Check for updates with AI**. Verified additions appear at the top with sources. Use **Update history** to review or restore an earlier version.
+- **Update an existing note.** Right-click a Markdown file in the sidebar and choose **Check for updates with AI**. Verified additions appear at the top with their sources, under the date of the check.
 - **Switch conversations.** Use the plus button at the top of the sidebar to start a conversation. Open the title dropdown to browse, search, and switch conversations for the current document. Conversations persist until Onebox quits, and the app remembers the sidebar width.
 
 ## Screenshots
