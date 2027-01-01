@@ -6,6 +6,40 @@ import * as turns from '../src/io/structuredTurn'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
+it('keeps small edits until local midnight and sends only the changed note after another idle period', async () => {
+  vi.useFakeTimers()
+  const path = '/n/edited.md'
+  const other = '/n/same.md'
+  const row = { path, version: '2', text: '', summary: 'Previous' }
+  const previews = vi.spyOn(knowledge, 'previews')
+    .mockResolvedValueOnce([{ ...row, refresh: 'tomorrow' }, { ...row, path: other }])
+    .mockResolvedValueOnce([{ ...row, refresh: 'due', text: 'Updated text' }])
+    .mockResolvedValueOnce([{ ...row, summary: 'Fresh' }])
+  vi.spyOn(ai, 'account').mockResolvedValue({ email: 'test', plan: 'test' })
+  vi.spyOn(turns, 'preferredModel').mockResolvedValue({ model: 'test' })
+  const generate = vi.spyOn(turns, 'structuredTurn').mockResolvedValue({ items: [{ id: 0, summary: 'Fresh' }] })
+  const updating = vi.fn()
+  let rows = new Map<string, NoteDescription>()
+  const tomorrow = new Date(Date.now()).setHours(24, 0, 0, 0)
+  const stop = watchNoteSummaries([path, other], () => '/n', () => true, value => { rows = value }, { updating })
+  try {
+    await vi.advanceTimersByTimeAsync(tomorrow - Date.now() - 1)
+    expect(rows.get(path)).toEqual({ text: 'Previous', generated: true, stale: true })
+    expect(updating).not.toHaveBeenCalled()
+    expect(previews).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('input'))
+    await vi.advanceTimersByTimeAsync(14_999)
+    expect(generate).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(previews.mock.calls[1][0]).toEqual([path])
+    expect(JSON.parse(generate.mock.calls[0][1]).notes).toEqual([{ id: 0, text: 'Updated text' }])
+    expect(rows.get(path)).toEqual({ text: 'Fresh', generated: true })
+    expect(rows.get(other)?.text).toBe('Previous')
+    await vi.advanceTimersByTimeAsync(86_400_000)
+    expect(previews).toHaveBeenCalledTimes(3)
+  } finally { stop() }
+})
+
 it('retains the last summary and later rows during paged refreshes', async () => {
   const paths = Array.from({ length: 65 }, (_, index) => '/notes/' + index + '.md')
   const last = Promise.withResolvers<NotePreview[]>()

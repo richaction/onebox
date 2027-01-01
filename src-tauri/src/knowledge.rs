@@ -66,10 +66,7 @@ fn build(db: Connection) -> Result<Connection> {
         }
         tx.commit()?;
     }
-    db.execute_batch("CREATE TABLE IF NOT EXISTS note_summaries(
-        file INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
-        locale TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(file,locale));
-        CREATE INDEX IF NOT EXISTS summary_first_passage ON passages(hash) WHERE seq=1;")?;
+    summary::init(&db)?;
     Ok(db)
 }
 

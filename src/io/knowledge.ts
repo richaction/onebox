@@ -22,7 +22,7 @@ export interface FoundNote {
 export interface FoundPassage { path: string; root: string; name: string; modified: number; hit: NoteHit }
 
 export const knowledge = {
-  previews: (paths: string[], locale: string, updates: Omit<NotePreview, 'summary'>[] = []) =>
+  previews: (paths: string[], locale: string, updates: Pick<NotePreview, 'path' | 'version' | 'text'>[] = []) =>
     invoke<NotePreview[]>('knowledge_previews', { paths, locale, updates }),
   /** Reads what changed on disk since the last time; resolves to whether the index changed. */
   scan: () => invoke<boolean>('knowledge_scan'),
@@ -36,4 +36,5 @@ export interface NotePreview {
   version: string
   text: string
   summary: string | null
+  refresh?: 'due' | 'tomorrow'
 }

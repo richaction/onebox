@@ -26,6 +26,9 @@ export function watchNoteSummaries(
   const controller = new AbortController()
   const { signal } = controller
   const pending: NotePreview[] = []
+  const deferred = new Set<string>()
+  const nextDay = () => new Date(Date.now()).setHours(24, 0, 0, 0)
+  let midnight = nextDay()
   // Keep earlier batches and collapsed folders visible while their replacements load.
   const descriptions = new Map(options.previous)
   let updating = false
@@ -40,27 +43,41 @@ export function watchNoteSummaries(
   const events = ['keydown', 'pointerdown', 'wheel', 'input']
   for (const event of events) window.addEventListener(event, activity, true)
 
-  const display = (requested: string[], rows: NotePreview[]) => {
+  const accept = (requested: string[], rows: NotePreview[]) => {
     const found = new Map(rows.map(row => [row.path, row]))
     const rules = privacyRules()
     for (const path of requested) {
       const row = found.get(path)
       const text = row && (row.summary || row.text).replace(/\s+/gu, ' ').trim().slice(0, 180)
       const previous = descriptions.get(path)
+      deferred.delete(path)
       if (!row || !text || !allowed(path, rules)) descriptions.delete(path)
-      else if (!row.summary && previous?.generated) descriptions.set(path, { ...previous, stale: true })
-      else descriptions.set(path, { text, generated: !!row.summary })
+      else {
+        if (row.refresh === 'tomorrow') deferred.add(path)
+        else if ((!row.summary || row.refresh === 'due') && row.text.trim()) pending.push(row)
+        if (row.refresh) descriptions.set(path, { text, generated: true, stale: true })
+        else if (!row.summary && previous?.generated) descriptions.set(path, { ...previous, stale: true })
+        else descriptions.set(path, { text, generated: !!row.summary })
+      }
     }
     show(new Map(descriptions))
   }
   const schedule = (delay: number) => {
-    if (!signal.aborted && pending.length) timer = setTimeout(() => void generate(), delay)
+    if (signal.aborted || (!pending.length && !deferred.size)) return
+    const wait = pending.length ? delay : Math.max(delay, midnight - Date.now())
+    timer = setTimeout(() => void generate(), wait)
   }
   const generate = async () => {
     const remaining = idle - (Date.now() - lastInput)
     if (remaining > 0) return schedule(remaining)
     if (!ready()) return schedule(idle)
     try {
+      // A window can stay open overnight. Recheck only the notes with small edits.
+      if (deferred.size && Date.now() >= midnight) {
+        await load([...deferred])
+        midnight = nextDay()
+        if (signal.aborted || !pending.length) return schedule(idle)
+      }
       if (!await ai.account()) return schedule(retry)
       if (signal.aborted) return
       const model = await preferredModel()
@@ -85,9 +102,7 @@ export function watchNoteSummaries(
           const requested = updates.map(row => row.path)
           const rows = await knowledge.previews(requested, locale, updates)
           if (signal.aborted) return
-          display(requested, rows)
-          // The file may have changed during generation. Queue only its new version.
-          pending.push(...rows.filter(row => !row.summary && row.text.trim()))
+          accept(requested, rows)
         }
         if (updates.length < batch.length) {
           pending.push(...batch.filter(row => allowed(row.path) && !updates.some(update => update.path === row.path)))
@@ -103,20 +118,17 @@ export function watchNoteSummaries(
       finish()
     }
   }
-  const load = async () => {
+  const load = async (requestedPaths: string[]) => {
     const rules = privacyRules()
-    const notes = paths.filter(path => allowed(path, rules))
+    const notes = requestedPaths.filter(path => allowed(path, rules))
     for (let i = 0; i < notes.length; i += 64) {
       const requested = notes.slice(i, i + 64)
       const rows = await knowledge.previews(requested, locale)
       if (signal.aborted) return
-      display(requested, rows)
-      pending.push(...rows.filter(row => !row.summary && row.text.trim()))
+      accept(requested, rows)
     }
-    if (!notes.length) show(new Map())
-    schedule(Math.max(0, idle - (Date.now() - lastInput)))
   }
-  void load().catch(console.warn)
+  void load(paths).then(() => schedule(Math.max(0, idle - (Date.now() - lastInput)))).catch(console.warn)
   return () => {
     controller.abort()
     finish()
