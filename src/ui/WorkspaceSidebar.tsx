@@ -503,6 +503,8 @@ export default function WorkspaceSidebar(props: {
     return items
   }
   const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path), undefined, rootExpanded()))
+  const inGallery = (entry: WorkspaceEntry) => entry.markdown && !!(props.gallery?.(entry) ?? entry.gallery)
+  /** The notes that get a description. Pictures have nothing to summarize, and encrypted notes stay unread. */
   const summaryPaths = createMemo(() => {
     const paths = new Set<string>()
     if (!summaryMode()) return paths
@@ -511,7 +513,7 @@ export default function WorkspaceSidebar(props: {
     const rules = privacyRules()
     for (const { entry } of visibleFiles()) {
       const folder = owner(entry.path)
-      if (folder && entry.markdown && !isSealed(entry.path) && !isPrivate(entry.path, folder, rules)) paths.add(entry.path)
+      if (folder && entry.markdown && !inGallery(entry) && !isSealed(entry.path) && !isPrivate(entry.path, folder, rules)) paths.add(entry.path)
     }
     return paths
   })
@@ -1346,7 +1348,7 @@ export default function WorkspaceSidebar(props: {
                   </span>
                   <ClipboardHint path={entry.path} />
                   <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>
-                  <Show when={entry.markdown && (props.gallery?.(entry) ?? entry.gallery)}>
+                  <Show when={inGallery(entry)}>
                     <span class="workspace-entry-lock" role="img" aria-label={t('Gallery')} title={t('Gallery')}><WorkspaceEntryIcon gallery /></span>
                   </Show>
                   <Show when={!entry.directory && isSealed(entry.path)}>

@@ -1227,6 +1227,40 @@ it('switches between standard rows and cached summaries from the view menu', asy
   }
 })
 
+it('describes neither galleries nor encrypted notes', async () => {
+  const { knowledge } = await import('../src/io/knowledge')
+  const root = '/summary-skips'
+  const key = 'onebox:workspace-summaries:' + JSON.stringify([root])
+  localStorage.setItem(key, 'true')
+  const entry = (name: string, gallery?: boolean) => ({ path: root + '/' + name, name, markdown: true, directory: false, gallery })
+  const previews = vi.spyOn(knowledge, 'previews').mockImplementation(async paths => paths.map(path => ({ path, version: '1', text: 'About ' + path, summary: null })))
+  const host = document.body.appendChild(document.createElement('div'))
+  // Gallery mode is switched on in the open note, before its file says so.
+  const [switched, setSwitched] = createSignal(false)
+  const dispose = render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, entries: [entry('a.md'), entry('b.md'), entry('album.md', true), entry('secret.md.age')] },
+    gallery: note => note.name === 'b.md' ? switched() : !!note.gallery,
+    visible: true, restoring: false, active: null, revision: 0,
+    onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onMove: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  const described = () => [...host.querySelectorAll('.workspace-note-summary')].map(node => node.closest('[data-workspace-entry]')!.getAttribute('data-workspace-entry'))
+  try {
+    await vi.waitFor(() => expect(previews).toHaveBeenCalledTimes(1))
+    expect(previews.mock.calls[0][0]).toEqual([root + '/a.md', root + '/b.md'])
+    expect(described()).toEqual([root + '/a.md', root + '/b.md'])
+    afterUiEvent(() => setSwitched(true))
+    await vi.waitFor(() => expect(previews).toHaveBeenCalledTimes(2))
+    expect(previews.mock.calls[1][0]).toEqual([root + '/a.md'])
+    expect(described()).toEqual([root + '/a.md'])
+  } finally {
+    dispose()
+    previews.mockRestore()
+    host.remove()
+    localStorage.removeItem(key)
+  }
+})
+
 it('shows activity beside the filename only while generating and keeps the summary in place', async () => {
   const { knowledge } = await import('../src/io/knowledge')
   const { ai } = await import('../src/io/ai')
