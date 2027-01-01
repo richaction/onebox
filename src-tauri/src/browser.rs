@@ -580,6 +580,12 @@ mod platform {
         Ok(tokio::time::timeout(std::time::Duration::from_secs(3), receive).await.ok().and_then(Result::ok).unwrap_or(true))
     }
 
+    /// About a second between two steps down a page.
+    fn reading_pause() -> std::time::Duration {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.subsec_micros());
+        std::time::Duration::from_millis(900 + u64::from(now % 500))
+    }
+
     // Read a question in a view of its own. A visitor gets the first few answers in full. With the
     // reader's `session` there are more to choose the best from, on the same single page.
     pub async fn topic(app: AppHandle, url: Url, session: bool) -> Result<Option<String>, String> {
@@ -587,10 +593,11 @@ mod platform {
         let _lock = READER.lock().await;
         if session && !zhihu_session(&app).await? { return Ok(Some(r#"{"status":"login"}"#.into())) }
         let slot: Slot = if session { &ZHIHU_SESSION } else { &ZHIHU_TOPIC };
-        let enough = if session { 15 } else { 20 };
+        let enough = if session { 10 } else { 20 };
         load_source(app.clone(), url, None, slot).await?;
         let mut best: Option<(usize, String)> = None;
-        let (mut idle, mut refused) = (0, 0);
+        let (mut ended, mut refused) = (0, 0);
+        let mut scroll = tokio::time::Instant::now() + reading_pause();
         let read = tokio::time::timeout(std::time::Duration::from_secs(25), async {
             loop {
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -604,10 +611,14 @@ mod platform {
                 }
                 if best.as_ref().is_none_or(|(old, _)| count > *old) {
                     best = Some((count, raw));
-                    idle = 0;
-                } else { idle += 1 }
-                if (!session && page["complete"] == true) || count >= enough || idle >= 12 { return Ok(None) }
-                evaluate(&app, slot, true, None).await?;
+                    ended = 0;
+                }
+                if (!session && page["complete"] == true) || count >= enough || ended >= 4 { return Ok(None) }
+                // Looking at the page costs Zhihu nothing. Scrolling asks for more answers, so that goes at the pace of a reader.
+                if tokio::time::Instant::now() < scroll { continue }
+                let moved = evaluate(&app, slot, true, None).await?;
+                if moved.is_some_and(|state| state.contains("false")) { ended += 1 }
+                scroll = tokio::time::Instant::now() + reading_pause();
             }
         }).await;
         let path = on_main(&app, move |_| {
