@@ -97,7 +97,7 @@
 .reader-empty { display: grid; place-content: center; height: 100%; margin: 0; font-size: 14px; color: var(--ob-text-secondary); }
 
 /* The article is set like a note: the same type, measure and spacing, so that it looks the same once it is saved. */
-.reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(36px, 5cqw, 44px) 120px; }
+.reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
 .reader-article-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-start: auto; }
 .reader-article-tools + .reader-heading-tools { margin-inline-start: 0; }
 .reader-issue { overflow: hidden; font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
@@ -241,9 +241,6 @@
 /* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them does not matter. */
 .reader-answers { margin-top: 26px; padding-top: 0; }
 .reader-answers > ol > li { display: block; padding: 24px 0; content-visibility: visible; scroll-margin-top: 8px; }
-/* The number stands in the margin, on the first line of its answer, whose text lines up with the title. */
-.reader-answers > ol > li > div { position: relative; }
-.reader-answer-number { position: absolute; top: 0; right: calc(100% + 8px); color: var(--ob-text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: calc(var(--ob-font-size) * var(--ob-paragraph-line-height)); }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
 /* Their headings stand below the title of the question. */
 .reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }
