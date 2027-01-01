@@ -33,7 +33,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 
 ## Subscriptions
 
-1. Open **Subscriptions** and click **Add a subscription** beside the title. Search by name, or paste a website, an RSS, Atom or JSON Feed URL, an RSSHub route, or the link of an X profile or post. Results show the latest articles before you subscribe. Names you search for are sent to Feedly. Onebox searches the RSSHub directory locally. A short list of suggestions is on the same page. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
+1. Open **Subscriptions** and click **Add a subscription** beside the title. Search by name, or paste a website, an RSS, Atom or JSON Feed URL, an RSSHub route, or the link of an X profile or post. Results show the latest articles. Choose **Preview** to browse the list and read full articles in Onebox before you subscribe. Names you search for are sent to Feedly. Onebox searches the RSSHub directory locally. A short list of suggestions is on the same page. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read. The button above the article list refreshes only that list.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
 
@@ -69,7 +69,7 @@ Check how many images will be encrypted before confirming. Filenames remain visi
 
 ## Backup and sync
 
-Onebox automatically backs up everything except your documents: subscriptions, read status, X account records, search results, research reports and settings. It keeps a daily backup on your Mac.
+Onebox automatically backs up everything except your documents: subscriptions, read status, X account records, settings, and any search results and reports saved earlier. It keeps a daily backup on your Mac.
 
 To keep several Macs in sync, open **Settings → Data → Backup and sync** on each one and choose the same folder in your cloud drive. Onebox merges changes from all computers and keeps another backup in that folder. It asks before you stop syncing. Stopping deletes nothing, and you can resume at any time.
 
@@ -146,20 +146,6 @@ Click a file to preview it in Onebox, or choose **Open With** to use a system ap
 | Text, audio, and video | Preview UTF-8, UTF-16, and GB18030 text and play media such as MP4 and WAV |
 | HTML | See a safe preview without scripts. On macOS, click **Run** to run the page with them. It cannot read your notes or sign-ins |
 | Archives | Browse ZIP, TAR.GZ, and 7Z archives, preview supported entries, or save individual files to disk |
-
-### Research
-
-> Daily news and Research are temporarily disabled. Saved material remains on disk. Find Zhihu Hot in Subscriptions. The following describes previous Research features.
-
-- **Search.** On macOS, selected sources on X and Zhihu run in parallel, with up to 50 new results per site per run. Each Zhihu answer counts separately. Follow the sign-in prompt for a site if needed. Zhihu supports QR sign-in. Other desktop platforms support official sources.
-- **Recent searches.** Open Research from the toolbar to see a blank search field, sources and recent searches. Select a keyword to view saved results without running the search again. A background search notification opens its results directly.
-- **Track updates.** Click **Search** again or press Enter to find new results without changing your filter or reading position. Choose **View new results** to jump to the latest batch. A green check appears on the Research button once all selected sites have finished successfully and the results are saved locally. While you read, Onebox preloads only the next two results in the filtered list, reusing cached text. When you leave Research, it continues filling in missing text and publication dates for this search in the background.
-- **Read.** Scroll down the list on the left to load more results. Select one to read it in the middle. If only an excerpt is available locally, Onebox fetches the full text for that result and caches it for future visits. Filter by source or open an original from its title. New and saved results display online images and available video posters. Animations are counted separately and marked GIF. They play silently in view and stop offscreen. Click to enlarge an image or load a regular video. Externally hosted video pages open at the source. Searches continue while you edit another document and stop when you quit Onebox.
-- **Delete a result.** Right-click a result and choose **Delete** to remove it immediately. The result stays hidden for that keyword. Other searches and existing notes are unaffected.
-- **Clip.** Click **Insert into MD** beside the source to save the entire result. To clip a passage, select it and choose **Insert into MD** from the right-click menu or the source bar. The editor on the right opens `Inbox/YYYY-MM-DD/keyword.md` in the workspace and appends the selection with a source link and publication date when available. Clipping downloads the source’s images, animations and available videos into the note’s attachments folder and inserts relative links. If a download fails, a warning appears and the text and source link are preserved. Edit or undo in place. The same keyword reuses that day’s note. If a workspace root is named Inbox, new notes go directly into it. Drag the divider between Research and Markdown to resize the panes. Onebox remembers the split. Without a workspace, notes go to `Onebox/Inbox` in Documents.
-- **Storage.** Each batch is saved as it arrives. The counter shows how many of the distinct results currently loaded have been saved. A local SQLite cache shared within the desktop user profile stores text, source details and preview links by permalink. Media files and temporary playback URLs stay out of the database. The main database is limited to 256 MiB. Online reading and clipping remain available when full. Clearing searches and cached results leaves Markdown notes intact.
-
-In **Settings → General → Search translation**, choose GPT or local HY-MT1.5. GPT receives the text to translate. On Apple silicon, the optional local plugin downloads about 1.5 GB on first use and works offline afterwards. If GPT fails, Onebox can use an installed local model. Local mode never switches to GPT automatically. The translation appears all at once. Select **Show original** to switch back.
 
 ### AI writing sidebar
 
@@ -282,5 +268,3 @@ The desktop app uses Tauri 2 and Rust. The interface uses SolidJS 2, with Tiptap
 - [Phase two plan and verification](docs/superpowers/plans/2026-11-15-onebox-phase-two.md)
 - [Workspace design and verification](docs/superpowers/plans/2026-11-15-onebox-workspace.md)
 - [Gallery mode design](docs/superpowers/plans/2026-12-08-onebox-gallery-mode.md) · [Image picking tray design](docs/superpowers/plans/2026-12-08-onebox-image-import-tray.md)
-
-Onebox code is licensed under the [MIT License](LICENSE). The bundled gzh-design Skill, its templates and validation scripts retain their [AGPL-3.0-or-later license](public/gzh-design/LICENSE).
