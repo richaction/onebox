@@ -29,12 +29,12 @@ it('plays a document video in a Video.js player and recovers from a load error',
     const skin = preview.dom.querySelector('video-skin')!
     const root = skin.shadowRoot ?? skin
     expect(root.querySelector('media-play-button')).toBeTruthy()
-    for (const selector of ['media-hotkey[keys="f"]', 'media-hotkey[keys="i"]', 'media-gesture[type="doubletap"][region="center"]']) {
+    for (const selector of ['media-hotkey[keys="c"]', 'media-hotkey[keys="f"]', 'media-hotkey[keys="i"]', 'media-gesture[type="doubletap"][region="center"]']) {
       expect(root.querySelector<HTMLElement & { disabled: boolean }>(selector)?.disabled, selector).toBe(true)
     }
     expect(root.querySelector<HTMLElement & { disabled: boolean }>('media-hotkey[keys="k"]')?.disabled).toBe(false)
     if (skin.shadowRoot) expect(skin.shadowRoot.querySelector('style[data-onebox-trim]')?.textContent).toContain(OMITTED_VIDEO_CONTROLS)
-    for (const name of ['fullscreen', 'pip', 'airplay', 'cast']) expect(OMITTED_VIDEO_CONTROLS).toContain(`media-${name}-button`)
+    for (const name of ['fullscreen', 'pip', 'airplay', 'cast', 'captions']) expect(OMITTED_VIDEO_CONTROLS).toContain(`media-${name}-button`)
     expect(root.querySelector('button.media-fullscreen-button')).toBeNull()
     const fullscreen = root.querySelector('media-fullscreen-button')
     if (fullscreen) expect(getComputedStyle(fullscreen).display).toBe('none')

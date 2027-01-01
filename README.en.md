@@ -82,16 +82,12 @@ Open a `.md` or `.markdown` file and choose **Export** in the document header to
 - **Attachments.** The sidebar hides `assets` folders by default. Files and Markdown links stay in place. Onebox checks weekly while idle and moves unchanged Onebox imports to the system Trash only if they remain unreferenced across two complete checks at least seven days apart. Unavailable folders or locked notes prevent cleanup. Use **Settings → General** to show the folders or disable automatic cleanup.
 - **Keep the original link.** Paste an HTTPS URL in the video, image or article dialog and choose **Insert original link** to add a standard Markdown link without saving a local attachment.
 
-### Video and subtitles
+### Video playback and export
 
 Paste a YouTube link into the video dialog to choose an available resolution. You can resume interrupted downloads.
 
 - **Video playback.** Click the video to play or pause. Drag its edge to resize it in the document, even during playback.
-- **Video subtitles.** Use **CC** to import SRT or WebVTT, switch between Chinese, English and bilingual captions, adjust timing or export WebVTT. “Generate bilingual captions · GPT” uses an installed local engine (Whisper first, then Qwen) and translates only the subtitle text using the AI sidebar’s ChatGPT login. Video and audio stay local.
-- **Correct a subtitle.** Double-click a line to pause and edit it. For bilingual captions, choose “Retranslate line” to preview a GPT translation of just that line. Press Enter to save or Esc to cancel. Edits keep the original timing and leave Markdown unchanged. Other editors show a video link or linked poster. Onebox moves `video.mp4.onebox-subtitles.json` with the video. In Finder, move the two files together.
-- **Export a video on macOS.** Right-click the video and choose **Export**. If there are no captions, Onebox copies the original file without re-encoding. Otherwise, it creates an MP4 with matching black bars above and below the picture and burns the captions into the lower bar. Export uses the language and timing set in **CC**. With **CC** off, it includes all available languages. You can track progress or cancel on the video. The original video, editable captions and Markdown stay unchanged.
-- **Subtitle plugins.** On Apple Silicon Macs, choose **CC → Local transcription · Whisper** for multilingual Whisper Small (about 198 MB installed) or **Local transcription · Qwen** for Qwen3-ASR with word alignment (about 4.5 GB). The first use asks before downloading and resumes recognition after installation. With neither installed, bilingual generation offers Whisper. Both engines run offline. You can edit the original captions before translating them.
-- **Manage plugins.** Open **Settings → Plugins** to install, repair or remove either plugin independently. Closing settings keeps the job running. Removal keeps videos and captions. Onebox pins [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and its model in the app and verifies downloads against SHA-256 hashes. Qwen uses its own [signed release feed](scripts/subtitles/qwen.json).
+- **Export a video on macOS.** Right-click a video and choose **Export**. Onebox copies the original file without re-encoding. You can view progress or cancel the export.
 
 ### Import and manage media
 

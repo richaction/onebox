@@ -165,8 +165,9 @@ export function sharedVideoLink(text: string, automatic = false): string | undef
   if (standalone && (explicitXMedia(url) === 'video' || youTubeVideo(link) || /\.(mp4|mov|webm)$/i.test(url.pathname))) return link
 }
 
-export const OMITTED_VIDEO_CONTROLS = 'media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button'
+export const OMITTED_VIDEO_CONTROLS = 'media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button, media-captions-button, media-menu-item:has(media-text[token="menu.captions"])'
 const OMITTED_VIDEO_SHORTCUTS = [
+  'media-hotkey[action="toggleSubtitles"]',
   'media-hotkey[action="toggleFullscreen"]',
   'media-hotkey[action="togglePictureInPicture"]',
   // Double-clicking the picture toggles fullscreen, and to tell a click from a double click the skin
@@ -309,10 +310,6 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   const actions: { kind: 'video'; href: string } & VideoActions = { kind: 'video', href: asset.href }
   if (editor) {
     registerMediaTarget(card, actions, editor.getPos)
-    actions.block = () => {
-      const pos = editor.getPos()
-      return pos === undefined ? undefined : editor.view.state.doc.nodeAt(pos)?.toJSON()
-    }
   }
   const frame = doc.createElement('div')
   frame.className = 'video-frame'
@@ -342,7 +339,7 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   let poster: string | undefined
   let player: HTMLElement | undefined
   let video: HTMLVideoElement | undefined
-  let releaseCaptions: (() => void) | undefined
+  let releaseExport: (() => void) | undefined
   const editing = editor && bindVideoEditing(dom, card, frame, asset, editor, () => {
     if (!video) return
     if (video.paused) void video.play().catch(() => {})
@@ -358,8 +355,8 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
   }
   const stop = () => {
     if (!player) return
-    releaseCaptions?.()
-    releaseCaptions = undefined
+    releaseExport?.()
+    releaseExport = undefined
     if (video) {
       video.onerror = video.onloadedmetadata = video.onplaying = null
       video.onplay = video.onpause = video.onended = null
@@ -426,9 +423,9 @@ export function videoPreview(doc: Document, asset: VideoAttachment, resolve: (hr
       media.src = url
       if (context && !editor) void media.play().catch(() => {})
       const path = context?.document
-      if (path) void import('./videoCaptions').then(({ attachCaptions }) => {
-        if (alive && video === media) releaseCaptions = attachCaptions(card, media, path, asset.href, editor ? actions : undefined)
-      }).catch(() => { if (video === media) setStatus(t('Could not load captions')) })
+      if (path) void import('./videoExport').then(({ attachVideoExport }) => {
+        if (alive && video === media) releaseExport = attachVideoExport(card, media, path, asset.href, editor ? actions : undefined)
+      }).catch(() => { if (video === media) setStatus(t('Export failed')) })
       cover.hidden = true
       setStatus()
     } catch {

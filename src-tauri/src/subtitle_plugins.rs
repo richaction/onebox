@@ -23,7 +23,7 @@ impl Package {
 use crate::{
     ai_network::Network,
     attachments::MediaJobs,
-    subtitles::{begin, Engine},
+    subtitles::{begin, require_subtitles, Engine, VIDEO_SUBTITLES},
 };
 use serde::Serialize;
 use std::{
@@ -206,26 +206,33 @@ fn info(root: &Path, engine: Engine) -> Info {
 #[derive(Serialize)]
 pub struct Catalog {
     supported: bool,
-    qwen: Info,
-    whisper: whisper::Info,
+    qwen: Option<Info>,
+    whisper: Option<whisper::Info>,
     hymt: whisper::Info,
+}
+
+fn catalog(root: &Path) -> Catalog {
+    Catalog {
+        supported: SUPPORTED,
+        qwen: VIDEO_SUBTITLES.then(|| info(root, Engine::Qwen)),
+        whisper: VIDEO_SUBTITLES.then(|| {
+            whisper::info(root, Engine::Whisper, whisper::VERSION, whisper::REVISION)
+        }),
+        hymt: whisper::info(root, Engine::Hymt, hymt::VERSION, hymt::REVISION),
+    }
 }
 
 #[tauri::command]
 pub async fn subtitle_plugins(app: AppHandle) -> Result<Catalog, String> {
     let root = root(&app)?;
-    tokio::task::spawn_blocking(move || Catalog {
-        supported: SUPPORTED,
-        qwen: info(&root, Engine::Qwen),
-        whisper: whisper::info(&root, Engine::Whisper, whisper::VERSION, whisper::REVISION),
-        hymt: whisper::info(&root, Engine::Hymt, hymt::VERSION, hymt::REVISION),
-    })
-    .await
-    .map_err(|e| e.to_string())
+    tokio::task::spawn_blocking(move || catalog(&root))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn check_subtitle_updates(app: AppHandle) -> Result<(), String> {
+    require_subtitles()?;
     if !SUPPORTED {
         return Err("本地识别暂仅支持 Apple Silicon".into());
     }
@@ -577,6 +584,9 @@ pub async fn manage_subtitle_plugin(
     id: String,
     updates: tauri::ipc::Channel<Progress>,
 ) -> Result<(), String> {
+    if !matches!(engine, Engine::Hymt) {
+        require_subtitles()?;
+    }
     if !SUPPORTED {
         return Err("本地识别暂仅支持 Apple Silicon".into());
     }
@@ -603,6 +613,15 @@ pub async fn manage_subtitle_plugin(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_search_translation_is_listed_while_subtitles_are_unavailable() {
+        let temp = tempfile::tempdir().unwrap();
+        let plugins = serde_json::to_value(catalog(temp.path())).unwrap();
+        assert!(plugins["hymt"].is_object());
+        assert!(plugins["qwen"].is_null() && plugins["whisper"].is_null());
+        assert!(require_subtitles().is_err());
+    }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[test]

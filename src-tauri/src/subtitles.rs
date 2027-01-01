@@ -20,6 +20,14 @@ use tauri::{AppHandle, Manager};
 
 pub(crate) mod burn;
 
+// Keep existing sidecars available to workspace moves and cleanup protection.
+// The built-in player only exports originals while subtitle editing is retired.
+pub(crate) const VIDEO_SUBTITLES: bool = false;
+
+pub(crate) fn require_subtitles() -> Result<(), String> {
+    VIDEO_SUBTITLES.then_some(()).ok_or_else(|| "视频字幕功能暂不可用".into())
+}
+
 const LIMIT: u64 = 16 * 1024 * 1024;
 pub(crate) const CACHE_SUFFIX: &str = ".onebox-subtitles.json";
 
@@ -107,6 +115,7 @@ pub async fn video_subtitles(
     content: Option<String>,
     expected: Option<String>,
 ) -> Result<Option<String>, String> {
+    require_subtitles()?;
     let path = video(app, document, href)?;
     tokio::task::spawn_blocking(move || {
         let _guard = crate::attachments::FILE_OPERATION
@@ -240,6 +249,7 @@ pub async fn transcribe_video(
     id: String,
     engine: Engine,
 ) -> Result<String, String> {
+    require_subtitles()?;
     let source = video(app.clone(), document, href)?;
     let runtime = app
         .path()

@@ -43,6 +43,26 @@ function setup(installed = false) {
   return { catalog, actions }
 }
 
+it('keeps search translation available without speech models or subtitle updates', async () => {
+  const catalog = {
+    supported: true, qwen: null, whisper: null,
+    hymt: { ready: false, version: null, latest: '1.0', canInstall: true },
+  }
+  const calls = vi.mocked(invoke).mockImplementation(async () => catalog)
+  const done = openSettings()
+  try {
+    await vi.waitFor(() => expect(document.querySelector('.plugin-card')?.textContent).toContain('HY-MT'))
+    expect(document.querySelectorAll('.plugin-card')).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(/字幕|Qwen|Whisper/)
+    expect(document.querySelector('.plugin-header button')).toBeNull()
+    await checkPluginsDaily()
+    expect(calls.mock.calls.some(([command]) => command === 'check_subtitle_updates')).toBe(false)
+  } finally {
+    document.querySelector<HTMLButtonElement>('.ob-dialog-close')!.click()
+    await done
+  }
+})
+
 it('prompts on first use, waits for confirmation, then resumes the selected engine', async () => {
   const { actions } = setup()
   const listener = vi.fn()

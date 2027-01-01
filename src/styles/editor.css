@@ -3510,7 +3510,7 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
   object-fit: contain;
 }
 /* Covers a skin rendered without a shadow root; the shadow case is styled in trimVideoSkin. */
-.document-video :is(media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button) { display: none !important; }
+.document-video :is(media-fullscreen-button, media-pip-button, media-airplay-button, media-cast-button, media-captions-button, media-menu-item:has(media-text[token="menu.captions"])) { display: none !important; }
 .document-video .video-skin {
   --media-border-radius: var(--ob-media-content-radius);
   --media-object-fit: contain;

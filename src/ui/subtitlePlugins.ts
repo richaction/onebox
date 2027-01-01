@@ -19,7 +19,7 @@ type Info = {
   mlxAudio?: string | null
   latestMlxAudio?: string
 }
-type Catalog = { supported: boolean } & Record<Engine, Info>
+type Catalog = { supported: boolean; hymt: Info; qwen: Info | null; whisper: Info | null }
 type Progress = { stage: string; step?: number; steps?: number; bytes?: number; total?: number }
 type Task = {
   engine: Engine
@@ -34,7 +34,7 @@ const unsupported = t('Local transcription currently requires Apple silicon. You
 // Reuse an installed engine before offering a new download.
 export async function bilingualEngine(): Promise<'qwen' | 'whisper'> {
   const info = await catalog()
-  return info.whisper?.ready || (!info.qwen.ready && info.whisper) ? 'whisper' : 'qwen'
+  return info.whisper?.ready || (!info.qwen?.ready && info.whisper) ? 'whisper' : 'qwen'
 }
 
 // The native operation outlives the settings panel. Reopening it attaches to
@@ -66,7 +66,7 @@ function checkUpdates(manual: boolean) {
 export async function checkPluginsDaily() {
   if (localStorage.getItem(checkDay) === new Date().toDateString()) return
   const info = await catalog()
-  if (info.supported && info.qwen.version && localStorage.getItem(checkDay) !== new Date().toDateString()) {
+  if (info.supported && info.qwen?.version && localStorage.getItem(checkDay) !== new Date().toDateString()) {
     await checkUpdates(false)
   }
 }
@@ -171,8 +171,7 @@ export function mountPlugins(panel: HTMLElement) {
   })
   const message = line('', 'plugin-note')
   message.setAttribute('role', 'status')
-  check.hidden = true
-  header.append(panel.querySelector('h2')!, check)
+  header.append(panel.querySelector('h2')!)
   panel.append(header, message, content)
   let disposed = false
   let confirming = false
@@ -194,18 +193,24 @@ export function mountPlugins(panel: HTMLElement) {
     try {
       const info = await catalog()
       if (disposed || current !== request || confirming) return
-      check.hidden = !info.supported
+      if (info.supported && info.qwen) header.append(check)
+      else check.remove()
       updateButton()
       message.className = manualResult ? 'plugin-error' : 'plugin-note'
       message.textContent = manualResult ?? ''
-      if (manualResult === '' && info.qwen.canInstall !== false) {
+      if (manualResult === '' && info.qwen && info.qwen.canInstall !== false) {
         const { version, latest } = info.qwen
         message.textContent = !version ? t('Qwen3-ASR-1.7B available') : version !== latest ? t('Update available') : t('Latest compatible version installed')
       }
-      content.replaceChildren(line(t('Video subtitles'), 'plugin-heading'))
-      if (info.whisper) renderPlugin('whisper', info.whisper, info.supported)
-      renderPlugin('qwen', info.qwen, info.supported)
-      content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to GPT for bilingual subtitles.') : unsupported, 'plugin-note'))
+      content.replaceChildren()
+      if (info.qwen) {
+        content.append(line(t('Video subtitles'), 'plugin-heading'))
+        if (info.whisper) renderPlugin('whisper', info.whisper, info.supported)
+        renderPlugin('qwen', info.qwen, info.supported)
+        content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to GPT for bilingual subtitles.') : unsupported, 'plugin-note'))
+      } else if (!info.supported) {
+        content.append(line(t('Local translation requires Apple silicon.'), 'plugin-note'))
+      }
       if (info.hymt && info.supported) {
         content.append(line(t('Search translation'), 'plugin-heading'))
         renderPlugin('hymt', info.hymt, true)
@@ -334,9 +339,10 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
   signal.throwIfAborted()
   if (!info.supported) throw new Error(engine === 'hymt' ? t('Local translation requires Apple silicon.') : unsupported)
   if (active) throw new Error(t('Wait for the plugin operation in Settings to finish'))
-  if (!info[engine]) throw new Error(t('Restart Onebox to load the new plugin'))
-  if (info[engine].ready) return true
-  if (info[engine].canInstall === false) throw new Error(t('Check for plugin updates in Settings first'))
+  const plugin = info[engine]
+  if (!plugin) throw new Error(t('Restart Onebox to load the new plugin'))
+  if (plugin.ready) return true
+  if (plugin.canInstall === false) throw new Error(t('Check for plugin updates in Settings first'))
   if (document.querySelector('dialog[open]')) return false
   return new Promise<boolean>(resolve => {
     let task: Task | undefined
@@ -345,7 +351,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
       else finish(false)
     }
     const { dialog, body, footer } = createDialog({
-      className: 'plugin-prompt', title: t('{0} {1}?', actionLabel(info[engine]), names[engine]),
+      className: 'plugin-prompt', title: t('{0} {1}?', actionLabel(plugin), names[engine]),
       onClose: close,
     })
     const finish = (ok: boolean) => {
@@ -357,7 +363,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
     const progress = line('', 'plugin-action')
     const action = dialogButton(t('Install and continue'), async () => {
       action.disabled = true
-      task = start(engine, false, info[engine].latest)
+      task = start(engine, false, plugin.latest)
       progressView(progress, task)
       const installed = await task.done
       task = undefined
@@ -368,7 +374,7 @@ export async function ensurePlugin(engine: Engine, signal: AbortSignal) {
         action.disabled = false
       }
     }, 'primary')
-    body.append(line(description(engine, info[engine], false)), progress)
+    body.append(line(description(engine, plugin, false)), progress)
     footer.append(dialogButton(t('Cancel'), close), action)
     dialog.oncancel = event => { event.preventDefault(); close() }
     signal.addEventListener('abort', close, { once: true })

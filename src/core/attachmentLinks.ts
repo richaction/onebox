@@ -14,7 +14,7 @@ export interface MediaResource {
 
 export type MenuPanel = (host: HTMLElement, close: () => void) => () => void
 export type VideoActions = {
-  /** Saves the video, with its captions in the picture if it has any. */
+  /** Exports the original video file. */
   exportVideo?: () => void
   /** Copies a video with its captions in the picture. Only for a video that has captions. */
   copyMerged?: () => void

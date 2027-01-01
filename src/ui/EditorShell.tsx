@@ -51,7 +51,7 @@ interface Popup {
 
 type Submenu = MenuItem & { children: readonly Action[]; panel?: MenuPanel }
 type Action = (MenuItem & { gallery: 'group' | 'split' }) | CommandItem | (MenuItem & { attachment: AttachmentKind | 'video' | 'link' | 'article' }) | (MenuItem & { ai: 'quote' }) |
-  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'copy-merged' | 'animation' | 'export' | 'details' | 'remove' }) |
+  (MenuItem & { mark: string }) | Submenu | (MenuItem & { mediaAction: 'open' | 'copy' | 'cut' | 'animation' | 'export' | 'details' | 'remove' }) |
   (MenuItem & { galleryMode: true }) | (MenuItem & { unlink: true }) | (MenuItem & { linkify: true }) | (MenuItem & { addLink: true })
 
 const quoteAction: Action = { label: t('Send to AI sidebar'), search: '引用 侧边栏 quote sidebar', icon: 'ai-quote', ai: 'quote' }
@@ -239,18 +239,12 @@ export default function EditorShell(props: {
       actions.push(copyMediaAction)
       if ((kind === 'image' || kind === 'video') && href && props.onCopyMedia && pos !== undefined && handle?.editor.isEditable) actions.push(cutMediaAction)
     }
-    if (kind === 'video' && media.captions) {
-      actions.push({ label: t('Captions'), search: '', icon: 'CC', children: [], panel: media.captions })
-    }
     if (kind === 'video' && pos !== undefined && handle?.editor.isEditable) {
       const block = handle.editor.state.doc.nodeAt(pos)
       const animated = block && markedVideo(block)?.animated
       actions.push({ label: animated ? t('Show as video') : t('Show as animated image'), search: '', icon: '↻', mediaAction: 'animation' })
     }
-    if (media.kind === 'video' && media.exportVideo) {
-      actions.push(media.copyMerged ? { ...exportVideoAction, label: t('Merge and export') } : exportVideoAction)
-      if (media.copyMerged) actions.push({ label: t('Merge and copy'), search: '', icon: 'copy', mediaAction: 'copy-merged' })
-    }
+    if (kind === 'video' && media.exportVideo) actions.push(exportVideoAction)
     if ((kind === 'image' || kind === 'video') && href && props.onMediaDetails) actions.push(mediaDetailsAction)
     if (kind !== 'math' && pos !== undefined && handle?.editor.isEditable) actions.push(removeMediaAction)
     return actions
@@ -491,8 +485,6 @@ export default function EditorShell(props: {
       const { kind, href, pos, openPreview, snapshot } = current.media
       if (item.mediaAction === 'remove') {
         if (pos !== undefined) removeMediaReference(editor.view, pos)
-      } else if (item.mediaAction === 'copy-merged') {
-        if (current.media.kind === 'video') current.media.copyMerged?.()
       } else if (item.mediaAction === 'animation') {
         if (pos !== undefined) toggleAnimation(editor.view, pos)
       } else if (item.mediaAction === 'export') {
@@ -892,23 +884,6 @@ export default function EditorShell(props: {
         event.preventDefault()
         event.stopPropagation()
         openSubmenu(selected)
-        return
-      }
-      if (submenu()?.menu.panel && ['Escape', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) {
-        event.preventDefault()
-        event.stopPropagation()
-        if (event.key === 'Escape' || event.key === 'ArrowLeft') {
-          setSubmenu(undefined)
-          return
-        }
-        const options = [...popupElement?.querySelectorAll<HTMLButtonElement>('.video-cc-menu button:enabled') ?? []]
-        const index = options.findIndex(el => el.classList.contains('highlighted'))
-        if (event.key === 'Enter') options[Math.max(0, index)]?.click()
-        else if (options.length) {
-          const next = event.key === 'ArrowDown' ? (index + 1) % options.length : (index < 1 ? options.length : index) - 1
-          options.forEach((el, i) => el.classList.toggle('highlighted', i === next))
-          options[next].scrollIntoView({ block: 'nearest' })
-        }
         return
       }
       // Read the menu navigation here while leaving focus and the editor selection in place.

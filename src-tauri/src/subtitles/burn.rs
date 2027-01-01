@@ -244,6 +244,9 @@ pub(crate) async fn export_video(
     id: String,
     updates: tauri::ipc::Channel<f64>,
 ) -> Result<Option<Copied>, String> {
+    if cues.is_some() || path.is_none() {
+        super::require_subtitles()?;
+    }
     let input = video(app.clone(), document, href)?;
     let output = path.map(|path| crate::fs::selected_path(&app, path)).transpose()?;
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("merged-videos");

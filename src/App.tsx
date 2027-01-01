@@ -2292,10 +2292,10 @@ export default function App() {
     if (import.meta.env.DEV && !await developmentServerReady()) {
       throw new Error(t('The development server is offline. Reconnect and try again.'))
     }
-    const { subtitleOperationInProgress } = await import('./io/videoSubtitles')
-    if (subtitleOperationInProgress()) throw new Error(t('Wait for the caption task to finish'))
-    if (researchBusy() || document.querySelector('.ai-send-stop, .video-job[data-state="busy"], .video-caption-edit')) {
-      throw new Error(t('Finish the current AI task, media import or caption edit before reloading.'))
+    const { videoExportInProgress } = await import('./core/videoExport')
+    if (videoExportInProgress()) throw new Error(t('Wait for the current file operation to finish'))
+    if (researchBusy() || document.querySelector('.ai-send-stop, .video-job[data-state="busy"]')) {
+      throw new Error(t('Finish the current AI task or media import before reloading.'))
     }
     if (restoringWorkspace() || workspaceImporting() || workspaceMoving() || busy || developmentPreparing || !handle) {
       throw new Error(t('Wait for the current file operation to finish'))
@@ -2401,7 +2401,6 @@ export default function App() {
     if (!desktop) return
     if (mac) {
       void invoke('set_menu_locale', { locale }).catch(console.error)
-      void import('./ui/subtitlePlugins').then(m => m.checkPluginsDaily()).catch(() => {})
       void invoke<number | null>('title_bar_button_center').then((center) => {
         if (!disposed && center !== null && center > 0 && Number.isFinite(center)) setTitleBarButtonCenter(`${center}px`)
       }).catch(() => {})
