@@ -98,6 +98,8 @@ export default function WorkspaceSidebar(props: {
     check: (entry: WorkspaceEntry) => void
     history: (entry: WorkspaceEntry) => void
   }
+  /** Whether the AI is at work on a note, also while another one is open. */
+  aiWorking?: (path: string) => boolean
   onOpenFile: (folder?: string) => Promise<string | undefined>
   onUpdateFolder?: (removePath?: string) => Promise<void>
   /** Renames a root folder on disk; resolves to its new path. */
@@ -1254,6 +1256,7 @@ export default function WorkspaceSidebar(props: {
                   <EntryIcons entry={entry} />
                   <span class="workspace-entry-name">{props.displayName?.(entry) ?? entry.name}</span>
                   <ClipboardHint path={entry.path} />
+                  <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>
                 </button>
               </Show>
               <Show when={entry.accessible !== false}>

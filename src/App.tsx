@@ -134,6 +134,7 @@ export default function App() {
   const aiHistoryByDocument = new Map<string, AiConversationHistory>()
   // Documents the AI is working for. Their sidebar stays alive while another document is open.
   const [aiWorking, setAiWorking] = createSignal<readonly string[]>([])
+  const aiStops = new Map<string, () => void>()
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let saveDeadlineTimer: ReturnType<typeof setTimeout> | undefined
   let autoSaveHintTimer: ReturnType<typeof setTimeout> | undefined
@@ -2329,7 +2330,7 @@ export default function App() {
 
   const openSettings = () => {
     if (!document.querySelector('dialog[open]')) {
-      void import('./ui/settings').then(m => m.openSettings(path() && !preview() ? openAi : undefined, applyLanguage))
+      void import('./ui/settings').then(m => m.openSettings(applyLanguage))
     }
   }
 
@@ -2688,7 +2689,7 @@ export default function App() {
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
       onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined}
-      updates={updates}
+      updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
       assetCheck={assetCheck} onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
@@ -2818,6 +2819,14 @@ export default function App() {
                 <Show when={canFind() && handle?.editor && finding()} keyed>
                   {start => <DocumentFind editor={handle!.editor} start={start === true ? undefined : start} close={() => setFinding(false)} />}
                 </Show>
+                {/* The note is left to the AI meanwhile. It can still be read, searched and copied. */}
+                <Show when={!preview() && path() && (updates.checking(path()!) ? 'check' : aiWorking().includes(path()!) && 'write')}>{task =>
+                  <div class="editor-ai-busy" role="status">
+                    <i aria-hidden="true" />
+                    <span>{task() === 'check' ? t('The AI is checking for updates. The text can be edited again afterwards.') : t('The AI is writing. The text can be edited again afterwards.')}</span>
+                    <button type="button" onClick={() => { const file = path()!; if (updates.checking(file)) void updates.check(fileEntry(file)); else aiStops.get(file)?.() }}>{t('Stop')}</button>
+                  </div>
+                }</Show>
                 <EditorShell
                   markdown=""
                   onReady={onReady}
@@ -2859,7 +2868,7 @@ export default function App() {
                 onExternal={(url) => void desktopAttachments.openWeb(url).catch(() => setFailure(t('Could not open')))} />}</Show>
               <For each={desktop ? [...new Set([...aiWorking(), ...updates.running(), ...(path() && aiAllowed() ? [path()!] : [])])] : []}>
                 {(document) => <AiSidebar active={document === path()} open={aiOpen() && document === path()} loading={loading()}
-                  onWorking={(working) => setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document))} title={nameOf(document)} path={document} history={aiHistory(document)}
+                  onWorking={(working, stop) => { if (stop) aiStops.set(document, stop); setAiWorking((all) => working ? [...new Set([...all, document])] : all.filter((other) => other !== document)) }} title={nameOf(document)} path={document} history={aiHistory(document)}
                   onResumed={() => { if (document === path()) openAi() }}
                   check={updates.checks()[document]} onStopCheck={() => void updates.check(fileEntry(document))}
                   editor={() => loading() || document !== path() ? undefined : handle?.editor}

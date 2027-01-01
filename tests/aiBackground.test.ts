@@ -51,7 +51,7 @@ it('keeps the AI at work while another document is open, and writes only into th
   const dispose = render(() => createComponent(App, {}), host)
   cleanup = () => { dispose(); host.remove() }
   const page = () => host.querySelector('.ProseMirror')
-  const open = async (index: number, text: string) => {
+  const open = async (index: number, text: string, editable = true) => {
     const row = await vi.waitFor(() => {
       const row = host.querySelector<HTMLButtonElement>(`[data-workspace-entry="${files[index].path}"] .workspace-row-button`)
       expect(row).toBeTruthy()
@@ -60,7 +60,7 @@ it('keeps the AI at work while another document is open, and writes only into th
     afterUiEvent(() => row.click())
     await vi.waitFor(() => {
       expect(page()?.textContent).toBe(text)
-      expect(page()?.getAttribute('contenteditable')).toBe('true')
+      expect(page()?.getAttribute('contenteditable')).toBe(String(editable))
     })
   }
   const sidebar = () => host.querySelector<HTMLElement>('#onebox-ai-sidebar')!
@@ -79,7 +79,12 @@ it('keeps the AI at work while another document is open, and writes only into th
   expect(host.querySelectorAll('.ai-sidebar')).toHaveLength(2)
   expect(sidebar().querySelector('.ai-message')).toBeNull()
   // Coming back while it works shows the conversation, still running.
-  await open(0, '甲文')
+  // The list shows which note the AI is at work on.
+  const working = (index: number) => host.querySelector(`[data-workspace-entry="${files[index].path}"] .workspace-entry-working`)
+  expect([working(0), working(1)].map(Boolean)).toEqual([true, false])
+  expect(host.querySelector('.editor-ai-busy')).toBeNull()
+  await open(0, '甲文', false)
+  expect(host.querySelector('.editor-ai-busy')?.textContent).toContain('AI 正在写')
   expect(host.querySelectorAll('.ai-sidebar')).toHaveLength(1)
   expect(sidebar().querySelector('.ai-process')).toBeTruthy()
   await open(1, '乙文')
@@ -90,6 +95,7 @@ it('keeps the AI at work while another document is open, and writes only into th
   expect(stop).not.toHaveBeenCalled()
   expect(page()?.textContent).toBe('乙文')
   await open(0, '甲文新的一段')
+  expect(host.querySelector('.editor-ai-busy, .workspace-entry-working')).toBeNull()
   expect(sidebar().textContent).toContain('已应用到文档')
   await vi.waitFor(() => expect(disk[files[0].path]).toBe('甲文\n\n新的一段'), 3000)
   expect(disk[files[1].path]).toBe('乙文')

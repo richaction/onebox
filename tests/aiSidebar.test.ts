@@ -728,8 +728,8 @@ describe('without a selection', () => {
     expect(page.querySelectorAll('.editor-ai-place')).toHaveLength(1)
     expect(line()!.textContent).toBe('AI 会写在这里')
     expect(line()!.previousElementSibling!.textContent).toContain('第一段')
-    // The place is kept while the reader goes on writing elsewhere.
-    editor.view.dispatch(editor.state.tr.insertText('新', at))
+    // The place moves along with changes that Onebox makes by itself.
+    editor.view.dispatch(editor.state.tr.insertText('新', at).setMeta('addToHistory', false))
     reply('加了', { markdown: '补充', reference: null, blocks: null, placement: 'below' })
     expect(text()).toBe('第新一段\n\n补充\n\n第二段\n\n第三段')
     // The next answer goes below this one.
@@ -755,38 +755,36 @@ describe('without a selection', () => {
     expect(text()).toBe('第一段\n\n## 新\n\n内容\n\n更多\n\n第二段')
   })
 
-  it('marks its place from the start, and keeps only that as it is', async () => {
+  it('marks its place from the start, and has the text to itself until it is done', async () => {
     const { host, page, handle, ask, reply, text } = await open('')
     const { editor } = handle
     const type = (word: string, at: number) => editor.view.dispatch(editor.state.tr.insertText(word, at))
-    const place = () => page.querySelector('.editor-ai-place')?.textContent
     await ask('写一段')
-    expect(place()).toBe('AI 会写在这里')
-    // The empty line is the one the answer fills.
+    expect(page.querySelector('.editor-ai-place')?.textContent).toBe('AI 会写在这里')
+    expect(page.querySelectorAll('.editor-ai-expected i')).toHaveLength(3)
     type('挡路', 1)
     editor.commands.splitBlock()
-    expect(editor.state.doc.childCount).toBe(1)
     expect(text()).toBe('')
-    expect(page.querySelector('.editor-ai-locked')!.getAttribute('contenteditable')).toBe('false')
+    expect(page.querySelector('.ProseMirror')!.getAttribute('contenteditable')).toBe('false')
     reply('写了', { markdown: '第一段\n\n第二段', reference: null, blocks: null, placement: 'below' })
     expect(text()).toBe('第一段\n\n第二段')
-    expect(page.querySelector('.editor-ai-locked, [data-working]')).toBeNull()
+    expect(page.querySelector('.ProseMirror')!.getAttribute('contenteditable')).toBe('true')
+    expect(page.querySelector('.editor-ai-locked, .editor-ai-expected, [data-working]')).toBeNull()
     type('新', 1)
     expect(text()).toBe('新第一段\n\n第二段')
-    // A passage that was sent along cannot be changed or removed. The rest can.
+    // What was sent along is marked. Nothing can be changed, typed or undone.
     editor.commands.setTextSelection({ from: 1, to: 4 })
     await vi.waitFor(() => expect(host.querySelector('.ai-reference')).not.toBeNull())
     await ask('改写')
     expect(page.querySelector('.editor-ai-locked')!.textContent).toBe('新第一')
     type('坏', 2)
+    type('后', editor.state.doc.content.size - 1)
     editor.commands.undo()
-    editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.firstChild!.nodeSize))
     expect(text()).toBe('新第一段\n\n第二段')
-    type('后', 5)
-    type('前', 1)
-    expect(text()).toBe('前新第一段后\n\n第二段')
     reply('改了', { markdown: '改好', reference: 1, placement: 'replace' })
-    expect(text()).toBe('前改好段后\n\n第二段')
+    expect(text()).toBe('改好段\n\n第二段')
+    editor.commands.undo()
+    expect(text()).toBe('新第一段\n\n第二段')
   })
 
   it('writes at the end when the caret was never put anywhere and the answer names no place', async () => {
@@ -866,7 +864,7 @@ describe('without a selection', () => {
   it('keeps invalid or stale targets from falling back to the cursor', async () => {
     const { handle, ask, reply, text } = await open('第一段\n\n第二段')
     await ask('补充第二段')
-    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 7))
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('新', 7).setMeta('addToHistory', false))
     reply('加了', { markdown: '不应插入', reference: null, blocks: { from: 2, to: 2 }, placement: 'below' })
     expect(text()).toBe('第一段\n\n第新二段')
     await ask('修改')
@@ -886,7 +884,7 @@ describe('without a selection', () => {
     await vi.waitFor(() => expect(host.querySelector('.ai-reference')).toBeNull())
     await ask('改第二段')
     const end = handle.editor.state.doc.content.size - 1
-    handle.editor.view.dispatch(handle.editor.state.tr.insertText('我改过', end))
+    handle.editor.view.dispatch(handle.editor.state.tr.insertText('我改过', end).setMeta('addToHistory', false))
     reply('改了', { markdown: '二', reference: null, blocks: { from: 2, to: 2 }, placement: 'replace' })
     expect(page.querySelector('.editor-ai-decision')).toBeNull()
     expect(host.querySelector('.ai-notice')).not.toBeNull()
@@ -1197,13 +1195,13 @@ describe('while the answer is being written', () => {
 
   it('goes on in the background, and writes into its own document when that is open again', async () => {
     const { host, handle, stop, onWorking, leave, back, write, complete, remount, text } = await begin(['第一段', '第二段', ''])
-    expect(onWorking).toHaveBeenLastCalledWith(true)
+    expect(onWorking).toHaveBeenLastCalledWith(true, expect.any(Function))
     leave()
     expect(host.querySelector<HTMLElement>('aside')!.hidden).toBe(true)
     const whole = answer({ blocks: { from: 2, to: 2 }, placement: 'replace', reference: null, text: '改好的第二段' })
     write(whole.slice(0, -6))
     complete(whole)
-    expect(onWorking).toHaveBeenLastCalledWith(false)
+    expect(onWorking).toHaveBeenLastCalledWith(false, undefined)
     expect(stop).not.toHaveBeenCalled()
     expect(text()).toBe('另一篇')
     // Its sidebar is gone by now. The conversation holds the answer.

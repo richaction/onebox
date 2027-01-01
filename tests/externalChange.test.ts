@@ -827,7 +827,11 @@ it('rejects a delayed update after manual edits and keeps the edited note', asyn
   const write = vi.spyOn(documentUpdates, 'write')
   noteAction(element, 'AI 检查更新')
   await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1))
-  afterUiEvent(() => editor.commands.insertContent('我的补充'))
+  // The note cannot be typed into meanwhile, but something else can still change it.
+  await vi.waitFor(() => expect(element.querySelector('.editor-ai-busy')?.textContent).toContain('正在检查更新'))
+  afterUiEvent(() => editor.commands.insertContent('打字'))
+  expect(editor.getText()).not.toContain('打字')
+  afterUiEvent(() => editor.view.dispatch(editor.state.tr.insertText('我的补充').setMeta('addToHistory', false)))
   delayed.resolve({ count: 1, section: '## 新内容', missed: false })
   await vi.waitFor(() => expect(element.querySelector('.statusbar')?.textContent).toContain('文档已变动'))
   expect(write).not.toHaveBeenCalled()

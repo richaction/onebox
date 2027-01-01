@@ -79,21 +79,10 @@ function placeLine(pos: number, label: string, working = false) {
 }
 
 /** What the AI is working on. `insertion` is left out while only the AI knows where its text goes. */
-export type AiWork = { insertion?: number; locked: readonly number[] }
+export type AiWork = { insertion?: number; /** The passages it was given or rewrites. */ locked: readonly number[] }
 const work = new PluginKey<AiWork | null>('onebox-ai-work')
 
-/** The passages nobody may change meanwhile: those being rewritten, and the empty line that the answer fills. */
-function lockedRanges(state: EditorState) {
-  const current = work.getState(state)
-  if (!current) return []
-  const ranges = current.locked.flatMap(id => resolveAnchor(state, id) ?? [])
-  const place = resolveAnchor(state, current.insertion)
-  const line = place && lineToFill(state, place.to, undefined)
-  if (line) ranges.push({ from: place.to - line.nodeSize, to: place.to, original: state.doc.slice(place.to - line.nodeSize, place.to) })
-  return ranges
-}
-
-/** Shows where the AI writes from the request to the last word, and keeps that place as it is. Everything else can be edited. */
+/** Shows where the AI writes from the request to the last word. Nobody else changes the text meanwhile. */
 export function aiWorkPlugin() {
   return new Plugin<AiWork | null>({
     key: work,
@@ -104,28 +93,29 @@ export function aiWorkPlugin() {
         return next === undefined ? previous : next
       },
     },
-    filterTransaction(tr, state) {
-      // Changes that Onebox makes by itself cannot be undone by the reader, and are marked as such.
-      if (!tr.docChanged || tr.getMeta('addToHistory') === false) return true
-      return lockedRanges(state).every(({ from, to, original }) => {
-        const start = tr.mapping.mapResult(from, 1)
-        const end = tr.mapping.mapResult(to, -1)
-        return !start.deletedAcross && !end.deletedAcross && start.pos < end.pos && tr.doc.slice(start.pos, end.pos).eq(original)
-      })
-    },
+    // Changes that Onebox makes by itself cannot be undone by the reader, and are marked as such.
+    filterTransaction: (tr, state) => !tr.docChanged || tr.getMeta('addToHistory') === false || !work.getState(state),
     props: {
+      editable: state => !work.getState(state),
       decorations(state) {
         const current = this.getState(state)
         if (!current || state.doc.attrs.gallery) return null
-        const decorations = lockedRanges(state).map(({ from, to }) => {
-          const whole = state.doc.resolve(from).nodeAfter
-          return whole && !whole.isText && whole.nodeSize === to - from
-            ? Decoration.node(from, to, { class: 'editor-ai-locked', contenteditable: 'false', ...(!whole.content.size && whole.isTextblock && { 'data-empty': '' }) })
-            : Decoration.inline(from, to, { class: 'editor-ai-locked' })
+        const decorations = current.locked.flatMap(id => {
+          const range = resolveAnchor(state, id)
+          return range ? Decoration.inline(range.from, range.to, { class: 'editor-ai-locked' }) : []
         })
         const place = resolveAnchor(state, current.insertion)
         // The text being written has a line of its own.
-        if (place && !inlineSource.getState(state)?.draft?.live) decorations.push(placeLine(place.to, t('The AI writes here'), true))
+        if (place && !inlineSource.getState(state)?.draft?.live) {
+          decorations.push(placeLine(place.to, t('The AI writes here'), true), Decoration.widget(place.to, view => {
+            const bars = view.dom.ownerDocument.createElement('div')
+            bars.className = 'editor-ai-expected'
+            bars.contentEditable = 'false'
+            bars.setAttribute('aria-hidden', 'true')
+            for (let i = 0; i < 3; i++) bars.append(view.dom.ownerDocument.createElement('i'))
+            return bars
+          }, { side: 1, ignoreSelection: true, key: 'ai-expected' }))
+        }
         return DecorationSet.create(state.doc, decorations)
       },
     },

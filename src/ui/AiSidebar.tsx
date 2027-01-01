@@ -95,7 +95,7 @@ const NEW_CONVERSATION_READY = t('You can start a new conversation.')
 export default function AiSidebar(props: {
   /** False for a document in the background that the AI still works for. */
   active?: boolean
-  onWorking?: (working: boolean) => void
+  onWorking?: (working: boolean, stop?: () => void) => void
   open: boolean
   loading: boolean
   title: string
@@ -1005,7 +1005,13 @@ export default function AiSidebar(props: {
     scrollLatest()
   })
   // A parent signal setter can return its new value. Solid treats effect returns as cleanup.
-  createEffect(working, (working) => { props.onWorking?.(working) })
+  createEffect(working, (working) => { props.onWorking?.(working, working ? stop : undefined) })
+  // A check for updates reads the note as it is. An edit meanwhile would make its result useless.
+  createEffect(() => [checking(), props.editor()] as const, ([busy, editor]) => {
+    if (!busy || !editor) return
+    showAiWork(editor, { locked: [] })
+    return () => showAiWork(editor, null)
+  })
   // The work goes on while another document is open. Its places are kept, and found again when this one is back.
   createEffect(() => props.editor(), (editor) => {
     if (!editor) return
