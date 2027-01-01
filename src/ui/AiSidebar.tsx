@@ -7,7 +7,7 @@ import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '.
 import {
   aiCaretPlaced, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiDifferences, showAiRevisionPreview, undoAiRevision,
-  aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream, showAiWork,
+  aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream, showAiWork, readAiPlaces,
   type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { aiFailure } from '../io/aiSession'
@@ -15,6 +15,7 @@ import { addStep, ai, type AiAccount, type AiEvent, type AiStep, type AiModel, t
 import AiComposerControls from './AiComposerControls'
 import AiProcess from './AiProcess'
 import AiComposerMenu, { type ComposerMenu } from './AiComposerMenu'
+import { aiUnfinished } from '../io/aiUnfinished'
 import AiConversationMenu from './AiConversationMenu'
 import PanelDivider from './PanelDivider'
 import type { UpdateCheck } from './documentUpdateActions'
@@ -41,6 +42,8 @@ type Message = {
   /** Finished while another document was open. It is written when this one opens again. */
   unwritten?: AiPlaces
   previewHidden?: boolean
+  /** What was written of an answer that did not get finished. */
+  kept?: AiKept
   /** The check for updates that this message is about. */
   check?: number
 }
@@ -64,6 +67,7 @@ type Job = {
   /** The answer takes the place of that passage. */
   rewrites?: boolean
   drawn?: number
+  noted?: number
   /** Sends a further request with the same model and settings. */
   start?: (input: string) => Promise<string>
   /** What was written before the connection broke. The turn being written goes on from there. */
@@ -74,6 +78,10 @@ type Job = {
 }
 
 const RESUME = `The connection broke while you were writing your last answer. Nobody cancelled it, and this is not a new request. "written" holds the part of revision.text that has arrived and is kept. Return the same answer, blocks, placement and reference as before, and put in revision.text ONLY what comes after the end of "written", starting exactly where it stops, in the same language, structure, numbering and style. Never repeat, summarize or rewrite any of it. Do not search or open pages again unless a fact you still need is missing. If nothing is missing, return an empty text.`
+
+const CONTINUE = `Your last answer to the request below was cut off. "written" holds the part of revision.text that is kept. Put in revision.text ONLY what comes after the end of "written", starting exactly where it stops, in the same language, structure, numbering and style, until the request is fulfilled. Never repeat, summarize or rewrite any of it. Search or open pages again only for facts you still need. If nothing is missing, return an empty text.`
+/** So soon after an interruption the reader still waits for the answer. Later it is offered. */
+const stillWaiting = 5 * 60000
 
 /** The answer so far, with what an earlier connection delivered. Only joined when it is needed. */
 const written = ({ kept, latest = '' }: Job) => kept ? continueAiAnswer(kept, latest) : latest
@@ -91,6 +99,10 @@ export default function AiSidebar(props: {
   open: boolean
   loading: boolean
   title: string
+  /** Where the document is. Unfinished answers are kept under it. */
+  path?: string
+  /** An answer from before the window was reloaded or closed is back. */
+  onResumed?: () => void
   history: AiConversationHistory
   editor: () => Editor | undefined
   quote: AiReference | null | undefined
@@ -357,10 +369,15 @@ export default function AiSidebar(props: {
     const editor = current.editor
     const ready = editor === props.editor() && !editor.isDestroyed
     const unwritten = revision && !ready && places ? markRaw(places) : undefined
-    const result = { text: answer, revision, unwritten, status, ended: Date.now(),
+    const raw = current.final ?? written(current)
+    const kept = status === 'done' ? undefined : keepAiAnswer(raw) ?? current.kept
+    if (status === 'stopped' || (status === 'done' && !revision)) forget()
+    else note(current, status)
+    const result = { text: answer, revision, unwritten, status, ended: Date.now(), kept: kept && markRaw(kept),
       error: error ?? (status === 'done' && !revision ? t('Invalid AI response. Nothing was written. Try again.') : undefined) }
     updateMessage(current.index, result)
-    if (ready) write(current.index, editor, { ...message, ...result })
+    if (kept) { if (status === 'failed') queueMicrotask(showInterrupted) }
+    else if (ready) write(current.index, editor, { ...message, ...result })
     else if (revision && !unwritten) setNotice(t('The insertion point changed. Send your request again.'))
     // Where the next answer goes, for whoever stays in the sidebar.
     queueMicrotask(() => { if (!disposed && panel?.contains(document.activeElement)) showPlace() })
@@ -381,6 +398,7 @@ export default function AiSidebar(props: {
   function write(index: number, editor: Editor, message: Message) {
     const { revision, request: { document: source } } = message
     const blocks = revision?.blocks
+    if (revision) forget()
     const target = source && blocks ? aiDocumentPassage(editor, source, blocks.from, blocks.to) : undefined
     if (source) releaseAiDocument(editor, source)
     if (!revision) return
@@ -392,7 +410,7 @@ export default function AiSidebar(props: {
   }
 
   /** Shows the answer in its place in the document while it is being written. */
-  function draw(current: Job) {
+  function draw(current: Job, paused = false) {
     const { editor } = current
     if (current.stopping || editor !== props.editor() || performance.now() - (current.drawn ?? -Infinity) < 80) return
     const revision = partialAiRevision(written(current))
@@ -402,13 +420,13 @@ export default function AiSidebar(props: {
       current.target = revision.blocks ? request.document && aiDocumentPassage(editor, request.document, revision.blocks.from, revision.blocks.to)
         : request.references[(revision.reference ?? 0) - 1]
       current.target ??= null
-      if (current.target && revision.placement === 'replace') {
+      if (current.target && revision.placement === 'replace' && !paused) {
         current.rewrites = true
         showWork(current, editor)
       }
     }
     if (!current.target && (revision.blocks || revision.reference !== null)) return
-    showAiStream(editor, previewOwner, revision.markdown, revision.placement, current.target ?? undefined, request.insertion)
+    showAiStream(editor, previewOwner, revision.markdown, revision.placement, current.target ?? undefined, request.insertion, paused)
     current.drawn = performance.now()
   }
 
@@ -458,6 +476,7 @@ export default function AiSidebar(props: {
         if (!streamFrame) streamFrame = requestAnimationFrame(() => {
           streamFrame = 0
           if (job !== current) return
+          note(current)
           const next = partialAiAnswer(written(current))
           if (next) updateMessage(current.index, { text: next })
           draw(current)
@@ -580,13 +599,106 @@ export default function AiSidebar(props: {
     return { title: props.title, excerpt: source.total > source.blocks.length, blocks: source.blocks.map((markdown, index) => ({ number: index + 1, markdown })) }
   }
 
-  async function generate(request: Request, index: number) {
+  /** Keeps the answer so far where a reload or a crash cannot reach it. */
+  function note(current: Job, status?: 'done' | 'failed') {
+    const now = Date.now()
+    if (!props.path || (!status && now - (current.noted ?? 0) < 400)) return
+    current.noted = now
+    aiUnfinished.note(props.path, { at: now, raw: current.final ?? written(current), thread: current.thread, turn: current.turn, state: status })
+  }
+  function forget() { if (props.path) aiUnfinished.forget(props.path) }
+
+  /** The last answer, when it is unfinished and can go on. */
+  const interrupted = () => {
+    const index = messages.length - 1
+    return messages[index]?.kept && messages[index].status === 'failed' ? index : undefined
+  }
+  /** Leaves what was written in its place in the document, so that nobody takes it for lost. */
+  function showInterrupted() {
+    const editor = props.editor()
+    const index = untrack(interrupted)
+    if (disposed || job || !editor || index === undefined) return
+    draw({ index, editor, items: new Map(), kept: messages[index].kept }, true)
+  }
+
+  function discardInterrupted(index: number) {
+    const editor = props.editor()
+    if (editor) clearAiRevisionPreview(editor, previewOwner)
+    forget()
+    updateMessage(index, { kept: undefined, error: undefined, status: 'stopped' })
+  }
+
+  function goOnWriting(index: number, tries = 0) {
+    const message = messages[index]
+    const editor = props.editor()
+    if (!message || !editor || job || working() || !account() || !selectedModel()) return
+    clearRevisionPreview()
+    clearAiRevisionPreview(editor, previewOwner)
+    const { request, kept } = message
+    updateMessage(index, { status: 'working', ended: undefined, error: undefined, kept: undefined, target: undefined })
+    void generate(request, index, kept, tries)
+  }
+
+  /** An answer that was being written when the window was reloaded or closed. */
+  let restoring = false
+  let waiting: { index: number; tries: number } | undefined
+  function restore(editor: Editor) {
+    const path = props.path
+    const found = path && !job && !untrack(() => messages.some(message => message.status === 'working' || message.kept || message.unwritten)) ? aiUnfinished.load(path) : undefined
+    if (!found || restoring) return
+    restoring = true
+    const { job: { text, references, insertion, document: source, doc, ranges, started, tries }, progress: { at, raw, thread: oldThread, turn, state } } = found
+    const old = readAiPlaces(editor, doc, ranges)
+    if (!old) { aiUnfinished.forget(path!); return }
+    const soon = Date.now() - at < stillWaiting
+    // The turn can still be running for a window that is not there any more.
+    if (soon && oldThread) void (turn ? ai.stop(oldThread, turn).catch(() => {}) : Promise.resolve()).then(() => ai.closeThread(oldThread)).catch(() => {})
+    const request: Request = { text, references, insertion, document: source }
+    const finished = state === 'done' ? decodeAiAnswer(raw, references.length) : undefined
+    const kept = finished ? undefined : keepAiAnswer(raw)
+    const again = !finished && state !== 'failed' && soon && tries < 2
+    if (!finished?.revision) returnAiPlaces(editor, old)
+    const index = untrack(() => messages.length) + 1
+    setMessages((draft) => {
+      draft.push({ role: 'user', text, request }, finished?.revision
+        ? { role: 'assistant', request, status: 'done', started, ended: at, text: finished.answer, revision: finished.revision, unwritten: markRaw(old) }
+        : { role: 'assistant', request, status: 'failed', started, ended: at, text: partialAiAnswer(raw), kept: kept && markRaw(kept),
+          error: kept ? t('The answer was interrupted. What is written so far is kept.') : t('The answer was interrupted.') })
+    })
+    setConversationUpdatedAt(at)
+    if (again) waiting = { index, tries: tries + 1 }
+    queueMicrotask(() => {
+      if (disposed) return
+      props.onResumed?.()
+      showInterrupted()
+    })
+  }
+  // As soon as the account and its models are known.
+  createEffect(() => !!account() && !!selectedModel() && !working() && messages.length, (ready) => {
+    const next = waiting
+    if (!ready || !next || !props.editor()) return
+    waiting = undefined
+    queueMicrotask(() => {
+      if (disposed || job) return
+      goOnWriting(next.index, next.tries)
+      setNotice(t('The answer was interrupted. Going on from where it stopped…'))
+    })
+  })
+
+  async function generate(request: Request, index: number, kept?: AiKept, tries = 0) {
     const model = selectedModel()
     const editor = props.editor()
     if (!model || !editor) return
     const effort = selectedEffort() ?? model.defaultReasoningEffort
-    const current: Job = { index, editor, items: new Map() }
+    const current: Job = { index, editor, items: new Map(), kept, ...(kept && { resumed: 1 }) }
     job = current
+    if (props.path) {
+      const { doc, ranges } = leaveAiPlaces(editor)
+      aiUnfinished.begin(props.path, { ...request, doc: doc.toJSON(), ranges, started: Date.now(), tries })
+      note(current)
+    }
+    // What is there already stays in sight.
+    if (kept) queueMicrotask(() => { if (job === current) draw(current) })
     showWork(current, editor, request)
     setWorking(true)
     setStopping(false)
@@ -605,7 +717,8 @@ export default function AiSidebar(props: {
       current.thread = thread
       if (current.stopping) { complete(current, 'stopped'); return }
       const input = JSON.stringify({
-        request: request.text,
+        request: kept ? `${CONTINUE}\n\nThe request: ${request.text}` : request.text,
+        written: kept?.text,
         recentConversation: recentConversation?.length ? recentConversation : undefined,
         references: request.references.map((item, index) => ({
           number: index + 1, title: item.label, markdown: item.text, excerpt: !!item.shortened,
@@ -634,6 +747,7 @@ export default function AiSidebar(props: {
     const editor = props.editor()
     if (!editor || job || !canSend()) return
     clearRevisionPreview()
+    clearAiRevisionPreview(editor, previewOwner)
     const text = draft().trim()
     // Only now does the followed selection need its place in the document.
     const quoted = attached().flatMap(item => {
@@ -666,9 +780,10 @@ export default function AiSidebar(props: {
     clearRevisionPreview()
     const editor = props.editor()
     if (!editor) return
+    clearAiRevisionPreview(editor, previewOwner)
     const request = { ...message.request, insertion: captureAiInsertion(editor, !aiCaretPlaced(editor) && editor.state.selection.empty),
       document: message.request.references.some(item => !item.external) ? undefined : captureAiDocument(editor) }
-    updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined, unwritten: undefined })
+    updateMessage(index, { text: '', status: 'working', request, target: undefined, steps: undefined, started: Date.now(), ended: undefined, revision: undefined, error: undefined, previewHidden: undefined, unwritten: undefined, kept: undefined })
     void generate(request, index)
   }
 
@@ -684,7 +799,7 @@ export default function AiSidebar(props: {
     const quoted = references()
     if (messages.length || draftText.trim() || quoted.length) {
       const transcript = messages.map((message): Message => ({
-        ...message, status: message.status === 'working' ? 'stopped' : message.status,
+        ...message, ...(message.status === 'working' && { status: 'stopped', kept: job && keepAiAnswer(written(job)) }),
       }))
       other.unshift({ id, messages: transcript, draft: draftText, references: quoted, updatedAt: conversationUpdatedAt() })
     }
@@ -695,6 +810,9 @@ export default function AiSidebar(props: {
 
   function showConversation(id: number, conversation?: Conversation) {
     clearRevisionPreview()
+    const editor = props.editor()
+    if (editor) clearAiRevisionPreview(editor, previewOwner)
+    queueMicrotask(showInterrupted)
     props.history.active = id
     setConversationId(id)
     setConversationUpdatedAt(conversation?.updatedAt)
@@ -894,7 +1012,8 @@ export default function AiSidebar(props: {
     places ??= props.history.places
     props.history.places = undefined
     if (places) { returnAiPlaces(editor, places); places = undefined }
-    if (job?.editor === editor) showWork(job, editor)
+    untrack(() => { if (job?.editor === editor) showWork(job, editor); else restore(editor) })
+    queueMicrotask(showInterrupted)
     let timer: ReturnType<typeof setTimeout> | undefined
     const deliver = () => {
       const index = untrack(() => messages.findIndex((message) => message.unwritten))
@@ -907,6 +1026,8 @@ export default function AiSidebar(props: {
     }
     let tries = 0
     deliver()
+    // An answer that was just restored can be read a moment later.
+    if (restoring) timer ??= setTimeout(deliver, 0)
     return () => {
       clearTimeout(timer)
       if (editor.isDestroyed) return
@@ -1025,7 +1146,7 @@ export default function AiSidebar(props: {
     unlisten?.()
     cancelAnimationFrame(scrollFrame)
     cancelAnimationFrame(streamFrame)
-    if (job) void interrupt(job)
+    if (job) { job.noted = 0; note(job); void interrupt(job) }
     disconnectThread()
   })
 
@@ -1152,7 +1273,13 @@ export default function AiSidebar(props: {
                 </div>
                 <Show when={!message().check && message().status !== 'working' && (message().status === 'failed' || message().status === 'stopped' || message().error)}>
                   <div class="ai-row ai-reply-actions">
+                    <Show when={message().kept}>
+                      <button type="button" class="ai-change-confirm" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => goOnWriting(index)}>{t('Go on writing')}</button>
+                    </Show>
                     <button type="button" class="ai-subtle" disabled={working() || !selectedModel() || index !== messages.length - 1} onClick={() => retry(index)}>{t('Retry')}</button>
+                    <Show when={message().kept}>
+                      <button type="button" class="ai-subtle" disabled={working()} onClick={() => discardInterrupted(index)}>{t('Discard')}</button>
+                    </Show>
                   </div>
                 </Show>
               </>

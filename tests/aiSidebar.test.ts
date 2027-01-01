@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureAiReference, keepAiSelection, type AiReference } from '../src/core/aiDocument'
 import { createEditor } from '../src/core/editor'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
+import { aiUnfinished } from '../src/io/aiUnfinished'
 import { partialAiRevision, continueAiAnswer, keepAiAnswer } from '../src/core/aiAnswer'
 import { ai, type AiEvent } from '../src/io/ai'
 import AiSidebar, { type AiConversationHistory } from '../src/ui/AiSidebar'
@@ -956,17 +957,18 @@ describe('while the answer is being written', () => {
     const page = document.body.appendChild(document.createElement('div'))
     const handle = createEditor({ element: page, scrollRoot: page, markdown: '', onUpdate: vi.fn() })
     handle.loadBlocks(paragraphs.map(block))
-    const history: AiConversationHistory = { active: 0, next: 0, conversations: [] }
+    let history: AiConversationHistory = { active: 0, next: 0, conversations: [] }
+    const onResumed = vi.fn()
     const [active, setActive] = createSignal(true)
     // Match App's callback, which returns the updated list of working documents.
     const [, setWorkingDocs] = createSignal<string[]>([])
     const onWorking = vi.fn((working: boolean) => setWorkingDocs(working ? ['文.md'] : []))
     const mount = () => render(() => createComponent(AiSidebar, {
-      get active() { return active() }, get open() { return active() }, onWorking, loading: false, title: '文.md', history,
+      get active() { return active() }, get open() { return active() }, onWorking, loading: false, title: '文.md', path: '/文.md', onResumed, history,
       editor: () => active() ? handle.editor : undefined, quote: undefined, pickReference: async () => undefined, onClose() {}, onQuoteConsumed() {},
     }), host)
     let dispose = mount()
-    finish = () => { dispose(); handle.destroy(); host.remove(); page.remove(); finish = () => {} }
+    finish = () => { dispose(); handle.destroy(); host.remove(); page.remove(); aiUnfinished.forget('/文.md'); finish = () => {} }
     const input = host.querySelector<HTMLTextAreaElement>('.ai-compose textarea')!
     input.value = request
     afterUiEvent(() => input.dispatchEvent(new Event('input', { bubbles: true })))
@@ -978,7 +980,15 @@ describe('while the answer is being written', () => {
       receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: { id: 'a', type: 'agentMessage', text } } })
       receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', status } } })
     }
-    return { host, page, handle, history, stop, onWorking, write, complete, text: () => handle.toMarkdown().trim(),
+    /** Nothing of the window is left but the file and what was stored. */
+    const reload = (blocks: string[], between = () => {}) => {
+      dispose()
+      between()
+      handle.loadBlocks(blocks.map(block))
+      history = { active: 0, next: 0, conversations: [] }
+      dispose = mount()
+    }
+    return { host, page, handle, history, start, reload, onResumed, stop, onWorking, write, complete, text: () => handle.toMarkdown().trim(),
       leave: () => { afterUiEvent(() => setActive(false)); handle.loadBlocks(other) },
       back: (blocks: string[]) => { handle.loadBlocks(blocks.map(block)); afterUiEvent(() => setActive(true)) },
       remount: () => { dispose(); dispose = mount() } }
@@ -1079,6 +1089,98 @@ describe('while the answer is being written', () => {
       expect(long.text).toBe('完整的一句话。'.repeat(80))
       expect(keepAiAnswer(answer({ ...head, text: '太短。' }))).toBeUndefined()
       expect(keepAiAnswer('{"answer":"还没')).toBeUndefined()
+    })
+  })
+
+  describe('when the window is reloaded meanwhile', () => {
+    const first = '# 报告\n\n' + '已经写好的内容。'.repeat(60) + '\n\n'
+    const begun = { blocks: null, placement: 'below', reference: null, text: first + '写到一' }
+    const rest = '## 第二节\n\n后面的内容。'
+    const button = (host: HTMLElement, name: string) => [...host.querySelectorAll<HTMLButtonElement>('.ai-reply-actions button')].find(node => node.textContent === name)
+    const end = (turn: string, text: string) => {
+      receive({ method: 'item/completed', params: { threadId: 'thread', turnId: turn, item: { id: 'm', type: 'agentMessage', text } } })
+      receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: turn, status: 'completed' } } })
+    }
+    const written = async (page: HTMLElement, write: (delta: string) => void) => {
+      write(answer(begun).slice(0, -3))
+      await vi.waitFor(() => expect(page.querySelector('.editor-ai-live h1')).toBeTruthy())
+    }
+
+    it('goes on by itself from where it was, in the same place', async () => {
+      const { page, start, reload, onResumed, write, text } = await begin(['第一段', '第二段'])
+      await written(page, write)
+      start.mockResolvedValue('turn2')
+      // The file was edited elsewhere before.
+      reload(['第一段', '新的', '第二段'])
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+      expect(onResumed).toHaveBeenCalledOnce()
+      const input = JSON.parse(start.mock.calls[1]![1])
+      expect(input.written).toBe(first)
+      expect(input.request).toContain('分析')
+      expect(page.querySelector('.editor-ai-live h1')).toBeTruthy()
+      end('turn2', answer({ ...begun, text: rest }))
+      expect(text()).toBe('第一段\n\n新的\n\n第二段\n\n' + first + rest)
+      expect(aiUnfinished.load('/文.md')).toBeUndefined()
+      // Nothing comes again after the next start.
+      reload(['第一段'])
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(start).toHaveBeenCalledTimes(2)
+    })
+
+    it('asks first when that was long ago, and shows what there is', async () => {
+      const { host, page, start, reload, write, text } = await begin(['第一段'])
+      await written(page, write)
+      const now = Date.now()
+      reload(['第一段'], () => vi.spyOn(Date, 'now').mockReturnValue(now + 3600_000))
+      await vi.waitFor(() => expect(button(host, '接着写')).toBeTruthy())
+      await vi.waitFor(() => expect(page.querySelector('.editor-ai-place')?.textContent).toBe('AI 写到这里中断了'))
+      expect(page.querySelector('.editor-ai-live h1')).toBeTruthy()
+      expect(start).toHaveBeenCalledOnce()
+      expect(text()).toBe('第一段')
+      start.mockResolvedValue('turn2')
+      await vi.waitFor(() => expect(button(host, '接着写')!.disabled).toBe(false))
+      afterUiEvent(() => button(host, '接着写')!.click())
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+      end('turn2', answer({ ...begun, text: rest }))
+      expect(text()).toBe('第一段\n\n' + first + rest)
+    })
+
+    it('keeps what is written after a failure until it is thrown away', async () => {
+      const { host, page, start, reload, write, complete, text } = await begin(['第一段'])
+      await written(page, write)
+      complete(answer(begun).slice(0, -3), 'failed')
+      await vi.waitFor(() => expect(page.querySelector('.editor-ai-place')?.textContent).toBe('AI 写到这里中断了'))
+      // It failed in front of the reader, so it does not begin again by itself.
+      reload(['第一段'])
+      await vi.waitFor(() => expect(button(host, '接着写')).toBeTruthy())
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(start).toHaveBeenCalledOnce()
+      afterUiEvent(() => button(host, '放弃')!.click())
+      expect(page.querySelector('.editor-ai-live, .editor-ai-place')).toBeNull()
+      expect(button(host, '接着写')).toBeUndefined()
+      expect(aiUnfinished.load('/文.md')).toBeUndefined()
+      expect(text()).toBe('第一段')
+    })
+
+    it('offers to go on after Stop, and writes an answer that was complete', async () => {
+      const { host, page, write, complete, reload, leave, back, text } = await begin(['第一段'])
+      await written(page, write)
+      complete(answer(begun).slice(0, -3), 'interrupted')
+      expect(page.querySelector('.editor-ai-live')).toBeNull()
+      expect(button(host, '接着写')).toBeTruthy()
+      expect(aiUnfinished.load('/文.md')).toBeUndefined()
+      vi.mocked(ai.start).mockResolvedValue('turn2')
+      afterUiEvent(() => button(host, '接着写')!.click())
+      await vi.waitFor(() => expect(ai.start).toHaveBeenCalledTimes(2))
+      // It is finished while another document is open, and the window is closed before this one is seen again.
+      leave()
+      end('turn2', answer({ ...begun, text: rest }))
+      expect(aiUnfinished.load('/文.md')?.progress.state).toBe('done')
+      reload(['另一篇'])
+      back(['第一段'])
+      await vi.waitFor(() => expect(text()).toBe('第一段\n\n' + first + rest))
+      expect(ai.start).toHaveBeenCalledTimes(2)
+      expect(aiUnfinished.load('/文.md')).toBeUndefined()
     })
   })
 

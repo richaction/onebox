@@ -17,7 +17,9 @@ type InlineChangeRun = { offset: number; parts: readonly InlineChange[] }
 type BlockAddition = { offset: number; blocks: DocumentNode[] }
 type DraftPreview = { id: number; html: string;
   /** Text that is still being written. */
-  live?: Fragment; method: AiRevisionMethod; reference?: AiReference; insertion: number }
+  live?: Fragment
+  /** Nobody is writing at the moment. */
+  paused?: boolean; method: AiRevisionMethod; reference?: AiReference; insertion: number }
 type InlineSource = {
   owner: symbol
   anchor?: number
@@ -31,7 +33,8 @@ type InlineSource = {
 const anchors = new PluginKey<ReadonlyMap<number, Anchor>>('onebox-ai-anchors')
 const inlineSource = new PluginKey<InlineSource | null>('onebox-ai-inline-source')
 const keptSelection = new PluginKey<Kept>('onebox-ai-selection')
-let nextAnchor = 0
+// Anchors are kept with unfinished answers, so those of an earlier session must not come again.
+let nextAnchor = Date.now()
 
 type Kept = { shown: boolean; placed: boolean }
 /** Marks the selection while the focus is in the AI sidebar, where the browser stops drawing it. Of a mere caret it
@@ -656,7 +659,7 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
       body.append(DOMSerializer.fromSchema(view.state.schema).serializeFragment(live, { document }))
       return body
     }, { side: -1, ignoreSelection: true, key: `ai-draft-${draft.id}` }))
-    decorations.push(placeLine(pos, t('The AI is writing…'), true))
+    decorations.push(draft.paused ? placeLine(pos, t('The AI was interrupted here')) : placeLine(pos, t('The AI is writing…'), true))
     return DecorationSet.create(state.doc, decorations)
   }
   if (decide) decorations.push(decision(pos, decide))
@@ -739,7 +742,7 @@ export function showAiRevisionPreview(editor: Editor, owner: symbol, revision: A
 
 /** Shows text in its place while it is being written. The document itself changes only once it is complete. */
 export function showAiStream(editor: Editor, owner: symbol, markdown: string, method: AiRevisionMethod,
-  reference: AiReference | undefined, insertion: number,
+  reference: AiReference | undefined, insertion: number, paused = false,
 ) {
   if (editor.isDestroyed || editor.view.composing || !revisionLocation(editor.state, method, reference, insertion)) return
   const { view } = editor
@@ -751,7 +754,7 @@ export function showAiStream(editor: Editor, owner: symbol, markdown: string, me
   const follows = !!scroller && !view.hasFocus() && (before === undefined || before <= edge() + 24)
   let live: Fragment
   try { live = parseMarkdown(markdown, editor.schema).content } catch { return }
-  view.dispatch(editor.state.tr.setMeta(inlineSource, { owner, draft: { id: ++nextDraftPreview, html: '', live, method, reference, insertion } } satisfies InlineSource)
+  view.dispatch(editor.state.tr.setMeta(inlineSource, { owner, draft: { id: ++nextDraftPreview, html: '', live, paused, method, reference, insertion } } satisfies InlineSource)
     .setMeta('addToHistory', false))
   if (!follows) return
   if (before === undefined) view.dom.querySelector('.editor-ai-live')?.scrollIntoView?.({ block: 'nearest' })
@@ -765,6 +768,11 @@ export type AiPlaces = { doc: DocumentNode; ranges: { id: number; from: number; 
 export function leaveAiPlaces(editor: Editor, written: readonly number[] = []): AiPlaces {
   const { state } = editor
   return { doc: state.doc, ranges: [...anchors.getState(state) ?? []].flatMap(([id, { from, to }]) => written.includes(id) || resolveAnchor(state, id) ? [{ id, from, to, written: written.includes(id) }] : []) }
+}
+
+/** The same from an earlier session. Undefined when the document cannot be read any more. */
+export function readAiPlaces(editor: Editor, doc: unknown, ranges: AiPlaces['ranges']): AiPlaces | undefined {
+  try { return { doc: editor.schema.nodeFromJSON(doc), ranges } } catch { return }
 }
 
 /** Finds the places again in the document that was opened anew. Passages that changed meanwhile are left out. */
