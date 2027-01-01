@@ -172,7 +172,7 @@ export interface MediaDetails {
   fps?: number | null; duration?: number | null; video?: string | null; audio?: string | null
 }
 
-export type GalleryPictures = { count: number; pictures: string[] }
+export type GalleryPictures = { count: number; pictures: { href: string; video: boolean }[] }
 export const desktopAttachments = {
   mediaDetails: (document: string, { href, kind }: MediaResource) => invoke<MediaDetails>('media_details', { document, href, kind }),
   copyMedia: (document: string, { href, kind }: MediaResource) =>
@@ -239,16 +239,16 @@ export const desktopAttachments = {
     const bytes = await invoke<ArrayBuffer>('read_image', { document, href })
     return new Blob([bytes], { type: mime })
   },
-  /** The image for a gallery tile. Large photos come back smaller, as a JPEG or PNG. */
-  async readThumbnail(document: string, href: string) {
+  /** The image for a gallery tile. Large photos come back smaller, as a JPEG or PNG. `still` gives a tiny one that does not move. */
+  async readThumbnail(document: string, href: string, still = false) {
     const pathname = decodeURIComponent(href.split(/[?#]/u, 1)[0])
     const mime = imageMimes[pathname.split('.').at(-1)?.toLowerCase() ?? '']
     if (!mime) throw new Error('Unsupported image type')
-    const bytes = await invoke<ArrayBuffer>('read_image_thumbnail', { document, href })
+    const bytes = await invoke<ArrayBuffer>('read_image_thumbnail', { document, href, still })
     const [first] = new Uint8Array(bytes, 0, Math.min(1, bytes.byteLength))
     return new Blob([bytes], { type: first === 0xff ? 'image/jpeg' : first === 0x89 ? 'image/png' : mime })
   },
-  /** The first pictures of a gallery that lie beside it, and how many it has in all. */
+  /** The first pictures of a gallery that lie beside it, and how many pictures and videos it has in all. */
   galleryPictures: (path: string) => invoke<GalleryPictures>('gallery_pictures', { path }),
   imageVersion: (document: string, href: string) => invoke<string>('image_version', { document, href }),
   open: (document: string, href: string) => invoke<string | null>('open_relative_attachment', { document, href }),

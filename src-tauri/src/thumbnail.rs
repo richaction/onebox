@@ -5,10 +5,25 @@
 #[cfg(target_os = "macos")]
 const SHORT_SIDE: f64 = 800.;
 
+/// The same for the list of notes.
+#[cfg(target_os = "macos")]
+const LIST_SIDE: f64 = 160.;
+
 /// A smaller JPEG or PNG of the photo. None when the original is small enough, moves, or cannot be
 /// read here, and should be shown itself.
 #[cfg(target_os = "macos")]
 pub(crate) fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    smaller(bytes, SHORT_SIDE, false)
+}
+
+/// A tiny version for the list of notes, which shows an animated image by its first frame.
+#[cfg(target_os = "macos")]
+pub(crate) fn still(bytes: &[u8]) -> Option<Vec<u8>> {
+    smaller(bytes, LIST_SIDE, true)
+}
+
+#[cfg(target_os = "macos")]
+fn smaller(bytes: &[u8], short_side: f64, still: bool) -> Option<Vec<u8>> {
     use objc2_core_foundation::{CFBoolean, CFData, CFDictionary, CFMutableData, CFNumber, CFString, CFType};
     use objc2_core_graphics::{CGImage, CGImageAlphaInfo};
     use objc2_image_io::{
@@ -20,7 +35,8 @@ pub(crate) fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
     objc2::rc::autoreleasepool(|_| unsafe {
         let source = CGImageSource::with_data(&CFData::from_bytes(bytes), None)?;
         // Animated images keep moving in the gallery.
-        if source.count() != 1 {
+        let moves = source.count() > 1;
+        if source.count() == 0 || (moves && !still) {
             return None;
         }
         let properties = source.properties_at_index(0, None)?;
@@ -29,11 +45,11 @@ pub(crate) fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
         let side = |key: &CFString| properties.get(key)?.downcast::<CFNumber>().ok()?.as_f64();
         let (width, height) = (side(kCGImagePropertyPixelWidth)?, side(kCGImagePropertyPixelHeight)?);
         let (short, long) = (width.min(height), width.max(height));
-        if short < SHORT_SIDE * 1.25 {
+        if !moves && short < short_side * 1.25 {
             return None;
         }
         // A panorama still has to fill the height of its tile.
-        let longest = (SHORT_SIDE * long / short).min(2400.).round();
+        let longest = (short_side.min(short) * long / short).min(2400.).round();
         let options = CFDictionary::<CFString, CFType>::from_slices(
             &[kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize],
             &[CFBoolean::new(true).as_ref(), CFBoolean::new(true).as_ref(), CFNumber::new_f64(longest).as_ref()],
@@ -77,9 +93,14 @@ pub(crate) fn thumbnail(_bytes: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn still(_bytes: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::{dimensions, thumbnail};
+    use super::{dimensions, still, thumbnail};
 
     fn png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -100,6 +121,20 @@ mod tests {
         assert_eq!(thumbnail(b""), None);
         assert_eq!(dimensions(&png(900, 260, 255)), Some((900, 260)));
         assert_eq!(dimensions(b""), None);
+    }
+
+    #[test]
+    fn shows_an_animated_image_by_its_first_frame_in_the_list() {
+        // Two frames of one pixel, in red and blue.
+        let frame = |color: u8| [b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02".as_slice(), &[color, 1, 0]].concat();
+        let gif = [b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\xff".to_vec(), frame(0x44), frame(0x4c), vec![0x3b]].concat();
+        assert_eq!(thumbnail(&gif), None);
+        let first = still(&gif).unwrap();
+        // One picture, and no longer a GIF.
+        assert!(!first.starts_with(b"GIF"));
+        assert_eq!(dimensions(&first), Some((1, 1)));
+        assert_eq!(dimensions(&still(&png(900, 600, 255)).unwrap()), Some((240, 160)));
+        assert_eq!(still(&png(60, 40, 255)), None);
     }
 
     /// `ONEBOX_PHOTOS=<folder> cargo test --release -- --ignored --nocapture times_photos`

@@ -446,9 +446,12 @@ body {
 .workspace-entry-label:has(:is(.workspace-note-summary, .workspace-gallery-strip):not(:empty)) .workspace-entry-name { padding-inline-end: 18px; }
 .workspace-summary-working { position: absolute; inset-inline-end: 0; top: 4px; }
 .workspace-note-summary:empty, .workspace-gallery-strip:empty { display: none; }
-.workspace-gallery-strip { display: flex; align-items: center; gap: 4px; margin-top: 5px; }
-.workspace-gallery-picture { flex: 0 1 38px; min-width: 0; aspect-ratio: 1; border-radius: 5px; background: var(--ob-bg-hover); overflow: hidden; }
+.workspace-gallery-strip { display: flex; align-items: center; gap: 4px; margin-top: 5px; margin-inline-end: -19px; }
+/* One size, however many there are. The strip reaches below the mark at the end of the row. */
+.workspace-gallery-picture { position: relative; flex: none; width: 32px; height: 32px; border-radius: 5px; background: var(--ob-bg-hover); overflow: hidden; }
 .workspace-gallery-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.workspace-gallery-picture svg { position: absolute; inset: 0; width: 14px; height: 14px; margin: auto; fill: rgb(0 0 0 / .6); }
+.workspace-gallery-picture svg path { fill: white; }
 .workspace-gallery-strip small { flex: none; padding-inline-start: 2px; color: var(--ob-text-secondary); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .workspace-note-summary {
   display: -webkit-box;

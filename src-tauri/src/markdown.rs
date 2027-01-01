@@ -521,23 +521,45 @@ fn split_gallery(text: &str) -> (Option<&'static str>, &str) {
     (None, text)
 }
 
-/// The pictures of a gallery for the list of notes: how many there are, and the first few that lie beside the note.
+/// What a gallery shows, for the list of notes: how many pictures and videos there are, and the first few pictures that lie beside the note.
 #[derive(Serialize)]
 pub(crate) struct GalleryPictures {
     count: usize,
-    pictures: Vec<String>,
+    pictures: Vec<GalleryPicture>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct GalleryPicture {
+    href: String,
+    /// The cover of a video.
+    video: bool,
 }
 
 fn pictures_of(text: &str) -> GalleryPictures {
     let mut found = GalleryPictures { count: 0, pictures: Vec::new() };
+    // Inside the link of a video or an animation, and whether it is a video.
+    let mut media = None;
     for event in parser(split_gallery(text).1) {
-        let Event::Start(Tag::Image { dest_url, .. }) = event else { continue };
-        found.count += 1;
+        let href = match event {
+            Event::Start(Tag::Link { title, .. }) => {
+                let video = title.starts_with("onebox-video");
+                if video || title.starts_with("onebox-animation") {
+                    media = Some(video);
+                    // Counted here, as it may have no cover.
+                    found.count += 1;
+                }
+                continue;
+            }
+            Event::End(TagEnd::Link) => { media = None; continue }
+            Event::Start(Tag::Image { dest_url, .. }) => dest_url,
+            _ => continue,
+        };
+        if media.is_none() { found.count += 1 }
         // Pictures on the web would tell their servers about every look at the list.
-        let local = crate::attachments::relative_href(&dest_url).is_some_and(|(path, _)| {
+        let local = crate::attachments::relative_href(&href).is_some_and(|(path, _)| {
             crate::attachments::image_extension(&std::path::Path::new(&path).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase())
         });
-        if local && found.pictures.len() < 4 { found.pictures.push(dest_url.into_string()) }
+        if local && found.pictures.len() < 4 { found.pictures.push(GalleryPicture { href: href.into_string(), video: media == Some(true) }) }
     }
     found
 }
@@ -735,8 +757,9 @@ $$
 
     #[test]
     fn finds_the_first_pictures_of_a_gallery() {
-        let found = pictures_of("<!--onebox:gallery-->\n\n![a](assets/a%20b.jpg) ![w](https://example.com/w.png)\n\n```\n![no](no.png)\n```\n\n[![p](assets/p.PNG)](clip.mp4)\n\n![c](c.webp)\n\n![d](d.gif)\n\n![e](e.png)\n");
-        assert_eq!((found.count, found.pictures), (6, ["assets/a%20b.jpg", "assets/p.PNG", "c.webp", "d.gif"].map(String::from).to_vec()));
+        let found = pictures_of("<!--onebox:gallery-->\n\n![a](assets/a%20b.jpg) ![w](https://example.com/w.png)\n\n```\n![no](no.png)\n```\n\n[![p](assets/p.PNG)](clip.mp4 \"onebox-video width=50\")\n\n[bare](b.mp4 \"onebox-video\")\n\n[![m](m.jpg)](m.mp4 \"onebox-animation\")\n\n![c](c.webp)\n\n![d](d.gif)\n\n![e](e.png)\n");
+        let first = [("assets/a%20b.jpg", false), ("assets/p.PNG", true), ("m.jpg", false), ("c.webp", false)];
+        assert_eq!((found.count, found.pictures), (8, first.map(|(href, video)| GalleryPicture { href: href.into(), video }).to_vec()));
         assert_eq!(pictures_of("# Text\n").count, 0);
     }
 

@@ -829,7 +829,7 @@ export const zhCN = {
   'Click to view, drag to reorder': '点击查看，拖动排序',
   'Click to view': '点击查看',
   'Gallery': '画廊',
-  '{0} pictures': '{0} 张图片',
+  '{0} pictures and videos': '{0} 个图片和视频',
   'Layout': '排法',
   'Portrait': '竖屏',
   'Original ratio': '原比例',

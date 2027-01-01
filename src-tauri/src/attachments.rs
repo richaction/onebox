@@ -429,12 +429,13 @@ pub(crate) async fn read_image(
     .map_err(|err| err.to_string())?
 }
 
-/// The image for a gallery tile: a smaller version of a large photo, or the file itself.
+/// The image for a gallery tile: a smaller version of a large photo, or the file itself. `still` is for the list of notes.
 #[tauri::command]
 pub(crate) async fn read_image_thumbnail(
     app: AppHandle,
     document: String,
     href: String,
+    still: Option<bool>,
 ) -> Result<Response, String> {
     // Opening a gallery asks for all of its photos. A few at a time leave room for the rest of the app.
     static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
@@ -442,7 +443,7 @@ pub(crate) async fn read_image_thumbnail(
     let document = selected_path(&app, document)?;
     tokio::task::spawn_blocking(move || {
         let bytes = crate::vault::read(&image_path(&app, &document, &href)?).map_err(|err| err.to_string())?;
-        Ok(Response::new(crate::thumbnail::thumbnail(&bytes).unwrap_or(bytes)))
+        Ok(Response::new((if still == Some(true) { crate::thumbnail::still(&bytes) } else { crate::thumbnail::thumbnail(&bytes) }).unwrap_or(bytes)))
     })
     .await
     .map_err(|err| err.to_string())?

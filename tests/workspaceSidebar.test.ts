@@ -1238,7 +1238,7 @@ it('shows pictures instead of a summary for galleries, and neither for encrypted
   // Every row counts as in sight.
   const observer = globalThis.IntersectionObserver
   Object.assign(globalThis, { IntersectionObserver: undefined })
-  const pictures = vi.spyOn(desktopAttachments, 'galleryPictures').mockResolvedValue({ count: 16, pictures: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'] })
+  const pictures = vi.spyOn(desktopAttachments, 'galleryPictures').mockResolvedValue({ count: 16, pictures: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'].map((href, i) => ({ href, video: i === 1 })) })
   vi.spyOn(desktopAttachments, 'imageVersion').mockResolvedValue('1')
   vi.spyOn(desktopAttachments, 'readThumbnail').mockRejectedValue(new Error('gone'))
   const host = document.body.appendChild(document.createElement('div'))
@@ -1263,6 +1263,7 @@ it('shows pictures instead of a summary for galleries, and neither for encrypted
     const strip = (name: string) => host.querySelector(`[data-workspace-entry="${root}/${name}"] .workspace-gallery-strip`)
     await vi.waitFor(() => expect(strip('b.md')?.querySelectorAll('.workspace-gallery-picture')).toHaveLength(4))
     expect(strip('album.md')!.textContent).toBe('+12')
+    expect([...strip('album.md')!.children].map(tile => !!tile.querySelector('svg'))).toEqual([false, true, false, false, false])
     expect(strip('a.md')).toBeNull()
     expect(strip('secret.md.age')).toBeNull()
     expect(pictures.mock.calls.flat().sort()).toEqual([root + '/album.md', root + '/b.md'])
