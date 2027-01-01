@@ -37,7 +37,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read. The button above the article list refreshes only that list.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
 
-A red dot appears on **Subscriptions** in the title bar when articles have arrived since you last opened it. It clears once you open Subscriptions. **Summarize with GPT** at the top right of an article calls GPT only when you click it. The summary appears below the title.
+A red dot appears on **Subscriptions** in the title bar when articles have arrived since you last opened it. It clears once you open Subscriptions. **Summarize with AI** at the top right of an article calls AI only when you click it. The summary appears below the title.
 
 **Zhihu Hot.** Add it as a subscription, then open a question to read up to five top answers in their authors' own words and layout.
 
@@ -59,7 +59,7 @@ Press **⌘⇧F** or choose **Search notes** in the sidebar to search filenames,
 | `"release notes"` | The exact phrase |
 | `folder:Projects after:2026-12-01` | A path containing Projects and a modification date on or after December 1, 2026 |
 
-Choose **Ask AI** to have GPT suggest search terms for your question. Onebox searches locally, sends matching passages to GPT for an answer and checks each quote against your notes. Click a citation to compare the answer with the original passage. Onebox excludes notes whose names or paths suggest passwords, keys or identification documents by default. To include one, right-click it and choose **Allow for Ask AI**.
+Choose **Ask AI** to have AI suggest search terms for your question. Onebox searches locally, sends matching passages to AI for an answer and checks each quote against your notes. Click a citation to compare the answer with the original passage. Onebox excludes notes whose names or paths suggest passwords, keys or identification documents by default. To include one, right-click it and choose **Allow for Ask AI**.
 
 ## Encrypted notes
 

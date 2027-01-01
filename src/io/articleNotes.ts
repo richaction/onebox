@@ -1,6 +1,6 @@
 import { articleNote, noteMarkdown, remoteImages, withImages } from '../core/articleNote'
 import type { Post, Source } from '../core/reader'
-import { flatQuestion } from '../core/reader'
+import { flatQuestion, isQuestion } from '../core/reader'
 import { t } from '../i18n'
 import { invoke } from './invoke'
 import { readerSource, readerStore } from './reader'
@@ -23,7 +23,7 @@ export async function saveArticle(post: Post, source: Source | undefined, root: 
     || (post.source.startsWith('x:') ? '' : await readerSource.article(post.url).then(page => page.html).catch(() => ''))
   const comments = await readerStore.comments(post.id).catch(() => null)
   const doc = articleNote(post, source, new Date(post.at).toLocaleDateString('sv'), t('Original'), html ? { url: post.url, html } : undefined,
-    comments ? { title: t('Comments'), comments } : undefined)
+    comments ? { title: isQuestion(post.url) ? t('Top answers') : t('Comments'), comments } : undefined)
   const path = await inbox.create(root, today(), name, noteMarkdown(doc))
   return { path, pictures: keepImages(path, doc) }
 }

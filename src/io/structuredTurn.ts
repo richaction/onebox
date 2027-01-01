@@ -37,7 +37,7 @@ export async function structuredTurn<T>(purpose: Exclude<Purpose, 'layout'>, tex
     const model = choice.value
     signal.throwIfAborted()
     unsubscribe = await ai.events(event => {
-      if (event.method === 'disconnected') return result.reject(new Error(t('GPT disconnected')))
+      if (event.method === 'disconnected') return result.reject(new Error(t('AI disconnected')))
       if (!('params' in event) || !('threadId' in event.params) || event.params.threadId !== thread) return
       if (event.method === 'turn/started') turn = event.params.turn.id
       if (event.method === 'item/step' && !signal.aborted) onStep?.(event.params.step)

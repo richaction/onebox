@@ -160,8 +160,8 @@ function session(source: Source, release: () => void) {
           return
         }
         const total = track.cues.length
-        progress(t('Translating with GPT…'))
-        await saveTrack(await translateTrack(track, signal, n => progress(t('GPT translation {0}/{1}', n, total), n / total), selected))
+        progress(t('Translating with AI…'))
+        await saveTrack(await translateTrack(track, signal, n => progress(t('AI translation {0}/{1}', n, total), n / total), selected))
       }
     } catch (e) {
       if (!signal.aborted) error = message(e)

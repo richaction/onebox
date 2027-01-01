@@ -207,7 +207,7 @@ export function mountPlugins(panel: HTMLElement) {
         content.append(line(t('Video subtitles'), 'plugin-heading'))
         if (info.whisper) renderPlugin('whisper', info.whisper, info.supported)
         renderPlugin('qwen', info.qwen, info.supported)
-        content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to GPT for bilingual subtitles.') : unsupported, 'plugin-note'))
+        content.append(line(info.supported ? t('Transcription runs locally and uses Whisper first when available. Only subtitle text is sent to AI for bilingual subtitles.') : unsupported, 'plugin-note'))
       } else if (!info.supported) {
         content.append(line(t('Local translation requires Apple silicon.'), 'plugin-note'))
       }

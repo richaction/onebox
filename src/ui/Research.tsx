@@ -284,7 +284,7 @@ export default function Research(props: {
           <Show when={status()}><div class="research-running" role="status">{status()}</div></Show>
           <Show when={error()}><p role="alert">{error()}</p></Show>
           <small>{project() ? t('Follow-ups revise the latest report. ') : ''}
-            {t('ChatGPT analyzes your question and sources. Reports are saved locally.')}
+            {t('AI analyzes your question and sources. Reports are saved locally.')}
           </small>
           <Show when={report()} keyed>{item =>
             <ResearchEvidence report={item} onExternal={props.onExternal} />

@@ -58,7 +58,7 @@ function Story(props: { item: XItem; rank: number; x: XBriefs; expanded: boolean
           }</For>
         </div>
         <div class="daily-meta">
-          <Show when={!props.item.original}><span>{t('Summarized by GPT')}</span></Show>
+          <Show when={!props.item.original}><span>{t('Summarized by AI')}</span></Show>
           <Rating posts={props.item.posts} x={props.x} />
         </div>
       </Show>

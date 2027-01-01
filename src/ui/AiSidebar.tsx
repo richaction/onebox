@@ -311,7 +311,7 @@ export default function AiSidebar(props: {
     const reason = aiFailure(error)
     if (reason === 'limited') return t('ChatGPT usage limit reached. Try again later.')
     if (reason === 'expired' || reason === 'offline') {
-      const message = reason === 'expired' ? t('ChatGPT sign-in expired. Sign in again.') : t('Codex disconnected. Try again.')
+      const message = reason === 'expired' ? t('ChatGPT sign-in expired. Sign in again.') : t('AI disconnected. Try again.')
       invalidateAccount(message)
       return message
     }
@@ -434,8 +434,8 @@ export default function AiSidebar(props: {
     if (disposed) return
     switch (event.method) {
       case 'disconnected':
-        if (job) complete(job, 'failed', t('Codex disconnected. Try again.'))
-        invalidateAccount(t('Codex disconnected. Try again.'))
+        if (job) complete(job, 'failed', t('AI disconnected. Try again.'))
+        invalidateAccount(t('AI disconnected. Try again.'))
         return
       case 'account/updated':
         void refreshAccount()

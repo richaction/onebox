@@ -246,7 +246,7 @@ it('subscribes to an X account by its address, and reads its posts from the publ
   // No tokens are spent on reading, and a summary is written once.
   const digests = () => start.mock.calls.filter(call => call[4]?.purpose === 'digest')
   expect(digests()).toHaveLength(0)
-  press('用 GPT 总结 6 条')
+  press('用 AI 总结 6 条')
   await vi.waitFor(() => expect(host.querySelectorAll('.x-post-summary')).toHaveLength(6))
   expect(Object.keys(JSON.parse(digests()[0][1]))).toEqual(['posts'])
   account('全部最新')
@@ -389,7 +389,7 @@ it('works without ChatGPT', async () => {
   await vi.waitFor(() => expect(host.textContent).toContain('Name strong'))
   account('Name strong')
   await vi.waitFor(() => expect(host.querySelector('article.x-post')).toBeTruthy())
-  press('用 GPT 总结')
+  press('用 AI 总结')
   await vi.waitFor(() => expect(host.textContent).toContain('ChatGPT 登录'))
   expect(start).not.toHaveBeenCalled()
 })
@@ -508,8 +508,7 @@ it('lists articles, and reads one with its structure where it is chosen', async 
   key('k')
   await vi.waitFor(() => expect(page().querySelector('.reader-prose h2')).toBeTruthy())
   expect(start).not.toHaveBeenCalled()
-  expect(host.querySelector('.reader-article-tools')!.textContent).not.toContain('GPT')
-  press('用 GPT 总结', page())
+  press('用 AI 总结', page())
   await vi.waitFor(() => expect(page().querySelector('.reader-summary')?.textContent).toContain('摘要'))
   expect(start).toHaveBeenCalledTimes(1)
   expect(article).toHaveBeenCalledTimes(3)
@@ -720,14 +719,14 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await new Promise(resolve => setTimeout(resolve, 50))
   expect(text().textContent).toBe('')
   expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载问题和回答…')
-  const tool = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-article-tools button, .reader-summarize')].find(button => button.textContent === label)
+  const tool = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-corner button')].find(button => button.textContent === label)
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
   // The answers count, not who wrote them.
   // Short as the question is, its answers can be summarized.
-  expect(tool('用 GPT 总结')?.disabled).toBe(false)
+  expect(tool('用 AI 总结')?.disabled).toBe(false)
   expect(tool('存为笔记')?.disabled).toBe(false)
   expect(host.querySelector('.reader-answers .reader-icon, .reader-comment-by, .reader-answers > h2, .reader-page > header p')).toBeNull()
   expect(host.querySelector('.reader-answers .reader-prose li')!.textContent).toBe('其一')
@@ -801,7 +800,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
   expect(reload().disabled).toBe(true)
   expect(button().getAttribute('aria-busy')).toBeNull()
   // Neither is of use before the answers are there.
-  expect([tool('用 GPT 总结')?.disabled, tool('存为笔记')?.disabled, tool('存为笔记')?.title]).toEqual([true, true, '回答加载完后可用'])
+  expect([tool('用 AI 总结')?.disabled, tool('存为笔记')?.disabled, tool('存为笔记')?.title]).toEqual([true, true, '回答加载完后可用'])
   arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
   await vi.waitFor(() => expect(reload().disabled).toBe(false))
@@ -870,7 +869,7 @@ it('saves an article as a note, opens it, and offers to save it again once it is
   await reader().subscribe('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-entry')).toBeTruthy())
   afterUiEvent(() => host.querySelector<HTMLElement>('.reader-entry')!.click())
-  const row = () => host.querySelector('.reader-article-tools')!
+  const row = () => host.querySelector('.reader-corner')!
   // The tools are there while an article is open, and none of them leads to the original.
   expect(row().textContent).not.toContain('原文')
   expect(host.querySelector('.reader-page a[href="https://blog.example/one"]')).toBeNull()

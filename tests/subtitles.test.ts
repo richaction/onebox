@@ -107,7 +107,7 @@ it('shows an indeterminate recognition bar, then advances with complete translat
     ] }))
     await vi.waitFor(() => expect(ai.start).toHaveBeenCalled())
     const cancel = card.querySelector('.video-cc-job button')
-    expect(bar()?.getAttribute('aria-label')).toContain('GPT')
+    expect(bar()?.getAttribute('aria-label')).toContain('AI')
     delta('{"lines":[{"id":1,"text":"日}')
     expect(bar()?.hasAttribute('value')).toBe(false)
     delta('历"},{"id":0,')

@@ -321,9 +321,9 @@ export function attachCaptions(card: HTMLElement, media: HTMLVideoElement, path:
       return
     }
     if (!next) {
-      button(t('Generate bilingual captions · GPT'), () => void job.start('bilingual')).title = t('Uses Whisper if installed, then Qwen. Only caption text goes to GPT.')
+      button(t('Generate bilingual captions · AI'), () => void job.start('bilingual')).title = t('Uses Whisper if installed, then Qwen. Only caption text goes to AI.')
     } else {
-      button(dual ? t('Retranslate with GPT') : t('Translate with GPT'), () => void job.start('translate')).title = t('Only caption text goes to GPT')
+      button(dual ? t('Retranslate with AI') : t('Translate with AI'), () => void job.start('translate')).title = t('Only caption text goes to AI')
       button(t('Export captions…'), () => void exportSubtitles(next, href).catch(e => note(String(e))))
     }
     button(t('Import SRT / VTT…'), () => picker.click())

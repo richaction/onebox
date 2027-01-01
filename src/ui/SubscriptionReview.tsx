@@ -21,7 +21,7 @@ function details(account: Source) {
   if (row?.state === 'scored') {
     parts.push(account.handle ? t('{0} posts in 7 days', number(row.posts ?? 0)) : t('{0} posts in 30 days', number(row.posts ?? 0)))
     if (account.handle) parts.push(t('typical engagement {0}', number(row.typical ?? 0)))
-    if (row.quality === undefined) parts.push(t('numbers only, not judged by GPT'))
+    if (row.quality === undefined) parts.push(t('numbers only, not judged by AI'))
     if (row.ads) parts.push(t('{0} ads', row.ads))
   } else if (row?.latest) parts.push(t('Last post on {0}', date.format(row.latest)))
   if (account.ignored) parts.push(t('not opened for a month, {0} unread', number(account.unread)))
@@ -109,7 +109,7 @@ function Review(props: { reader: Reader; open: (url: string) => void; close: () 
 /** Shows how the subscriptions did lately. The reader picks which ones to leave. */
 export function showSubscriptionReview(reader: Reader, open: (url: string) => void) {
   const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: t('Scores and clean-up'),
-    description: t('X accounts by the past seven days: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. Blogs and feeds by the past thirty: 70 quality, 20 regularity, 10 substance. You decide who stays.'),
+    description: t('X accounts by the past seven days: 45 quality judged by AI, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. Blogs and feeds by the past thirty: 70 quality, 20 regularity, 10 substance. You decide who stays.'),
     onClose: () => dialog.close() })
   footer.remove()
   const dispose = render(() => <Review reader={reader} open={open} close={() => dialog.close()} />, body)

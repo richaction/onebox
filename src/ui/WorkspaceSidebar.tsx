@@ -932,7 +932,7 @@ export default function WorkspaceSidebar(props: {
     if (view) return [
       { label: t('Standard list'), checked: !summaryMode(), run: () => chooseMode(false) },
       { label: t('AI summaries'), checked: summaryMode(), run: () => chooseMode(true),
-        detail: t('Send note excerpts to ChatGPT while idle.') },
+        detail: t('Send note excerpts to AI while idle.') },
     ]
     if (!entry) return [{ label: t('Add folder…'), run: addFolder }]
     const actions: ContextAction[] = []

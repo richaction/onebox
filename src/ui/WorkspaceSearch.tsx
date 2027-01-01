@@ -37,7 +37,7 @@ function Marked(props: { text: string; terms: SearchTerm[] }) {
 
 const AskHint = () => <>
   <header><strong>{t('Answers only from your notes')}</strong></header>
-  <p class="note-ask-hint">{t('Onebox finds related passages on this Mac, then sends only those to GPT. Every part of the answer links to the original text.')}</p>
+  <p class="note-ask-hint">{t('Onebox finds related passages on this Mac, then sends only those to AI. Every part of the answer links to the original text.')}</p>
 </>
 
 /** The notes behind an answer, with how many of their passages GPT reads. */
@@ -257,7 +257,7 @@ export default function WorkspaceSearch(props: {
               )}</For>
             </Show>
             <Show when={(state().answer?.sent ?? state().sent)?.length}>
-              <p class="note-search-label">{state().answer ? t('Sent to GPT') : t('Reading these notes')}</p>
+              <p class="note-search-label">{state().answer ? t('Sent to AI') : t('Reading these notes')}</p>
               <SentNotes sent={state().answer?.sent ?? state().sent ?? []} />
             </Show>
             <Show when={state().answer?.withheld}>{count => <p class="note-search-label">{t('{0} matching notes were not sent, because they are kept from the AI.', count())}</p>}</Show>
@@ -268,7 +268,7 @@ export default function WorkspaceSearch(props: {
             <div role="option" id={`note-search-${index()}`} data-row={index()} aria-selected={active() === index() ? 'true' : 'false'}
               class="note-search-row note-search-row-name note-search-ask"
               onMouseMove={() => { if (active() !== index()) setActive(index()) }} onClick={() => open(row)}>
-              <AskMark /><strong>{t('Ask AI: {0}', row.ask)}</strong><span>{t('Sends matching passages to GPT')}</span>
+              <AskMark /><strong>{t('Ask AI: {0}', row.ask)}</strong><span>{t('Sends matching passages to AI')}</span>
             </div>
           ) : <>
             <Show when={row.first && row.hit}>

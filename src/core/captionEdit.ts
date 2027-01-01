@@ -54,7 +54,7 @@ export function editCaption(
   }
   const translate = button(t('Retranslate line'), 'M2 5h13M8.5 2v3M12 5c-1 5-4 9-9 12M5 9c1 2 3 4 6 6M12 22l5-12 5 12M14 18h6')
   translate.hidden = !bilingual
-  translate.title = language === 'en' ? t('Send only this English line to GPT to update the Chinese draft') : t('Send only this Chinese line to GPT to update the English draft')
+  translate.title = language === 'en' ? t('Send only this English line to AI to update the Chinese draft') : t('Send only this Chinese line to AI to update the English draft')
   const cancel = button(t('Cancel'), 'M6 6l12 12M18 6 6 18')
   const submit = button(t('Save'), 'M4 12l5 5L20 6')
   submit.type = 'submit'
@@ -86,7 +86,7 @@ export function editCaption(
     }
     const task = translation = new AbortController()
     lock(true)
-    message.textContent = t('Translating with GPT…')
+    message.textContent = t('Translating with AI…')
     try {
       const target = language === 'zh' ? 'en' : 'zh'
       const result = await translateTrack({ language, cues: [{ ...cue, [language]: text(language) }] }, task.signal, () => {})

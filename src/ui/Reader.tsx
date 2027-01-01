@@ -1,5 +1,6 @@
 import { bindGalleryDrag } from './galleryDrag'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
+import type { JSX } from '@solidjs/web'
 import { arrange, moved, opening, readingTime, flatQuestion, isQuestion, isTopic, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
@@ -93,7 +94,7 @@ function Post(props: Notes & { source?: Source; reader: Reader; post: ReaderPost
           <Show when={post().data.likes}>{likes => <> · {t('{0} likes', number(likes()))}</>}</Show></span></div>
       <Show when={post().title}><h3><a href={post().url} onClick={link}>{post().title}</a></h3></Show>
       <Show when={post().summary} fallback={<Show when={props.busy}><div class="daily-expected" aria-label={t('Summarizing…')}><i /><i /></div></Show>}>{summary => <div class="x-post-summary">
-        <h4>{t('Summary by GPT')}</h4>
+        <h4>{t('Summary by AI')}</h4>
         <p><Rich text={summary().text} /></p>
         <Show when={summary().points?.length}><ul><For each={summary().points}>{point => <li><Rich text={point} /></li>}</For></ul></Show>
       </div>}</Show>
@@ -169,7 +170,7 @@ let offered = false
 const awaited = (reader: Reader, post: ReaderPost) => isQuestion(post.url) && reader.fetching().has(post.id) ? t('Available once the answers are here') : undefined
 
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
-function Article(props: { reader: Reader; post: ReaderPost; summarize: () => void; reload: () => void; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
+function Article(props: { reader: Reader; post: ReaderPost; summarize: () => void; reload: () => void; /** More to do with it, beside the summary. */ tools?: JSX.Element; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   const post = () => props.post
   let page!: HTMLDivElement
@@ -269,6 +270,14 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     return () => { current = false; clearTimeout(timer); clearTimeout(enough) }
   })
   return <article class="reader-page" data-post={post().id}>
+    {/* What can be done with the article. It stays in reach while the text goes by. */}
+    <div class="reader-corner">
+    <Show when={question() && issue() !== 'login' && issue() !== 'verify'}>
+      <button type="button" class="reader-tool" aria-busy={reading() ? 'true' : undefined} disabled={reading()} onClick={() => props.reload()}><Glyph name="refresh" /><span>{t('Reload answers')}</span></button></Show>
+    <Show when={!post().summary && !reader.summarizing().has(post().id) && (reader.needsSummary(post()) || post().text.length > 100 || (question() && (post().whole || reading())))}>
+      <button type="button" class="reader-tool reader-summarize" disabled={!!awaited(reader, post())} title={awaited(reader, post())} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with AI')}</span></button></Show>
+      {props.tools}
+    </div>
     <Show when={heads().length > 1 || progress() !== undefined}><aside class="reader-toc"><div>
       <Show when={heads().length > 1}><nav aria-label={t('Contents')}><For each={heads()}>{(head, index) =>
         <button type="button" data-level={head.level} aria-current={active() === index() ? 'true' : undefined} onClick={() => head.at.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}><i /><span>{head.text}</span></button>}</For></nav></Show>
@@ -282,12 +291,6 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
         <span title={moment.format(post().at)}><Glyph name="time" />{ago(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></span>
       </p></Show>
     </header>
-    <div class="reader-corner">
-    <Show when={question() && issue() !== 'login' && issue() !== 'verify'}>
-      <button type="button" class="reader-tool" aria-busy={reading() ? 'true' : undefined} disabled={reading()} onClick={() => props.reload()}><Glyph name="refresh" /><span>{t('Reload answers')}</span></button></Show>
-    <Show when={!post().summary && !reader.summarizing().has(post().id) && (reader.needsSummary(post()) || post().text.length > 100 || (question() && (post().whole || reading())))}>
-      <button type="button" class="reader-tool reader-summarize" disabled={!!awaited(reader, post())} title={awaited(reader, post())} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
-    </div>
     <Show when={post().summary || reader.summarizing().has(post().id)}><section class="reader-summary" aria-label={t('AI summary')}>
       <h2><Glyph name="spark" /><span>{t('AI summary')}</span></h2>
       <Show when={post().summary} fallback={<div class="daily-expected" role="status" aria-label={t('Summarizing…')}><i /><i /></div>}>{summary => <>
@@ -475,7 +478,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   }
   async function write(rows: readonly ReaderPost[], needed = true) {
     const result = await reader.summarize(needed ? rows.filter(reader.needsSummary) : rows)
-    if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('GPT could not write the summaries. Try again later.'))
+    if (result) setNotice(result === 'signedOut' ? t('Sign in with ChatGPT in the AI sidebar first') : result === 'closed' ? t('None of these articles could be read here.') : t('AI could not write the summaries. Try again later.'))
   }
   /** The width of the list beside the article that the window made room for. */
   const [kept, setKept] = createSignal<number>()
@@ -580,14 +583,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       </button>
       <strong>{t('Subscriptions')}</strong>
       <button type="button" class="reader-tool reader-subscribe" aria-pressed={adding() ? 'true' : 'false'} onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
-      <Show when={article()?.id} keyed>{id => {
-        const post = () => article() ?? posts().find(row => row.id === id)!
-        const wait = () => awaited(reader, post())
-        return <span class="reader-article-tools">
-          <Show when={props.save}><SaveNote icon wait={wait()} reader={reader} post={post()} source={names().get(post().source)} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show>
-          <Show when={post().data.comments}>{url => <button type="button" class="reader-tool" title={t('Discussion')} onClick={() => props.open(url())}><Glyph name="talk" /><span>{t('Discussion')}</span></button>}</Show>
-        </span>
-      }}</Show>
     </header>
     <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': (kept() ?? widths().entries) && `${kept() ?? widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
@@ -633,7 +628,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <Show when={current()}>{source => <Tools source={source()} />}</Show>
             <div class="reader-summaries">
               <Show when={waiting() || reader.summarizing().size}><button type="button" disabled={!!reader.summarizing().size} onClick={() => { setNotice(''); void write(posts()) }}>
-                {reader.summarizing().size ? t('Summarizing…') : t('Summarize {0} posts with GPT', Math.min(12, waiting()))}</button></Show>
+                {reader.summarizing().size ? t('Summarizing…') : t('Summarize {0} posts with AI', Math.min(12, waiting()))}</button></Show>
             </div>
             <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
             <For each={posts()} keyed={post => post.id}>{post => <Post reader={reader} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} source={names().get(post().source)} post={post()} author={chosen() ? undefined : names().get(post().source)} fresh={fresh().has(post().id)}
@@ -649,7 +644,9 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
-          <Article reader={reader} post={post()} summarize={() => { setNotice(''); void write([post()], false) }} reload={() => reread(post())} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
+          <Article reader={reader} post={post()} tools={<>
+            <Show when={props.save}><Show when={post().id} keyed>{_ => <SaveNote icon wait={awaited(reader, post())} reader={reader} post={post()} source={names().get(post().source)} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} />}</Show></Show>
+            <Show when={post().data.comments}>{url => <button type="button" class="reader-tool" title={t('Discussion')} onClick={() => props.open(url())}><Glyph name="talk" /><span>{t('Discussion')}</span></button>}</Show></>} summarize={() => { setNotice(''); void write([post()], false) }} reload={() => reread(post())} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
       </div>
     </div>
   </section>

@@ -406,19 +406,19 @@ export default function DailyNewsPanel(props: {
                       <Show when={metric[listing.feed](listing)}>{value => <span> · {value()}</span>}</Show>
                     </a>
                   }</For>
-                  <Show when={!story().analysis?.replies && story().analysis}>{analysis => <span>{t('Summarized by GPT from {0} answers', analysis().answers)}</span>}</Show>
+                  <Show when={!story().analysis?.replies && story().analysis}>{analysis => <span>{t('Summarized by AI from {0} answers', analysis().answers)}</span>}</Show>
                   <Show when={!story().analysis && row().feed !== 'x' && current()?.slot === news.editions()[0]?.slot && current()?.slot === newsSlot(Date.now())}>
                     <button type="button" class="daily-analyze" disabled={news.analysis.waiting(story())}
                       onClick={() => { setReading(undefined); news.analysis.request(story()) }}>{news.analysis.waiting(story()) ? t('Reading…') : t('Get top answers')}</button>
                   </Show>
                   <Show when={!story().analysis && story().digest}>{digest =>
-                    <span>{t('GPT summary')}
+                    <span>{t('AI summary')}
                       <Show when={digest().source}>{source =>
                         <> · <a href={source()} onClick={event => { event.preventDefault(); props.open(source()) }}>{t('View supporting source')} ↗</a></>
                       }</Show>
                     </span>
                   }</Show>
-                  <Show when={!story().digest && story().translation && foreign(row())}><span>{t('Translated by GPT')}</span></Show>
+                  <Show when={!story().digest && story().translation && foreign(row())}><span>{t('Translated by AI')}</span></Show>
                   <Show when={props.explore}>{explore =>
                     <button type="button" class="daily-explore" onClick={e => {
                       const card = e.currentTarget.closest('article')!

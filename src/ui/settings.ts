@@ -105,7 +105,7 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
     localStorage.setItem('onebox.theme', select.value)
   }
   const translation = selectSetting(t('Search translation'), t('Local translation runs offline. The first use offers to install the plugin.'), {
-    gpt: 'GPT', hymt: t('Local · HY-MT1.5'),
+    gpt: 'AI', hymt: t('Local · HY-MT1.5'),
   })
   translation.select.value = searchEngine()
   translation.select.onchange = () => localStorage.setItem(translationPreference, translation.select.value)
@@ -172,7 +172,7 @@ function account(panel: HTMLElement) {
         if (disposed) return
         if (event.method === 'disconnected') {
           cancel()
-          void refresh(t('Codex disconnected. Try again.'))
+          void refresh(t('AI disconnected. Try again.'))
         } else if (event.method === 'account/login/completed' && (!loginId || event.params.loginId === loginId)) {
           loginId = undefined
           clearTimeout(timer)
