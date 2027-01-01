@@ -1,5 +1,6 @@
 import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, featured, newsSlot, type Analysis, type Edition, type Reply, type Story } from '../core/dailyNews'
+import { bestAnswers } from '../core/answerRanking'
 import { invoke } from './invoke'
 import { sources, type Source } from './siteSearch'
 
@@ -67,23 +68,25 @@ export function topReplies(answers: Source[]): Reply[] {
   const votes = (item: Source) => item.metrics?.votes ?? 0
   return answers.filter(item => item.excerpt.length >= 4).sort((a, b) => votes(b) - votes(a))
     // Below the first few, an answer hardly anyone agreed with is not worth the place.
-    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, maximumReplies)
-    .map(item => {
-      const text = item.excerpt.replace(/\u200b/g, '').replace(/[^\S\n]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
-      return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href,
-        ...(votes(item) && { votes: votes(item) }) }
-    })
+    .filter((item, i) => i < 3 || votes(item) >= 10).slice(0, maximumReplies).map(replyOf)
+}
+function replyOf(item: Source): Reply {
+  const text = item.excerpt.replace(/\u200b/g, '').replace(/[^\S\n]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  const votes = item.metrics?.votes
+  return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href, ...(votes && { votes }) }
 }
 
 /**
- * One question the reader opened, read with their own sign-in: its description as it is laid out, and its top answers.
+ * One question the reader opened, read with their own sign-in: its description as it is laid out, and its best answers.
  * Zhihu turns visitors away, and would show them three answers at most. Fails with `site-login:zhihu` or `site-verify`
  * when the reader has to do something first. Visits stay a few seconds apart, so that Zhihu has no reason to ask.
  */
 export async function readQuestion(url: string): Promise<{ detail?: Page['detail']; replies: Reply[] }> {
   const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, pace.opened, true)
   const laidOut = new Map(items.map(item => [item.href, item]))
-  return { detail, replies: topReplies(sources('zhihu', items)).map(reply => {
+  const answers = sources('zhihu', items).filter(item => item.excerpt.length >= 4)
+    .map(item => ({ item, text: item.excerpt, votes: item.metrics?.votes ?? 0, at: item.publishedAt, pictures: Math.max(item.media?.length ?? 0, (laidOut.get(item.href)?.html?.match(/<figure/g) ?? []).length) }))
+  return { detail, replies: bestAnswers(answers, Date.now(), maximumReplies).map(({ item }) => replyOf(item)).map(reply => {
     const { html, avatar, publishedAt } = laidOut.get(reply.url) ?? {}
     return { ...reply, ...(html && { html }), ...(avatar && /^https:\/\/[\w-]+\.zhimg\.com\//.test(avatar) && { avatar }), ...(publishedAt && !Number.isNaN(Date.parse(publishedAt)) && { at: publishedAt }) }
   }) }

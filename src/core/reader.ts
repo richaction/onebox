@@ -191,7 +191,7 @@ export function flatQuestion({ url, text, whole }: Pick<Post, 'url' | 'text' | '
     .map(line => '<p>' + line.trim().split(/(https?:\/\/[\w\-./?=&%#~:+@!$,;*]*[\w\-/=&%#~+@*])/u)
       .map((part, i) => i % 2 ? `<a href="${escaped(part)}">${escaped(part)}</a>` : escaped(part)).join('') + '</p>').join('')
 }
-/** Answers to a question in the shape of comments, the most liked first. */
+/** Answers to a question in the shape of comments, in the order they were ranked. */
 export function answersOf(replies: readonly Reply[], read: number): Comments {
   const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   return { total: replies.length, read, layout: true, rows: replies.map((reply, i) => ({ number: i + 1, name: reply.author, avatar: reply.avatar, at: reply.at ?? '', likes: reply.votes ?? 0, url: reply.url,
