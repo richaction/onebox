@@ -42,6 +42,7 @@
   .zhihu-login .zhihu-method { margin-bottom: 4px; }
 }
 
+.reader-page > .sign-in-prompt { margin-top: 24px; }
 .sign-in-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
 .sign-in-prompt button { padding: 4px 10px; border: 1px solid var(--ob-border); border-radius: 6px; background: transparent; color: var(--ob-text); font: inherit; cursor: pointer; }
 .sign-in-prompt button:hover { background: var(--ob-bg-hover); }

@@ -1,4 +1,5 @@
 import { createComponent } from 'solid-js'
+import { siteSearch } from '../src/io/siteSearch'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
@@ -696,20 +697,49 @@ it('reads a question of the hot list from its own page, laid out and with its to
   expect(host.querySelector<HTMLAnchorElement>('.reader-page h1 a')!.href).toBe('https://www.zhihu.com/question/1')
   expect(host.querySelector('.reader-page > .reader-whole, .reader-comments button')).toBeNull()
   expect(article).not.toHaveBeenCalled()
-  // Another one is refused. That is said, and the next opening tries again.
-  visit.mockRejectedValueOnce(new Error('site-blocked'))
+  // Another one needs a sign-in. The window comes up by itself, this once.
+  const poll = vi.spyOn(siteSearch, 'poll').mockResolvedValue(null)
+  const start = vi.spyOn(siteSearch, 'start').mockResolvedValue(undefined)
+  const verify = vi.spyOn(siteSearch, 'verify').mockResolvedValue(undefined)
+  vi.spyOn(siteSearch, 'frame').mockResolvedValue(undefined)
+  const dialog = () => document.querySelector('.zhihu-login[open]')
+  visit.mockRejectedValueOnce(new Error('site-login:zhihu'))
   choose(1)
   expect(host.querySelector('.reader-comments')).toBeNull()
-  await vi.waitFor(() => expect(host.querySelector('.reader-end[role=status]')?.textContent).toContain('暂时不让访客读取'), 3000)
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('知乎需要登录才能查看回答'), 3000)
+  expect(start).toHaveBeenCalledWith('zhihu', '', expect.any(Object))
+  afterUiEvent(() => dialog()!.querySelector<HTMLButtonElement>('button')!.click())
+  await vi.waitFor(() => expect(dialog()).toBeNull())
+  // The window is gone a moment before the request for it has ended.
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const prompt = () => host.querySelector('.sign-in-prompt')
+  expect(prompt()!.textContent).toContain('登录知乎')
   // Then the plain description has to do.
   await vi.waitFor(() => expect(text().textContent).toBe('一 二'))
   expect(host.querySelector('.reader-loading')).toBeNull()
   expect(visit).toHaveBeenCalledTimes(3)
+  // The button signs in. Then Zhihu wants a check, which has a button of its own, and nothing pops up.
+  visit.mockRejectedValueOnce(new Error('site-verify'))
+  poll.mockResolvedValue('{"status":"connected"}')
+  afterUiEvent(() => prompt()!.querySelector('button')!.click())
+  await vi.waitFor(() => expect(prompt()?.textContent).toContain('去知乎验证'), 3000)
+  expect(dialog()).toBeNull()
+  expect(visit).toHaveBeenCalledTimes(4)
+  // Until that is done, other questions are not tried either.
+  choose(2)
+  await vi.waitFor(() => expect(prompt()?.textContent).toContain('去知乎验证'), 3000)
+  expect(visit).toHaveBeenCalledTimes(4)
+  afterUiEvent(() => prompt()!.querySelector('button')!.click())
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
+  expect(verify).toHaveBeenCalledWith('3', expect.any(Object))
+  expect(prompt()).toBeNull()
+  expect(visit).toHaveBeenCalledTimes(5)
+  visit.mockClear()
   // What was read stays, without another visit.
   choose(0)
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2))
   await new Promise(resolve => setTimeout(resolve, 900))
-  expect(visit).toHaveBeenCalledTimes(3)
+  expect(visit).not.toHaveBeenCalled()
   expect(host.querySelector('.reader-end[role=status]')).toBeNull()
   // Refreshing by hand reads the open question again, too, and shows that it does.
   let arrive!: (value: Awaited<ReturnType<typeof readerSource.question>>) => void
@@ -720,7 +750,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
   afterUiEvent(() => button().click())
   expect(button().getAttribute('aria-busy')).toBe('true')
   expect(host.querySelector('.reader-outcome')!.textContent).toBe('正在更新…')
-  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(4))
+  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(1))
   arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
   await vi.waitFor(() => expect(host.querySelector('.reader-outcome')!.textContent).toBe('新增 1 条'), 3000)

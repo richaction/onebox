@@ -55,7 +55,7 @@ it('joins headlines about one event with a single request, and reads that event 
   await vi.waitFor(() => expect(news.editions()[0]?.stories[0]?.analysis?.replies).toHaveLength(1))
   expect(news.editions()[0].stories).toHaveLength(1)
   expect(news.editions()[0].stories[0].listings).toHaveLength(2)
-  expect(read.mock.calls).toEqual([[link]])
+  expect(read.mock.calls).toEqual([[link, false]])
   // Nothing but the headlines goes to GPT, and only for this.
   expect(start).toHaveBeenCalledTimes(1)
   expect(start.mock.calls[0][4]).toEqual({ purpose: 'match' })

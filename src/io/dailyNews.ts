@@ -12,8 +12,7 @@ const retryDelay = 15 * 60000
 // Leave out the summaries that take longer than their retries.
 const longestWait = 45 * 60000
 
-const signedOutKey = 'onebox.zhihu-signed-out'
-export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }), forget: () => invoke<void>('forget_zhihu') }
+export const newsFeed = { load: (feed: Board) => invoke<string>('daily_news_feed', { feed }) }
 export type DailyNews = ReturnType<typeof createDailyNews>
 
 // One scheduler for the desktop window, independent of opening/closing Research.
@@ -163,16 +162,7 @@ export function createDailyNews() {
       void analysis.start(true)
     }
   }
-  /** Zhihu is read without an account now. What an earlier version signed in to is forgotten once. */
-  async function signOut() {
-    try {
-      if (localStorage.getItem(signedOutKey)) return
-      await newsFeed.forget()
-      localStorage.setItem(signedOutKey, '1')
-    } catch { /* Tried again at the next start. */ }
-  }
   onSettled(() => {
-    void signOut()
     const tick = () => {
       setClock(Date.now())
       void check().then(() => { if (!running) work() })

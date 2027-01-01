@@ -78,6 +78,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
   const visits = new Map<number, Promise<Comments>>()
+  // Zhihu wants to see a person first. Until then, no other question is tried.
   let refused = 0
   /** Reads the page of a question: the description as it is laid out, and the top answers. */
   function visitQuestion({ id, url }: Pick<Post, 'id' | 'url'>) {
@@ -87,9 +88,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       setFetching(ids => new Set([...ids, id]))
       flush()
       try {
-        const blocked = (error: unknown) => error instanceof Error && error.message === 'site-blocked'
-        // A page that did not load gets a second chance, a refusal does not.
-        const { detail, replies } = await readerSource.question(url).catch(error => { if (blocked(error)) { refused = Date.now(); throw error } return readerSource.question(url) })
+        const needed = (error: unknown) => error instanceof Error && /^site-/.test(error.message)
+        // A page that did not load gets a second chance, one that needs the reader does not.
+        const { detail, replies } = await readerSource.question(url).catch(error => { if (!needed(error)) return readerSource.question(url)
+          if (error.message === 'site-verify') refused = Date.now()
+          throw error
+        })
+        refused = 0
         const answers = answersOf(replies, Date.now())
         // A page without answers does not take back those that were there.
         const before = answers.rows.length ? null : await readerStore.comments(id).catch(() => null)
@@ -352,7 +357,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const known = await readerStore.comments(post.id).catch(() => null)
       // Somebody may have answered meanwhile where nobody had.
       if (post.whole && known?.layout && (known.rows.length || Date.now() - known.read < 30 * 60000)) return
-      if (Date.now() - refused < 2 * 60000) throw new Error('site-blocked')
+      if (Date.now() - refused < 30 * 60000) throw new Error('site-verify')
       return visitQuestion(post)
     },
     /** Throws a post away for good, or brings it back. */

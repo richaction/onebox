@@ -4,7 +4,7 @@ import { render } from '@solidjs/web'
 import { brief, compose, newsSlot, readFeed, regroup, storyTitle, type Edition } from '../src/core/dailyNews'
 import { ai } from '../src/io/ai'
 import { createDailyNews, newsFeed, type DailyNews } from '../src/io/dailyNews'
-import { pace, topicPages, topReplies } from '../src/io/newsAnalysis'
+import { pace, readQuestion, topicPages, topReplies } from '../src/io/newsAnalysis'
 import { newsKey } from '../src/io/newsArchive'
 import { t } from '../src/i18n'
 import DailyNewsPanel from '../src/ui/DailyNews'
@@ -20,6 +20,7 @@ const page = (items: unknown[]) => JSON.stringify({ status: 'ready', items })
 let dispose = () => {}
 let news: DailyNews
 pace.pause = 0
+pace.opened = 0
 
 function fixture(rows = readFeed('zhihu', JSON.stringify({ data: [{ title: '员工替公司贷款，债务该如何处理？', link: question }] }))) {
   vi.spyOn(Date, 'now').mockReturnValue(now)
@@ -63,7 +64,7 @@ it('shows the most liked answers word for word, under the title of the question'
   expect(host.querySelector('.daily-reply header')?.textContent).toContain(t('{0} upvotes', '300'))
   afterUiEvent(() => host.querySelector<HTMLElement>('.daily-toggle')!.click())
   expect(texts()).toEqual([answers[1].excerpt, answers[0].excerpt])
-  expect(read.mock.calls).toEqual([[question]])
+  expect(read.mock.calls).toEqual([[question, false]])
   expect(gpt).not.toHaveBeenCalled()
   const story = news.editions()[0].stories[0]
   expect(storyTitle({ ...story, digest: { title: 'GPT 改写的标题', summary: '改写', source: '' } }, story.listings[0])).toBe('员工替公司贷款，债务该如何处理？')
@@ -97,7 +98,7 @@ it('needs no page for search terms without a question, and reads one that joins 
   const { mount, host, read } = fixture([...term, ...asked])
   mount()
   await vi.waitFor(() => expect(news.editions()[0].stories.some(story => story.analysis)).toBe(true))
-  expect(read.mock.calls).toEqual([[question]])
+  expect(read.mock.calls).toEqual([[question, false]])
   expect(news.editions()[0].stories.find(story => story.listings[0].feed === 'zhihu_search')!.analysis).toBeNull()
   await vi.waitFor(() => expect(host.querySelectorAll('article')).toHaveLength(1))
   const joined = regroup(news.editions()[0], news.editions(), []).stories
@@ -108,16 +109,15 @@ it('needs no page for search terms without a question, and reads one that joins 
   expect(compose([...term, ...later], [edition], now).stories[0].analysis).toBeUndefined()
 })
 
-it('forgets the earlier sign-in to Zhihu once', async () => {
-  const { mount } = fixture()
-  localStorage.removeItem('onebox.zhihu-signed-out')
-  const forget = vi.spyOn(newsFeed, 'forget').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
-  for (let i = 0; i < 3; i++) {
-    mount()
-    await new Promise(resolve => setTimeout(resolve, 5))
-    dispose()
-  }
-  expect(forget).toHaveBeenCalledTimes(2)
+it('reads an opened question with the sign-in of the reader and says what is missing', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => answer(i + 1, '这是第几条回答的正文内容', (i + 1) * 100))
+  const read = vi.spyOn(topicPages, 'read').mockResolvedValue(page(many))
+  expect((await readQuestion(question + '?a=1')).replies.map(reply => reply.votes)).toEqual([1200, 1100, 1000, 900, 800])
+  expect(read.mock.calls).toEqual([[question, true]])
+  read.mockResolvedValue('{"status":"login"}')
+  await expect(readQuestion(question)).rejects.toThrow('site-login:zhihu')
+  read.mockResolvedValue('{"status":"blocked"}')
+  await expect(readQuestion(question)).rejects.toThrow('site-verify')
 })
 
 it('goes on after being turned away, shows how far it is and fills topics in place while they are read', async () => {

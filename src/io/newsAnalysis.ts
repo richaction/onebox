@@ -10,9 +10,9 @@ const maximumReplies = 5
 const replyLength = 4000
 const version = 4
 
-// Zhihu is read without an account, as any visitor sees it. Keep well below what a person would open.
-export const pace = { pause: 15000 }
-export const topicPages = { read: (url: string) => invoke<string | null>('zhihu_topic', { url }) }
+// The daily news reads Zhihu without an account, as any visitor sees it. Keep well below what a person would open.
+export const pace = { pause: 15000, opened: 3000 }
+export const topicPages = { read: (url: string, session = false) => invoke<string | null>('zhihu_topic', { url, session }) }
 
 // Kept across restarts and reloads, which would otherwise each begin with a visit of their own.
 const visitKey = 'onebox.daily-news.zhihu-visit'
@@ -23,14 +23,16 @@ let caution = 1
 const pause = () => pace.pause * caution
 
 type Page = { items: (Source & { html?: string; avatar?: string })[]; detail?: { html: string; text: string } }
-async function visitPage(url: string, signal: AbortSignal, gap = pause()): Promise<Page> {
+async function visitPage(url: string, signal: AbortSignal, gap = pause(), session = false): Promise<Page> {
   const wait = Math.min(gap, lastVisit() + gap - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
-  const raw = await topicPages.read(url).finally(visited)
+  const raw = await topicPages.read(url, session).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
   if (page?.status === 'empty') return { items: [], detail: page.detail }
+  if (session && page?.status === 'login') throw new Error('site-login:zhihu')
+  if (session && page?.status === 'blocked') throw new Error('site-verify')
   // Zhihu turns visitors away for a while. More requests would not help.
   if (page?.status === 'blocked' || page?.status === 'login') {
     caution = 2
@@ -73,9 +75,13 @@ export function topReplies(answers: Source[]): Reply[] {
     })
 }
 
-/** One question the reader opened: its description as it is laid out, and its top answers. Nobody clicks through many of them, so the wait is short. */
+/**
+ * One question the reader opened, read with their own sign-in: its description as it is laid out, and its top answers.
+ * Zhihu turns visitors away, and would show them three answers at most. Fails with `site-login:zhihu` or `site-verify`
+ * when the reader has to do something first. Visits stay a few seconds apart, so that Zhihu has no reason to ask.
+ */
 export async function readQuestion(url: string): Promise<{ detail?: Page['detail']; replies: Reply[] }> {
-  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, 1000 * caution)
+  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, pace.opened, true)
   const laidOut = new Map(items.map(item => [item.href, item]))
   return { detail, replies: topReplies(sources('zhihu', items)).map(reply => {
     const { html, avatar, publishedAt } = laidOut.get(reply.url) ?? {}

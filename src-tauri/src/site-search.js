@@ -1,5 +1,5 @@
 // Run only inside the dedicated search view. Return plain text, preview references and permalinks,
-// never input values, authentication data or third-party frames. Only for a question that is read as a visitor (`whole`),
+// never input values, authentication data or third-party frames. Only for a question that is read on its own (`whole`),
 // the HTML of its description and answers comes along, which web_page.rs reduces to its structure.
 (() => {
   const x = location.origin === 'https://x.com'

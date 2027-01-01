@@ -12,7 +12,7 @@ import { askText, confirmUnsubscribe } from './readerDialogs'
 import PanelDivider from './PanelDivider'
 import { pictureShape, sawPicture } from './pictureShape'
 import { Rich } from './RichText'
-import { SignInPrompt, signInSite } from './SiteLogin'
+import { signIn, SignInPrompt, signInSite } from './SiteLogin'
 import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
 import './dailyNews.css'
 import './reader.css'
@@ -196,6 +196,8 @@ function Answers(props: { comments: Comments; label: string; question?: boolean;
 
 /** Requests to read a question again that were met. */
 const met = new WeakSet<object>()
+/** The sign-in window for Zhihu comes up by itself once. After that there is the button. */
+let offered = false
 
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
 function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
@@ -268,25 +270,33 @@ function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number
     return () => { current = false }
   })
   createEffect(() => comments(), () => { if (untrack(question)) outline() })
-  const [issue, setIssue] = createSignal('')
+  const [issue, setIssue] = createSignal<'' | 'login' | 'verify' | 'failed'>('')
+  // Set once the reader has signed in, or passed the check, to read the question after all.
+  const [cleared, setCleared] = createSignal({ id: 0, count: 0 })
+  const clear = (id: number) => setCleared(last => ({ id, count: last.count + 1 }))
   // Whoever goes through the list quickly does not visit every question.
-  const visit = createMemo(() => `${post().id} ${props.again?.id === post().id ? props.again.count : 0}`)
+  const visit = createMemo(() => `${post().id} ${props.again?.id === post().id ? props.again.count : 0} ${cleared().id === post().id ? cleared().count : 0}`)
   createEffect(() => visit(), () => {
     setIssue('')
     const again = untrack(() => props.again)
     const { id } = untrack(post)
     if (!untrack(question)) return
     let current = true
-    const wanted = !!again && again.id === id && !met.has(again)
-    if (wanted) met.add(again)
+    const wanted = [again, untrack(cleared)].filter(request => request?.id === id && !met.has(request))
+    for (const request of wanted) met.add(request!)
     const settle = () => { if (current) setSettled(id) }
     const enough = setTimeout(settle, 10000)
     const timer = setTimeout(() => {
-      reader.question(untrack(post), wanted).then(found => { if (current && found) setComments(found); settle() }, error => {
+      reader.question(untrack(post), wanted.length > 0).then(found => { if (current && found) setComments(found); settle() }, error => {
         settle()
-        if (current) setIssue(error instanceof Error && error.message === 'site-blocked' ? t('Zhihu does not let visitors read just now. The answers appear here when you open this again later.') : t('The answers could not be read. They appear here when you open this again.'))
+        if (!current) return
+        const login = signInSite(error) === 'zhihu'
+        setIssue(login ? 'login' : error instanceof Error && error.message === 'site-verify' ? 'verify' : 'failed')
+        if (!login || offered) return
+        offered = true
+        void signIn('zhihu', { reason: t('Zhihu only shows answers after sign-in.') }).then(ok => { if (ok) clear(id) })
       })
-    }, wanted ? 0 : 250)
+    }, wanted.length ? 0 : 250)
     return () => { current = false; clearTimeout(timer); clearTimeout(enough) }
   })
   return <article class="reader-page" data-post={post().id}>
@@ -316,7 +326,9 @@ function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
       <button type="button" onClick={() => void reader.readWhole(post())}>{t('Try again')}</button></p></Show>
-    <Show when={issue()}><p class="reader-end" role="status">{issue()}</p></Show>
+    <Show when={issue() === 'failed'}><p class="reader-end" role="status">{t('The answers could not be read. They appear here when you open this again.')}</p></Show>
+    <Show when={issue() === 'login'}><SignInPrompt site="zhihu" reason={t('Zhihu only shows answers after sign-in. Sign in once, and the top answers appear here.')} onDone={() => clear(post().id)} /></Show>
+    <Show when={issue() === 'verify'}><SignInPrompt site="zhihu" verify={/\/question\/(\d+)/.exec(post().url)?.[1]} reason={t('Zhihu wants to check that you are a person. The answers appear here afterwards.')} action={t('Verify on Zhihu')} onDone={() => clear(post().id)} /></Show>
     <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
     <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>

@@ -7,7 +7,7 @@ import { siteSearch, type Site } from '../io/siteSearch'
 import './siteLogin.css'
 
 // `verify` is a Zhihu question that a signed-in reader was refused.
-type Options = { cancelLabel?: string; verify?: string }
+type Options = { cancelLabel?: string; verify?: string; reason?: string }
 type Attempt = { site: Site; query: string; finish: (ok: boolean) => void }
 
 // The native sign-in view shares the website store with both search entry points.
@@ -34,7 +34,7 @@ export function createSiteLogin() {
   })
   onCleanup(() => current?.finish(false))
   const Login = (props: Options) => <Show when={attempt()} keyed>
-    {request => <SiteLogin {...request} cancelLabel={props.cancelLabel} verify={props.verify} />}
+    {request => <SiteLogin {...request} cancelLabel={props.cancelLabel} verify={props.verify} reason={props.reason} />}
   </Show>
   return { connect, Login }
 }
@@ -139,6 +139,7 @@ function SiteLogin(props: Attempt & Options) {
     <Show when={zhihu && !full()}>
       <div class="zhihu-instructions">
         <strong>{t('Scan with Zhihu')}</strong>
+        <Show when={props.reason}><span>{props.reason}</span></Show>
         <span>{t('This window closes after sign-in.')}</span>
       </div>
     </Show>

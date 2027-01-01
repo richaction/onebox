@@ -35,7 +35,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
 
-Add **Zhihu Hot** to Subscriptions and pick a question to read top answers available to visitors. Import or export your feed list with OPML. Each computer fetches the articles separately.
+Add **Zhihu Hot** to Subscriptions and pick a question to read up to five top answers. Zhihu only shows answers after sign-in, so Onebox asks you to sign in when you first open a question. Import or export your feed list with OPML. Each computer fetches the articles separately.
 
 You can specify your own RSSHub server. Operators of public servers can see which routes you request.
 
