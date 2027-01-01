@@ -3342,6 +3342,13 @@ code::highlight(onebox-code-deletion) { color: var(--ob-code-deletion); }
 .editor-ai-place { position: relative; z-index: 1; height: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .editor-ai-place::before { content: ''; position: absolute; inset: -1px 0 auto; height: 2px; border-radius: 1px; background: var(--ob-accent); }
 .editor-ai-place > span { position: absolute; inset: -8px 0 auto auto; padding-inline-start: 8px; font-size: 11px; line-height: 16px; color: var(--ob-accent); background: var(--ob-bg); }
+/* While the AI works, the line breathes, and the passage it works on cannot be changed. */
+.editor-ai-place[data-working]::before { animation: editor-ai-working 1.1s ease-in-out infinite alternate; }
+@keyframes editor-ai-working { from { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .editor-ai-place[data-working]::before { animation: none; } }
+.editor-ai-live + .editor-ai-place[data-working] { margin-block: 12px; }
+.editor-ai-locked { cursor: default; }
+.editor-ai-locked:not([data-empty]) { border-radius: 3px; background: color-mix(in srgb, var(--ob-accent) 7%, transparent); }
 .editor-ai-removed { color: var(--ob-text-faint); text-decoration: line-through; }
 .editor-ai-added {
   color: var(--ob-accent);

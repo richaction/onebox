@@ -7,7 +7,7 @@ import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorProps, EditorView } from '@tiptap/pm/view'
 import { isRelativeResource, mediaLinkSelector } from './attachmentLinks'
 import { isClickFromRelease, isReorderedPointerRelease, OWN_INPUT_ATTRIBUTE, reachesDragThreshold } from './buttonClickTolerance'
-import { aiDocumentPlugin, aiInlineSourcePlugin, aiSelectionPlugin } from './aiDocument'
+import { aiDocumentPlugin, aiInlineSourcePlugin, aiSelectionPlugin, aiWorkPlugin } from './aiDocument'
 import { imageRangeSelectionPlugin, isBlockSelection } from './blockSelection'
 import { HeadingShortcuts, MarkdownTaskInput, slashHintPlugin, ViewportGroupEditing } from './blockCommands'
 import { createBlockPresentation, keepTableCaretVisible } from './blockPresentation'
@@ -189,6 +189,7 @@ export function createEditor(opts: {
         aiDocumentPlugin(),
         aiInlineSourcePlugin(),
         aiSelectionPlugin(),
+        aiWorkPlugin(),
         browserSourcePlugin(),
         documentFindPlugin(),
         headingSectionsPlugin(),

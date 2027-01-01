@@ -7,7 +7,7 @@ import { resolveSavedReasoningEffort, saveFast, savedFast, serviceTier } from '.
 import {
   aiCaretPlaced, applyAiRevision, captureAiInsertion, captureAiReference, clearAiAnchors, clearAiRevisionPreview,
   hasAiRevisionPreview, jumpToAiReference, keepAiSelection, selectedAiText, showAiDifferences, showAiRevisionPreview, undoAiRevision,
-  aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream,
+  aiDocumentPassage, captureAiDocument, leaveAiPlaces, releaseAiDocument, returnAiPlaces, showAiStream, showAiWork,
   type AiDocument, type AiPlaces, type AiReference, type AiRevision, type AiRevisionMethod, type AiUndo,
 } from '../core/aiDocument'
 import { aiFailure } from '../io/aiSession'
@@ -61,6 +61,8 @@ type Job = {
   latest?: string
   /** The passage the text being written is about, or null when it cannot be found. */
   target?: AiReference | null
+  /** The answer takes the place of that passage. */
+  rewrites?: boolean
   drawn?: number
   /** Sends a further request with the same model and settings. */
   start?: (input: string) => Promise<string>
@@ -347,6 +349,7 @@ export default function AiSidebar(props: {
     if (!message) return
     const { references } = message.request
     clearAiRevisionPreview(current.editor, previewOwner)
+    showAiWork(current.editor, null)
     if (current.resumed) setNotice('')
     const { answer, revision } = status === 'done'
       ? decodeAiAnswer(current.final ?? written(current), references.length)
@@ -362,6 +365,16 @@ export default function AiSidebar(props: {
     // Where the next answer goes, for whoever stays in the sidebar.
     queueMicrotask(() => { if (!disposed && panel?.contains(document.activeElement)) showPlace() })
     scrollLatest()
+  }
+
+  /** Shows in the document what the AI works on, and keeps others from changing just that. */
+  function showWork(current: Job, editor: Editor, request = messages[current.index].request) {
+    const passages = request.references.filter(item => item.anchor !== undefined && !item.page)
+    // Beside passages, and in a document without a caret, only the AI knows where its text goes.
+    const open = request.references.every(item => item.external) && (!request.document || !!request.document.cursor)
+    const locked = passages.map(item => item.anchor!)
+    if (current.rewrites && current.target?.anchor !== undefined) locked.push(current.target.anchor)
+    showAiWork(editor, { locked, ...(open && { insertion: request.insertion }) })
   }
 
   /** Puts a finished answer into the document. */
@@ -389,6 +402,10 @@ export default function AiSidebar(props: {
       current.target = revision.blocks ? request.document && aiDocumentPassage(editor, request.document, revision.blocks.from, revision.blocks.to)
         : request.references[(revision.reference ?? 0) - 1]
       current.target ??= null
+      if (current.target && revision.placement === 'replace') {
+        current.rewrites = true
+        showWork(current, editor)
+      }
     }
     if (!current.target && (revision.blocks || revision.reference !== null)) return
     showAiStream(editor, previewOwner, revision.markdown, revision.placement, current.target ?? undefined, request.insertion)
@@ -570,6 +587,7 @@ export default function AiSidebar(props: {
     const effort = selectedEffort() ?? model.defaultReasoningEffort
     const current: Job = { index, editor, items: new Map() }
     job = current
+    showWork(current, editor, request)
     setWorking(true)
     setStopping(false)
     setNotice('')
@@ -876,6 +894,7 @@ export default function AiSidebar(props: {
     places ??= props.history.places
     props.history.places = undefined
     if (places) { returnAiPlaces(editor, places); places = undefined }
+    if (job?.editor === editor) showWork(job, editor)
     let timer: ReturnType<typeof setTimeout> | undefined
     const deliver = () => {
       const index = untrack(() => messages.findIndex((message) => message.unwritten))

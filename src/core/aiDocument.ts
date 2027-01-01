@@ -56,16 +56,82 @@ export function aiSelectionPlugin() {
         if (!shown || doc.attrs.gallery) return null
         if (!selection.empty) return DecorationSet.create(doc, [Decoration.inline(selection.from, selection.to, { class: 'editor-ai-selection' })])
         if (!placed) return null
-        return DecorationSet.create(doc, [Decoration.widget(afterBlock(state, selection.to), view => {
-          const line = view.dom.ownerDocument.createElement('div')
-          line.className = 'editor-ai-place'
-          line.contentEditable = 'false'
-          line.appendChild(view.dom.ownerDocument.createElement('span')).textContent = t('The answer goes here')
-          return line
-        }, { side: -1, ignoreSelection: true, key: 'ai-place' })])
+        return DecorationSet.create(doc, [placeLine(afterBlock(state, selection.to), t('The answer goes here'))])
       },
     },
   })
+}
+
+/** A line that shows where text of the AI goes. `working` while it is on its way. */
+function placeLine(pos: number, label: string, working = false) {
+  return Decoration.widget(pos, view => {
+    const line = view.dom.ownerDocument.createElement('div')
+    line.className = 'editor-ai-place'
+    if (working) line.dataset.working = ''
+    line.contentEditable = 'false'
+    line.appendChild(view.dom.ownerDocument.createElement('span')).textContent = label
+    return line
+    // Below the text that has been written so far, which is drawn at the same position.
+  }, { side: working ? 0 : -1, ignoreSelection: true, key: working ? 'ai-place-working' : 'ai-place' })
+}
+
+/** What the AI is working on. `insertion` is left out while only the AI knows where its text goes. */
+export type AiWork = { insertion?: number; locked: readonly number[] }
+const work = new PluginKey<AiWork | null>('onebox-ai-work')
+
+/** The passages nobody may change meanwhile: those being rewritten, and the empty line that the answer fills. */
+function lockedRanges(state: EditorState) {
+  const current = work.getState(state)
+  if (!current) return []
+  const ranges = current.locked.flatMap(id => resolveAnchor(state, id) ?? [])
+  const place = resolveAnchor(state, current.insertion)
+  const line = place && lineToFill(state, place.to, undefined)
+  if (line) ranges.push({ from: place.to - line.nodeSize, to: place.to, original: state.doc.slice(place.to - line.nodeSize, place.to) })
+  return ranges
+}
+
+/** Shows where the AI writes from the request to the last word, and keeps that place as it is. Everything else can be edited. */
+export function aiWorkPlugin() {
+  return new Plugin<AiWork | null>({
+    key: work,
+    state: {
+      init: () => null,
+      apply(tr, previous) {
+        const next = tr.getMeta(work) as AiWork | null | undefined
+        return next === undefined ? previous : next
+      },
+    },
+    filterTransaction(tr, state) {
+      // Changes that Onebox makes by itself cannot be undone by the reader, and are marked as such.
+      if (!tr.docChanged || tr.getMeta('addToHistory') === false) return true
+      return lockedRanges(state).every(({ from, to, original }) => {
+        const start = tr.mapping.mapResult(from, 1)
+        const end = tr.mapping.mapResult(to, -1)
+        return !start.deletedAcross && !end.deletedAcross && start.pos < end.pos && tr.doc.slice(start.pos, end.pos).eq(original)
+      })
+    },
+    props: {
+      decorations(state) {
+        const current = this.getState(state)
+        if (!current || state.doc.attrs.gallery) return null
+        const decorations = lockedRanges(state).map(({ from, to }) => {
+          const whole = state.doc.resolve(from).nodeAfter
+          return whole && !whole.isText && whole.nodeSize === to - from
+            ? Decoration.node(from, to, { class: 'editor-ai-locked', contenteditable: 'false', ...(!whole.content.size && whole.isTextblock && { 'data-empty': '' }) })
+            : Decoration.inline(from, to, { class: 'editor-ai-locked' })
+        })
+        const place = resolveAnchor(state, current.insertion)
+        // The text being written has a line of its own.
+        if (place && !inlineSource.getState(state)?.draft?.live) decorations.push(placeLine(place.to, t('The AI writes here'), true))
+        return DecorationSet.create(state.doc, decorations)
+      },
+    },
+  })
+}
+
+export function showAiWork(editor: Editor, current: AiWork | null) {
+  if (editor.isDestroyed || work.getState(editor.state) === current) return
+  editor.view.dispatch(editor.state.tr.setMeta(work, current).setMeta('addToHistory', false))
 }
 
 export function keepAiSelection(editor: Editor, kept: boolean) {
@@ -590,6 +656,7 @@ function draftDecorations(state: EditorState, draft: DraftPreview, decide?: (acc
       body.append(DOMSerializer.fromSchema(view.state.schema).serializeFragment(live, { document }))
       return body
     }, { side: -1, ignoreSelection: true, key: `ai-draft-${draft.id}` }))
+    decorations.push(placeLine(pos, t('The AI is writing…'), true))
     return DecorationSet.create(state.doc, decorations)
   }
   if (decide) decorations.push(decision(pos, decide))

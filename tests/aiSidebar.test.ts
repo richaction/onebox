@@ -723,7 +723,10 @@ describe('without a selection', () => {
     expect(text()).toBe('第一段\n\n第二段\n\n第三段')
     const asked = await ask('补充一句')
     expect(asked.cursor).toBe(1)
-    expect(line()).toBeNull()
+    // It stays until the answer is there.
+    expect(page.querySelectorAll('.editor-ai-place')).toHaveLength(1)
+    expect(line()!.textContent).toBe('AI 会写在这里')
+    expect(line()!.previousElementSibling!.textContent).toContain('第一段')
     // The place is kept while the reader goes on writing elsewhere.
     editor.view.dispatch(editor.state.tr.insertText('新', at))
     reply('加了', { markdown: '补充', reference: null, blocks: null, placement: 'below' })
@@ -749,6 +752,40 @@ describe('without a selection', () => {
     await ask('再写')
     reply('写了', { markdown: '更多', reference: null, blocks: null, placement: 'below' })
     expect(text()).toBe('第一段\n\n## 新\n\n内容\n\n更多\n\n第二段')
+  })
+
+  it('marks its place from the start, and keeps only that as it is', async () => {
+    const { host, page, handle, ask, reply, text } = await open('')
+    const { editor } = handle
+    const type = (word: string, at: number) => editor.view.dispatch(editor.state.tr.insertText(word, at))
+    const place = () => page.querySelector('.editor-ai-place')?.textContent
+    await ask('写一段')
+    expect(place()).toBe('AI 会写在这里')
+    // The empty line is the one the answer fills.
+    type('挡路', 1)
+    editor.commands.splitBlock()
+    expect(editor.state.doc.childCount).toBe(1)
+    expect(text()).toBe('')
+    expect(page.querySelector('.editor-ai-locked')!.getAttribute('contenteditable')).toBe('false')
+    reply('写了', { markdown: '第一段\n\n第二段', reference: null, blocks: null, placement: 'below' })
+    expect(text()).toBe('第一段\n\n第二段')
+    expect(page.querySelector('.editor-ai-locked, [data-working]')).toBeNull()
+    type('新', 1)
+    expect(text()).toBe('新第一段\n\n第二段')
+    // A passage that was sent along cannot be changed or removed. The rest can.
+    editor.commands.setTextSelection({ from: 1, to: 4 })
+    await vi.waitFor(() => expect(host.querySelector('.ai-reference')).not.toBeNull())
+    await ask('改写')
+    expect(page.querySelector('.editor-ai-locked')!.textContent).toBe('新第一')
+    type('坏', 2)
+    editor.commands.undo()
+    editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.firstChild!.nodeSize))
+    expect(text()).toBe('新第一段\n\n第二段')
+    type('后', 5)
+    type('前', 1)
+    expect(text()).toBe('前新第一段后\n\n第二段')
+    reply('改了', { markdown: '改好', reference: 1, placement: 'replace' })
+    expect(text()).toBe('前改好段后\n\n第二段')
   })
 
   it('writes at the end when the caret was never put anywhere and the answer names no place', async () => {
@@ -955,6 +992,8 @@ describe('while the answer is being written', () => {
     await vi.waitFor(() => expect(page.querySelector('.editor-ai-live h2')?.textContent).toBe('小标题'))
     expect(page.querySelector('.editor-ai-live')!.previousElementSibling?.textContent).toBe('第一段')
     expect(text()).toBe('第一段\n\n第二段')
+    expect(page.querySelector('.editor-ai-live')!.nextElementSibling?.textContent).toBe('AI 正在写…')
+    expect(page.querySelectorAll('.editor-ai-place')).toHaveLength(1)
     complete(whole)
     expect(page.querySelector('.editor-ai-live')).toBeNull()
     expect(text()).toBe('第一段\n\n## 小标题\n\n很**重要**\n\n第二段')
