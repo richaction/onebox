@@ -299,6 +299,7 @@ body {
 }
 
 .workspace-tree {
+  --workspace-row-height: 20px;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -326,19 +327,17 @@ body {
 }
 
 .workspace-rows {
+  --workspace-indent: calc(var(--workspace-depth) * 15px);
+  --workspace-icon-start: calc(var(--workspace-indent) + 16px);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.workspace-rows .workspace-rows {
-  margin-inline-start: 18px;
-  border-inline-start: 1px solid var(--ob-table-border);
-}
-
 .workspace-row {
   display: flex;
   align-items: center;
+  block-size: var(--workspace-row-height);
   border-radius: 5px;
   -webkit-user-select: none;
   user-select: none;
@@ -387,24 +386,21 @@ body {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  padding: 5px 3px 5px 0;
+  padding: 0 3px 0 var(--workspace-icon-start);
   font-size: 13px;
+  line-height: 18px;
   text-align: start;
 }
 
-/* Center the 10px chevron on the same axis as a 16px file icon.
-   With the gap it takes one level of indentation (18px + the guide). */
+/* Folders use the disclosure column. Files leave it empty. */
 .workspace-chevron {
   position: relative;
-  margin-inline-start: 3px;
+  margin-inline-start: -15px;
   inline-size: 10px;
   flex: 0 0 10px;
   color: var(--ob-text-secondary);
-  font-size: 16px;
-  line-height: 1;
-  text-align: center;
   transition: transform 100ms ease;
 }
 
@@ -513,10 +509,15 @@ body {
   opacity: 0.45;
 }
 
-.workspace-empty {
+.workspace .workspace-empty {
   display: block;
-  padding: 4px 10px;
+  padding: 0 0 0 calc(var(--workspace-icon-start) + 21px);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
+  line-height: var(--workspace-row-height);
   color: var(--ob-text-secondary);
 }
 
@@ -563,8 +564,8 @@ body {
 .workspace-create-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 5px 2px 19px;
+  gap: 5px;
+  padding: 0 5px 0 var(--workspace-icon-start);
   font-size: 13px;
 }
 
@@ -572,8 +573,9 @@ body {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: 26px;
-  padding: 2px 5px;
+  height: var(--workspace-row-height);
+  padding: 0 3px;
+  margin-inline-start: -3px;
   appearance: none;
   border: 0;
   border-radius: 5px;

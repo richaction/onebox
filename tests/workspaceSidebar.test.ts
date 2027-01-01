@@ -361,7 +361,7 @@ it('keeps the sidebar steady on open and remembers contextual placement after re
   }
 })
 
-it.each([['near the top', 37, true], ['near the bottom', 59, true], ['without a final pointermove', 48, false]] as const)(
+it.each([['near the top', 22, true], ['near the bottom', 38, true], ['without a final pointermove', 30, false]] as const)(
   'moves a file into a folder on the first drag %s', (_, y, withMove) => {
     const file = { path: '/work/note.md', name: 'note.md', directory: false, markdown: true }
     const folder = { path: '/work/docs', name: 'docs', directory: true, markdown: false }
@@ -375,17 +375,17 @@ it.each([['near the top', 37, true], ['near the bottom', 59, true], ['without a 
     }), host)
     const source = host.querySelector<HTMLElement>('[data-workspace-entry="/work/note.md"]')!
     const target = host.querySelector<HTMLElement>('[data-workspace-entry="/work/docs"]')!
-    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 32))
-    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 32, 200, 32))
+    vi.spyOn(source, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 200, 20))
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 20, 200, 20))
     const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(target.querySelector('.workspace-entry-name'))
     const send = (type: string, clientY: number) => afterUiEvent(() => source.querySelector('button')!.dispatchEvent(
       new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX: 50, clientY,
         button: 0, buttons: type === 'pointerup' ? 0 : 1 })))
     try {
-      send('pointerdown', 30)
-      send('pointerup', 33)
+      send('pointerdown', 18)
+      send('pointerup', 21)
       expect(onMove).not.toHaveBeenCalled()
-      send('pointerdown', 16)
+      send('pointerdown', 10)
       if (withMove) {
         send('pointermove', y)
         expect(target.classList.contains('workspace-drop-target')).toBe(true)

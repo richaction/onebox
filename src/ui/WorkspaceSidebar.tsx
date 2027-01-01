@@ -1083,7 +1083,7 @@ export default function WorkspaceSidebar(props: {
     const y = event.clientY - row.top
     // Reserve just the edges for sorting. Root rows have no sibling sort
     // positions when dragging a file, so the whole row accepts it.
-    const sortEdge = 3
+    const sortEdge = Math.min(3, row.height * 0.1)
     if (folder && (!anchor || isRoot(anchor) || (y >= sortEdge && y <= row.height - sortEdge))) {
       if (canMoveTo(entry, folder)) return { folder, anchor: folder, edge: 'inside' }
       return
@@ -1197,10 +1197,11 @@ export default function WorkspaceSidebar(props: {
     )
   }
 
-  const Rows = (rows: { path: string; linkedRoots?: boolean }) => {
+  const Rows = (rows: { path: string; depth: number; linkedRoots?: boolean }) => {
     const entries = createMemo(() => rows.linkedRoots ? orderedRoots() : orderedEntries(rows.path))
     const draft = () => !rows.linkedRoots && creation()?.folder === rows.path ? creation() : undefined
     return <ul class={['workspace-rows', { 'workspace-linked-roots': rows.linkedRoots }]}
+      style={{ '--workspace-depth': rows.depth }}
       data-workspace-folder={rows.linkedRoots ? undefined : rows.path}>
       <Show when={draft()} keyed>
         {(draft) => <CreateRow draft={draft} />}
@@ -1286,9 +1287,9 @@ export default function WorkspaceSidebar(props: {
               </Show>
             </div>
             <Show when={entry.path === root} fallback={
-              <Show when={entry.directory && expanded().has(entry.path)}><Rows path={entry.path} /></Show>
+              <Show when={entry.directory && expanded().has(entry.path)}><Rows path={entry.path} depth={rows.depth + 1} /></Show>
             }>
-              <div id={rootEntriesId} class="workspace-root-entries" hidden={!rootExpanded()}><Rows path={root} /></div>
+              <div id={rootEntriesId} class="workspace-root-entries" hidden={!rootExpanded()}><Rows path={root} depth={rows.depth + 1} /></div>
             </Show>
           </li>
         </>)}
@@ -1493,7 +1494,7 @@ export default function WorkspaceSidebar(props: {
             event.currentTarget.focus({ preventScroll: true })
           }
         }}>
-          <Rows path={root} linkedRoots />
+          <Rows path={root} depth={0} linkedRoots />
           <RootDropZone />
         </nav>
       </Show>
