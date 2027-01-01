@@ -608,7 +608,7 @@ fn site_icon(site: &str) -> String {
 }
 
 /// RSSHub makes feeds of sites that have none. Its own server turns readers away, so public ones run by others are
-/// asked, each when the one before did not answer. Checked from the reader's side in December 2026.
+/// asked, each when the one before has not answered for a moment, and the first answer is taken. Checked from the reader's side in December 2026.
 const HUBS: [&str; 5] = ["https://rsshub-balancer.virworks.moe", "https://rsshub.rssforever.com", "https://rsshub.asailor.org", "https://hub.slarker.me", "https://rsshub.app"];
 /// The server that answered last.
 static HUB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -625,15 +625,45 @@ fn from_hub(address: &str, route: &str, own: Option<&str>, now: i64) -> std::res
         let hub = hub.trim_end_matches('/');
         if !hubs.contains(&hub) { hubs.push(hub) }
     }
-    for hub in hubs {
-        let Ok((base, bytes)) = crate::web_page::download_feed(&format!("{hub}/{route}")) else { continue };
-        let Some(mut feed) = parse(&bytes, &base, now).filter(|feed| !feed.posts.is_empty()) else { continue };
-        if own != Some(hub) { if let Ok(mut last) = HUB.lock() { *last = Some(hub.to_owned()) } }
-        // The subscription is to the route, whichever server gives it.
-        feed.url = address.to_owned();
-        return Ok(feed);
+    let asked: Vec<_> = hubs.iter().map(|hub| {
+        let url = format!("{hub}/{route}");
+        move || {
+            let (base, bytes) = crate::web_page::download_feed(&url).ok()?;
+            parse(&bytes, &base, now).filter(|feed| !feed.posts.is_empty())
+        }
+    }).collect();
+    let (at, mut feed) = first(asked, std::time::Duration::from_millis(2500)).ok_or("no-rsshub")?;
+    let hub = hubs[at];
+    if own.map(|own| own.trim_end_matches('/')) != Some(hub) { if let Ok(mut last) = HUB.lock() { *last = Some(hub.to_owned()) } }
+    // The subscription is to the route, whichever server gives it.
+    feed.url = address.to_owned();
+    Ok(feed)
+}
+
+/// Starts one after the other, the next as soon as one fails or takes longer than `patience`. Gives the first result and whose it is.
+fn first<T: Send + 'static>(work: Vec<impl FnOnce() -> Option<T> + Send + 'static>, patience: std::time::Duration) -> Option<(usize, T)> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let (send, receive) = channel();
+    let mut waiting = work.into_iter().enumerate();
+    let mut running = 0;
+    let mut more = true;
+    loop {
+        match waiting.next().filter(|_| more) {
+            Some((at, job)) => {
+                let send = send.clone();
+                std::thread::spawn(move || { let _ = send.send((at, job())); });
+                running += 1;
+            }
+            None => more = false,
+        }
+        if running == 0 { return None }
+        let answer = if more { receive.recv_timeout(patience) } else { receive.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        match answer {
+            Ok((at, Some(result))) => return Some((at, result)),
+            Ok((_, None)) => running -= 1,
+            Err(_) => {}
+        }
     }
-    Err("no-rsshub".into())
 }
 
 /// The posts of a route as JSON in the shape of the news boards.
@@ -997,11 +1027,23 @@ mod tests {
         println!("{} of {}, last {}", found.rows.len(), found.total, found.rows.last().unwrap().html);
     }
 
+    #[test]
+    fn a_server_that_does_not_answer_holds_nobody_up() {
+        use std::time::{Duration, Instant};
+        let job = |wait: u64, result: Option<&'static str>| move || { std::thread::sleep(Duration::from_millis(wait)); result };
+        let start = Instant::now();
+        assert_eq!(first(vec![job(3000, Some("slow")), job(5, None), job(5, Some("third")), job(0, Some("never asked"))], Duration::from_millis(40)), Some((2, "third")));
+        assert!(start.elapsed() < Duration::from_millis(1500));
+        // A slow one is still taken when it is the only one that answers.
+        assert_eq!(first(vec![job(120, Some("slow")), job(5, None)], Duration::from_millis(20)), Some((0, "slow")));
+        assert_eq!(first(vec![job(5, None), job(0, None)], Duration::from_millis(20)), None);
+    }
+
     /// `cargo test -- --ignored --nocapture live_feeds`
     #[test]
     #[ignore]
     fn live_feeds() {
-        for url in ["https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml", "rsshub://cls/depth/1000", "rsshub://36kr/hot-list/24", "rsshub://wallstreetcn/hot",
+        for url in ["https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml", "rsshub://cls/depth/1000", "rsshub://36kr/hot-list", "rsshub://wallstreetcn/hot", "https://sspai.com/feed", "https://www.ruanyifeng.com/blog/atom.xml", "https://www.latent.space/feed", "https://www.quantamagazine.org/feed/", "https://www.technologyreview.com/feed/", "https://aeon.co/feed.rss",
             "https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml", "https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml"] {
             match fetch(url, None) {
                 Ok(feed) => println!("{url}: {} | {} posts | {} chars | {:?} | icon {:?} | {:?}", feed.title, feed.posts.len(), feed.posts.first().map_or(0, |post| post.text.chars().count()), feed.url,

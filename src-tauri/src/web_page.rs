@@ -361,6 +361,11 @@ pub(crate) fn download_feed(href: &str) -> Result<(Url, Vec<u8>), String> {
     download_up_to(href, "Accept: application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.8, */*;q=0.5", FEED_LIMIT)
 }
 
+/// Blocking. The answer of a public service.
+pub(crate) fn download_json(href: &str) -> Result<Vec<u8>, String> {
+    download_up_to(href, "Accept: application/json", 4 * FEED_LIMIT).map(|(_, body)| body)
+}
+
 fn download_up_to(href: &str, accept: &str, limit: u64) -> Result<(Url, Vec<u8>), String> {
     let mut url = Url::parse(href.trim()).map_err(|_| "网址无效".to_string())?;
     let proxy = Network::resolve();

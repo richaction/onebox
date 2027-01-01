@@ -70,7 +70,9 @@ export const feedUrl = (text: string) => {
   const url = /https?:\/\/\S+/i.exec(text)?.[0] ?? text
   try {
     const parsed = new URL(/^[a-z]+:\/\//i.test(url.trim()) ? url.trim() : 'https://' + url.trim())
-    return /^https?:$/.test(parsed.protocol) && parsed.hostname.includes('.') ? parsed.href : undefined
+    // A bare number would pass for an address, too.
+    const address = /^https?:$/.test(parsed.protocol) && (/[a-z][a-z\d-]*$/i.test(parsed.hostname) || /^[a-z]+:\/\//i.test(url.trim()))
+    return address && parsed.hostname.includes('.') ? parsed.href : undefined
   } catch { return undefined }
 }
 
@@ -250,15 +252,34 @@ export function readSummaries(output: unknown, posts: readonly Post[]) {
   return found
 }
 
-/** Places worth subscribing to, offered but never added by themselves. */
-export const suggestedFeeds = [
-  { title: '知乎热榜', url: 'rsshub://zhihu/hot' },
-  { title: '财联社 - 头条', url: 'rsshub://cls/depth/1000' },
-  { title: '36氪 - 24小时热榜', url: 'rsshub://36kr/hot-list/24' },
-  { title: '华尔街见闻 - 最热文章', url: 'rsshub://wallstreetcn/hot' },
-  { title: 'Hacker News', url: 'https://news.ycombinator.com/rss' },
-  { title: "Simon Willison's Weblog", url: 'https://simonwillison.net/atom/everything/' },
-  { title: '量子位', url: 'https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml' },
-  { title: '新智元', url: 'https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml' },
-  { title: 'AIHOT 日报', url: 'https://aihot.news/feed/daily.xml' },
-] as const
+/** A few places worth subscribing to, offered but never added by themselves. Each was read and up to date when it was put here. */
+export const suggestedFeeds = {
+  news: [
+    { title: '知乎热榜', url: 'rsshub://zhihu/hot' },
+    { title: '财联社 - 头条', url: 'rsshub://cls/depth/1000' },
+    { title: '华尔街见闻 - 最热文章', url: 'rsshub://wallstreetcn/hot' },
+    { title: '36氪 - 24小时热榜', url: 'rsshub://36kr/hot-list' },
+  ],
+  ai: [
+    { title: 'AIHOT 日报', url: 'https://aihot.news/feed/daily.xml' },
+    { title: '量子位', url: 'https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml' },
+    { title: '新智元', url: 'https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml' },
+    { title: "Simon Willison's Weblog", url: 'https://simonwillison.net/atom/everything/' },
+    { title: 'Latent Space', url: 'https://latent.space/feed' },
+  ],
+  technology: [
+    { title: '少数派', url: 'https://sspai.com/feed' },
+    { title: '阮一峰的网络日志', url: 'https://www.ruanyifeng.com/blog/atom.xml' },
+    { title: 'Hacker News', url: 'https://news.ycombinator.com/rss' },
+  ],
+  reading: [
+    { title: 'Quanta Magazine', url: 'https://www.quantamagazine.org/feed/' },
+    { title: 'MIT Technology Review', url: 'https://www.technologyreview.com/feed/' },
+    { title: 'Aeon', url: 'https://aeon.co/feed.rss' },
+  ],
+} as const
+/** How many posts a week a feed brings, judged by those it holds. Nothing when they say too little, as in a list of what is hot now. */
+export function weekly(posts: readonly Pick<NewPost, 'at'>[], now: number) {
+  const span = now - Math.min(now, ...posts.map(post => post.at))
+  return posts.length > 1 && span > 2 * day ? Math.max(1, Math.round(posts.length / span * 7 * day)) : undefined
+}

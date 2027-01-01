@@ -2,7 +2,7 @@ import { createComponent } from 'solid-js'
 import { siteSearch } from '../src/io/siteSearch'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, weekly, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createAiSession } from '../src/io/aiSession'
@@ -21,7 +21,7 @@ const blog = 'https://blog.example/feed'
 
 let dispose: (() => void) | undefined
 beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now) })
-afterEach(() => { dispose?.(); dispose = undefined; vi.restoreAllMocks(); localStorage.clear(); document.body.replaceChildren() })
+afterEach(() => { vi.unstubAllGlobals(); dispose?.(); dispose = undefined; vi.restoreAllMocks(); localStorage.clear(); document.body.replaceChildren() })
 
 it('keeps whole posts with their thread, and reads addresses as people paste them', () => {
   const text = '很长的原文。'.repeat(400)
@@ -258,6 +258,8 @@ it('subscribes to an X account by its address, and reads its posts from the publ
 })
 
 it('subscribes by address or handle, and unsubscribes with the posts and without touching X', async () => {
+  // Every result counts as in sight.
+  vi.stubGlobal('IntersectionObserver', undefined)
   const { host, feed, press, reader, store, timeline } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   const submit = (address: string) => {
@@ -269,10 +271,26 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   submit('blog.example')
   await vi.waitFor(() => expect(host.querySelector('.reader-add [role=alert]')?.textContent).toContain('没有找到 RSS'))
   submit('blog.example')
-  await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
+  const offer = () => host.querySelector('.reader-offer')!
+  // What it brings is shown first, and nothing is stored before it is subscribed to.
+  await vi.waitFor(() => expect(offer()?.querySelector('.reader-tiles strong')?.textContent).toBe('第一篇'))
   expect(feed).toHaveBeenLastCalledWith('https://blog.example/', true, undefined)
+  expect(store.rows.size).toBe(0)
+  const reads = feed.mock.calls.length
+  press('预览', offer())
+  expect(offer().querySelector('.reader-latest li')!.textContent).toContain('正文')
+  press('订阅', offer())
+  await vi.waitFor(() => expect(offer().querySelector('.ob-button')?.textContent).toBe('阅读'))
+  // It was read for the preview already.
+  expect(feed.mock.calls.length).toBe(reads)
+  press('阅读', offer())
+  await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
   press('添加订阅')
   submit('@Strong')
+  await vi.waitFor(() => expect(offer()?.querySelectorAll('.reader-tiles > a')).toHaveLength(4))
+  press('订阅', offer())
+  await vi.waitFor(() => expect(offer().querySelector('.ob-button')?.textContent).toBe('阅读'))
+  press('阅读', offer())
   await vi.waitFor(() => expect(reader().sources().map(source => [source.id, source.name, source.page])).toEqual([[blog, '某博客', 'https://blog.example/'], ['x:strong', 'Name Strong', 'https://x.com/Strong']]))
   expect(timeline).toHaveBeenCalledWith('Strong')
   await vi.waitFor(() => expect(host.querySelector('.reader-account h2')?.textContent).toContain('@Strong'))
@@ -281,6 +299,54 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   sure()
   await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['某博客']))
   expect(store.posts.map(post => post.source)).toEqual([blog])
+})
+
+it('finds subscriptions by their name, and suggests a few', async () => {
+  // Every result counts as in sight.
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const { host, feed, press, store, reader } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-suggestions')).toBeTruthy())
+  // Suggestions are only read when asked.
+  expect(feed).not.toHaveBeenCalled()
+  const found = vi.spyOn(readerSource, 'search').mockResolvedValue([{ url: 'https://blog.example/feed', title: '某博客', description: '关于博客', subscribers: 41675, weekly: 21.9 }, { url: 'rsshub://36kr/hot-list', title: '36氪 - 24小时热榜' }])
+  const submit = (text: string) => {
+    const form = host.querySelector<HTMLFormElement>('.reader-add form')!
+    form.querySelector('input')!.value = text
+    afterUiEvent(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+  }
+  const offers = () => [...host.querySelectorAll('.reader-offers > .reader-offer')]
+  feed.mockImplementation(async url => { if (url.startsWith('rsshub')) throw 'no-rsshub'; return { url, title: 'Feed', site: null, posts: [{ key: 'a', url: 'https://blog.example/a', title: 'A', text: 'x', html: '', at: now, data: {} }] } })
+  // A number is a name, not an address.
+  submit('36')
+  await vi.waitFor(() => expect(offers()).toHaveLength(2))
+  expect(found).toHaveBeenCalledWith('36')
+  expect(host.querySelector('.reader-found')!.textContent).toContain('找到 2 个订阅源')
+  expect(host.querySelector('.reader-suggestions')).toBeNull()
+  expect(offers()[0].querySelector('footer')!.textContent).toMatch(/4\.2万 订阅者.*每周 22 条/u)
+  await vi.waitFor(() => expect(offers()[0].querySelectorAll('.reader-tiles > a')).toHaveLength(1))
+  // One that cannot be read says so, and the others stay.
+  await vi.waitFor(() => expect(offers()[1].querySelector('[role=alert]')?.textContent).toMatch(/RSSHub.*重试/u))
+  press('订阅', offers()[0])
+  await vi.waitFor(() => expect(reader().sources()).toHaveLength(1))
+  // The results stay open after the first subscription.
+  expect(offers()).toHaveLength(2)
+  expect([...store.rows.keys()]).toEqual(['https://blog.example/feed'])
+  // A name that looks like an address is looked up as one first.
+  feed.mockRejectedValue('no-feed')
+  submit('node.js')
+  await vi.waitFor(() => expect(found).toHaveBeenLastCalledWith('node.js'))
+  found.mockResolvedValue([])
+  submit('nobody')
+  await vi.waitFor(() => expect(host.querySelector('.reader-add [role=alert]')?.textContent).toContain('没有找到这个名字'))
+  expect(host.querySelector('.reader-suggestions')).toBeTruthy()
+})
+
+it('tells how often a feed brings something', () => {
+  const at = (...days: number[]) => days.map(count => ({ at: now - count * day }))
+  expect(weekly(at(0, 2, 4, 7), now)).toBe(4)
+  expect(weekly(at(0, 300), now)).toBe(1)
+  // What is hot now says nothing about a week.
+  expect(weekly(at(0, .1, .2), now)).toBeUndefined()
 })
 
 it('subscribes to the author of an article', async () => {

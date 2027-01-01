@@ -43,13 +43,46 @@
 .reader :is(.reader-cleanup, .reader-add) .ob-button { padding: 6px 12px; border: 1px solid var(--ob-border); border-radius: 7px; background: var(--ob-bg); font-size: 13px; }
 .reader :is(.reader-cleanup, .reader-add) .ob-button-primary { border-color: transparent; background: var(--ob-text); color: var(--ob-bg); }
 .reader-cleanup span { flex: 1; min-width: 220px; }
-.reader-add h2 { margin: 0; font-size: 20px; }
+.reader-add h2 { margin: 0 0 12px; font-size: 20px; }
 .reader-add h3 { margin: 26px 0 6px; font-size: 14px; }
 .reader-add form { display: flex; gap: 8px; }
 .reader-add form input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; }
 .reader-whole { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 6px 0; font-size: 13px; color: var(--ob-text-secondary); }
-.reader-suggestions { margin: 0; padding: 0; list-style: none; }
-.reader-suggestions li { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
+.reader-suggestions h4 { margin: 16px 0 2px; font-size: 12px; font-weight: 500; color: var(--ob-text-secondary); }
+.reader-suggestions ul, .reader-offers, .reader-latest { margin: 0; padding: 0; list-style: none; }
+.daily-body .reader-found { margin: 18px 0 10px; font-size: 13px; color: var(--ob-text-secondary); }
+.reader .reader-found button { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.reader .reader-found button:hover { background: var(--ob-bg-hover); }
+/* A feed that was found: who it is, its latest posts, and what can be done with it. */
+.reader-offers { display: grid; gap: 12px; }
+.reader-offers > .reader-offer { min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--ob-border); border-radius: 12px; }
+.reader-offer[data-quiet] { padding: 6px 0; border-bottom: 1px solid var(--ob-border); font-size: 14px; }
+.reader-offer-head { display: flex; align-items: center; gap: 11px; }
+.reader-offers .reader-offer-head { align-items: flex-start; }
+.reader-offer-head > div { flex: 1; min-width: 0; }
+.reader-offer-head .reader-icon { --size: 34px; }
+.reader-offer-head strong { font-weight: 600; overflow-wrap: anywhere; }
+.reader-offer[data-quiet] .reader-offer-head strong { font-weight: 400; }
+.daily-body .reader-offer-head p { margin: 1px 0 0; overflow: hidden; font-size: 12.5px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
+.reader-offer-buttons { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
+.reader .reader-offer[data-quiet] .ob-button { border: 1px solid var(--ob-border); background: var(--ob-bg); color: var(--ob-text); }
+.reader .reader-offer > footer { display: flex; padding: 0; border: 0; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 12px; font-size: 12.5px; color: var(--ob-text-secondary); }
+.reader-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+@container reader (width < 800px) { .reader-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.reader-tiles > a { display: block; min-width: 0; color: inherit; text-decoration: none; }
+.reader-tiles :is(img, i) { display: grid; place-content: center; box-sizing: border-box; width: 100%; aspect-ratio: 3 / 2; border-radius: 8px; background: var(--ob-bg-hover); color: #fff; font-size: 20px; font-style: normal; font-weight: 600; object-fit: cover; }
+.reader-tiles strong { display: -webkit-box; overflow: hidden; margin-top: 7px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+.reader-tiles > a:hover strong, .reader-latest a:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.reader-tiles small, .reader-latest small { font-size: 12px; color: var(--ob-text-secondary); }
+.reader-latest { margin: 10px 0 4px; }
+.reader-latest > li { display: flex; align-items: baseline; gap: 14px; padding: 8px 0; border-top: 1px solid var(--ob-border); }
+.reader-latest a { flex: 1; min-width: 0; color: inherit; text-decoration: none; }
+.reader-latest :is(strong, span) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.reader-latest strong { font-size: 14px; font-weight: 500; line-height: 1.5; }
+.reader-latest span { margin-top: 1px; font-size: 12.5px; line-height: 1.55; color: var(--ob-text-secondary); }
+.reader-latest small { flex: none; }
+.daily-body .reader-offer-issue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--ob-text-secondary); }
+.reader .reader-offer-issue button { padding: 0; border: 0; background: none; color: var(--ob-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 /* Three levels: whom to read, what they wrote, and the article. */
 .reader-reading { display: none; flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; container: reading / inline-size; }
 .reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: max(250px, min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px)); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }

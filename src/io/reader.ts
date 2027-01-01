@@ -29,7 +29,12 @@ const batch = 12
 const feedsAtOnce = 8
 
 export type Feed = { url: string; title: string; site?: string | null; icon?: string | null; posts: NewPost[] }
+/** A feed somebody could mean by a name. `subscribers` and `weekly` are what Feedly counts. */
+export type FeedOffer = { url: string; title: string; description?: string; icon?: string | null; subscribers?: number | null; weekly?: number | null }
+/** What an address leads to, with its latest posts. Nothing is stored of it. */
+export type FeedFound = { id: string; url: string; title: string; site?: string | null; icon?: string | null; posts: NewPost[] }
 export const readerSource = {
+  search: (query: string) => invoke<FeedOffer[]>('feed_search', { query }),
   feed: (url: string, icon: boolean, hub?: string) => invoke<Feed>('reader_feed', { url, icon, hub }),
   comments: (url: string) => invoke<Omit<Comments, 'read'>>('reader_comments', { url }),
   question: readQuestion,
@@ -321,6 +326,23 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   })
   onCleanup(() => { disposed = true })
 
+  /** An X account, the author of a post or article on X, or the feed behind an address, with the latest posts. */
+  async function lookUp(address: string): Promise<FeedFound> {
+    const author = xAuthor(address)
+    let handle = author?.handle
+    // The name in the address can be an old one, so the post itself is asked. It is good enough when nobody knows the post.
+    if (author?.post) handle = await xSource.author({ ...author.post, session: !handle }).catch(error => { if (handle) return handle; throw error })
+    if (handle) {
+      // Posts come from FxTwitter, without an account.
+      const timeline: Timeline = JSON.parse(await xSource.timeline(handle))
+      return { id: xId(handle), url: 'https://x.com/' + (timeline.handle ?? handle), title: timeline.name ?? handle, icon: timeline.avatar, posts: postsOf(timeline) }
+    }
+    const url = feedUrl(address)
+    if (!url) throw new Error('no-feed')
+    const feed = await readerSource.feed(url, true, untrack(hub) || undefined)
+    return { ...feed, id: feed.url }
+  }
+
   const weak = createMemo(() => cleanup(sources()))
   return {
     sources, changes, failed, refreshing, summarizing, gpt: session.state,
@@ -408,32 +430,19 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       changed()
       share()
     },
-    /** Subscribes to an X account, to the author of a post or article on X, or to the feed behind an address. */
-    async subscribe(address: string) {
-      const author = xAuthor(address)
-      let handle = author?.handle
-      // The name in the address can be an old one, so the post itself is asked. It is good enough when nobody knows the post.
-      if (author?.post) handle = await xSource.author({ ...author.post, session: !handle }).catch(error => { if (handle) return handle; throw error })
-      if (handle) {
-        // Posts come from FxTwitter, without an account.
-        const timeline: Timeline = JSON.parse(await xSource.timeline(handle))
-        const title = timeline.name ?? handle
-        const added = await readerStore.subscribe({ url: 'https://x.com/' + (timeline.handle ?? handle), title }, Date.now())
-        if (added) await readerStore.put(xId(handle), postsOf(timeline), Date.now(), timeline.avatar)
-        await reload()
-        changed()
-        share()
-        return { id: xId(handle), title, added }
-      }
-      const url = feedUrl(address)
-      if (!url) throw new Error('no-feed')
-      const feed = await readerSource.feed(url, true, untrack(hub) || undefined)
-      const added = await readerStore.subscribe({ url: feed.url, title: feed.title, site: feed.site ?? null }, Date.now())
-      if (added) await readerStore.put(feed.url, arrived(feed.url, feed.posts, Date.now()), Date.now(), feed.icon)
+    /** Looks for feeds by their name. */
+    search: (query: string) => readerSource.search(query),
+    /** What an address leads to, without storing anything. */
+    lookUp,
+    /** Subscribes to what an address leads to, which may have been looked at already. */
+    async subscribe(address: string, seen?: FeedFound) {
+      const { id, url, title, site, icon, posts } = seen ?? await lookUp(address)
+      const added = await readerStore.subscribe({ url, title, site: site ?? null }, Date.now())
+      if (added) await readerStore.put(id, arrived(id, posts, Date.now()), Date.now(), icon)
       await reload()
       changed()
       share()
-      return { id: feed.url, title: feed.title, added }
+      return { id, title, added }
     },
     /** Gives a source a name of the reader's own, or with an empty one its own name back. */
     async rename(id: string, name: string) {

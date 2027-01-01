@@ -1,15 +1,15 @@
 import { bindGalleryDrag } from './galleryDrag'
-import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { arrange, moved, opening, readingTime, recognize, flatQuestion, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, moved, opening, readingTime, flatQuestion, isQuestion, isTopic, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
 import { articleBody, plainBody } from './articleBody'
 import ContextMenu, { type ContextAction } from './ContextMenu'
-import { tauriFileSystem } from '../io/tauri'
 import { askText, confirmUnsubscribe } from './readerDialogs'
 import PanelDivider from './PanelDivider'
+import AddFeed from './AddFeed'
+import { ago, Glyph, Icon, number } from './readerParts'
 import { pictureShape, sawPicture } from './pictureShape'
 import { Rich } from './RichText'
 import { signIn, SignInPrompt, signInSite } from './SiteLogin'
@@ -27,40 +27,6 @@ type Column = keyof typeof columns
 const saved = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* Session only. */ } }
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-const number = (value: number) => value.toLocaleString(locale)
-const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' })
-const day = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
-const ago = (at: number) => {
-  const minutes = Math.round((Date.now() - at) / 60000)
-  return minutes < 60 ? relative.format(-Math.max(0, minutes), 'minute') : minutes < 24 * 60 ? relative.format(-Math.round(minutes / 60), 'hour')
-    : minutes < 7 * 24 * 60 ? relative.format(-Math.round(minutes / 1440), 'day') : day.format(at)
-}
-const drawings = {
-  refresh: 'M13.200 8a5.200 5.200 0 1 1-1.600-3.750M13.200 2.400v2.800h-2.800',
-  note: 'M4 2.6h8v11l-4-2.8-4 2.8Z',
-  talk: 'M2.6 3.4h10.8v7.4H7.6l-3 2.6v-2.6h-2Z',
-  spark: 'M7 2.6c.5 3 1.5 4 4.4 4.5C8.500 7.600 7.500 8.600 7 11.600 6.500 8.600 5.500 7.600 2.600 7.100 5.500 6.600 6.500 5.600 7 2.600ZM12.200 10.200c.2 1.100.6 1.500 1.700 1.700-1.100.2-1.500.6-1.700 1.700-.2-1.100-.6-1.500-1.700-1.700 1.100-.2 1.500-.6 1.700-1.700Z',
-  person: 'M8 7.600a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5ZM3.400 13.200c.3-2.300 2-3.600 4.600-3.600s4.300 1.300 4.600 3.600Z',
-  plus: 'M8 3.300v9.400M3.300 8h9.400',
-  time: 'M8 13.800A5.800 5.800 0 1 0 8 2.200a5.800 5.800 0 0 0 0 11.600ZM8 4.900V8l2.100 1.400',
-}
-const Glyph = (props: { name: keyof typeof drawings; filled?: boolean }) =>
-  <svg width="16" height="16" viewBox="0 0 16 16" fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={drawings[props.name]} /></svg>
-
-/** The picture of a source, or the first letter of its name. */
-function Icon(props: { source: Source }) {
-  const [broken, setBroken] = createSignal('')
-  /** Sites whose color everyone knows, for when their icon cannot be had. */
-  const known = () => /^(?:rsshub:\/\/zhihu\/|https?:\/\/(?:[\w-]+\.)*zhihu\.com\/)/.test(props.source.url) ? '#1772f6' : undefined
-  const hue = () => [...props.source.id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
-  return <span class="reader-icon" aria-hidden="true">
-    <Show when={props.source.icon && broken() !== props.source.icon ? props.source.icon : undefined}
-      fallback={<i style={{ background: known() ?? `hsl(${hue()} 45% 48%)` }}>{[...props.source.name.trim()][0]?.toUpperCase() ?? '·'}</i>}>
-      {icon => <img src={icon()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(icon())} />}
-    </Show>
-  </span>
-}
-
 const titleOf = (post: ReaderPost) => post.title.replace(/:[a-z][\w+-]*:/g, '').trim() || opening(post, 90)
 const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
@@ -341,99 +307,6 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
     <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
-}
-
-function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (url: string) => void }) {
-  const reader = untrack(() => props.reader)
-  let field!: HTMLInputElement
-  let hub!: HTMLInputElement
-  const [busy, setBusy] = createSignal('')
-  const [issue, setIssue] = createSignal('')
-  const [login, setLogin] = createSignal('')
-  const [typed, setTyped] = createSignal('')
-  const kind = () => recognize(typed())
-  const kinds = { x: t('X account'), post: t('The author of a post on X'), rsshub: 'RSSHub', web: t('Website or RSS: the feed is found by itself') }
-  const [server, setServer] = createSignal(false)
-  const have = (url: string) => reader.sources().some(row => row.url === url)
-  const type = (text: string) => { setTyped(text); setIssue(''); setLogin('') }
-  async function add(address: string) {
-    if (busy() || !address.trim()) return
-    setBusy(address)
-    setIssue('')
-    setLogin('')
-    try {
-      const feed = await reader.subscribe(address)
-      props.done(feed.id)
-    } catch (error) {
-      const text = error instanceof Error ? error.message : String(error)
-      if (signInSite(text)) setLogin(address)
-      else setIssue(text === 'x-author' ? t('Could not find out who wrote this. Paste the author\'s @name instead.')
-        : /\/\/mp\.weixin\.qq\.com\//i.test(address) ? t('WeChat articles do not lead to a feed, so their account cannot be subscribed to.')
-          : text === 'no-rsshub' ? t('No RSSHub server gave this route just now. Check the route, try again later, or enter a server of your own below.')
-          : text === 'no-feed' ? t('No feed found at this address. Try the address of the feed itself.')
-            : text === 'X account unavailable' ? t('The posts of this account could not be read. It may be private, or the public service missed it. Try again.')
-              : t('Could not read this address: {0}', text))
-    } finally { setBusy('') }
-  }
-  return <section class="reader-add">
-    <h2>{t('Add a subscription')}</h2>
-    <p>{t('Paste any address: an X account or post, a website, an RSS feed or an RSSHub route. Onebox finds out which it is.')}</p>
-    <form onSubmit={event => { event.preventDefault(); void add(field.value) }}>
-      <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('Address, @name, or rsshub://…')} aria-label={t('Address or name')}
-        onInput={event => type(event.currentTarget.value)} />
-      <button type="submit" class="ob-button ob-button-primary" disabled={!!busy()}>{busy() ? t('Looking it up…') : t('Subscribe')}</button>
-      <button type="button" class="ob-button" onClick={() => props.done()}>{t('Cancel')}</button>
-    </form>
-    <Show when={kind()}>{found => <p class="reader-kind"><b data-kind={found().kind}>{kinds[found().kind]}</b> {found().name}</p>}</Show>
-    <Show when={login()}><SignInPrompt site="x" reason={t('X shows the author of this address only after signing in.')} onDone={() => void add(login())} /></Show>
-    <Show when={issue()}><p role="alert" class="daily-info">{issue()}</p></Show>
-    <h3>{t('Suggestions')}</h3>
-    <ul class="reader-suggestions"><For each={suggestedFeeds}>{feed => <li><span>{feed.title}<Show when={feed.url.startsWith('rsshub:')}><small class="reader-hub">RSSHub</small></Show></span>
-      <button type="button" class="ob-button" disabled={!!busy() || have(feed.url)} onClick={() => void add(feed.url)}>
-        {have(feed.url) ? t('Subscribed') : busy() === feed.url ? t('Adding…') : t('Subscribe')}</button></li>}</For></ul>
-    <p class="reader-hubs"><a href="https://docs.rsshub.app/routes/popular" onClick={event => { event.preventDefault(); props.open('https://docs.rsshub.app/routes/popular') }}>{t('Find more on RSSHub')} ↗</a>
-      <button type="button" aria-expanded={server() ? 'true' : 'false'} onClick={() => setServer(!server())}>{t('My RSSHub server')}</button></p>
-    <Show when={server()}><form class="reader-server" onSubmit={event => { event.preventDefault(); const address = hub.value.trim().replace(/\/+$/, ''); if (address && !/^https:\/\/[^\s/]+\.[^\s/]+(?:\/\S*)?$/.test(address)) { setIssue(t('Enter an address that begins with https://')); return } reader.setHub(address); setServer(false) }}>
-      <input ref={hub} type="text" inputmode="url" spellcheck={false} autocomplete="off" value={reader.hub()} placeholder="https://rsshub.example.com" aria-label={t('My RSSHub server')} />
-      <button type="submit" class="ob-button">{t('Save')}</button>
-      <p>{t('Asked first. Without one, Onebox asks public servers run by volunteers, who can see which routes are read.')}</p>
-    </form></Show>
-    <Transfer reader={reader} />
-  </section>
-}
-
-const listFilter = { name: 'OPML', extensions: ['opml', 'xml'] }
-/** Takes the list of subscriptions to another computer, or from another reader. */
-function Transfer(props: { reader: Reader }) {
-  const reader = untrack(() => props.reader)
-  const [busy, setBusy] = createSignal(false)
-  const [done, setDone] = createSignal('')
-  const run = (work: () => Promise<string | undefined>) => async () => {
-    setBusy(true)
-    setDone('')
-    try { setDone(await work() ?? '') }
-    catch (error) { setDone(error instanceof Error && error.message === 'no-opml' ? t('This file holds no list of subscriptions.') : t('That did not work. Try again.')) }
-    finally { setBusy(false) }
-  }
-  const give = run(async () => {
-    const path = await saveFile({ defaultPath: `Onebox-${t('Subscriptions')}-${new Date().toLocaleDateString('sv')}.opml`, filters: [{ name: 'OPML', extensions: ['opml'] }] })
-    if (!path) return
-    await tauriFileSystem.writeText(path, reader.list())
-    return t('Exported {0} subscriptions. Import the file on the other computer.', number(reader.sources().length))
-  })
-  const take = run(async () => {
-    const path = await openFile({ multiple: false, filters: [listFilter] })
-    if (typeof path !== 'string') return
-    const { added, all } = await reader.take(await tauriFileSystem.readText(path))
-    return t('Added {0} of {1}. The others were here already.', number(added), number(all))
-  })
-  return <section class="reader-transfer">
-    <h3>{t('Another computer')}</h3>
-    <p>{t('Take the list along as an OPML file, which other readers understand, too. Articles are not in it, each computer fetches them itself.')}</p>
-    <div><button type="button" class="ob-button" disabled={busy() || !reader.sources().length} onClick={give}>{t('Export subscriptions…')}</button>
-      <button type="button" class="ob-button" disabled={busy()} onClick={take}>{t('Import subscriptions…')}</button></div>
-    <Show when={done()}><p role="status" class="daily-info">{done()}</p></Show>
-  </section>
 }
 
 /** How wide the list and an article are when the window makes room for both. */
@@ -752,7 +625,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
             <button type="button" class="ob-button ob-button-primary" onClick={review}>{t('Clean up')}</button>
             <button type="button" class="ob-button" onClick={() => reader.cleanupSeen()}>{t('Remind me next week')}</button>
           </div>}</Show>
-          <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} done={id => { setAdding(false); if (id) show(id) }} />}>
+          <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} stay={() => setAdding(true)} done={id => { setAdding(false); if (id) show(id) }} />}>
             <Show when={stream()} fallback={<>
               <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>
               <For each={posts()} keyed={post => post.id}>{post => <Row post={post()} source={names().get(post().source)} chosen={opened() === post().id} choose={() => choose(post())} menu={event => setMenuAt({ id: '', post: post(), x: event.clientX, y: event.clientY })} />}</For>

@@ -9,6 +9,7 @@ mod development;
 mod document_updates;
 mod fs;
 mod export;
+mod feed_search;
 mod knowledge;
 mod markdown;
 mod md_images;
@@ -302,6 +303,7 @@ pub fn run() {
             browser::site_results,
             browser::site_detail,
             browser::zhihu_topic,
+            feed_search::feed_search,
             browser::site_search_frame,
             attachments::plan_document_transfer,
             attachments::transfer_document,
