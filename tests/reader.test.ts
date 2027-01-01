@@ -1,7 +1,7 @@
 import { createComponent } from 'solid-js'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
@@ -640,6 +640,17 @@ it('shows what others answered below the topic of a forum', async () => {
   expect(save).toHaveBeenCalledWith(1, { ...comments, read: Date.now() })
   const text = withComments({ text: '问题' } as Post, { ...comments, read: 1 }).text
   expect(text).toMatch(/问题[^]*2\. \(5\) 同意\n3\. \(0\) 不同意/)
+})
+
+it('gives the description of a question its paragraphs back while its page cannot be read', () => {
+  const url = 'https://www.zhihu.com/question/1'
+  const flat = (text: string) => flatQuestion({ url, text })
+  expect(flat('他说“不走戏”，比不上AI（人工智能）。 对词是基础。 “是不是我们自己？” 演员 72 小时 <b>。 结论包括： 第一条 https://a.b/s?id=1&x=2')).toBe(
+    '<p>他说“不走戏”，比不上AI（人工智能）。</p><p>对词是基础。</p><p>“是不是我们自己？”</p><p>演员 72 小时 &lt;b&gt;。</p><p>结论包括：</p><p>第一条 <a href="https://a.b/s?id=1&amp;x=2">https://a.b/s?id=1&amp;x=2</a></p>')
+  expect(flat('守好本分。https://baijiahao.baidu.com/s?id=18')).toBe('<p>守好本分。<a href="https://baijiahao.baidu.com/s?id=18">https://baijiahao.baidu.com/s?id=18</a></p>')
+  // What came from the page itself has its layout, and other posts have theirs.
+  expect(flatQuestion({ url, text: '一。 二', whole: true })).toBeUndefined()
+  expect(flatQuestion({ url: 'https://blog.example/1', text: '一。 二' })).toBeUndefined()
 })
 
 it('reads a question of the hot list from its own page, laid out and with its top answers', async () => {

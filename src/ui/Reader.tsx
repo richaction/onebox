@@ -1,7 +1,7 @@
 import { bindGalleryDrag } from './galleryDrag'
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { arrange, mentions, moved, opening, readingTime, recognize, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, mentions, moved, opening, readingTime, recognize, flatQuestion, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
@@ -237,14 +237,14 @@ function Article(props: { reader: Reader; post: ReaderPost; again?: { id: number
       .map(at => at.localName === 'li' ? { at, text: t('Answer {0}', [...at.parentElement!.children].indexOf(at) + 1), level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
     measure()
   }
-  createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending() }), ({ id, text, title, wait }) => {
+  createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending(), flat: flatQuestion(post()) }), ({ id, text, title, wait, flat }) => {
     let current = true
     if (wait) {
       page.replaceChildren()
       outline()
       return
     }
-    void reader.html(id).then(html => {
+    void (flat ? Promise.resolve(flat) : reader.html(id)).then(html => {
       if (!current) return
       const made = html ? articleBody(html, title, url => props.open(url)) : undefined
       // Structure without words is worth less than the plain text.

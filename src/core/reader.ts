@@ -182,6 +182,15 @@ export const isTopic = (url: string) => /^https?:\/\/[^/]+(?:\/[^/]+)*\/t\/(?:[^
 
 /** Whether an address is a question on Zhihu. Its description and top answers are read from its own page. */
 export const isQuestion = (url: string) => !!newsProviders.zhihu(url)
+/** The description of a question as its feed gives it, until its own page could be read: one long line, where spaces
+ *  behind the end of a sentence are all that is left of the paragraphs, and links stick to the text. */
+export function flatQuestion({ url, text, whole }: Pick<Post, 'url' | 'text' | 'whole'>) {
+  if (!isQuestion(url) || whole) return
+  const escaped = (part: string) => part.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return text.replace(/(?<=[。！？…：；][”’」』）)]*)[ \u3000]+(?=\S)/gu, '\n').split(/\n+/).filter(line => line.trim())
+    .map(line => '<p>' + line.trim().split(/(https?:\/\/[\w\-./?=&%#~:+@!$,;*]*[\w\-/=&%#~+@*])/u)
+      .map((part, i) => i % 2 ? `<a href="${escaped(part)}">${escaped(part)}</a>` : escaped(part)).join('') + '</p>').join('')
+}
 /** Answers to a question in the shape of comments, the most liked first. */
 export function answersOf(replies: readonly Reply[], read: number): Comments {
   const escaped = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')

@@ -1,5 +1,6 @@
 import { articleNote, noteMarkdown, remoteImages, withImages } from '../core/articleNote'
 import type { Post, Source } from '../core/reader'
+import { flatQuestion } from '../core/reader'
 import { t } from '../i18n'
 import { invoke } from './invoke'
 import { readerSource, readerStore } from './reader'
@@ -18,7 +19,7 @@ const today = () => new Date().toLocaleDateString('sv')
 /** Saves one post as `Inbox/<today>/<name>.md`. No AI is involved. Resolves as soon as the text is safe. `pictures` follows
  *  with how many of them could not be copied. */
 export async function saveArticle(post: Post, source: Source | undefined, root: string, name: string) {
-  const html = await readerStore.html(post.id).catch(() => '')
+  const html = flatQuestion(post) || await readerStore.html(post.id).catch(() => '')
     || (post.source.startsWith('x:') ? '' : await readerSource.article(post.url).then(page => page.html).catch(() => ''))
   const comments = await readerStore.comments(post.id).catch(() => null)
   const doc = articleNote(post, source, new Date(post.at).toLocaleDateString('sv'), t('Original'), html ? { url: post.url, html } : undefined,
