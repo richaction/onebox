@@ -3,6 +3,8 @@
 use super::*;
 use rusqlite::OptionalExtension;
 
+const EXCERPT_CHARS: usize = 2400;
+
 pub(super) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS note_summaries(
@@ -36,7 +38,7 @@ pub(super) fn init(db: &Connection) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 enum Refresh {
     Due,
-    Tomorrow,
+    Deferred,
 }
 
 #[derive(Serialize)]
@@ -58,11 +60,11 @@ pub(crate) struct Summary {
 
 fn excerpt(db: &Connection, file: i64) -> Result<String> {
     db.prepare_cached(
-        "SELECT substr(coalesce(group_concat(part, char(10)), ''), 1, 3200)
-               FROM (SELECT trim(heading || char(10) || text) AS part FROM passages
+        "SELECT substr(coalesce(group_concat(part, char(10)), ''), 1, ?)
+               FROM (SELECT trim(heading || char(10) || text, char(10)) AS part FROM passages
                      WHERE file=? AND seq>0 ORDER BY seq LIMIT 6)",
     )?
-    .query_row([file], |row| row.get(0))
+    .query_row(params![EXCERPT_CHARS as i64, file], |row| row.get(0))
 }
 
 pub(super) fn cached_input(db: &Connection, file: i64) -> Result<Option<String>> {
@@ -105,6 +107,22 @@ fn major_edit(before: &str, after: &str) -> bool {
     strsim::generic_levenshtein::<Vec<char>, Vec<char>, _, _>(&a, &b) >= threshold
 }
 
+fn record_change(
+    db: &Connection,
+    file: i64,
+    locale: &str,
+    base: &str,
+    after: &str,
+) -> Result<(bool, bool)> {
+    let base = base.chars().take(EXCERPT_CHARS).collect::<String>();
+    let base = base.trim_end();
+    let changed = base != after;
+    let major = changed && major_edit(base, after);
+    db.prepare_cached("UPDATE note_summaries SET baseline=?,major=? WHERE file=? AND locale=?")?
+        .execute(params![changed.then_some(base), major, file, locale])?;
+    Ok((changed, major))
+}
+
 pub(super) fn refresh(
     db: &Connection,
     file: i64,
@@ -132,17 +150,13 @@ pub(super) fn refresh(
             })?
             .collect::<Result<Vec<_>>>()?;
         for (locale, original) in versions {
-            let base = original.as_deref().unwrap_or(&before);
-            let changed = base != after;
-            db.prepare_cached(
-                "UPDATE note_summaries SET baseline=?,major=? WHERE file=? AND locale=?",
-            )?
-            .execute(params![
-                changed.then_some(base),
-                changed && major_edit(base, &after),
+            record_change(
+                db,
                 file,
-                locale
-            ])?;
+                &locale,
+                original.as_deref().unwrap_or(&before),
+                &after,
+            )?;
         }
         return Ok(());
     }
@@ -169,6 +183,50 @@ pub(super) fn refresh(
         }
     }
     Ok(())
+}
+
+fn cached_summary(
+    db: &Connection,
+    file: i64,
+    locale: &str,
+) -> Result<(Option<String>, Option<Refresh>)> {
+    let cached = db
+        .prepare_cached(
+            "SELECT text, baseline, major,
+            coalesce(day,'') <= date('now','localtime','-7 days')
+         FROM note_summaries WHERE file=? AND locale=?",
+        )?
+        .query_row(params![file, locale], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })
+        .optional()?;
+    let Some((summary, baseline, mut major, week_old)) = cached else {
+        return Ok((None, None));
+    };
+    let Some(base) = baseline else {
+        return Ok((Some(summary), None));
+    };
+    // Older versions compared 3,200 characters. Recheck pending edits only,
+    // so edits outside the shorter excerpt don't prompt another model call.
+    if base.chars().nth(EXCERPT_CHARS).is_some() {
+        let after = normalized(&excerpt(db, file)?);
+        let (changed, significant) = record_change(db, file, locale, &base, &after)?;
+        if !changed {
+            return Ok((Some(summary), None));
+        }
+        major = significant;
+    }
+    let state = if major || week_old {
+        Refresh::Due
+    } else {
+        Refresh::Deferred
+    };
+    Ok((Some(summary), Some(state)))
 }
 
 fn previews(
@@ -232,32 +290,23 @@ fn previews(
                 file
             }
         };
-        if let Some(update) = updates
-            .iter()
-            .find(|s| s.path == *path && s.version == version && !s.text.trim().is_empty())
-        {
-            tx.prepare_cached(
-                "INSERT OR REPLACE INTO note_summaries(file,locale,text,day) VALUES(?,?,?,date('now','localtime'))",
-            )?
-            .execute(params![file, locale, update.text])?;
+        let (mut summary, mut refresh) = cached_summary(&tx, file, locale)?;
+        // Recheck the same policy on write so a late or duplicate turn cannot
+        // replace a fresh summary or reset the date of an unchanged one.
+        if summary.is_none() || refresh == Some(Refresh::Due) {
+            if let Some(update) = updates
+                .iter()
+                .find(|s| s.path == *path && s.version == version && !s.text.trim().is_empty())
+            {
+                tx.prepare_cached(
+                    "INSERT OR REPLACE INTO note_summaries(file,locale,text,day)
+                     VALUES(?,?,?,date('now','localtime'))",
+                )?
+                .execute(params![file, locale, update.text])?;
+                summary = Some(update.text.clone());
+                refresh = None;
+            }
         }
-        let (summary, refresh) = tx
-            .prepare_cached(
-                "SELECT text, baseline IS NOT NULL, major OR day<>date('now','localtime')
-                FROM note_summaries WHERE file=? AND locale=?",
-            )?
-            .query_row(params![file, locale], |row| {
-                let refresh = if !row.get::<_, bool>(1)? {
-                    None
-                } else if row.get(2)? {
-                    Some(Refresh::Due)
-                } else {
-                    Some(Refresh::Tomorrow)
-                };
-                Ok((Some(row.get(0)?), refresh))
-            })
-            .optional()?
-            .unwrap_or_default();
         let text = if summary.is_none() || refresh == Some(Refresh::Due) {
             excerpt(&tx, file)?
         } else {
@@ -308,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn accumulates_edits_until_next_local_day_or_a_major_change_and_handles_undo() {
+    fn updates_major_edits_on_the_same_day_and_waits_a_week_for_small_edits() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let note = root.join("test.md");
@@ -336,26 +385,86 @@ mod tests {
         fs::write(&note, "abcdefghi").unwrap();
         let small = read(&mut db);
         assert_eq!(small.summary.as_deref(), Some("Cached"));
-        assert_eq!(small.refresh, Some(Refresh::Tomorrow));
+        assert_eq!(small.refresh, Some(Refresh::Deferred));
         assert!(small.text.is_empty());
         fs::write(&note, "abcdefghij").unwrap();
+        // Two small edits have now reached 20% of the new excerpt.
         assert_eq!(read(&mut db).refresh, Some(Refresh::Due));
         fs::write(&note, "abcdefgh").unwrap();
         assert_eq!(read(&mut db).refresh, None);
         db.execute(
-            "UPDATE note_summaries SET day=date('now','localtime','-1 day')",
+            "UPDATE note_summaries SET day=date('now','localtime','-6 days')",
             [],
         )
         .unwrap();
-        assert_eq!(read(&mut db).refresh, None);
         fs::write(&note, "abcdefghi").unwrap();
+        assert_eq!(read(&mut db).refresh, Some(Refresh::Deferred));
+        db.execute(
+            "UPDATE note_summaries SET day=date('now','localtime','-7 days')",
+            [],
+        )
+        .unwrap();
         let next = read(&mut db);
         assert_eq!(next.refresh, Some(Refresh::Due));
         assert_eq!(next.text.trim(), "abcdefghi");
         save(&mut db);
         assert_eq!(read(&mut db).refresh, None);
         fs::write(&note, "abcdefghij").unwrap();
-        assert_eq!(read(&mut db).refresh, Some(Refresh::Tomorrow));
+        assert_eq!(read(&mut db).refresh, Some(Refresh::Deferred));
+        fs::write(&note, "A new topic").unwrap();
+        assert_eq!(read(&mut db).refresh, Some(Refresh::Due));
+        save(&mut db);
+        assert_eq!(read(&mut db).refresh, None);
+    }
+
+    #[test]
+    fn limits_unicode_excerpts_and_skips_unchanged_notes_even_after_a_week() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let note = root.join("long.md");
+        let paths = [note.display().to_string()];
+        let roots = [root];
+        let mut db = in_memory().unwrap();
+        let mut read = |updates: &[Summary]| {
+            previews(&mut db, &roots, &paths, "zh-CN", updates)
+                .unwrap()
+                .remove(0)
+        };
+        let prefix = "测试".repeat(1200);
+        fs::write(&note, format!("{prefix}后文")).unwrap();
+        let first = read(&[]);
+        assert_eq!(first.text, prefix);
+        read(&[Summary {
+            path: first.path,
+            version: first.version,
+            text: "摘要".into(),
+        }]);
+        db.execute(
+            "UPDATE note_summaries SET day=date('now','localtime','-30 days')",
+            [],
+        )
+        .unwrap();
+        fs::write(&note, format!("{prefix}更新了后文")).unwrap();
+        let cached = previews(&mut db, &roots, &paths, "zh-CN", &[])
+            .unwrap()
+            .remove(0);
+        assert_eq!(cached.summary.as_deref(), Some("摘要"));
+        assert_eq!(cached.refresh, None);
+        assert!(cached.text.is_empty());
+        db.execute(
+            "UPDATE note_summaries SET baseline=?,major=1",
+            [format!("{prefix}旧版本后文")],
+        )
+        .unwrap();
+        let migrated = previews(&mut db, &roots, &paths, "zh-CN", &[])
+            .unwrap()
+            .remove(0);
+        assert_eq!(migrated.refresh, None);
+        assert!(migrated.text.is_empty());
+        assert!(db
+            .query_row("SELECT baseline IS NULL FROM note_summaries", [], |row| row
+                .get::<_, bool>(0))
+            .unwrap());
     }
 
     #[test]

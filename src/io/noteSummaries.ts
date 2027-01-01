@@ -53,7 +53,7 @@ export function watchNoteSummaries(
       deferred.delete(path)
       if (!row || !text || !allowed(path, rules)) descriptions.delete(path)
       else {
-        if (row.refresh === 'tomorrow') deferred.add(path)
+        if (row.refresh === 'deferred') deferred.add(path)
         else if ((!row.summary || row.refresh === 'due') && row.text.trim()) pending.push(row)
         if (row.refresh) descriptions.set(path, { text, generated: true, stale: true })
         else if (!row.summary && previous?.generated) descriptions.set(path, { ...previous, stale: true })
@@ -72,7 +72,8 @@ export function watchNoteSummaries(
     if (remaining > 0) return schedule(remaining)
     if (!ready()) return schedule(idle)
     try {
-      // A window can stay open overnight. Recheck only the notes with small edits.
+      // Recheck changed notes locally at midnight. A seven-day wait can span
+      // several checks without any account, model or generation requests.
       if (deferred.size && Date.now() >= midnight) {
         await load([...deferred])
         midnight = nextDay()
@@ -80,7 +81,7 @@ export function watchNoteSummaries(
       }
       if (!await ai.account()) return schedule(retry)
       if (signal.aborted) return
-      const model = await preferredModel()
+      const model = await preferredModel('notesummaries')
       if (signal.aborted) return
       if (!ready() || Date.now() - lastInput < idle) return schedule(idle)
       const count = Math.min(pending.length, 4)
@@ -95,7 +96,7 @@ export function watchNoteSummaries(
         if (signal.aborted) return
         const updates = batch.flatMap(({ path, version }, id) => {
           const item = result.items.find(entry => entry.id === id)
-          const text = item?.summary?.trim().slice(0, 180)
+          const text = Array.from(item?.summary?.trim() ?? '').slice(0, locale === 'zh-CN' ? 50 : 180).join('')
           return text && allowed(path) ? [{ path, version, text }] : []
         })
         if (updates.length) {

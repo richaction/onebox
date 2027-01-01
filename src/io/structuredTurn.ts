@@ -5,8 +5,12 @@ export type StepUpdate = Extract<AiEvent, { method: 'item/step' }>['params']['st
 
 export class NoAiModel extends Error {}
 
-export async function preferredModel() {
+export async function preferredModel(purpose?: 'notesummaries') {
   const models = await ai.models()
+  if (purpose === 'notesummaries') {
+    const light = models.find(m => /\b(?:mini|nano)\b/i.test(m.model + ' ' + (m.displayName ?? '')))
+    if (light) return light
+  }
   const preferred = localStorage.getItem('onebox.ai.model')
   const model = models.find(m => m.model === preferred) ?? models.find(m => m.isDefault) ?? models[0]
   if (!model) throw new NoAiModel(t('Sign in with ChatGPT in the AI sidebar first'))

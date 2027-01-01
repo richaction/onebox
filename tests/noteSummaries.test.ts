@@ -6,17 +6,31 @@ import * as turns from '../src/io/structuredTurn'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
-it('keeps small edits until local midnight and sends only the changed note after another idle period', async () => {
+it('prefers a lightweight model for summaries without changing the normal model selection', async () => {
+  const normal = { model: 'usual', isDefault: true }
+  const mini = { model: 'example-mini' }
+  const nano = { model: 'other', displayName: 'Example Nano' }
+  const models = vi.spyOn(ai, 'models').mockResolvedValue([normal, mini])
+  expect(await turns.preferredModel('notesummaries')).toEqual(mini)
+  expect(await turns.preferredModel()).toEqual(normal)
+  models.mockResolvedValue([normal, nano])
+  expect(await turns.preferredModel('notesummaries')).toEqual(nano)
+  models.mockResolvedValue([normal])
+  expect(await turns.preferredModel('notesummaries')).toEqual(normal)
+})
+
+it('rechecks deferred edits locally without calling AI until due and idle', async () => {
   vi.useFakeTimers()
   const path = '/n/edited.md'
   const other = '/n/same.md'
   const row = { path, version: '2', text: '', summary: 'Previous' }
   const previews = vi.spyOn(knowledge, 'previews')
-    .mockResolvedValueOnce([{ ...row, refresh: 'tomorrow' }, { ...row, path: other }])
+    .mockResolvedValueOnce([{ ...row, refresh: 'deferred' }, { ...row, path: other }])
+    .mockResolvedValueOnce([{ ...row, refresh: 'deferred' }])
     .mockResolvedValueOnce([{ ...row, refresh: 'due', text: 'Updated text' }])
     .mockResolvedValueOnce([{ ...row, summary: 'Fresh' }])
-  vi.spyOn(ai, 'account').mockResolvedValue({ email: 'test', plan: 'test' })
-  vi.spyOn(turns, 'preferredModel').mockResolvedValue({ model: 'test' })
+  const account = vi.spyOn(ai, 'account').mockResolvedValue({ email: 'test', plan: 'test' })
+  const select = vi.spyOn(turns, 'preferredModel').mockResolvedValue({ model: 'test' })
   const generate = vi.spyOn(turns, 'structuredTurn').mockResolvedValue({ items: [{ id: 0, summary: 'Fresh' }] })
   const updating = vi.fn()
   let rows = new Map<string, NoteDescription>()
@@ -27,16 +41,23 @@ it('keeps small edits until local midnight and sends only the changed note after
     expect(rows.get(path)).toEqual({ text: 'Previous', generated: true, stale: true })
     expect(updating).not.toHaveBeenCalled()
     expect(previews).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(previews.mock.calls[1][0]).toEqual([path])
+    expect(account).not.toHaveBeenCalled()
+    expect(select).not.toHaveBeenCalled()
+    const following = new Date(Date.now()).setHours(24, 0, 0, 0)
+    await vi.advanceTimersByTimeAsync(following - Date.now() - 1)
     window.dispatchEvent(new Event('input'))
     await vi.advanceTimersByTimeAsync(14_999)
     expect(generate).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
-    expect(previews.mock.calls[1][0]).toEqual([path])
+    expect(previews.mock.calls[2][0]).toEqual([path])
+    expect(select).toHaveBeenCalledWith('notesummaries')
     expect(JSON.parse(generate.mock.calls[0][1]).notes).toEqual([{ id: 0, text: 'Updated text' }])
     expect(rows.get(path)).toEqual({ text: 'Fresh', generated: true })
     expect(rows.get(other)?.text).toBe('Previous')
     await vi.advanceTimersByTimeAsync(86_400_000)
-    expect(previews).toHaveBeenCalledTimes(3)
+    expect(previews).toHaveBeenCalledTimes(4)
   } finally { stop() }
 })
 

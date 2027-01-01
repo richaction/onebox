@@ -36,5 +36,5 @@ export interface NotePreview {
   version: string
   text: string
   summary: string | null
-  refresh?: 'due' | 'tomorrow'
+  refresh?: 'due' | 'deferred'
 }
