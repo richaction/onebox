@@ -843,8 +843,28 @@ export default function App() {
     return opened
   }
 
-  /** The encrypted note that was open when the vault was locked. */
+  /** The encrypted note whose place is shown while it is locked. */
   const [lockedNote, setLockedNote] = createSignal<string>()
+  /** Like `readDocument`, but a locked note shows that it is locked, and asks for the password only when the reader wants to unlock it. */
+  const openDocument = async (editor: EditorHandle, target: string) => {
+    if (!isSealed(target) || (await vault.status().catch(() => undefined))?.open) return readDocument(editor, target)
+    if (!await flush() || disposed) return false
+    releaseDocumentFocus(editor.editor.view.dom)
+    setPath(null)
+    // Whoever works on the note that was open takes its leave before the text goes.
+    flushSolid()
+    clearDocument(editor)
+    setPreview(undefined)
+    setEmptyAfterDeletion(true)
+    setLockedNote(target)
+    setFailure(undefined)
+    await settleQuickNotes()
+    return true
+  }
+  const unlockNote = async (note: string) => {
+    try { if (await openVault()) openWorkspaceEntry(fileEntry(note)) }
+    catch (error) { setFailure(String(error instanceof Error ? error.message : error)) }
+  }
   /** Puts an encrypted note away and forgets the key. What was written is saved first: that needs no key. */
   const lockVault = async () => {
     setNoteSearch(undefined)
@@ -877,7 +897,7 @@ export default function App() {
       return
     }
     await runFileAction(async editor => {
-      const active = path() === entry.path
+      const active = path() === entry.path || lockedNote() === entry.path
       if (active && !await flush()) return false
       if (aiWorking().includes(entry.path)) throw new Error(t('The AI is working on this note. Try again when it is done.'))
       const target = await vault.seal(entry.path, seal)
@@ -1544,6 +1564,7 @@ export default function App() {
         if (contains(path())) clearDocument(editor)
         if (contains(preview()?.path)) setPreview(undefined)
         if (removingActive) setEmptyAfterDeletion(true)
+        if (contains(lockedNote())) setLockedNote(undefined)
         if (contains(pendingOpen()?.entry.path)) setPendingOpen(undefined)
         if (contains(workspaceReveal())) setWorkspaceReveal(undefined)
         refreshWorkspace()
@@ -1652,7 +1673,7 @@ export default function App() {
       openingPath = entry.path
       cancelLoad = false
       openingTask = runFileAction(async (editor) => {
-        if (path() !== entry.path) return readDocument(editor, entry.path)
+        if (path() !== entry.path) return openDocument(editor, entry.path)
         if (preview()) releaseDocumentFocus(editor.editor.view.dom)
         setPreview(undefined)
         setEmptyAfterDeletion(false)
@@ -1722,6 +1743,7 @@ export default function App() {
       if (diskVersion?.path === path()) diskVersion = { ...diskVersion, path: activeDocument }
       setPath(activeDocument)
     }
+    setLockedNote(note => note && relocate(note))
     setPreview((currentPreview) => {
       if (!currentPreview) return currentPreview
       const target = relocate(currentPreview.path)
@@ -2443,7 +2465,7 @@ export default function App() {
         const session = takeLanguageSession()
         if (session) {
           const target = session.path
-          if (target) await runFileAction(editor => readDocument(editor, target), 'Could not open')
+          if (target) await runFileAction(editor => openDocument(editor, target), 'Could not open')
           if (disposed) return
           showSidebar(session.sidebarVisible)
           setPreview(session.preview)
@@ -2451,7 +2473,7 @@ export default function App() {
         } else if (import.meta.env.DEV) {
           const document = await invoke<string | null>('restore_document')
           if (!document || disposed) return
-          await runFileAction((editor) => readDocument(editor, document), 'Could not open')
+          await runFileAction((editor) => openDocument(editor, document), 'Could not open')
           try {
             const position = JSON.parse(localStorage.getItem('onebox:dev-position') ?? 'null')
             if (position?.path === document) {
@@ -2691,7 +2713,7 @@ export default function App() {
   const renderSidebar = (current?: WorkspaceRoot) => (
     <WorkspaceSidebar
       workspace={current} visible={sidebarVisible()} restoring={restoringWorkspace()}
-      active={activeFile()} reveal={workspaceReveal()} revision={workspaceRevision()}
+      active={activeFile() ?? (emptyAfterDeletion() ? lockedNote() : undefined) ?? null} reveal={workspaceReveal()} revision={workspaceRevision()}
       pending={pendingOpen()?.entry.path} rootDrop={rootDrop()}
       importTarget={rootDrop() === 'active' ? undefined : importTarget()}
       displayName={displayedName} renamed={workspaceRename()}
@@ -2910,8 +2932,9 @@ export default function App() {
             <Show when={emptyAfterDeletion() && !preview() && !openingEntry()}>
               <Show when={lockedNote()} fallback={<div class="editor-empty" role="status">{t('No file open')}</div>}>{note => (
                 <div class="editor-empty" role="status"><div class="editor-locked">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8 10.5V7.500a4 4 0 0 1 8 0v3" /></svg>
                   <span>{t('“{0}” is locked', plainName(nameOf(note())))}</span>
-                  <button type="button" class="ob-button ob-button-primary" onClick={() => openWorkspaceEntry(fileEntry(note()))}>{t('Unlock')}</button>
+                  <button type="button" class="ob-button ob-button-primary" onClick={() => void unlockNote(note())}>{t('Unlock')}</button>
                 </div></div>
               )}</Show>
             </Show>

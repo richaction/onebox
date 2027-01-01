@@ -4,7 +4,8 @@
 .vault-dialog form p { min-height: 1.6em; margin: 0; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); }
 .vault-dialog ul { display: grid; gap: 6px; margin: 0; padding-inline-start: 18px; font-size: 13px; line-height: 1.6; }
 .vault-dialog output { padding: 14px; border-radius: 8px; background: var(--ob-bg-sidebar); font: 600 15px/1.6 ui-monospace, monospace; text-align: center; user-select: text; -webkit-user-select: text; }
-.editor-locked { display: grid; gap: 12px; justify-items: center; }
+.editor-locked { display: grid; gap: 14px; justify-items: center; }
+.editor-locked > svg { opacity: .55; }
 .file-preview-toolbar .file-lock { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 26px; height: 26px; margin-inline: -6px 2px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ob-text-secondary); cursor: pointer; }
 .file-preview-toolbar .file-lock:hover { background: var(--ob-bg-hover); color: var(--ob-text); }
 .note-search-unlock { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
