@@ -72,10 +72,11 @@
 .reader .reader-offer > footer { display: flex; padding: 0; border: 0; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 12px; font-size: 12.5px; color: var(--ob-text-secondary); }
 .reader-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 @container reader (width < 800px) { .reader-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.reader-tiles > a { display: block; min-width: 0; color: inherit; text-decoration: none; }
+.reader .reader-tiles > button { width: auto; height: auto; padding: 0; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+.reader .reader-tiles > button { display: block; min-width: 0; color: inherit; text-decoration: none; }
 .reader-tiles :is(img, i) { display: grid; place-content: center; box-sizing: border-box; width: 100%; aspect-ratio: 3 / 2; border-radius: 8px; background: var(--ob-bg-hover); color: #fff; font-size: 20px; font-style: normal; font-weight: 600; object-fit: cover; }
 .reader-tiles strong { display: -webkit-box; overflow: hidden; margin-top: 7px; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 13px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-.reader-tiles > a:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.reader-tiles > button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .reader-tiles small { font-size: 12px; color: var(--ob-text-secondary); }
 .daily-body .reader-offer-issue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--ob-text-secondary); }
 .reader .reader-offer-issue button { padding: 0; border: 0; background: none; color: var(--ob-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -290,3 +291,33 @@
 .reader-newer { position: sticky; top: 48px; z-index: 3; display: flex; justify-content: center; height: 0; }
 .reader .reader-newer button { flex: none; width: auto; height: 30px; padding: 0 14px; border: 0; border-radius: 15px; background: var(--ob-accent); color: white; font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: var(--ob-shadow-menu); cursor: pointer; }
 .reader .reader-newer button:hover { filter: brightness(1.06); }
+
+/* A feed before it is subscribed to: its posts on the left, and the text of one on the right. */
+.feed-preview { box-sizing: border-box; width: min(1040px, calc(100vw - 48px)); height: min(780px, calc(100dvh - 56px)); max-width: none; max-height: none; container: feed-preview / inline-size; }
+.feed-preview[open] { display: flex; flex-direction: column; }
+.feed-preview .ob-dialog-body { position: static; display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; }
+.feed-preview .feed-preview-add { position: absolute; top: 12px; right: 58px; }
+.feed-preview .ob-dialog-header { padding-bottom: 16px; }
+.feed-preview .ob-dialog-title { padding-inline-end: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-preview-have { display: inline-flex; align-items: center; gap: 5px; height: 30px; font-size: 13px; color: var(--ob-text-secondary); }
+.feed-preview-issue { margin: 20px 24px; font-size: 14px; line-height: 1.6; color: var(--ob-text-secondary); }
+.feed-preview-columns { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--ob-border); }
+.feed-preview-columns[hidden] { display: none; }
+.feed-preview-columns > nav { flex: none; width: 300px; overflow-y: auto; overscroll-behavior: contain; border-inline-end: 1px solid var(--ob-border); background: var(--ob-bg-sidebar); scrollbar-width: thin; }
+.feed-preview-columns > nav button { display: block; width: 100%; padding: 10px 18px; border: 0; background: none; color: var(--ob-text); font: inherit; text-align: start; cursor: pointer; }
+.feed-preview-columns > nav button:hover { background: var(--ob-bg-hover); }
+.feed-preview-columns > nav button[aria-current] { background: var(--ob-bg-active); }
+.feed-preview-columns > nav strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 14px; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+.feed-preview-columns small { font-size: 12px; color: var(--ob-text-secondary); }
+.feed-preview-page { flex: 1; box-sizing: border-box; min-width: 0; padding: 26px 34px 60px; overflow-y: auto; overscroll-behavior: contain; }
+.feed-preview-page > header h1 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.4; text-wrap: pretty; overflow-wrap: anywhere; user-select: text; }
+.feed-preview-page > header p { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 10px 0 24px; font-size: 13px; color: var(--ob-text-secondary); }
+.feed-preview-page > header a { color: inherit; text-underline-offset: 3px; }
+.feed-preview-page .reader-prose img { max-width: 100%; }
+.feed-preview-note { margin: 20px 0 0; font-size: 13px; color: var(--ob-text-secondary); }
+/* No room for both beside each other. */
+@container feed-preview (width < 640px) {
+  .feed-preview-columns { flex-direction: column; }
+  .feed-preview-columns > nav { width: auto; max-height: 34%; border: 0; border-bottom: 1px solid var(--ob-border); }
+  .feed-preview-page { padding: 20px 20px 40px; }
+}

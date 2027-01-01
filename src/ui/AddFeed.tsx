@@ -4,6 +4,7 @@ import { recognize, suggestedFeeds, weekly, type NewPost } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { FeedFound, FeedOffer, Reader } from '../io/reader'
 import { tauriFileSystem } from '../io/tauri'
+import { heading, showFeedPreview } from './FeedPreview'
 import { ago, Glyph, Icon, number } from './readerParts'
 import { SignInPrompt, signInSite } from './SiteLogin'
 
@@ -46,19 +47,16 @@ function looking(look: Look): Look {
   }
 }
 
-const words = (post: NewPost) => post.text.replace(/\s+/g, ' ').trim()
-const heading = (post: NewPost) => post.title.trim() || words(post).slice(0, 90)
-
 /** One of the latest posts, by its picture, or by a letter in a color of its own. */
-function Tile(props: { post: NewPost; open: (url: string) => void }) {
+function Tile(props: { post: NewPost; open: () => void }) {
   const [broken, setBroken] = createSignal(false)
   const picture = () => { const media = props.post.data.media?.[0]; return media?.image }
   const hue = () => [...heading(props.post)].slice(0, 8).reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 360, 7)
-  return <a href={props.post.url} title={heading(props.post)} onClick={event => { event.preventDefault(); props.open(props.post.url) }}>
+  return <button type="button" title={heading(props.post)} onClick={() => props.open()}>
     <Show when={!broken() && picture()} fallback={<i aria-hidden="true" style={{ background: `light-dark(hsl(${hue()} 32% 72%), hsl(${hue()} 22% 34%))` }}>{[...heading(props.post).replace(/[^\p{L}\p{N}]/gu, '')][0]?.toUpperCase() ?? '·'}</i>}>
       {url => <img src={url()} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onError={() => setBroken(true)} />}</Show>
     <strong>{heading(props.post)}</strong><small>{ago(props.post.at)}</small>
-  </a>
+  </button>
 }
 
 /** A feed to subscribe to, with its latest posts once it is in sight. A `quiet` one, as in the suggestions, has just its name. */
@@ -109,6 +107,15 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
     } catch (error) { if (!gone) setIssue(reason(untrack(address), message(error))) }
     finally { if (!gone) setAdding(false) }
   }
+  let close: (() => void) | undefined
+  onCleanup(() => close?.())
+  /** Shows the posts with their texts in a window of its own, beginning with the one that was clicked. */
+  function preview(start?: string) {
+    const at = untrack(address)
+    close = showFeedPreview({ title: untrack(title), start, feed: () => props.look(at), article: props.reader.article, subscribed: () => !!mine(),
+      subscribe: async () => { const feed = await props.look(at); if (!gone) props.stay(); await props.reader.subscribe(at, feed) },
+      reason: error => reason(at, message(error)), open: url => props.open(url) })
+  }
   const rate = () => { const count = offer().weekly ?? (found() && weekly(found()!.posts, Date.now())); return count ? Math.max(1, Math.round(count)) : undefined }
   const title = () => offer().title || found()?.title || address()
   const tiles = () => found()?.posts.slice(0, 4) ?? []
@@ -123,7 +130,7 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
     </div>
     <Show when={!props.quiet}>
       <Show when={state() === 'loading'}><div class="reader-tiles" role="status" aria-label={t('Reading the latest posts…')}><i /><i /><i /><i /></div></Show>
-      <Show when={tiles().length}><div class="reader-tiles"><For each={tiles()} keyed={post => post.key}>{post => <Tile post={post()} open={props.open} />}</For></div></Show>
+      <Show when={tiles().length}><div class="reader-tiles"><For each={tiles()} keyed={post => post.key}>{post => <Tile post={post()} open={() => preview(post().key)} />}</For></div></Show>
     </Show>
     <Show when={issue()}><p class="reader-offer-issue" role="alert"><span>{issue()}</span>
       <button type="button" onClick={() => void (props.quiet ? subscribe() : load())}>{t('Try again')}</button></p></Show>
@@ -136,6 +143,7 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
 
   function Buttons() {
     return <span class="reader-offer-buttons">
+      <Show when={!mine()}><button type="button" class="reader-tool" onClick={() => preview()}>{t('Preview')}</button></Show>
       <Show when={mine()} fallback={<button type="button" class="ob-button ob-button-primary" disabled={adding()} onClick={() => void subscribe()}>{adding() ? t('Adding…') : t('Subscribe')}</button>}>
         {row => <button type="button" class="reader-tool reader-have" title={t('Read')} onClick={() => props.done(row().id)}><Glyph name="check" /><span>{t('Subscribed')}</span></button>}</Show>
     </span>

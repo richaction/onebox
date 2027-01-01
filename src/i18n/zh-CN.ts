@@ -1197,6 +1197,8 @@ export const zhCN = {
   'News and markets': '资讯与财经',
   'Technology': '科技',
   'Long reads': '深度阅读',
+  'Latest posts': '最近文章',
+  'The answers are read after subscribing.': '订阅后可以阅读回答。',
   'Reading the latest posts…': '正在读取最近内容…',
   '{0} subscribers': '{0} 订阅者',
   '{0} posts a week': '每周 {0} 条',

@@ -260,7 +260,7 @@ it('subscribes to an X account by its address, and reads its posts from the publ
 it('subscribes by address or handle, and unsubscribes with the posts and without touching X', async () => {
   // Every result counts as in sight.
   vi.stubGlobal('IntersectionObserver', undefined)
-  const { host, feed, press, reader, store, timeline } = mount()
+  const { host, feed, press, reader, store, timeline, article, open } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   const submit = (address: string) => {
     const form = host.querySelector<HTMLFormElement>('.reader-add form')!
@@ -277,15 +277,27 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   expect(feed).toHaveBeenLastCalledWith('https://blog.example/', true, undefined)
   expect(store.rows.size).toBe(0)
   const reads = feed.mock.calls.length
+  // The posts and their texts are read right here, and nothing leads away.
+  press('预览', offer())
+  const window = () => document.querySelector('dialog.feed-preview')!
+  await vi.waitFor(() => expect(window().querySelectorAll('nav button')).toHaveLength(1))
+  await vi.waitFor(() => expect(article).toHaveBeenCalledWith('https://blog.example/one'))
+  await vi.waitFor(() => expect(window().querySelector('.reader-prose h2, .reader-prose h3')?.textContent).toBe('Part'))
+  expect(window().querySelector('.reader-prose')!.textContent).toContain('The whole article.')
+  expect(open).not.toHaveBeenCalled()
+  expect(store.rows.size).toBe(0)
+  window().querySelector<HTMLElement>('.ob-dialog-close')!.click()
+  expect(window()).toBeNull()
   press('订阅', offer())
   await vi.waitFor(() => expect(offer().querySelector('.reader-have')?.textContent).toBe('已订阅'))
+  expect(offer().textContent).not.toContain('预览')
   // It was read for the preview already.
   expect(feed.mock.calls.length).toBe(reads)
   press('已订阅', offer())
   await vi.waitFor(() => expect(host.querySelector('.reader-entry strong')?.textContent).toBe('第一篇'))
   press('添加订阅')
   submit('@Strong')
-  await vi.waitFor(() => expect(offer()?.querySelectorAll('.reader-tiles > a')).toHaveLength(4))
+  await vi.waitFor(() => expect(offer()?.querySelectorAll('.reader-tiles > button')).toHaveLength(4))
   press('订阅', offer())
   await vi.waitFor(() => expect(offer().querySelector('.reader-have')?.textContent).toBe('已订阅'))
   press('已订阅', offer())
@@ -321,7 +333,7 @@ it('finds subscriptions by their name, and suggests a few', async () => {
   expect(host.querySelector('.reader-found')!.textContent).toContain('找到 2 个订阅源')
   expect(host.querySelector('.reader-suggestions')).toBeNull()
   expect(offers()[0].querySelector('footer')!.textContent).toMatch(/4\.2万 订阅者.*每周 22 条/u)
-  await vi.waitFor(() => expect(offers()[0].querySelectorAll('.reader-tiles > a')).toHaveLength(1))
+  await vi.waitFor(() => expect(offers()[0].querySelectorAll('.reader-tiles > button')).toHaveLength(1))
   // One that cannot be read says so, and the others stay.
   await vi.waitFor(() => expect(offers()[1].querySelector('[role=alert]')?.textContent).toMatch(/RSSHub.*重试/u))
   press('订阅', offers()[0])

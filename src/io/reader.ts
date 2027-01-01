@@ -436,6 +436,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     },
     /** Looks for feeds by their name. */
     search: (query: string) => readerSource.search(query),
+    /** An article from its own page, without storing it. */
+    article: (url: string) => readerSource.article(url),
     /** What an address leads to, without storing anything. */
     lookUp,
     /** Subscribes to what an address leads to, which may have been looked at already. */
