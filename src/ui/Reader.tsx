@@ -1,7 +1,7 @@
 import { bindGalleryDrag } from './galleryDrag'
 import { open as openFile, save as saveFile } from '@tauri-apps/plugin-dialog'
 import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
-import { arrange, mentions, moved, opening, readingTime, recognize, flatQuestion, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
+import { arrange, moved, opening, readingTime, recognize, flatQuestion, isQuestion, isTopic, suggestedFeeds, thin, type Comment, type Comments, type Post as ReaderPost, type Source } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { noteName, noteTitle } from '../core/articleNote'
@@ -13,7 +13,7 @@ import PanelDivider from './PanelDivider'
 import { pictureShape, sawPicture } from './pictureShape'
 import { Rich } from './RichText'
 import { signIn, SignInPrompt, signInSite } from './SiteLogin'
-import { FollowingNotice, showFollowedOnX, showSubscriptionReview } from './SubscriptionReview'
+import { showSubscriptionReview } from './SubscriptionReview'
 import './dailyNews.css'
 import './reader.css'
 
@@ -351,20 +351,11 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
   const [issue, setIssue] = createSignal('')
   const [login, setLogin] = createSignal('')
   const [typed, setTyped] = createSignal('')
-  const [active, setActive] = createSignal(0)
   const kind = () => recognize(typed())
   const kinds = { x: t('X account'), post: t('The author of a post on X'), rsshub: 'RSSHub', web: t('Website or RSS: the feed is found by itself') }
   const [server, setServer] = createSignal(false)
   const have = (url: string) => reader.sources().some(row => row.url === url)
-  /** Whom `@` offers, and the name as it was typed when it is nobody of them. */
-  const offers = createMemo((): { id: string; address: string; row?: Source }[] => {
-    if (busy()) return []
-    const rows = mentions(typed(), reader.followed()) ?? []
-    const handle = /^@(\w{1,15})$/.exec(typed().trim())?.[1]
-    return [...rows.map(row => ({ id: row.id, address: '@' + row.handle, row })),
-      ...(handle && !rows.some(row => row.handle!.toLowerCase() === handle.toLowerCase()) ? [{ id: 'typed', address: '@' + handle }] : [])]
-  })
-  const type = (text: string) => { setTyped(text); setActive(0); setIssue(''); setLogin('') }
+  const type = (text: string) => { setTyped(text); setIssue(''); setLogin('') }
   async function add(address: string) {
     if (busy() || !address.trim()) return
     setBusy(address)
@@ -384,41 +375,16 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
               : t('Could not read this address: {0}', text))
     } finally { setBusy('') }
   }
-  const keys = (event: KeyboardEvent) => {
-    const count = offers().length
-    // Enter and the arrows belong to the input method while it composes.
-    if (!count || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') setActive((active() + (event.key === 'ArrowDown' ? 1 : count - 1)) % count)
-    else if (event.key === 'Enter') void add(offers()[Math.min(active(), count - 1)].address)
-    else return
-    event.preventDefault()
-  }
   return <section class="reader-add">
     <h2>{t('Add a subscription')}</h2>
-    <p>{t('Paste any address: an X account or post, a website, an RSS feed or an RSSHub route. Onebox finds out which it is. Type @ to choose from whom you follow on X.')}</p>
+    <p>{t('Paste any address: an X account or post, a website, an RSS feed or an RSSHub route. Onebox finds out which it is.')}</p>
     <form onSubmit={event => { event.preventDefault(); void add(field.value) }}>
       <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('Address, @name, or rsshub://…')} aria-label={t('Address or name')}
-        role="combobox" aria-expanded={offers().length ? 'true' : 'false'} aria-controls="reader-mentions" aria-autocomplete="list"
-        aria-activedescendant={offers().length ? `reader-mention-${active()}` : undefined}
-        onInput={event => type(event.currentTarget.value)} onKeyDown={keys} />
+        onInput={event => type(event.currentTarget.value)} />
       <button type="submit" class="ob-button ob-button-primary" disabled={!!busy()}>{busy() ? t('Looking it up…') : t('Subscribe')}</button>
       <button type="button" class="ob-button" onClick={() => props.done()}>{t('Cancel')}</button>
     </form>
-    <Show when={offers().length}><ul class="reader-mentions" id="reader-mentions" role="listbox" aria-label={t('From whom you follow on X')}>
-      <For each={offers()} keyed={offer => offer.id}>{(offer, index) =>
-        <li id={`reader-mention-${index()}`} role="option" aria-selected={active() === index() ? 'true' : 'false'}
-          onPointerMove={() => setActive(index())} onPointerDown={event => event.preventDefault()} onClick={() => void add(offer().address)}>
-          <Show when={offer().row} fallback={<span>{t('Subscribe to {0}', offer().address)}</span>}>{row => <>
-            <b class="x-score" data-level={level(row().score?.score)}>{row().score?.score ?? '–'}</b>
-            <span><strong>{row().name}</strong> <small>@{row().handle}</small></span>
-            <Show when={reader.sources().some(source => source.id === row().id)}><em>{t('Subscribed')}</em></Show>
-          </>}</Show>
-        </li>}</For>
-    </ul></Show>
-    <Show when={!offers().length && kind()}>{found => <p class="reader-kind"><b data-kind={found().kind}>{kinds[found().kind]}</b> {found().name}</p>}</Show>
-    <Show when={typed().trim().startsWith('@') && !reader.x.list() && !reader.x.work()}>
-      <p class="daily-info">{t('Read your following list below once, and @ finds the people in it.')}</p>
-    </Show>
+    <Show when={kind()}>{found => <p class="reader-kind"><b data-kind={found().kind}>{kinds[found().kind]}</b> {found().name}</p>}</Show>
     <Show when={login()}><SignInPrompt site="x" reason={t('X shows the author of this address only after signing in.')} onDone={() => void add(login())} /></Show>
     <Show when={issue()}><p role="alert" class="daily-info">{issue()}</p></Show>
     <h3>{t('Suggestions')}</h3>
@@ -433,11 +399,6 @@ function AddFeed(props: { reader: Reader; done: (id?: string) => void; open: (ur
       <p>{t('Asked first. Without one, Onebox asks public servers run by volunteers, who can see which routes are read.')}</p>
     </form></Show>
     <Transfer reader={reader} />
-    <Show when={reader.x.list()} fallback={<Connect reader={reader} />}>
-      <h3>{t('From whom you follow on X')}</h3>
-      <p>{t('Following is not subscribing. Choose the ones you want to read here.')}</p>
-      <button type="button" class="ob-button" onClick={() => showFollowedOnX(reader, props.open)}>{t('Choose from {0} accounts…', number(reader.followed().length))}</button>
-    </Show>
   </section>
 }
 
@@ -473,18 +434,6 @@ function Transfer(props: { reader: Reader }) {
       <button type="button" class="ob-button" disabled={busy()} onClick={take}>{t('Import subscriptions…')}</button></div>
     <Show when={done()}><p role="status" class="daily-info">{done()}</p></Show>
   </section>
-}
-
-function Connect(props: { reader: Reader }) {
-  const x = untrack(() => props.reader.x)
-  return <div class="x-connect">
-    <h3>{t('From whom you follow on X')}</h3>
-    <p>{t('Onebox can read whom you follow from your own X page, once and only when you ask, so that you can choose from the list. Posts come from a public service, without your account.')}</p>
-    <Show when={x.work()} fallback={<button type="button" class="ob-button ob-button-primary" onClick={() => void x.sync()}>{t('Read my following list')}</button>}>
-      {work => <p role="status">{t('Reading your following list: {0}', number(work().done))}</p>}
-    </Show>
-    <FollowingNotice reader={props.reader} />
-  </div>
 }
 
 /** How wide the list and an article are when the window makes room for both. */
@@ -710,7 +659,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <Show when={source().handle}><small>@{source().handle}</small></Show></h2>
         <p>
           <b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b>{' '}
-          {source().score?.reason || source().description || t('Not scored')}
+          {source().score?.reason || t('Not scored')}
         </p>
       </div>
       <div class="reader-tools">

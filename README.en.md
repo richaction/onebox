@@ -31,7 +31,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 
 ## Subscriptions
 
-1. Open **Subscriptions → Subscribe**. Paste a website or an RSS, Atom or JSON Feed URL, enter an RSSHub route, or type `@` to choose an X account. Onebox reads only the accounts you subscribe to here. Your following list on X stays unchanged.
+1. Open **Subscriptions → Subscribe**. Paste a website or an RSS, Atom or JSON Feed URL, enter an RSSHub route, or paste the link of an X profile or post to subscribe to its account. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read. The button above the article list only refreshes that list. Zhihu questions have their own button to reload answers.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
 

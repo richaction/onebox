@@ -5,8 +5,6 @@ import type { Advice } from '../core/xFollowing'
 import { locale, t } from '../i18n'
 import type { Reader } from '../io/reader'
 import { createDialog } from './dialogKit'
-import { confirmUnsubscribe } from './readerDialogs'
-import { SignInPrompt, signInSite } from './SiteLogin'
 
 const date = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' })
 const number = (value: number) => value.toLocaleString(locale)
@@ -17,28 +15,6 @@ const groups: { advice: Advice; label: string; hint: string }[] = [
   { advice: 'unknown', label: t('Not scored'), hint: t('Could not be read. The account may be private, or the public service missed it. Onebox tries again.') },
   { advice: 'keep', label: t('Suggested to keep'), hint: t('Good score, or marked by you to keep.') },
 ]
-// The same groups for accounts to choose from. There is nothing to remove or to keep.
-const choices: Partial<Record<Advice, { label: string; hint: string }>> = {
-  keep: { label: t('Good score'), hint: t('Good score this week.') },
-  remove: { label: t('Low score'), hint: t('Low score, or no posts for over 45 days.') },
-  quiet: { label: t('Quiet this week'), hint: t('No posts in seven days.') },
-}
-
-/** Why the following list could not be read. */
-export function FollowingNotice(props: { reader: Reader }) {
-  const mine = untrack(() => props.reader.x)
-  const message = () => {
-    const problem = mine.problem()
-    return problem && !signInSite(problem) ? problem : undefined
-  }
-  return <>
-    <Show when={mine.problem() && signInSite(mine.problem())}>
-      <SignInPrompt site="x" reason={t('Sign in to X so that Onebox can read whom you follow.')} onDone={() => void mine.sync()} />
-    </Show>
-    <Show when={message()}>{text => <p class="daily-info" role="alert">{text()}</p>}</Show>
-  </>
-}
-
 function details(account: Source) {
   const row = account.score
   const parts = []
@@ -49,29 +25,15 @@ function details(account: Source) {
     if (row.ads) parts.push(t('{0} ads', row.ads))
   } else if (row?.latest) parts.push(t('Last post on {0}', date.format(row.latest)))
   if (account.ignored) parts.push(t('not opened for a month, {0} unread', number(account.unread)))
-  if (account.followers) parts.push(t('{0} followers', number(account.followers)))
   return parts.join(' · ')
 }
 
-/** `x` shows whom the reader follows on X, to choose subscriptions from. Otherwise it is about the subscriptions. Nothing is changed on X either way. */
-function Review(props: { reader: Reader; x: boolean; open: (url: string) => void; close: () => void }) {
-  const mine = untrack(() => props.reader.x)
+function Review(props: { reader: Reader; open: (url: string) => void; close: () => void }) {
   const [picked, setPicked] = createSignal<ReadonlySet<string>>(new Set())
   const [asking, setAsking] = createSignal(false)
-  const [chosen, setChosen] = createSignal<Advice | undefined>(untrack(() => props.x) ? 'keep' : undefined)
+  const [chosen, setChosen] = createSignal<Advice>()
   const reader = untrack(() => props.reader)
-  const x = untrack(() => props.x)
-  const all = x ? reader.followed : reader.sources
-  const subscribed = createMemo(() => new Set(reader.sources().map(row => row.id)))
-  const [adding, setAdding] = createSignal<ReadonlySet<string>>(new Set())
-  const [problem, setProblem] = createSignal('')
-  const toggle = async (row: Source) => {
-    if (subscribed().has(row.id)) return await confirmUnsubscribe(row.name) ? reader.unsubscribe([row.id]) : undefined
-    setAdding(ids => new Set([...ids, row.id]))
-    setProblem('')
-    try { await reader.subscribe(row.page) } catch { setProblem(t('Could not subscribe to {0}. Try again.', row.name)) }
-    setAdding(ids => new Set([...ids].filter(id => id !== row.id)))
-  }
+  const all = reader.sources
   // The weakest first where the reader may want to leave, the best first where they stay.
   const sorted = createMemo(() => new Map(groups.map(({ advice }) => [advice, all().filter(row => row.advice === advice)
     .sort((a, b) => ((a.score?.score ?? 0) - (b.score?.score ?? 0)) * (advice === 'keep' ? -1 : 1) || (a.score?.latest ?? 0) - (b.score?.latest ?? 0))])))
@@ -85,40 +47,22 @@ function Review(props: { reader: Reader; x: boolean; open: (url: string) => void
     return next
   })
   const measured = () => all().filter(row => row.score && row.score.state !== 'unreadable').length
-  const words = (group: typeof groups[number]) => x && choices[group.advice] || group
-  const open = () => mine.list()?.scores.filter(row => row.open).length ?? 0
   const link = (page: string) => (event: MouseEvent) => { event.preventDefault(); props.close(); props.open(page) }
   const leave = () => {
     setAsking(false)
     void reader.unsubscribe(chosenRows().map(row => row.id))
   }
   return <>
-    <div class="follow-status">
-      <span role="status">
-        <Show when={mine.work()} fallback={t('{0} accounts, {1} with a result for the past week', number(all().length), number(measured()))}>
-          {work => <>{work().kind === 'list' ? t('Reading your following list: {0}', number(work().done))
-            : t('Scoring {0} of {1}. You can close this window.', number(work().done), number(work().total ?? 0))}</>}
-        </Show>
-      </span>
-      <Show when={x}><Show when={mine.work()} fallback={<>
-        <button type="button" onClick={() => void mine.sync()}>{t('Update list from X')}</button>
-        <button type="button" onClick={() => void mine.rate(true)}>{t('Score again')}</button>
-      </>}>
-        <Show when={mine.work()?.kind !== 'list'}><button type="button" onClick={mine.stop}>{t('Stop')}</button></Show>
-      </Show></Show>
-    </div>
-    <Show when={x}><FollowingNotice reader={reader} /></Show>
-    <Show when={problem()}><p class="daily-info" role="alert">{problem()}</p></Show>
-    <Show when={x && open()}>{count => <p class="daily-info" role="status">{t('{0} accounts are scored by numbers alone, because GPT was not available. GPT adds its part once ChatGPT is signed in.', number(count()))}</p>}</Show>
+    <div class="follow-status"><span role="status">{t('{0} accounts, {1} with a result for the past week', number(all().length), number(measured()))}</span></div>
     <nav class="follow-groups">
       <For each={groups}>{group =>
         <button type="button" aria-pressed={shown().advice === group.advice ? 'true' : 'false'} disabled={!sorted().get(group.advice)?.length}
-          onClick={() => setChosen(group.advice)}>{words(group).label} <span>{number(sorted().get(group.advice)?.length ?? 0)}</span></button>
+          onClick={() => setChosen(group.advice)}>{group.label} <span>{number(sorted().get(group.advice)?.length ?? 0)}</span></button>
       }</For>
     </nav>
     <div class="follow-hint">
-      <span>{words(shown()).hint}</span>
-      <Show when={rows().length && shown().advice !== 'keep' && !x}>
+      <span>{shown().hint}</span>
+      <Show when={rows().length && shown().advice !== 'keep'}>
         <button type="button" onClick={() => {
           const all = rows().every(row => picked().has(row.id))
           setPicked(old => {
@@ -132,28 +76,24 @@ function Review(props: { reader: Reader; x: boolean; open: (url: string) => void
     <ul class="follow-list">
       <For each={rows()} keyed={row => row.id}>{row => {
         return <li>
-          <Show when={!x}><input type="checkbox" aria-label={t('Unsubscribe from {0}', row().name)} checked={picked().has(row().id)}
-            onChange={event => pick(row().id, event.currentTarget.checked)} /></Show>
+          <input type="checkbox" aria-label={t('Unsubscribe from {0}', row().name)} checked={picked().has(row().id)}
+            onChange={event => pick(row().id, event.currentTarget.checked)} />
           <b class="x-score" data-level={row().score?.score === undefined ? '' : row().score!.score! >= 60 ? 'high' : row().score!.score! < 40 ? 'low' : ''}>{row().score?.score ?? '–'}</b>
           <div>
             <a href={row().page} onClick={event => link(row().page)(event)}><strong>{row().name}</strong> {row().handle ? '@' + row().handle : t('Feed')}</a>
-            <Show when={row().score?.reason || row().description}>{text => <p>{text()}</p>}</Show>
+            <Show when={row().score?.reason}>{text => <p>{text()}</p>}</Show>
             <span>{details(row())}</span>
           </div>
-          <Show when={x} fallback={
-            <button type="button" class="ob-button" onClick={() => { const keep = !row().keep; void reader.keep(row().id, keep); if (keep) pick(row().id, false) }}>
-              {row().keep ? t('Undo keep') : t('Keep')}</button>}>
-            <button type="button" class="ob-button" disabled={adding().has(row().id)} onClick={() => void toggle(row())}>
-              {adding().has(row().id) ? t('Adding…') : subscribed().has(row().id) ? t('Unsubscribe') : t('Subscribe')}</button>
-          </Show>
+          <button type="button" class="ob-button" onClick={() => { const keep = !row().keep; void reader.keep(row().id, keep); if (keep) pick(row().id, false) }}>
+            {row().keep ? t('Undo keep') : t('Keep')}</button>
         </li>
       }}</For>
     </ul>
     <footer class="ob-dialog-footer">
       <Show when={asking()} fallback={<>
         <button type="button" class="ob-button" onClick={props.close}>{t('Close')}</button>
-        <Show when={!x}><button type="button" class="ob-button ob-button-primary" disabled={!chosenRows().length} onClick={() => setAsking(true)}>
-          {chosenRows().length ? t('Unsubscribe from {0}…', chosenRows().length) : t('Unsubscribe…')}</button></Show>
+        <button type="button" class="ob-button ob-button-primary" disabled={!chosenRows().length} onClick={() => setAsking(true)}>
+          {chosenRows().length ? t('Unsubscribe from {0}…', chosenRows().length) : t('Unsubscribe…')}</button>
       </>}>
         <p class="follow-confirm" role="alert">
           <strong>{t('Unsubscribe from {0} accounts?', chosenRows().length)}</strong>{' '}{chosenRows().map(row => row.name).join(', ')}
@@ -166,19 +106,14 @@ function Review(props: { reader: Reader; x: boolean; open: (url: string) => void
   </>
 }
 
-function show(reader: Reader, x: boolean, open: (url: string) => void) {
-  const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: x ? t('Choose from whom you follow on X') : t('Scores and clean-up'),
-    description: x ? t('Only accounts you subscribe to here are read. The scores are of the day you asked for them.')
-      : t('X accounts by the past seven days: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. Blogs and feeds by the past thirty: 70 quality, 20 regularity, 10 substance. You decide who stays.'),
+/** Shows how the subscriptions did lately. The reader picks which ones to leave. */
+export function showSubscriptionReview(reader: Reader, open: (url: string) => void) {
+  const { dialog, body, footer } = createDialog({ className: 'x-accounts follow-review', title: t('Scores and clean-up'),
+    description: t('X accounts by the past seven days: 45 quality judged by GPT, 25 response for the account\'s size, 20 how regularly it posts, 10 substance. Blogs and feeds by the past thirty: 70 quality, 20 regularity, 10 substance. You decide who stays.'),
     onClose: () => dialog.close() })
   footer.remove()
-  const dispose = render(() => <Review reader={reader} x={x} open={open} close={() => dialog.close()} />, body)
+  const dispose = render(() => <Review reader={reader} open={open} close={() => dialog.close()} />, body)
   dialog.onclose = () => { dispose(); dialog.remove() }
   document.body.append(dialog)
   dialog.showModal()
 }
-
-/** Shows how the subscriptions did lately. The reader picks which ones to leave. */
-export const showSubscriptionReview = (reader: Reader, open: (url: string) => void) => show(reader, false, open)
-/** Shows whom the reader follows on X, the best first, to subscribe to some of them. */
-export const showFollowedOnX = (reader: Reader, open: (url: string) => void) => show(reader, true, open)

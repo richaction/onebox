@@ -1,7 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { accountWeights, candidates, fitTexts, followed, mergeAccounts, originalItems, readItems, readSince, type Account, type Timeline, type XBrief, type XFound, type XItem, type XPost } from '../core/xBrief'
-import type { Following } from '../core/xFollowing'
 import { newsSlot } from '../core/dailyNews'
 import { activeLead, adjustWeights, brokenAccounts, findLeads, freshPlaces, judgeInput, pickFresh, readJudgements, record, recordsKept, reviewDue, scoreAccounts, trialPeriod, weakAccounts, type XRecord, type XReview } from '../core/xReview'
 import { createAiSession } from './aiSession'
@@ -32,7 +31,6 @@ export const xStore = {
   accounts: (accounts: Account[]) => invoke<void>('news_store', { request: { action: 'xAccounts', accounts } }),
   record: (record: XRecord) => invoke<void>('news_store', { request: { action: 'xRecord', record } }),
   review: (review: XReview) => invoke<void>('news_store', { request: { action: 'xReview', review } }),
-  following: (following: Following) => invoke<void>('news_store', { request: { action: 'xFollowing', following } }),
   save: (brief: XBrief) => invoke<void>('news_store', { request: { action: 'xSave', brief } }),
 }
 

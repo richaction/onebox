@@ -2,16 +2,13 @@ import { createComponent } from 'solid-js'
 import { siteSearch } from '../src/io/siteSearch'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, followedOf, mentions, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
-import type { Following } from '../src/core/xFollowing'
 import { ai, type AiEvent } from '../src/io/ai'
 import { createAiSession } from '../src/io/aiSession'
 import { createReader, readerSource, readerStore, type Reader } from '../src/io/reader'
-import { xSource, xStore } from '../src/io/xBrief'
-import { xAccount } from '../src/io/xFollowing'
+import { xSource } from '../src/io/xBrief'
 import ReaderPanel from '../src/ui/Reader'
-import { showFollowedOnX } from '../src/ui/SubscriptionReview'
 import { afterUiEvent } from './uiEvents'
 
 const now = new Date(2026, 11, 27, 9).getTime()
@@ -19,7 +16,6 @@ const hour = 3600000
 const day = 24 * hour
 const line = (handle: string, posts: Partial<Timeline['posts'][number]>[], followers = 10000): Timeline => ({ handle, name: 'Name ' + handle, followers,
   posts: posts.map((post, i) => ({ id: handle + i, text: `${handle} ${['compiler', 'database', 'keyboard', 'satellite', 'telescope'][i % 5].repeat(4)} with enough words to say something`, at: Date.now() - (i + 1) * hour, likes: 20, ...post })) })
-const list = (handles: string[], more: Partial<Following> = {}): Following => ({ me: 'me', at: 1, accounts: handles.map(handle => ({ handle, name: 'Name ' + handle })), scores: [], ...more })
 const row = (id: string, more: Partial<SourceRow> = {}): SourceRow => ({ id, url: id.startsWith('x:') ? 'https://x.com/' + id.slice(2) : id, added: now, checked: now, failed: 0, visits: 0, keep: false, total: 0, unread: 0, ...more })
 const blog = 'https://blog.example/feed'
 
@@ -89,17 +85,6 @@ it('finds the author in what X shares', () => {
   for (const text of ['dotey', 'https://x.com/home', 'https://x.com/i/bookmarks', 'https://blog.example/@me', 'https://notx.com/dotey', 'https://x.com.evil.example/dotey', 'https://x.com/a.b']) expect(xAuthor(text), text).toBeUndefined()
 })
 
-it('offers followed accounts by handle and by name, the closest first', () => {
-  const rows = followedOf(list(['strong', 'ong', 'weak'], { accounts: [{ handle: 'strong', name: '宝玉' }, { handle: 'ong', name: 'Ong' }, { handle: 'weak', name: 'Weak' }], scores: [{ handle: 'weak', at: 1, state: 'scored', score: 90 }] }), now)
-  const found = (text: string) => mentions(text, rows)?.map(row => row.handle)
-  expect(found('@')).toEqual(['weak', 'ong', 'strong'])
-  expect(found('@ONG')).toEqual(['ong', 'strong'])
-  expect(found('@宝')).toEqual(['strong'])
-  expect(found('宝玉')).toEqual(['strong'])
-  expect(found('@nobody')).toEqual([])
-  for (const text of ['', 'blog.example', 'https://x.com/ong', '@a b']) expect(found(text), text).toBeUndefined()
-})
-
 it('advises by score and by whether the reader opens a subscription at all', () => {
   const old = { added: now - 40 * day, total: 20, unread: 20 }
   const score = (value: number) => ({ score: { handle: '', at: now, state: 'scored' as const, score: value, posts: 9, quality: value } })
@@ -108,8 +93,6 @@ it('advises by score and by whether the reader opens a subscription at all', () 
   expect(advice([row('x:good', score(80)), row('x:weak', score(50)), row(blog, { title: 'Blog', ...score(70) })])).toEqual({ good: 'keep', weak: 'consider', Blog: 'keep' })
   expect(advice([row('x:good', { ...old, ...score(80) }), row('x:weak', { ...old, ...score(50) }), row('x:loved', { ...old, ...score(20), keep: true }), row(blog, { ...old, title: 'Blog', ...score(70), opened: now - day })]))
     .toEqual({ good: 'consider', weak: 'remove', loved: 'keep', Blog: 'keep' })
-  // Whom the reader follows is a list to choose from, with the scores of its own.
-  expect(followedOf(list(['a'], { scores: [{ handle: 'a', at: 1, state: 'scored', score: 90 }] }), now)).toMatchObject([{ id: 'x:a', name: 'Name a', page: 'https://x.com/a', advice: 'keep' }])
 })
 
 it('looks at everyone in turn, and less often at what keeps failing', () => {
@@ -143,14 +126,14 @@ it('asks GPT only about posts that need it, and takes over nothing else', () => 
 })
 
 /** The database, in memory. */
-function fakeStore(saved?: Following) {
+function fakeStore() {
   const rows = new Map<string, SourceRow>()
   const posts: (Post & { gone?: boolean })[] = []
   const source = (id: string) => rows.get(id) ?? row(id)
   const count = () => [...rows.values()].map(item => { const own = posts.filter(post => post.source === item.id); return { ...item, total: own.length, unread: own.filter(post => !post.read).length, latest: Math.max(0, ...own.map(post => post.at)) } })
   const fake: Partial<Record<keyof typeof readerStore, unknown>> = {
     enabled: () => true,
-    open: async () => ({ sources: count(), following: saved ?? null }),
+    open: async () => ({ sources: count() }),
     posts: async ({ source: id, limit }: { source?: string; limit: number }) => posts.filter(post => !post.gone && (!id || post.source === id)).sort((a, b) => b.at - a.at).slice(0, limit).map(post => ({ ...post, rich: /<(?:a href|img |blockquote)/.test(post.html ?? '') })),
     put: async (id: string, fresh: NewPost[], at: number) => {
       if (!rows.has(id)) return 0
@@ -188,11 +171,9 @@ function fakeStore(saved?: Following) {
 
 const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
 const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
-function mount(saved?: Following, signedIn = true, widen?: (by: number) => Promise<void>) {
+function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
   let emit!: (event: AiEvent) => void
-  const store = fakeStore(saved)
-  vi.spyOn(xStore, 'enabled').mockReturnValue(true)
-  const stored = vi.spyOn(xStore, 'following').mockResolvedValue()
+  const store = fakeStore()
   vi.spyOn(ai, 'events').mockImplementation(async handler => { emit = handler; return () => {} })
   vi.spyOn(ai, 'account').mockResolvedValue((signedIn ? { email: 'user@example.org', plan: 'plus' } : null) as never)
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'm', isDefault: true }] as never)
@@ -226,10 +207,6 @@ function mount(saved?: Following, signedIn = true, widen?: (by: number) => Promi
     if (id === '9' && session) throw 'site-login:x'
     throw 'missing'
   })
-  const following = vi.spyOn(xAccount, 'following').mockImplementation(async progress => {
-    progress(2)
-    return { me: 'me', total: 4, accounts: ['strong', 'weak', 'quiet', 'private'].map(handle => ({ handle, name: 'Name ' + handle })) }
-  })
   const host = document.body.appendChild(document.createElement('div'))
   const open = vi.fn()
   const save = vi.fn(async () => ({ path: '/notes/a.md', pictures: Promise.resolve(2) }))
@@ -248,34 +225,17 @@ function mount(saved?: Following, signedIn = true, widen?: (by: number) => Promi
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
   const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
   const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, save, noteFolder, openNote, start, stored, timeline, feed, article, author, following, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, save, noteFolder, openNote, start, timeline, feed, article, author, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
 }
 
-it('reads whom the reader follows only as a list to choose from, and posts only of the chosen', async () => {
-  const { host, open, start, following, timeline, press, account, dialog, item, store, reader } = mount()
-  await vi.waitFor(() => expect(host.textContent).toContain('只在你点击时读取一次'))
-  expect(following).not.toHaveBeenCalled()
-  press('读取我的关注列表')
-  await vi.waitFor(() => expect(host.textContent).toContain('从 4 个账号里挑选'))
-  // Following is no subscription. Nobody is read, scored or stored.
-  window.dispatchEvent(new Event('focus'))
-  await new Promise(resolve => setTimeout(resolve, 30))
-  expect(timeline).not.toHaveBeenCalled()
-  expect(start).not.toHaveBeenCalled()
-  expect(store.rows.size).toBe(0)
-  expect(reader().sources()).toEqual([])
-  press('从 4 个账号里挑选')
-  press('重新评分', dialog())
-  await vi.waitFor(() => expect(reader().x.list()?.scores).toHaveLength(4))
-  await vi.waitFor(() => expect(reader().x.work()).toBeUndefined())
-  // The good ones are offered first.
-  expect(dialog().querySelector('.follow-list strong')?.textContent).toBe('Name strong')
-  press('订阅', item('Name strong'))
-  await vi.waitFor(() => expect(item('Name strong').querySelector('button')?.textContent).toBe('取消订阅'))
+it('subscribes to an X account by its address, and reads its posts from the public service', async () => {
+  const { host, open, start, timeline, press, account, store, reader } = mount()
+  await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
+  expect(host.querySelector('.reader-add')!.textContent).not.toContain('关注')
+  await reader().subscribe('https://x.com/strong')
+  expect(timeline).toHaveBeenCalledWith('strong')
   await vi.waitFor(() => expect(store.posts).toHaveLength(6))
   expect([...store.rows.keys()]).toEqual(['x:strong'])
-  expect(reader().sources()).toMatchObject([{ name: 'Name strong', score: { score: expect.any(Number) } }])
-  dialog().close()
   account('Name strong')
   await vi.waitFor(() => expect(host.querySelectorAll('article.x-post')).toHaveLength(6))
   expect(host.querySelector('.x-post-text')?.textContent).toContain('strong compiler')
@@ -347,34 +307,8 @@ it('asks for a sign-in when only that can tell the author', async () => {
   expect(author).toHaveBeenCalledWith({ id: '9', article: true, session: true })
 })
 
-it('subscribes to someone chosen after @', async () => {
-  const { host, reader } = mount(list(['strong', 'weak'], { accounts: [{ handle: 'strong', name: '宝玉' }, { handle: 'weak', name: 'Weak' }] }))
-  await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
-  const input = () => host.querySelector<HTMLInputElement>('.reader-add form input')!
-  const type = (text: string) => afterUiEvent(() => { input().value = text; input().dispatchEvent(new Event('input', { bubbles: true })) })
-  const key = (name: string, more = {}) => afterUiEvent(() => input().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...more })))
-  const options = () => [...host.querySelectorAll('.reader-mentions li')].map(node => node.textContent)
-  type('@')
-  expect(options()).toHaveLength(2)
-  type('@we')
-  // Someone not followed can be named, too.
-  expect(options()).toEqual([expect.stringContaining('@weak'), '订阅 @we'])
-  type('https://blog.example/one')
-  expect(options()).toEqual([])
-  type('@宝')
-  key('Enter', { isComposing: true })
-  expect(reader().sources()).toEqual([])
-  key('Enter')
-  await vi.waitFor(() => expect(reader().sources()).toMatchObject([{ id: 'x:strong', name: '宝玉' }]))
-  await vi.waitFor(() => expect(host.querySelector('.reader-account h2')?.textContent).toContain('宝玉'))
-})
-
-it('says when X needs a sign-in, and works without ChatGPT', async () => {
-  const { host, start, following, press, reader, account } = mount(undefined, false)
-  await vi.waitFor(() => expect(host.textContent).toContain('只在你点击时读取一次'))
-  following.mockRejectedValueOnce(new Error('site-login:x'))
-  press('读取我的关注列表')
-  await vi.waitFor(() => expect(host.querySelector('.sign-in-prompt')).toBeTruthy())
+it('works without ChatGPT', async () => {
+  const { host, start, press, reader, account } = mount(false)
   await reader().subscribe('@strong')
   await vi.waitFor(() => expect(host.textContent).toContain('Name strong'))
   account('Name strong')
@@ -812,7 +746,7 @@ it('reads a question of the hot list from its own page, laid out and with its to
 
 it('makes room for the article beside the list when there are only two columns', async () => {
   const widen = vi.fn(async (_by: number) => {})
-  const { host, reader, feed } = mount(undefined, true, widen)
+  const { host, reader, feed } = mount(true, widen)
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   feed.mockResolvedValueOnce({ url: blog, title: 'Blog', site: null, posts: [{ key: 'a', url: 'https://a.example/a', title: 'A', text: '正文'.repeat(200), at: now, data: {} }] })
   await reader().subscribe('blog.example')
@@ -889,23 +823,4 @@ it('saves an article as a note, opens it, and offers to save it again once it is
   press('打开笔记', row())
   await vi.waitFor(() => expect(row().textContent).toMatch(/存为笔记.*可以重新保存/u))
   expect(start).not.toHaveBeenCalled()
-})
-
-it('only subscribes and unsubscribes in the list of whom the reader follows', async () => {
-  const { reader, press, dialog, item } = mount(list(['strong', 'weak'], { scores: [{ handle: 'strong', at: now, state: 'scored', score: 90 }, { handle: 'weak', at: now, state: 'scored', score: 10, posts: 5, quality: 5 }] }))
-  await vi.waitFor(() => expect(reader().x.list()).toBeTruthy())
-  showFollowedOnX(reader(), vi.fn())
-  expect(dialog().querySelector('input')).toBeNull()
-  expect(dialog().textContent).not.toMatch(/取消关注|建议移除/u)
-  press('得分低', dialog())
-  press('订阅', item('Name weak'))
-  await vi.waitFor(() => expect(reader().sources().map(source => source.handle)).toEqual(['weak']))
-  await vi.waitFor(() => expect(item('Name weak').querySelector('button')?.textContent).toBe('取消订阅'))
-  press('取消订阅', item('Name weak'))
-  sure()
-  await vi.waitFor(() => expect(reader().sources()).toEqual([]))
-  // Still followed, and still there to choose.
-  expect(item('Name weak').querySelector('button')?.textContent).toBe('订阅')
-  expect(reader().x.list()?.accounts).toHaveLength(2)
-  dialog().close()
 })

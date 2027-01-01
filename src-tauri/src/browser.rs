@@ -102,7 +102,6 @@ mod platform {
         static X_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_RESULTS: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_POST: RefCell<Option<View>> = const { RefCell::new(None) };
-        static X_FOLLOWING: RefCell<Option<View>> = const { RefCell::new(None) };
         static X_ARTICLE: RefCell<Option<View>> = const { RefCell::new(None) };
         static ZHIHU_TOPIC: RefCell<Option<View>> = const { RefCell::new(None) };
         /// A question the reader opened, read with their own sign-in.
@@ -524,28 +523,6 @@ mod platform {
         Ok(tokio::time::timeout(std::time::Duration::from_secs(5), receive).await.ok().and_then(Result::ok).flatten())
     }
 
-    // The reader's own list of whom they follow, in a view of its own, and only when they ask for it.
-    pub async fn x_following(app: &AppHandle, progress: impl Fn(u64)) -> Result<serde_json::Value, String> {
-        static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-        let _lock = BUSY.lock().await;
-        let started = std::time::Instant::now();
-        load_with(app.clone(), Url::parse("https://x.com/home").map_err(|e| e.to_string())?, None, &X_FOLLOWING, None).await?;
-        let mut last = std::time::Instant::now();
-        let result = loop {
-            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-            if let Some(state) = run(app, &X_FOLLOWING, include_str!("x-following.js").into()).await.unwrap_or(None).and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()) {
-                if state["login"] == true { break Err("site-login:x".into()) }
-                last = std::time::Instant::now();
-                progress(state["count"].as_u64().unwrap_or(0));
-                if state["done"] == true { break Ok(state) }
-                if started.elapsed().as_secs() > 600 { break Err("读取关注列表超时，请稍后再试".into()) }
-            }
-            if last.elapsed().as_secs() >= 30 { break Err("X 页面没有响应，请稍后再试".into()) }
-        };
-        on_main(app, |_| clear_search(&X_FOLLOWING)).await?;
-        result
-    }
-
     /// Who wrote the article at `/i/article/<id>`. Its address does not say, and X shows it only to people who are signed in.
     pub async fn x_article_author(app: &AppHandle, id: u64) -> Result<String, String> {
         static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -937,15 +914,6 @@ pub(crate) async fn x_article_author(app: &AppHandle, id: u64) -> Result<String,
     return platform::x_article_author(app, id).await;
     #[cfg(not(target_os = "macos"))]
     { let _ = (app, id); Err("x-author".into()) }
-}
-
-/// Whom the signed-in reader follows on X, read from their own Following page.
-#[tauri::command]
-pub async fn x_following(app: AppHandle, updates: tauri::ipc::Channel<u64>) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "macos")]
-    return platform::x_following(&app, move |count| { let _ = updates.send(count); }).await;
-    #[cfg(not(target_os = "macos"))]
-    { let _ = (app, updates); Err("当前平台不支持读取关注列表".into()) }
 }
 
 fn topic_url(href: &str) -> Result<Url, String> {

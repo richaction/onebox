@@ -1,9 +1,9 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { answersOf, arrived, cleanup, cleanupEvery, isQuestion, isTopic, withComments, dueSources, feedInput, feedUrl, followedOf, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
+import { answersOf, arrived, cleanup, cleanupEvery, isQuestion, isTopic, withComments, dueSources, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
-import { feedRules, scoreFeed, scoreWeek, type Following, type WeekScore } from '../core/xFollowing'
+import { feedRules, scoreFeed, scoreWeek, type WeekScore } from '../core/xFollowing'
 import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
@@ -11,8 +11,7 @@ import { readQuestion } from './newsAnalysis'
 import { onRestore } from './newsBackup'
 import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
-import { xSource, xStore } from './xBrief'
-import { createXFollowing } from './xFollowing'
+import { xSource } from './xBrief'
 
 const cleanupKey = 'onebox.reader.cleanup'
 /** Set while there are posts that came after the subscriptions were last open. */
@@ -39,7 +38,7 @@ export const readerSource = {
 const send = <T = void>(request: { action: string } & Record<string, unknown>) => invoke<T>('reader_store', { request })
 export const readerStore = {
   enabled: isTauri,
-  open: () => send<{ sources: SourceRow[]; following: Following | null }>({ action: 'open' }),
+  open: () => send<{ sources: SourceRow[] }>({ action: 'open' }),
   posts: (query: { source?: string; unread: boolean; before?: number; limit: number }) => send<Post[]>({ action: 'posts', ...query }),
   put: (source: string, posts: NewPost[], at: number, icon?: string | null) => send<number>({ action: 'put', source, posts, at, icon }),
   failed: (source: string, at: number) => send({ action: 'failed', source, at }),
@@ -125,12 +124,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   let ready = false
   let running = false
   let disposed = false
-  const x = createXFollowing(session, {
-    timeline: xSource.timeline,
-    store: async list => { if (xStore.enabled()) await xStore.following(list).catch(() => { setFailed(true) }) },
-  })
   const sources = createMemo(() => sourcesOf(rows(), now()))
-  const followed = createMemo(() => followedOf(x.list(), now()))
 
   /** An order on its way to the store. What is read meanwhile must not bring the one before it back. */
   let placing: string[] | undefined
@@ -149,7 +143,6 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const last = new Map(untrack(rows).map(row => [row.id, row]))
       if (ready && !shown && saved.sources.some(row => row.unread && (row.unread > (last.get(row.id)?.unread ?? 0) || (row.latest ?? 0) > (last.get(row.id)?.latest ?? 0)))) announce(true)
       setRows(placing ? inPlace(saved.sources, placing) : saved.sources)
-      if (!ready) x.load(saved.following)
       ready = true
       setFailed(false)
       setNow(Date.now())
@@ -282,7 +275,6 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const due = dueSources(untrack(sources), Date.now(), perTick)
       if (due.length) await lookAt(due.map(row => row.id))
       if (disposed) return
-      x.tend()
       if (Date.now() - scoredAt >= 3600000) {
         scoredAt = Date.now()
         await scoreSources()
@@ -331,9 +323,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
 
   const weak = createMemo(() => cleanup(sources()))
   return {
-    sources, followed, changes, failed, refreshing, summarizing, gpt: session.state,
+    sources, changes, failed, refreshing, summarizing, gpt: session.state,
     hub, setHub: (address: string) => { setHub(address); store(hubKey, address) },
-    x,
     unread: () => sources().reduce((sum, row) => sum + row.unread, 0),
     /** Whether something came since the subscriptions were last open. */
     news,
@@ -424,15 +415,12 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       // The name in the address can be an old one, so the post itself is asked. It is good enough when nobody knows the post.
       if (author?.post) handle = await xSource.author({ ...author.post, session: !handle }).catch(error => { if (handle) return handle; throw error })
       if (handle) {
-        const known = untrack(followed).find(row => row.id === xId(handle))
-        const timeline: Timeline | undefined = known ? undefined : JSON.parse(await xSource.timeline(handle))
-        const title = known?.name ?? timeline?.name ?? handle
-        const added = await readerStore.subscribe({ url: 'https://x.com/' + (known?.handle ?? timeline?.handle ?? handle), title }, Date.now())
-        if (added && timeline) await readerStore.put(xId(handle), postsOf(timeline), Date.now(), timeline.avatar)
-        // The score of the following list holds until the next weekly one.
-        if (added && known?.score) await readerStore.score(xId(handle), known.score)
+        // Posts come from FxTwitter, without an account.
+        const timeline: Timeline = JSON.parse(await xSource.timeline(handle))
+        const title = timeline.name ?? handle
+        const added = await readerStore.subscribe({ url: 'https://x.com/' + (timeline.handle ?? handle), title }, Date.now())
+        if (added) await readerStore.put(xId(handle), postsOf(timeline), Date.now(), timeline.avatar)
         await reload()
-        if (added && known) void lookAt([xId(handle)])
         changed()
         share()
         return { id: xId(handle), title, added }

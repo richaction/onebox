@@ -2,7 +2,7 @@
 import type { Reply } from './dailyNews'
 import { newsProviders } from './providers'
 import { chinese, clean, type Timeline, type XMedia } from './xBrief'
-import { advise, type Advice, type Following, type WeekScore } from './xFollowing'
+import { advise, type Advice, type WeekScore } from './xFollowing'
 
 const day = 86400000
 const hour = 3600000
@@ -35,7 +35,7 @@ export type SourceRow = { id: string; url: string; title?: string | null; site?:
   position?: number | null
   /** What the reader calls it. */
   alias?: string | null }
-export type Source = SourceRow & { name: string; handle?: string; description?: string; followers?: number; page: string; advice: Advice; ignored: boolean }
+export type Source = SourceRow & { name: string; handle?: string; page: string; advice: Advice; ignored: boolean }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
 /** Names in the first place of an X address that are pages of X, not people. */
@@ -59,20 +59,6 @@ export function xAuthor(text: string): XAuthor | undefined {
   // With a name in front, the number of an article is that of its post.
   const post = second === 'status' || second === 'article' ? id(third) : undefined
   return { handle, ...(post && { post: { id: post, article: false } }) }
-}
-
-/** Followed accounts for what is typed after `@`, or for a plain name: the closest first, then the best. */
-export function mentions(text: string, accounts: readonly Source[], most = 8) {
-  const typed = text.trim()
-  if (!/^@?[^\s@.:/]*$/u.test(typed) || !typed) return
-  const words = typed.replace(/^@/, '').toLowerCase()
-  const rank = (row: Source) => {
-    const handle = row.handle!.toLowerCase()
-    const name = row.name.toLowerCase()
-    return handle === words ? 0 : handle.startsWith(words) ? 1 : name.startsWith(words) ? 2 : handle.includes(words) || name.includes(words) ? 3 : 4
-  }
-  return accounts.map(row => ({ row, rank: rank(row) })).filter(item => item.rank < 4)
-    .sort((a, b) => a.rank - b.rank || (b.row.score?.score ?? -1) - (a.row.score?.score ?? -1) || a.row.name.localeCompare(b.row.name)).slice(0, most).map(item => item.row)
 }
 
 /** Servers of RSSHub. An address on one of them stands for the route, because any of them may be gone tomorrow. */
@@ -108,28 +94,15 @@ export function postsOf({ handle, posts }: Timeline): NewPost[] {
   })
 }
 
-const none = { checked: 0, failed: 0, visits: 0, keep: false, total: 0, unread: 0 }
-
 /** The subscriptions, with a suggestion for each. */
 export function sourcesOf(rows: readonly SourceRow[], now: number): Source[] {
   return rows.map(row => {
     const handle = row.id.startsWith('x:') ? row.url.split('/')[3] : undefined
     const ignored = row.total > 9 && now - row.added > neglected && now - (row.opened ?? 0) > neglected
-    let advice = advise({ handle: row.id, keep: row.keep }, row.score ?? undefined, now)
+    let advice = advise({ keep: row.keep }, row.score ?? undefined, now)
     // Good posts that nobody opens are worth a question, and weak ones an answer.
     if (ignored && !row.keep) advice = advice === 'keep' ? 'consider' : advice === 'remove' || (row.score?.score ?? 100) < 60 ? 'remove' : advice
     return { ...row, ...(handle && { handle }), name: row.alias || row.title || handle || new URL(row.url).hostname, page: row.site || row.url, advice, ignored }
-  })
-}
-
-/** Whom the reader follows on X. They are candidates for a subscription, and nothing of theirs is read. */
-export const followedOf = (list: Following | undefined, now: number): Source[] => {
-  const scores = new Map(list?.scores.map(row => [row.handle.toLowerCase(), row]))
-  return (list?.accounts ?? []).map(account => {
-    const score = scores.get(account.handle.toLowerCase())
-    const page = 'https://x.com/' + account.handle
-    return { ...none, id: xId(account.handle), url: page, page, added: now, keep: !!account.keep, score, handle: account.handle, name: account.name || account.handle,
-      description: account.description, followers: account.followers, advice: advise(account, score, now), ignored: false }
   })
 }
 
@@ -160,7 +133,7 @@ export function moved(sources: readonly Source[], id: string, before?: string) {
 }
 
 /** What was stored of a source, in the shape the scores are made from. */
-export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ handle: row.handle ?? row.id, name: row.name, followers: row.followers,
+export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ handle: row.handle ?? row.id, name: row.name,
   posts: posts.map(post => ({ id: post.key, at: post.at, text: [post.title, post.text].filter(Boolean).join('. '), likes: post.data.likes, reposts: post.data.reposts, quote: post.data.quote })) })
 
 /** The accounts to ask about in the regular clean-up. */
