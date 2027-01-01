@@ -241,6 +241,7 @@
 /* Answers are articles of their own, as wide and as large as the text of a note. Who wrote them does not matter. */
 .reader-answers { margin-top: 26px; padding-top: 0; }
 .reader-answers > ol > li { display: block; padding: 24px 0; content-visibility: visible; scroll-margin-top: 8px; }
+.reader .reader-answer-number { width: fit-content; margin: 0 0 14px; padding: 3px 10px; border-radius: 6px; background: var(--ob-bg-active); color: var(--ob-text); font-size: 14px; font-weight: 600; line-height: 1.5; }
 .reader-answers .reader-prose { font-size: var(--ob-font-size); line-height: var(--ob-paragraph-line-height); }
 /* Their headings stand below the title of the question. */
 .reader-answers .reader-prose :is(h2, h3, h4, h5, h6) { margin: 1.5em 0 .7em; font-size: 1.125em; }

@@ -709,11 +709,16 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await new Promise(resolve => setTimeout(resolve, 50))
   expect(text().textContent).toBe('')
   expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载问题和回答…')
+  const tool = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-article-tools button')].find(button => button.textContent === label)
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
   expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
-  // The answers count, not who wrote them.
+  // Each one has its number, as in the contents. The answers count, not who wrote them.
+  expect([...host.querySelectorAll('.reader-answer-number')].map(label => label.textContent)).toEqual(['回答 1', '回答 2'])
+  // Short as the question is, its answers can be summarized.
+  expect(tool('用 GPT 总结')?.disabled).toBe(false)
+  expect(tool('存为笔记')?.disabled).toBe(false)
   expect(host.querySelector('.reader-answers .reader-icon, .reader-comment-by, .reader-answers > h2, .reader-page > header p')).toBeNull()
   expect(host.querySelector('.reader-answers .reader-prose li')!.textContent).toBe('其一')
   expect(host.querySelector('.reader-answers .reader-prose b')!.textContent).toBe('重点')
@@ -777,6 +782,8 @@ it('reads a question of the hot list from its own page, laid out and with its to
   expect(button().getAttribute('aria-busy')).toBe('true')
   expect(host.querySelector('.reader-outcome')!.textContent).toBe('正在更新…')
   await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(1))
+  // Neither is of use before the answers are there.
+  expect([tool('用 GPT 总结')?.disabled, tool('存为笔记')?.disabled, tool('存为笔记')?.title]).toEqual([true, true, '回答加载完后可用'])
   arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
   await vi.waitFor(() => expect(host.querySelector('.reader-outcome')!.textContent).toBe('新增 1 条'), 3000)

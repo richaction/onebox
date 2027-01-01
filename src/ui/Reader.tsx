@@ -80,7 +80,7 @@ const askName = (initial: string, folder: string) => askText({ title: t('Save as
   return { value: name || undefined, hint: `${folder}/${name || '…'}.md` }
 } })
 
-function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderPost; source?: Source }) {
+function SaveNote(props: Notes & { icon?: boolean; /** Why there is nothing whole to save yet. */ wait?: string; reader: Reader; post: ReaderPost; source?: Source }) {
   const [saving, setSaving] = createSignal(false)
   const [issue, setIssue] = createSignal('')
   const label = () => saving() ? t('Saving…') : props.post.note ? t('Open the note') : t('Save as a note')
@@ -108,7 +108,7 @@ function SaveNote(props: Notes & { icon?: boolean; reader: Reader; post: ReaderP
     await props.reader.noted(id, null)
   }
   return <>
-    <button type="button" class={props.icon ? 'reader-tool' : 'daily-toggle'} title={props.icon ? label() : undefined} disabled={saving()} onClick={() => void (props.post.note ? open() : save())}>
+    <button type="button" class={props.icon ? 'reader-tool' : 'daily-toggle'} title={!props.post.note && props.wait || (props.icon ? label() : undefined)} disabled={saving() || (!props.post.note && !!props.wait)} onClick={() => void (props.post.note ? open() : save())}>
       <Show when={props.icon}><Glyph name="note" filled={!!props.post.note} /></Show><span>{label()}</span></button>
     <Show when={issue()}><span role="status" class="reader-issue">{issue()}</span></Show>
   </>
@@ -180,6 +180,7 @@ function Answer(props: { comment: Comment; brief?: boolean; to?: string; open: (
       <Show when={!props.brief}><p class="reader-comment-by"><b>{props.comment.name}</b><Show when={props.comment.at}>{at => <span>{ago(Date.parse(at()))}</span>}</Show>
         <Show when={props.to}>{to => <span>{t('to {0}', to())}</span>}</Show>
         <Show when={props.comment.likes}>{likes => <span>{t('{0} likes', number(likes()))}</span>}</Show></p></Show>
+      <Show when={props.brief}><p class="reader-answer-number">{t('Answer {0}', props.comment.number)}</p></Show>
       <div class="reader-prose" ref={page} />
     </div>
   </li>
@@ -747,9 +748,11 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <strong>{t('Subscriptions')}</strong>
       <Show when={article()?.id} keyed>{id => {
         const post = () => article() ?? posts().find(row => row.id === id)!
+        // A question is mostly its answers, so both tools wait for them.
+        const wait = () => isQuestion(post().url) && reader.fetching().has(id) ? t('Available once the answers are here') : undefined
         return <span class="reader-article-tools">
-          <Show when={!post().summary && (reader.needsSummary(post()) || post().text.length > 100) && !reader.summarizing().has(id)}><button type="button" class="reader-tool" title={t('Summarize with GPT')} onClick={() => { setNotice(''); void write([post()], false) }}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
-          <Show when={props.save}><SaveNote icon reader={reader} post={post()} source={names().get(post().source)} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show>
+          <Show when={!post().summary && (reader.needsSummary(post()) || post().text.length > 100 || (isQuestion(post().url) && (post().whole || !!wait()))) && !reader.summarizing().has(id)}><button type="button" class="reader-tool" disabled={!!wait()} title={wait() ?? t('Summarize with GPT')} onClick={() => { setNotice(''); void write([post()], false) }}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
+          <Show when={props.save}><SaveNote icon wait={wait()} reader={reader} post={post()} source={names().get(post().source)} save={props.save} noteFolder={props.noteFolder} openNote={props.openNote} /></Show>
           <Show when={post().data.comments}>{url => <button type="button" class="reader-tool" title={t('Discussion')} onClick={() => props.open(url())}><Glyph name="talk" /><span>{t('Discussion')}</span></button>}</Show>
         </span>
       }}</Show>
