@@ -121,7 +121,7 @@ export default function WorkspaceSidebar(props: {
   renamed?: { source: string; destination: string; name: string }
   selectionReset?: number
   onSelectionReady?: (selection?: WorkspaceSelection) => void
-  onMove: (entry: WorkspaceEntry, target: string) => Promise<void>
+  onMove: (entry: WorkspaceEntry | WorkspaceEntry[], target: string) => Promise<void>
   onCopy?: (entries: WorkspaceEntry[]) => Promise<number>
   onPaste: (entry: WorkspaceEntry, target: string, cut: boolean) => Promise<void>
   onPasteSystem?: (target: string, localChangeCount?: number) => Promise<'local' | 'empty' | 'pasted'>
@@ -750,6 +750,13 @@ export default function WorkspaceSidebar(props: {
       }
       const item = clipboard()
       if (!item) return
+      if (item.cut && item.entries.length > 1) {
+        // One transaction sees every selected note, including shared assets.
+        const batch = item.entries.filter(source => source.parent !== folder).map(source => source.entry)
+        if (batch.length) await props.onMove(batch, folder)
+        if (clipboard() === item) setClipboard(undefined)
+        return
+      }
       for (const source of item.entries) {
         if (disposed) return
         const sameFolder = source.parent === folder
@@ -1016,13 +1023,22 @@ export default function WorkspaceSidebar(props: {
     for (const path of folders) expand(destination + path.slice(entry.path.length))
   }
 
-  const move = async (entry: WorkspaceEntry, target: string) => {
-    if (moving() || pasting() || !canMoveTo(entry, target)) return false
+  const dragEntries = (entry: WorkspaceEntry) =>
+    !entry.directory && selection().has(entry.path) && selection().size > 1
+      ? overviewEntries() : [entry]
+
+  const draggedPaths = createMemo(() => {
+    const entry = dragged()
+    return new Set(entry ? dragEntries(entry).map(item => item.path) : [])
+  })
+
+  const move = async (entries: WorkspaceEntry[], target: string) => {
+    if (moving() || pasting() || !entries.length) return false
     setMoving(true)
     setError(undefined)
     try {
-      await props.onMove(entry, target)
-      forgetFolder(entry)
+      await props.onMove(entries.length === 1 ? entries[0] : entries, target)
+      for (const entry of entries) forgetFolder(entry)
       return true
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
@@ -1034,21 +1050,20 @@ export default function WorkspaceSidebar(props: {
 
   const drop = async (entry: WorkspaceEntry, target: DropLocation) => {
     if (target.folder === workspaceFolders) return moveRoot(entry, target)
+    const entries = dragEntries(entry)
+    const relocating = entries.filter(item => canMoveTo(item, target.folder))
     if (target.edge === 'inside') {
-      await move(entry, target.folder)
+      await move(relocating, target.folder)
       return
     }
-    const paths = orderedEntries(target.folder).map((item) => item.path).filter((path) => path !== entry.path)
+    const selected = new Set(entries.map(item => item.path))
+    const paths = orderedEntries(target.folder).map(item => item.path).filter(path => !selected.has(path))
     const index = paths.indexOf(target.anchor)
     if (index < 0) return
-    let destination = entry.path
-    if (canMoveTo(entry, target.folder)) {
-      if (!await move(entry, target.folder)) return
-      const sep = separator(target.folder)
-      destination = `${target.folder}${target.folder.endsWith(sep) ? '' : sep}${entry.name}`
-    }
-    paths.splice(index + (target.edge === 'after' ? 1 : 0), 0, destination)
-    const updated = { ...orders(), [target.folder]: reorder(paths, orders()[target.folder]?.filter((path) => path !== entry.path)) }
+    const destinations = pathsOf(target.folder, entries.map(item => item.name))
+    if (relocating.length && !await move(relocating, target.folder)) return
+    paths.splice(index + (target.edge === 'after' ? 1 : 0), 0, ...destinations)
+    const updated = { ...orders(), [target.folder]: reorder(paths, orders()[target.folder]?.filter(path => !selected.has(path))) }
     saveOrders(updated)
   }
 
@@ -1101,14 +1116,16 @@ export default function WorkspaceSidebar(props: {
       return { folder: workspaceFolders, anchor, edge: over === anchor && event.clientY < row.top + row.height / 2 ? 'before' : 'after' }
     }
     const { workspaceEntry: anchor, workspaceFolder: folder, workspaceParent: parent } = hovered.dataset
-    if (anchor === entry.path || owner(folder ?? parent ?? root) !== owner(entry.path)) return
+    const entries = dragEntries(entry)
+    const destinationRoot = owner(folder ?? parent ?? root)
+    if (entries.some(item => item.path === anchor || owner(item.path) !== destinationRoot)) return
     const row = hovered.getBoundingClientRect()
     const y = event.clientY - row.top
     // Reserve just the edges for sorting. Root rows have no sibling sort
     // positions when dragging a file, so the whole row accepts it.
     const sortEdge = Math.min(3, row.height * 0.1)
     if (folder && (!anchor || isRoot(anchor) || (y >= sortEdge && y <= row.height - sortEdge))) {
-      if (canMoveTo(entry, folder)) return { folder, anchor: folder, edge: 'inside' }
+      if (entries.some(item => canMoveTo(item, folder))) return { folder, anchor: folder, edge: 'inside' }
       return
     }
     if (!anchor || isRoot(anchor) || !parent || (entry.directory && childOf(parent, entry.path, true))) return
@@ -1240,7 +1257,7 @@ export default function WorkspaceSidebar(props: {
             <div
               class={['workspace-row', {
                 'workspace-drop-target': props.importTarget === entry.path || (dropTarget()?.anchor === entry.path && dropTarget()?.edge === 'inside'),
-                'workspace-dragged': dragged()?.path === entry.path,
+                'workspace-dragged': draggedPaths().has(entry.path),
                 'workspace-row-menu-open': context()?.entry?.path === entry.path,
                 'workspace-row-cut': cutPaths().has(entry.path),
               }]}

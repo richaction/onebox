@@ -134,9 +134,9 @@ export const desktopWorkspace = {
     invoke<number>('copy_workspace_file_to_clipboard', { root, sources }),
   pasteFromClipboard: (root: string, folder: string, localChangeCount?: number) =>
     invoke<{ paths: string[]; failed: number } | null>('paste_workspace_clipboard', { root, folder, localChangeCount }),
-  move: (root: string, source: string, target: string, activeDocument: string | null) =>
-    invoke<{ destination: string; activeDocument: string | null }>('move_workspace_entry', {
-      root, source, target, activeDocument,
+  move: (root: string, sources: string[], target: string, activeDocument: string | null) =>
+    invoke<{ destinations: string[]; activeDocument: string | null }>('move_workspace_entry', {
+      root, sources, target, activeDocument,
     }),
 }
 

@@ -406,6 +406,52 @@ it.each([['near the top', 22, true], ['near the bottom', 38, true], ['without a 
   },
 )
 
+it.each(['move', 'reorder'])('drags selected notes as one batch for %s when grabbing the second note', action => {
+  const root = '/multi-drag'
+  const [first, other, last] = ['a.md', 'b.md', 'c.md'].map(name => ({
+    path: `${root}/${name}`, name, directory: false, markdown: true,
+  }))
+  const folder = { path: `${root}/docs`, name: 'docs', directory: true, markdown: false }
+  const host = document.body.appendChild(document.createElement('div'))
+  const onMove = vi.fn(async () => {})
+  const dispose = render(() => createComponent(WorkspaceSidebar, {
+    workspace: { root, entries: [first, other, last, folder] },
+    visible: true, restoring: false, active: null, revision: 0,
+    onMove, onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
+    onCreate: vi.fn(), onTrash: vi.fn(), onRename: vi.fn(), onPaste: vi.fn(),
+  }), host)
+  const row = (path: string) => host.querySelector<HTMLElement>(`[data-workspace-entry="${path}"]`)!
+  const source = row(last.path).querySelector('button')!
+  const target = row(action === 'move' ? folder.path : other.path)
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 60, 200, 20))
+  const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(target)
+  const send = (type: string, clientY: number) => afterUiEvent(() => source.dispatchEvent(
+    new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', clientX: 50, clientY,
+      button: 0, buttons: type === 'pointerup' ? 0 : 1 })))
+  try {
+    afterUiEvent(() => row(first.path).querySelector('button')!.click())
+    afterUiEvent(() => source.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+    send('pointerdown', 50)
+    send('pointermove', 75)
+    expect([...host.querySelectorAll<HTMLElement>('.workspace-dragged')].map(el => el.dataset.workspaceEntry))
+      .toEqual([first.path, last.path])
+    send('pointerup', 75)
+    if (action === 'move') {
+      expect(onMove.mock.calls).toEqual([[[first, last], folder.path]])
+    } else {
+      expect(onMove).not.toHaveBeenCalled()
+      const order = JSON.parse(localStorage.getItem('onebox:workspace-order:' + root)!)[root]
+      expect(order).toEqual([other.path, first.path, last.path, folder.path])
+    }
+    expect(host.querySelector('.workspace-dragged')).toBeNull()
+  } finally {
+    hit.mockRestore()
+    dispose()
+    localStorage.removeItem('onebox:workspace-order:' + root)
+    host.remove()
+  }
+})
+
 it('marks a valid drop folder before moving and clears the mark on release', () => {
   const folder = (name: string) => ({ path: `/work/${name}`, name, directory: true, markdown: false })
   const source = folder('source')
@@ -812,6 +858,7 @@ it('selects files across folders and applies the clipboard action to the selecti
   const onOpen = vi.fn()
   const onCopy = vi.fn(async () => 1)
   const onPaste = vi.fn(async () => {})
+  const onMove = vi.fn(async () => {})
   // The sidebar clears it on unmount, a cleanup write (as App's signal allows).
   const [selectionApi, setSelectionApi] = createSignal<WorkspaceSelection | undefined>(undefined, { ownedWrite: true })
   const [sidebarVisible, setSidebarVisible] = createSignal(true)
@@ -828,7 +875,7 @@ it('selects files across folders and applies the clipboard action to the selecti
     onPaste,
     onSelectionReady: setSelectionApi,
     onRevealLocation: async () => {},
-    onMove: async () => {},
+    onMove,
     onCreate: async () => {},
     onTrash: async () => {},
     onRename: async (entry) => entry.path,
@@ -885,14 +932,15 @@ it('selects files across folders and applies the clipboard action to the selecti
     afterUiEvent(() => button(folder.path).click())
     expect(selected()).toEqual([first.path, fourth.path])
     expect(button(folder.path).getAttribute('aria-expanded')).toBe('true')
-    onPaste.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('目标已存在同名文件'))
+    onMove.mockRejectedValueOnce(new Error('目标已存在同名文件'))
     press('v')
     expect(host.querySelectorAll('.workspace-row-cut')).toHaveLength(0)
-    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain(fourth.name))
-    expect(onPaste.mock.calls).toEqual([[first, folder.path, true], [fourth, folder.path, true]])
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('目标已存在同名文件'))
+    expect(onMove.mock.calls).toEqual([[[first, fourth], folder.path]])
+    expect(onPaste).not.toHaveBeenCalled()
     press('v')
-    await vi.waitFor(() => expect(onPaste).toHaveBeenCalledTimes(3))
-    expect(onPaste).toHaveBeenLastCalledWith(fourth, folder.path, true)
+    await vi.waitFor(() => expect(onMove).toHaveBeenCalledTimes(2))
+    expect(onMove).toHaveBeenLastCalledWith([first, fourth], folder.path)
 
     const overview = selectionApi()!
     controlClick(nested.path)

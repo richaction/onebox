@@ -1871,19 +1871,13 @@ export default function App() {
     void desktopWorkspace.openAttachment(entry.workspaceRoot, entry.path, application).catch(() => setFailure(t('Could not open')))
   }
 
-  const relocateWorkspaceEntry = async (editor: EditorHandle, root: string, entry: WorkspaceEntry, target: string) => {
+  const relocateWorkspaceEntries = async (editor: EditorHandle, root: string, entries: WorkspaceEntry[], target: string) => {
     setWorkspaceMoving(true)
     try {
       if (!await flush()) throw new Error(t('Could not save the current document'))
-      const result = await desktopWorkspace.move(root, entry.path, target, path())
-      moveWorkspaceMemory(entry.path, result.destination)
-      quickNotes.relocate(entry.path, result.destination)
-      setPreview((current) => {
-        if (!current || (current.path !== entry.path && !(entry.directory && inWorkspace(current.path, entry.path)))) return current
-        const destination = result.destination + current.path.slice(entry.path.length)
-        return { ...current, path: destination, name: nameOf(destination) }
-      })
-      setWorkspaceReveal(result.destination)
+      const result = await desktopWorkspace.move(root, entries.map(entry => entry.path), target, path())
+      entries.forEach((entry, index) => relocateOpenPaths(entry.path, result.destinations[index], entry.directory, null))
+      setWorkspaceReveal(result.destinations[0])
       refreshWorkspace()
       if (result.activeDocument) {
         setPath(result.activeDocument)
@@ -1902,13 +1896,14 @@ export default function App() {
     }
   }
 
-  const moveWorkspaceEntry = async (entry: WorkspaceEntry, target: string) => {
+  const moveWorkspaceEntry = async (source: WorkspaceEntry | WorkspaceEntry[], target: string) => {
+    const entries = Array.isArray(source) ? source : [source]
     const current = workspace()
     if (!current || busy) throw new Error(t('Wait for the current file operation to finish'))
     let cause: unknown
     const moved = await runFileAction(async (editor) => {
       try {
-        await relocateWorkspaceEntry(editor, folderFor(entry.path) ?? current.root, entry, target)
+        await relocateWorkspaceEntries(editor, folderFor(entries[0].path) ?? current.root, entries, target)
         return true
       } catch (err) {
         cause = err

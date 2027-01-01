@@ -44,7 +44,7 @@ fn video(app: AppHandle, document: String, href: String) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-fn cache_path(video: &Path) -> PathBuf {
+pub(crate) fn cache_path(video: &Path) -> PathBuf {
     let mut name = video.as_os_str().to_os_string();
     name.push(CACHE_SUFFIX);
     PathBuf::from(name)

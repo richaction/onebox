@@ -43,7 +43,7 @@ struct Candidate {
     version: String,
 }
 
-fn stamp(meta: &fs::Metadata) -> io::Result<String> {
+pub(super) fn stamp(meta: &fs::Metadata) -> io::Result<String> {
     let mut stamp = format!("{}:{:?}", meta.len(), meta.modified()?);
     #[cfg(unix)]
     {

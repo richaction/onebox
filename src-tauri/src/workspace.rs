@@ -1,4 +1,5 @@
 pub(crate) mod asset_check;
+mod companions;
 pub(crate) mod source_notes;
 #[cfg(target_os = "macos")]
 use crate::clipboard::write_files_to_pasteboard;
@@ -39,6 +40,7 @@ pub(crate) struct WorkspaceRoot {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkspaceMove {
     destination: PathBuf,
+    destinations: Vec<PathBuf>,
     active_document: Option<PathBuf>,
     active_document_changed: bool,
 }
@@ -1265,35 +1267,74 @@ fn moved_path(path: &Path, moves: &BTreeMap<PathBuf, PathBuf>) -> Option<PathBuf
     })
 }
 
-fn related_edits(root: &Path, moves: &BTreeMap<PathBuf, PathBuf>) -> Result<Vec<Edit>, String> {
-    let mut folders = vec![root.to_owned()];
+fn related_edits(
+    root: &Path,
+    other_roots: &[PathBuf],
+    moves: &BTreeMap<PathBuf, PathBuf>,
+    attachments: &mut companions::Attachments,
+) -> Result<Vec<Edit>, String> {
+    let mut folders = vec![(root.to_owned(), true)];
+    if !attachments.is_empty() {
+        for other in other_roots.iter().filter(|other| *other != root) {
+            if !other.canonicalize().is_ok_and(|actual| actual == *other) {
+                attachments.keep_originals();
+                break;
+            }
+            folders.push((other.clone(), false));
+        }
+    }
     let mut edits = Vec::new();
-    while let Some(folder) = folders.pop() {
-        for entry in
-            list_entries(&folder).map_err(|err| format!("无法扫描 {}：{err}", folder.display()))?
-        {
+    while let Some((folder, local)) = folders.pop() {
+        let entries = match list_entries(&folder) {
+            Ok(entries) => entries,
+            Err(_) if !local => {
+                attachments.keep_originals();
+                continue;
+            }
+            Err(err) => return Err(format!("无法扫描 {}：{err}", folder.display())),
+        };
+        for entry in entries {
             let before_path = entry.path;
             if entry.directory {
-                folders.push(before_path);
+                folders.push((before_path, local));
                 continue;
             }
             if !entry.markdown {
                 continue;
             }
             let after_path = moved_path(&before_path, moves).unwrap_or_else(|| before_path.clone());
-            // A file with invalid UTF-8 cannot contain normal Markdown destinations.
+            let travelling = before_path != after_path;
             let before = match vault::read_text(&before_path) {
                 Ok(text) => text,
-                // Its links to what is moved stay as they are. The one that is moved itself was asked for before.
-                Err(err) if vault::needs_password(&err) => continue,
-                Err(err) if err.kind() == io::ErrorKind::InvalidData => continue,
+                Err(err)
+                    if !local
+                        || vault::needs_password(&err)
+                        || err.kind() == io::ErrorKind::InvalidData =>
+                {
+                    // An unreadable note may still need every original.
+                    attachments.keep_originals();
+                    continue;
+                }
                 Err(err) => return Err(format!("无法读取 {}：{err}", before_path.display())),
             };
-            if !before.contains('[') {
+            let references = if before.contains('[') {
+                links(&before)
+            } else {
+                Vec::new()
+            };
+            if !travelling {
+                attachments.observe(&folder, &before, &references);
+            }
+            if !local || references.is_empty() {
                 continue;
             }
-            let after = rewrite(&before, &links(&before), |href| {
+            let after = rewrite(&before, &references, |href| {
                 rebased_link(href, &folder, after_path.parent().unwrap(), |path| {
+                    // Stationary notes keep their attachment URLs. Backlinks to
+                    // explicitly moved documents and folders still follow them.
+                    if !travelling && attachments.contains(path) {
+                        return None;
+                    }
                     moved_path(path, moves)
                 })
             })?;
@@ -1515,75 +1556,6 @@ fn move_directory(source: &Path, destination: &Path, edits: &[Edit]) -> Result<(
     }
 }
 
-fn companion_destination(
-    desired: PathBuf,
-    directory: bool,
-    moves: &BTreeMap<PathBuf, PathBuf>,
-) -> Result<PathBuf, String> {
-    let mut candidate = desired.clone();
-    let mut index = 2;
-    loop {
-        match ensure_absent(&candidate) {
-            Ok(()) if !moves.values().any(|path| *path == candidate) => return Ok(candidate),
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists && !directory => {}
-            Err(err) => return Err(format!("{}：{err}", candidate.display())),
-        }
-        let stem = desired.file_stem().unwrap().to_string_lossy();
-        let mut name = format!("{stem}-{index}");
-        if let Some(ext) = desired.extension() {
-            name.push('.');
-            name.push_str(&ext.to_string_lossy());
-        }
-        candidate = desired.with_file_name(name);
-        index += 1;
-    }
-}
-
-fn plan_companions(
-    source: &Path,
-    destination: &Path,
-    text: &str,
-    moves: &mut BTreeMap<PathBuf, PathBuf>,
-) -> Result<(), String> {
-    let from = source.parent().unwrap();
-    let to = destination.parent().unwrap();
-    if from == to {
-        return Ok(());
-    }
-    let companions: BTreeSet<_> = links(text)
-        .into_iter()
-        .filter_map(|link| {
-            let (path, _) = relative_href(&link.href)?;
-            Some(normalize(&from.join(path)))
-        })
-        .collect();
-    for companion in companions {
-        if companion == from
-            || !companion.starts_with(from)
-            || to.starts_with(&companion)
-            || (to.starts_with(from) && companion.starts_with(to))
-            || moved_path(&companion, moves).is_some()
-        {
-            continue;
-        }
-        let kind = match fs::symlink_metadata(&companion) {
-            Ok(metadata) => metadata.file_type(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(format!("无法读取 {}：{err}", companion.display())),
-        };
-        if !(kind.is_dir() || (kind.is_file() && !document_name(&companion)))
-            || !companion.canonicalize().is_ok_and(|path| path == companion)
-        {
-            continue;
-        }
-        let desired = to.join(companion.strip_prefix(from).unwrap());
-        let target = companion_destination(desired, kind.is_dir(), moves)?;
-        moves.insert(companion, target);
-    }
-    Ok(())
-}
-
 fn prepare_parent(root: &Path, parent: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
     match fs::symlink_metadata(parent) {
         Ok(meta) if meta.is_dir() => workspace_path(root, root, parent).map(drop),
@@ -1601,12 +1573,26 @@ fn prepare_parent(root: &Path, parent: &Path, created: &mut Vec<PathBuf>) -> Res
 fn move_paths(
     root: &Path,
     moves: &BTreeMap<PathBuf, PathBuf>,
+    copies: &BTreeSet<PathBuf>,
     edits: &[Edit],
 ) -> Result<(), String> {
     let mut completed = Vec::new();
+    let mut copied = Vec::new();
     let mut created = Vec::new();
     let result = (|| {
+        // Finish potentially slow shared video copies before relocating notes.
+        for source in copies {
+            let destination = &moves[source];
+            workspace_path(root, root, source)?;
+            prepare_parent(root, destination.parent().unwrap(), &mut created)?;
+            let stamp =
+                companions::copy_file(source, destination).map_err(|err| err.to_string())?;
+            copied.push((destination, stamp));
+        }
         for (source, destination) in moves {
+            if copies.contains(source) {
+                continue;
+            }
             workspace_path(root, root, source)?;
             prepare_parent(root, destination.parent().unwrap(), &mut created)?;
             move_directory(source, destination, &[])?;
@@ -1618,6 +1604,15 @@ fn move_paths(
         for (source, destination) in completed.into_iter().rev() {
             err = report_rollback(err, move_directory(destination, source, &[]));
         }
+        for (path, stamp) in copied.into_iter().rev() {
+            if path
+                .symlink_metadata()
+                .and_then(|meta| asset_check::stamp(&meta))
+                .is_ok_and(|now| now == stamp)
+            {
+                err = report_rollback(err, fs::remove_file(path).map_err(|e| e.to_string()));
+            }
+        }
         for parent in created.into_iter().rev() {
             err = report_rollback(err, fs::remove_dir(parent).map_err(|err| err.to_string()));
         }
@@ -1625,6 +1620,7 @@ fn move_paths(
     })
 }
 
+#[derive(Clone, Copy)]
 enum DestinationName<'a> {
     Original,
     Markdown(&'a str),
@@ -1657,6 +1653,7 @@ fn rename_leaf(source: &Path, stem: &str, directory: bool) -> Result<PathBuf, St
     Ok(path)
 }
 
+#[cfg(test)]
 fn move_entry(
     root: &Path,
     real_root: &Path,
@@ -1666,7 +1663,10 @@ fn move_entry(
     active_document: Option<&Path>,
 ) -> Result<WorkspaceMove, String> {
     relocate_entry(
-        root, real_root, source, target,
+        root,
+        real_root,
+        source,
+        target,
         name.map_or(DestinationName::Original, DestinationName::Markdown),
         active_document,
     )
@@ -1680,65 +1680,115 @@ fn relocate_entry(
     name: DestinationName<'_>,
     active_document: Option<&Path>,
 ) -> Result<WorkspaceMove, String> {
+    relocate_entries(
+        root,
+        real_root,
+        &[source.to_owned()],
+        target,
+        name,
+        active_document,
+        &[],
+    )
+}
+
+fn relocate_entries(
+    root: &Path,
+    real_root: &Path,
+    sources: &[PathBuf],
+    target: &Path,
+    name: DestinationName<'_>,
+    active_document: Option<&Path>,
+    other_roots: &[PathBuf],
+) -> Result<WorkspaceMove, String> {
     let _locked = FILE_OPERATION.lock().map_err(|err| err.to_string())?;
-    let source = workspace_path(root, real_root, source)?;
     let target = workspace_path(root, real_root, target)?;
-    if source == real_root || !target.is_dir() {
+    if !target.is_dir() || sources.is_empty() {
         return Err("请选择工作区内的目标文件夹".into());
     }
-    let kind = fs::symlink_metadata(&source)
-        .map_err(|err| err.to_string())?
-        .file_type();
-    if !kind.is_dir() && !kind.is_file() {
-        return Err("只能移动文件夹或普通文件".into());
-    }
-    if target.starts_with(&source) {
-        return Err("不能将文件夹移动到自身或其子目录".into());
-    }
-    let destination = match name {
-        DestinationName::Original => target.join(source.file_name().unwrap()),
-        DestinationName::Markdown(name) => {
-            let leaf = Path::new(name);
-            if kind.is_dir() || leaf.file_name() != Some(leaf.as_os_str()) || !document_name(leaf) {
-                return Err("请选择有效的 Markdown 文件名".into());
-            }
-            target.join(leaf)
-        }
-        DestinationName::Rename(stem) => target.join(rename_leaf(&source, stem, kind.is_dir())?),
-    };
     let display = |path: &Path| root.join(path.strip_prefix(real_root).unwrap());
-    if source == destination {
+    let mut moves = BTreeMap::new();
+    let mut destinations = Vec::new();
+    let mut reserved = BTreeSet::new();
+    for path in sources {
+        let source = workspace_path(root, real_root, path)?;
+        let kind = source
+            .symlink_metadata()
+            .map_err(|err| err.to_string())?
+            .file_type();
+        if source == real_root || !(kind.is_file() || (kind.is_dir() && sources.len() == 1)) {
+            return Err("只能移动文件夹或普通文件".into());
+        }
+        if target.starts_with(&source) {
+            return Err("不能将文件夹移动到自身或其子目录".into());
+        }
+        let destination = match name {
+            DestinationName::Original => target.join(source.file_name().unwrap()),
+            DestinationName::Markdown(name) => {
+                let leaf = Path::new(name);
+                if kind.is_dir()
+                    || leaf.file_name() != Some(leaf.as_os_str())
+                    || !document_name(leaf)
+                {
+                    return Err("请选择有效的 Markdown 文件名".into());
+                }
+                target.join(leaf)
+            }
+            DestinationName::Rename(stem) => {
+                target.join(rename_leaf(&source, stem, kind.is_dir())?)
+            }
+        };
+        if !reserved.insert(destination.clone()) {
+            return Err("目标已存在同名文件或文件夹".into());
+        }
+        destinations.push(display(&destination));
+        if source != destination {
+            if !case_only_rename(&source, &destination).map_err(|err| err.to_string())? {
+                ensure_absent(&destination).map_err(|err| err.to_string())?;
+            }
+            moves.insert(source, destination);
+        }
+    }
+    let destination = destinations[0].clone();
+    if moves.is_empty() {
         return Ok(WorkspaceMove {
-            destination: display(&destination),
+            destination,
+            destinations,
             active_document: None,
             active_document_changed: false,
         });
     }
-    if !case_only_rename(&source, &destination).map_err(|err| err.to_string())? {
-        ensure_absent(&destination).map_err(|err| err.to_string())?;
-    }
     let active = active_document.and_then(|path| path.canonicalize().ok());
-    let mut moves = BTreeMap::from([(source.clone(), destination.clone())]);
-    // A new name in the same folder changes nothing in an encrypted note, so it needs no password.
-    let readable = document_name(&source) || (vault::sealed_note(&source) && source.parent() != destination.parent());
-    let source_text = if kind.is_file() && readable {
-        let text = vault::read_text(&source).map_err(|err| {
-            if vault::needs_password(&err) { "请先解锁这篇加密笔记，再移动它".into() } else { format!("无法读取 Markdown：{err}") }
-        })?;
-        plan_companions(&source, &destination, &text, &mut moves)?;
-        Some(text)
-    } else {
-        None
-    };
-    let edits = related_edits(real_root, &moves)?;
-    if let Some(text) = source_text {
+    let mut attachments = companions::Attachments::default();
+    let mut originals = Vec::new();
+    // Reserve every explicit destination before allocating names for attachments.
+    for (source, destination) in moves.clone() {
+        if !source.is_file() {
+            continue;
+        }
+        if vault::note(&source) && source.parent() != destination.parent() {
+            let text = vault::read_text(&source).map_err(|err| {
+                if vault::needs_password(&err) {
+                    "请先解锁这篇加密笔记，再移动它".into()
+                } else {
+                    format!("无法读取 Markdown：{err}")
+                }
+            })?;
+            attachments.plan(real_root, &source, &destination, &text, &mut moves)?;
+            originals.push((source, text));
+        } else {
+            companions::include_captions(&source, &destination, &mut moves)?;
+        }
+    }
+    let edits = related_edits(real_root, other_roots, &moves, &mut attachments)?;
+    let copies = attachments.prepare_files(&mut moves)?;
+    for (source, text) in originals {
         if vault::read_text(&source).map_err(|err| err.to_string())? != text {
             return Err("源文档已被其他程序修改，请重试".into());
         }
     }
-    let active_document_changed = active.as_ref().is_some_and(|path| {
-        edits.iter().any(|edit| &edit.before_path == path)
-    });
+    let active_document_changed = active
+        .as_ref()
+        .is_some_and(|path| edits.iter().any(|edit| &edit.before_path == path));
     let active_document = active
         .as_deref()
         .and_then(|path| {
@@ -1752,9 +1802,10 @@ fn relocate_entry(
         .as_deref()
         .map(display);
 
-    move_paths(real_root, &moves, &edits)?;
+    move_paths(real_root, &moves, &copies, &edits)?;
     Ok(WorkspaceMove {
-        destination: display(&destination),
+        destination,
+        destinations,
         active_document,
         active_document_changed,
     })
@@ -1764,24 +1815,33 @@ fn relocate_entry(
 pub(crate) async fn move_workspace_entry(
     app: AppHandle,
     root: String,
-    source: String,
+    sources: Vec<String>,
     target: String,
     name: Option<String>,
     active_document: Option<String>,
 ) -> Result<WorkspaceMove, String> {
     let root = selected_path(&app, root)?;
-    let source = selected_path(&app, source)?;
+    let sources = sources
+        .into_iter()
+        .map(|source| selected_path(&app, source))
+        .collect::<Result<Vec<_>, _>>()?;
     let target = selected_path(&app, target)?;
     let active = active_document.and_then(|path| selected_path(&app, path).ok());
     tokio::task::spawn_blocking(move || {
         let real_root = root.canonicalize().map_err(|err| err.to_string())?;
-        move_entry(
+        let others = roots(&app)?
+            .into_iter()
+            .filter(|path| path != &root)
+            .collect::<Vec<_>>();
+        relocate_entries(
             &root,
             &real_root,
-            &source,
+            &sources,
             &target,
-            name.as_deref(),
+            name.as_deref()
+                .map_or(DestinationName::Original, DestinationName::Markdown),
             active.as_deref(),
+            &others,
         )
     })
     .await
@@ -1823,7 +1883,7 @@ pub(crate) async fn rename_workspace_entry(
             }
         }
         let active_document = (active.as_ref() == Some(&source)).then(|| destination.clone());
-        Ok(WorkspaceMove { destination, active_document, active_document_changed: false })
+        Ok(WorkspaceMove { destinations: vec![destination.clone()], destination, active_document, active_document_changed: false })
     })
     .await
     .map_err(|err| err.to_string())?
@@ -2288,7 +2348,7 @@ mod tests {
     }
 
     #[test]
-    fn moves_referenced_files_and_updates_links_verbatim_at_both_locations() {
+    fn moves_exclusive_files_and_copies_shared_ones_without_redirecting_other_notes() {
         let dir = fixture();
         let root = dir.path();
         fs::write(root.join("起点/assets/图 一.png"), b"same picture").unwrap();
@@ -2347,10 +2407,227 @@ mod tests {
             fs::read(root.join("目标/子目录/assets/also.png")).unwrap(),
             b"same picture"
         );
-        assert!(!root.join("起点/assets/also.png").exists());
+        assert_eq!(
+            fs::read(root.join("起点/assets/also.png")).unwrap(),
+            b"same picture"
+        );
+        assert!(!root.join("起点/assets/图 一.png").exists());
+        assert!(!root.join("起点/assets/report.pdf").exists());
         assert!(root.join("起点/assets/unrelated.pdf").exists());
         assert_eq!(fs::read_to_string(root.join("Home.md")).unwrap(),
-            "[go](%E7%9B%AE%E6%A0%87/%E5%AD%90%E7%9B%AE%E5%BD%95/Note.md#h) [image](%E7%9B%AE%E6%A0%87/%E5%AD%90%E7%9B%AE%E5%BD%95/assets/also.png)");
+            "[go](%E7%9B%AE%E6%A0%87/%E5%AD%90%E7%9B%AE%E5%BD%95/Note.md#h) [image](起点/assets/also.png)");
+    }
+
+    #[test]
+    fn moves_a_selection_as_one_reference_set_and_preserves_shared_video_pairs() {
+        let dir = fixture();
+        let root = dir.path().canonicalize().unwrap();
+        let from = root.join("起点");
+        let to = root.join("目标/子目录");
+        let a = from.join("a.md");
+        let b = from.join("b.md");
+        let video = r#"[![cover](assets/poster.jpg)](assets/clip.mp4#t=3 "onebox-video")"#;
+        let both = format!("![photo](assets/photo.png) {video}");
+        fs::write(&a, &both).unwrap();
+        fs::write(&b, &both).unwrap();
+        fs::write(from.join("stay.md"), video).unwrap();
+        let captions = "assets/clip.mp4.onebox-subtitles.json";
+        for path in [
+            "assets/photo.png",
+            "assets/poster.jpg",
+            "assets/clip.mp4",
+            captions,
+        ] {
+            fs::write(from.join(path), path).unwrap();
+        }
+        fs::write(to.join(captions), "unrelated").unwrap();
+
+        let result = relocate_entries(
+            &root,
+            &root,
+            &[b.clone(), a.clone()],
+            &to,
+            DestinationName::Original,
+            Some(&b),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(result.destinations, [to.join("b.md"), to.join("a.md")]);
+        assert_eq!(result.active_document, Some(to.join("b.md")));
+        assert!(result.active_document_changed);
+        assert!(!a.exists() && !b.exists() && !from.join("assets/photo.png").exists());
+        assert_eq!(
+            fs::read_to_string(to.join("assets/photo.png")).unwrap(),
+            "assets/photo.png"
+        );
+        assert_eq!(fs::read_to_string(from.join("stay.md")).unwrap(), video);
+        for name in ["a.md", "b.md"] {
+            assert_eq!(
+                fs::read_to_string(to.join(name)).unwrap(),
+                both.replace("clip.mp4", "clip-2.mp4")
+            );
+        }
+        for path in ["assets/poster.jpg", "assets/clip.mp4", captions] {
+            assert_eq!(fs::read_to_string(from.join(path)).unwrap(), path);
+            let target = to.join(path.replace("clip.mp4", "clip-2.mp4"));
+            assert_eq!(fs::read_to_string(target).unwrap(), path);
+        }
+        assert_eq!(fs::read_to_string(to.join(captions)).unwrap(), "unrelated");
+        assert_eq!(fs::read_dir(to.join("assets")).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn moves_exclusive_video_subtitles_with_the_note_and_then_the_video() {
+        let dir = fixture();
+        let root = dir.path();
+        let video = "assets/demo.mp4";
+        let captions = "assets/demo.mp4.onebox-subtitles.json";
+        fs::write(root.join("起点/Note.md"), "[movie](assets/demo.mp4)").unwrap();
+        for path in [video, captions] {
+            fs::write(root.join("起点").join(path), path).unwrap();
+        }
+        move_at(root, "起点/Note.md", "目标", None).unwrap();
+        for path in [video, captions] {
+            assert!(!root.join("起点").join(path).exists());
+            assert_eq!(
+                fs::read_to_string(root.join("目标").join(path)).unwrap(),
+                path
+            );
+        }
+        move_at(root, "目标/assets/demo.mp4", "起点/assets", None).unwrap();
+        for path in [video, captions] {
+            assert!(!root.join("目标").join(path).exists());
+            assert_eq!(
+                fs::read_to_string(root.join("起点").join(path)).unwrap(),
+                path
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_an_asset_used_by_another_workspace_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let root = base.join("notes");
+        let peer = base.join("peer");
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::create_dir(root.join("to")).unwrap();
+        fs::create_dir(&peer).unwrap();
+        fs::write(root.join("assets/a.png"), "photo").unwrap();
+        fs::write(root.join("a.md"), "![a](assets/a.png)").unwrap();
+        let other = "![a](../notes/assets/a.png)";
+        fs::write(peer.join("stay.md"), other).unwrap();
+        relocate_entries(
+            &root,
+            &root,
+            &[root.join("a.md")],
+            &root.join("to"),
+            DestinationName::Original,
+            None,
+            std::slice::from_ref(&peer),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(peer.join("stay.md")).unwrap(), other);
+        assert!(root.join("assets/a.png").exists() && root.join("to/assets/a.png").exists());
+    }
+
+    #[test]
+    fn collects_only_linked_files_across_folders_and_resolves_duplicate_attachment_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let to = root.join("to");
+        fs::create_dir(&to).unwrap();
+        let sources = ["a", "b"].map(|name| {
+            let from = root.join(name);
+            fs::create_dir_all(from.join("assets")).unwrap();
+            fs::write(from.join("assets/photo.png"), name).unwrap();
+            fs::write(from.join("assets/unused.png"), "unused").unwrap();
+            let note = from.join(format!("{name}.md"));
+            fs::write(&note, "[folder](assets/) ![a](assets/photo.png)").unwrap();
+            note
+        });
+        fs::write(root.join("stay.md"), "![b](b/assets/photo.png)").unwrap();
+        relocate_entries(
+            &root,
+            &root,
+            &sources,
+            &to,
+            DestinationName::Original,
+            None,
+            &[],
+        )
+        .unwrap();
+        for (name, file) in [("a", "photo.png"), ("b", "photo-2.png")] {
+            assert!(root.join(name).join("assets/unused.png").exists());
+            assert_eq!(
+                fs::read_to_string(to.join("assets").join(file)).unwrap(),
+                name
+            );
+            let text = fs::read_to_string(to.join(format!("{name}.md"))).unwrap();
+            assert_eq!(
+                text,
+                format!("[folder](../{name}/assets/) ![a](assets/{file})")
+            );
+        }
+        assert!(!root.join("a/assets/photo.png").exists());
+        assert!(root.join("b/assets/photo.png").exists());
+        assert_eq!(fs::read_dir(to.join("assets")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn moves_private_images_as_ciphertext_without_exposing_the_suffix_in_markdown() {
+        let _one = vault::tests::unlocked();
+        let dir = fixture();
+        let root = dir.path();
+        let to = root.join("目标/子目录");
+        let photo = "assets/p.png.age";
+        let bytes = vault::encode(Path::new("p.age"), "private").unwrap();
+        fs::write(root.join("起点").join(photo), &bytes).unwrap();
+        vault::write_text(&root.join("起点/n.md.age"), "![photo](assets/p.png)").unwrap();
+        fs::write(to.join("assets/p.png"), "public").unwrap();
+        move_at(root, "起点/n.md.age", "目标/子目录", None).unwrap();
+        assert!(!root.join("起点").join(photo).exists());
+        assert_eq!(fs::read(to.join("assets/p-2.png.age")).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(to.join("assets/p.png")).unwrap(), "public");
+        assert!(!to.join("assets/p-2.png").exists());
+        assert_eq!(vault::read_text(&to.join("n.md.age")).unwrap(), "![photo](assets/p-2.png)");
+    }
+
+    #[test]
+    fn keeps_originals_if_a_note_cannot_be_checked() {
+        let dir = fixture();
+        let root = dir.path();
+        fs::write(root.join("起点/Note.md"), "![photo](assets/photo.png)").unwrap();
+        fs::write(root.join("起点/assets/photo.png"), "photo").unwrap();
+        fs::write(root.join("unreadable.md"), [0xff]).unwrap();
+        move_at(root, "起点/Note.md", "目标", None).unwrap();
+        assert!(root.join("起点/assets/photo.png").is_file());
+        assert!(root.join("目标/assets/photo.png").is_file());
+    }
+
+    #[test]
+    fn rejects_batch_name_collisions_before_moving_any_files() {
+        let dir = fixture();
+        let root = dir.path().canonicalize().unwrap();
+        let sources = [root.join("起点/a.md"), root.join("a.md")];
+        for path in &sources {
+            fs::write(path, "![a](assets/a.png)").unwrap();
+        }
+        fs::write(root.join("起点/assets/a.png"), "photo").unwrap();
+        let to = root.join("目标");
+        assert!(relocate_entries(
+            &root,
+            &root,
+            &sources,
+            &to,
+            DestinationName::Original,
+            None,
+            &[],
+        )
+        .is_err());
+        assert!(sources.iter().all(|path| path.exists()));
+        assert!(root.join("起点/assets/a.png").exists());
+        assert!(!to.join("a.md").exists() && !to.join("assets").exists());
     }
 
     #[test]
@@ -2406,9 +2683,12 @@ mod tests {
         let target_asset = root.join("目标/assets/raw.txt");
         fs::write(&note, "[asset](assets/raw.txt)").unwrap();
         fs::write(&asset, "content").unwrap();
+        let shared = root.join("起点/assets/shared.jpg");
+        fs::write(&shared, "original").unwrap();
         let moves = BTreeMap::from([
             (note.clone(), target_note.clone()),
             (asset.clone(), target_asset),
+            (shared.clone(), root.join("目标/assets/shared.jpg")),
         ]);
         let edits = [Edit {
             before_path: note.clone(),
@@ -2416,7 +2696,8 @@ mod tests {
             before: "stale text".into(),
             after: "new text".into(),
         }];
-        assert!(move_paths(&root, &moves, &edits).is_err());
+        assert!(move_paths(&root, &moves, &BTreeSet::from([shared.clone()]), &edits).is_err());
+        assert_eq!(fs::read_to_string(shared).unwrap(), "original");
         assert!(note.is_file() && asset.is_file());
         assert!(!target_note.exists() && !root.join("目标/assets").exists());
     }

@@ -29,6 +29,7 @@ const messages: Record<string, string> = {
   '当前平台不支持复制媒体到系统剪贴板': 'Media clipboard unavailable on this platform',
   '无法读取网络图片': 'Cannot load remote image',
   '目标 assets 不是普通目录': 'The assets path is not a regular folder',
+  '附件已变化，请重试': 'The attachment changed. Try again.',
   '目标附件已变化，请重试移动': 'Destination attachment changed. Try again.',
   '网址无效。': 'Invalid URL.',
   '侧栏只能打开 http 或 https 网址。': 'The sidebar supports only HTTP and HTTPS.',
