@@ -275,6 +275,7 @@ pub fn run() {
             attachments::check_image_budget,
             attachments::read_image,
             attachments::read_image_thumbnail,
+            markdown::gallery_pictures,
             attachments::copy_image_to_clipboard,
             attachments::copy_media_to_clipboard,
             #[cfg(target_os = "macos")]

@@ -413,6 +413,32 @@ it('scores subscriptions every week from what is stored, and reminds once a week
   dialog().close()
 })
 
+it('tells of new articles until the subscriptions are opened', async () => {
+  localStorage.removeItem('onebox.reader.arrived')
+  const { reader, feed } = mount()
+  reader().show(true)
+  await reader().subscribe(blog)
+  expect(reader().news()).toBe(false)
+  reader().show(false)
+  const posts = [1, 2].map(id => ({ key: 'new' + id, url: 'https://blog.example/' + id, title: 'New ' + id, text: 'Text', html: '', at: now + id, data: {} }))
+  feed.mockResolvedValue({ url: blog, title: 'Blog', site: null, posts: posts.slice(0, 1) })
+  await reader().refreshAll()
+  expect(reader().news()).toBe(true)
+  // Opening them is enough, nothing has to be read.
+  afterUiEvent(() => reader().show(true))
+  expect(reader().news()).toBe(false)
+  expect(reader().unread()).toBeGreaterThan(0)
+  // Nothing new, nothing to tell. What comes while they are open is seen there.
+  afterUiEvent(() => reader().show(false))
+  await reader().refreshAll()
+  expect(reader().news()).toBe(false)
+  afterUiEvent(() => reader().show(true))
+  feed.mockResolvedValue({ url: blog, title: 'Blog', site: null, posts })
+  await reader().refreshAll()
+  afterUiEvent(() => reader().show(false))
+  expect(reader().news()).toBe(false)
+})
+
 it('scores all feeds with one request, by their articles and not by likes', async () => {
   const { reader, start, feed, article, store } = mount()
   await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))

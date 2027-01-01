@@ -172,6 +172,7 @@ export interface MediaDetails {
   fps?: number | null; duration?: number | null; video?: string | null; audio?: string | null
 }
 
+export type GalleryPictures = { count: number; pictures: string[] }
 export const desktopAttachments = {
   mediaDetails: (document: string, { href, kind }: MediaResource) => invoke<MediaDetails>('media_details', { document, href, kind }),
   copyMedia: (document: string, { href, kind }: MediaResource) =>
@@ -247,6 +248,8 @@ export const desktopAttachments = {
     const [first] = new Uint8Array(bytes, 0, Math.min(1, bytes.byteLength))
     return new Blob([bytes], { type: first === 0xff ? 'image/jpeg' : first === 0x89 ? 'image/png' : mime })
   },
+  /** The first pictures of a gallery that lie beside it, and how many it has in all. */
+  galleryPictures: (path: string) => invoke<GalleryPictures>('gallery_pictures', { path }),
   imageVersion: (document: string, href: string) => invoke<string>('image_version', { document, href }),
   open: (document: string, href: string) => invoke<string | null>('open_relative_attachment', { document, href }),
   previewTarget: (document: string, href: string) => invoke<string>('resolve_relative_preview', { document, href }),

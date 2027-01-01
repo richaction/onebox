@@ -452,6 +452,7 @@ export default function App() {
   } : undefined
   let wasReading = false
   createEffect(() => navigation.view() === 'reader', reading => {
+    reader?.show(reading)
     if (reading === wasReading) return
     wasReading = reading
     if (reading) return
@@ -2721,7 +2722,7 @@ export default function App() {
                 <path d="M3 3a10 10 0 0 1 10 10M3 7.2A5.8 5.8 0 0 1 8.8 13" /><circle cx="3.9" cy="12.1" r="1.1" fill="currentColor" stroke="none" />
               </svg>
               {t('Subscriptions')}
-              <Show when={reader?.cleanupDue()}><span class="news-unread" title={t('Some accounts could be cleaned up')} /></Show>
+              <Show when={reader?.news() && navigation.view() !== 'reader'}><span class="news-unread" role="img" aria-label={t('New articles')} title={t('New articles')} /></Show>
             </button>
             <Show when={research.enabled}>
               <button type="button" class="source-search-toggle" data-activate-on-release

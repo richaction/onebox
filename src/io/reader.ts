@@ -15,6 +15,8 @@ import { xSource, xStore } from './xBrief'
 import { createXFollowing } from './xFollowing'
 
 const cleanupKey = 'onebox.reader.cleanup'
+/** Set while there are posts that came after the subscriptions were last open. */
+const arrivedKey = 'onebox.reader.arrived'
 /** The reader's own RSSHub server. */
 const hubKey = 'onebox.reader.rsshub'
 const parallel = 4
@@ -73,6 +75,12 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   const [hub, setHub] = createSignal(stored(hubKey) ?? '')
   const [asked, setAsked] = createSignal(Number(stored(cleanupKey)) || 0)
   const [now, setNow] = createSignal(Date.now())
+  const [news, setNews] = createSignal(stored(arrivedKey) === '1')
+  let shown = false
+  function announce(on: boolean) {
+    setNews(on)
+    store(arrivedKey, on ? '1' : '')
+  }
   /** Counts what was stored, so that an open account shows new posts. */
   const [changes, setChanges] = createSignal(0)
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
@@ -137,6 +145,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         saved = await readerStore.open()
         if (disposed) return
       } while (before !== placings && !placing)
+      // A source that keeps only its newest posts can have new ones without having more.
+      const last = new Map(untrack(rows).map(row => [row.id, row]))
+      if (ready && !shown && saved.sources.some(row => row.unread && (row.unread > (last.get(row.id)?.unread ?? 0) || (row.latest ?? 0) > (last.get(row.id)?.latest ?? 0)))) announce(true)
       setRows(placing ? inPlace(saved.sources, placing) : saved.sources)
       if (!ready) x.load(saved.following)
       ready = true
@@ -324,6 +335,13 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     hub, setHub: (address: string) => { setHub(address); store(hubKey, address) },
     x,
     unread: () => sources().reduce((sum, row) => sum + row.unread, 0),
+    /** Whether something came since the subscriptions were last open. */
+    news,
+    /** Tells whether the subscriptions are on screen. Opening them is enough, nothing has to be read. */
+    show(open: boolean) {
+      shown = open
+      if (open) announce(false)
+    },
     /** Accounts to clean up, once a week. */
     cleanupDue: () => now() - asked() >= cleanupEvery ? weak().length : 0,
     cleanupSeen: () => { const at = Date.now(); setAsked(at); store(cleanupKey, String(at)) },

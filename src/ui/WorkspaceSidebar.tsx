@@ -7,6 +7,7 @@ import { NameField, onInlineNameBlur } from './FileName'
 import { showAssets } from '../io/assetMaintenance'
 import { watchNoteSummaries, type NoteDescription } from '../io/noteSummaries'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
+import GalleryStrip from './GalleryStrip'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
 import { isPrivate, privacyRules, setPrivate } from '../core/aiPrivacy'
@@ -504,7 +505,7 @@ export default function WorkspaceSidebar(props: {
   }
   const visibleFiles = createMemo(() => collectFiles((path) => expanded().has(path), undefined, rootExpanded()))
   const inGallery = (entry: WorkspaceEntry) => entry.markdown && !!(props.gallery?.(entry) ?? entry.gallery)
-  /** The notes that get a description. Pictures have nothing to summarize, and encrypted notes stay unread. */
+  /** The notes that get a description. Galleries show their first pictures instead, and encrypted notes stay unread. */
   const summaryPaths = createMemo(() => {
     const paths = new Set<string>()
     if (!summaryMode()) return paths
@@ -1344,6 +1345,9 @@ export default function WorkspaceSidebar(props: {
                           aria-label={t('Updating summary…')} title={t('Updating summary…')} />
                       </Show>
                       <span class="workspace-note-summary" title={summaryTitle(entry.path)}>{descriptions().get(entry.path)?.text ?? ''}</span>
+                    </Show>
+                    <Show when={summaryMode() && inGallery(entry) && !isSealed(entry.path)}>
+                      <GalleryStrip path={entry.path} revision={`${props.revision} ${summaryRevision()}`} />
                     </Show>
                   </span>
                   <ClipboardHint path={entry.path} />

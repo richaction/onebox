@@ -521,6 +521,40 @@ fn split_gallery(text: &str) -> (Option<&'static str>, &str) {
     (None, text)
 }
 
+/// The pictures of a gallery for the list of notes: how many there are, and the first few that lie beside the note.
+#[derive(Serialize)]
+pub(crate) struct GalleryPictures {
+    count: usize,
+    pictures: Vec<String>,
+}
+
+fn pictures_of(text: &str) -> GalleryPictures {
+    let mut found = GalleryPictures { count: 0, pictures: Vec::new() };
+    for event in parser(split_gallery(text).1) {
+        let Event::Start(Tag::Image { dest_url, .. }) = event else { continue };
+        found.count += 1;
+        // Pictures on the web would tell their servers about every look at the list.
+        let local = crate::attachments::relative_href(&dest_url).is_some_and(|(path, _)| {
+            crate::attachments::image_extension(&std::path::Path::new(&path).extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase())
+        });
+        if local && found.pictures.len() < 4 { found.pictures.push(dest_url.into_string()) }
+    }
+    found
+}
+
+#[tauri::command]
+pub(crate) async fn gallery_pictures(app: AppHandle, path: String) -> Result<GalleryPictures, String> {
+    let path = selected_path(&app, path)?;
+    // What is encrypted does not show up in the list, unlocked or not.
+    if crate::vault::sealed(&path) || !crate::attachments::document_name(&path) { return Err("not a plain note".into()) }
+    tokio::task::spawn_blocking(move || {
+        if path.metadata().map_err(|err| err.to_string())?.len() > 8 * 1024 * 1024 { return Err("note too large".into()) }
+        std::fs::read_to_string(&path).map(|text| pictures_of(&text)).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 #[tauri::command]
 pub(crate) async fn open_document(
     app: AppHandle,
@@ -697,6 +731,13 @@ $$
         assert!(!tell("# T\n\n<!--onebox:gallery-->\n"));
         assert!(!tell("<!--onebox:gallery-->x\n") && !tell(""));
         assert!(!opens_as_gallery(&dir.path().join("gone.md")));
+    }
+
+    #[test]
+    fn finds_the_first_pictures_of_a_gallery() {
+        let found = pictures_of("<!--onebox:gallery-->\n\n![a](assets/a%20b.jpg) ![w](https://example.com/w.png)\n\n```\n![no](no.png)\n```\n\n[![p](assets/p.PNG)](clip.mp4)\n\n![c](c.webp)\n\n![d](d.gif)\n\n![e](e.png)\n");
+        assert_eq!((found.count, found.pictures), (6, ["assets/a%20b.jpg", "assets/p.PNG", "c.webp", "d.gif"].map(String::from).to_vec()));
+        assert_eq!(pictures_of("# Text\n").count, 0);
     }
 
     #[test]

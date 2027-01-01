@@ -1227,18 +1227,25 @@ it('switches between standard rows and cached summaries from the view menu', asy
   }
 })
 
-it('describes neither galleries nor encrypted notes', async () => {
+it('shows pictures instead of a summary for galleries, and neither for encrypted notes', async () => {
   const { knowledge } = await import('../src/io/knowledge')
   const root = '/summary-skips'
   const key = 'onebox:workspace-summaries:' + JSON.stringify([root])
   localStorage.setItem(key, 'true')
   const entry = (name: string, gallery?: boolean) => ({ path: root + '/' + name, name, markdown: true, directory: false, gallery })
   const previews = vi.spyOn(knowledge, 'previews').mockImplementation(async paths => paths.map(path => ({ path, version: '1', text: 'About ' + path, summary: null })))
+  const { desktopAttachments } = await import('../src/io/tauri')
+  // Every row counts as in sight.
+  const observer = globalThis.IntersectionObserver
+  Object.assign(globalThis, { IntersectionObserver: undefined })
+  const pictures = vi.spyOn(desktopAttachments, 'galleryPictures').mockResolvedValue({ count: 16, pictures: ['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg'] })
+  vi.spyOn(desktopAttachments, 'imageVersion').mockResolvedValue('1')
+  vi.spyOn(desktopAttachments, 'readThumbnail').mockRejectedValue(new Error('gone'))
   const host = document.body.appendChild(document.createElement('div'))
   // Gallery mode is switched on in the open note, before its file says so.
   const [switched, setSwitched] = createSignal(false)
   const dispose = render(() => createComponent(WorkspaceSidebar, {
-    workspace: { root, entries: [entry('a.md'), entry('b.md'), entry('album.md', true), entry('secret.md.age')] },
+    workspace: { root, entries: [entry('a.md'), entry('b.md'), entry('album.md', true), entry('secret.md.age', true)] },
     gallery: note => note.name === 'b.md' ? switched() : !!note.gallery,
     visible: true, restoring: false, active: null, revision: 0,
     onOpen: vi.fn(), onOpenFile: vi.fn(), onOpenWorkspace: vi.fn(), onRevealLocation: vi.fn(),
@@ -1253,9 +1260,16 @@ it('describes neither galleries nor encrypted notes', async () => {
     await vi.waitFor(() => expect(previews).toHaveBeenCalledTimes(2))
     expect(previews.mock.calls[1][0]).toEqual([root + '/a.md'])
     expect(described()).toEqual([root + '/a.md'])
+    const strip = (name: string) => host.querySelector(`[data-workspace-entry="${root}/${name}"] .workspace-gallery-strip`)
+    await vi.waitFor(() => expect(strip('b.md')?.querySelectorAll('.workspace-gallery-picture')).toHaveLength(4))
+    expect(strip('album.md')!.textContent).toBe('+12')
+    expect(strip('a.md')).toBeNull()
+    expect(strip('secret.md.age')).toBeNull()
+    expect(pictures.mock.calls.flat().sort()).toEqual([root + '/album.md', root + '/b.md'])
   } finally {
     dispose()
-    previews.mockRestore()
+    Object.assign(globalThis, { IntersectionObserver: observer })
+    vi.restoreAllMocks()
     host.remove()
     localStorage.removeItem(key)
   }
