@@ -434,6 +434,9 @@ body {
   user-select: none;
 }
 
+.workspace-entry-lock { display: inline-flex; flex: none; margin-inline-start: auto; }
+.workspace-entry-lock .workspace-entry-icon { inline-size: 14px; block-size: 14px; flex-basis: 14px; }
+
 .workspace .workspace-row-action {
   display: grid;
   flex: 0 0 27px;

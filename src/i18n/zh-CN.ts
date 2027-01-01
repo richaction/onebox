@@ -1107,6 +1107,7 @@ export const zhCN = {
   'Decrypt': '取消加密',
   'Lock now': '立即锁定',
   'Encrypted': '已加密',
+  'Encrypted, unlocked now': '已加密，目前已解锁',
   'Encrypted notes': '加密笔记',
   'Unlock': '解锁',
   '“{0}” is locked': '“{0}”已锁定',

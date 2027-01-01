@@ -1259,6 +1259,9 @@ export default function WorkspaceSidebar(props: {
                   <span class="workspace-entry-name">{props.displayName?.(entry) ?? entry.name}</span>
                   <ClipboardHint path={entry.path} />
                   <Show when={!entry.directory && props.aiWorking?.(entry.path)}><span class="workspace-entry-working" role="img" aria-label={t('The AI is working on this note')} title={t('The AI is working on this note')} /></Show>
+                  <Show when={!entry.directory && isSealed(entry.path)}>
+                    <span class="workspace-entry-lock" role="img" aria-label={props.onLock ? t('Encrypted, unlocked now') : t('Encrypted')} title={props.onLock ? t('Encrypted, unlocked now') : t('Encrypted')}><WorkspaceEntryIcon lock open={!!props.onLock} /></span>
+                  </Show>
                 </button>
               </Show>
               <Show when={entry.accessible !== false}>

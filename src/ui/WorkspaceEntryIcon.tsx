@@ -15,11 +15,13 @@ const paths = {
   archive: 'M3 2.5h10v11H3z M8 3.5h1 M7 5.5h1 M8 7.5h1 M7 9.5h1 M7 11.5h2',
   code: 'M5 5 2 8l3 3 M11 5l3 3-3 3 M9.5 3.5l-3 9',
   lock: 'M4 7h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M5.2 7V5.3a2.8 2.8 0 0 1 5.6 0V7 M8 9.6v1.4',
+  'lock-open': 'M4 7h8a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M5.2 7V4.6a2.8 2.8 0 0 1 5.3-1.200 M8 9.6v1.4',
   file: 'M3.5 2.5H9l3.5 3.5v7a.8.8 0 0 1-.8.8H4.3a.8.8 0 0 1-.8-.8z M9 2.5V6h3.5',
 }
 
 function fileKind(name: string): keyof typeof paths {
-  if (isSealed(name)) return 'lock'
+  // An encrypted note is a note like any other. Its lock stands beside its name.
+  if (isSealed(name)) return 'document'
   if (isImagePreview(name) || /\.(apng|psd)$/iu.test(name)) return 'image'
   if (isVideoFile(name)) return 'video'
   if (/\.(mp3|m4a|aac|wav|flac|ogg|oga|opus|aiff|wma|midi?)$/iu.test(name)) return 'audio'
@@ -32,8 +34,10 @@ function fileKind(name: string): keyof typeof paths {
   return 'file'
 }
 
-export default function WorkspaceEntryIcon(props: { name?: string; directory?: boolean; open?: boolean }) {
-  const kind = () => props.directory ? (props.open ? 'folder-open' : 'folder') : fileKind(props.name ?? '')
+export default function WorkspaceEntryIcon(props: { name?: string; directory?: boolean; open?: boolean
+  /** The lock of an encrypted note instead of an icon for the file. `open` while the note can be read. */
+  lock?: boolean }) {
+  const kind = () => props.lock ? (props.open ? 'lock-open' : 'lock') : props.directory ? (props.open ? 'folder-open' : 'folder') : fileKind(props.name ?? '')
   return (
     <svg class="workspace-entry-icon" data-file-icon={kind()} aria-hidden="true"
       viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"

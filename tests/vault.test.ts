@@ -102,9 +102,11 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   await vi.waitFor(() => expect(disk.has(root + '/账号.md.age')).toBe(true))
   await vi.waitFor(() => expect(row('账号.md.age')).toBeTruthy())
   await shows('我的账号')
-  // The name stays as it was, with a lock in front.
+  // The name stays as it was.
   expect(row('账号.md.age').querySelector('.workspace-entry-name')!.textContent).toBe('账号.md')
-  expect(row('账号.md.age').parentElement!.querySelector('[data-file-icon="lock"]')).toBeTruthy()
+  const icons = () => [...row('账号.md.age').querySelectorAll('[data-file-icon]')].map(icon => icon.getAttribute('data-file-icon'))
+  // It keeps the icon of a note. The lock on the right is open while the note can be read.
+  expect(icons()).toEqual(['document', 'lock-open'])
   expect(host.querySelector('.ai-toggle, .ai-sidebar, .markdown-export-trigger')).toBeNull()
   expect(menu('账号.md.age').map(item => item.textContent)).toContain('取消加密')
   expect(menu('账号.md.age').some(item => item.textContent!.includes('AI'))).toBe(false)
@@ -116,6 +118,7 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   await vi.waitFor(() => expect(state.open).toBe(false))
   expect(disk.get(root + '/账号.md.age')).toContain('手动')
   expect(page().textContent).toBe('')
+  await vi.waitFor(() => expect(icons()).toEqual(['document', 'lock']))
   // There is nothing more to lock.
   await vi.waitFor(() => expect(menu('账号.md.age').map(item => item.textContent)).not.toContain('立即锁定'))
   afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())

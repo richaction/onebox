@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js'
 import { quotePlace } from '../core/noteQuote'
 import { excerpt, markTerms, parseNoteQuery, placeOf, questionOf, type NotePlace, type SearchTerm } from '../core/noteSearch'
-import { plainName } from '../core/sealedNote'
+import { isSealed, plainName } from '../core/sealedNote'
 import { locale, t } from '../i18n'
 import { vault } from '../io/vault'
 import { knowledge, type FoundNote, type FoundPassage, type NoteHit } from '../io/knowledge'
@@ -275,6 +275,7 @@ export default function WorkspaceSearch(props: {
               <button type="button" tabindex={-1} class="note-search-note" title={row.note.path} onClick={() => props.onOpen(row.note)}>
                 <WorkspaceEntryIcon name={row.note.name} directory={false} />
                 <strong><Marked text={plainName(row.note.name)} terms={terms()} /></strong>
+                <Show when={isSealed(row.note.name)}><WorkspaceEntryIcon lock /></Show>
                 <span>{folderOf(row.note)}</span>
                 <Show when={row.note.matches > row.note.hits.length}><small>{t('{0} matches', row.note.matches)}</small></Show>
               </button>
@@ -285,6 +286,7 @@ export default function WorkspaceSearch(props: {
               <Show when={row.hit} fallback={<>
                 <WorkspaceEntryIcon name={row.note.name} directory={false} />
                 <strong><Marked text={plainName(row.note.name)} terms={terms()} /></strong>
+                <Show when={isSealed(row.note.name)}><WorkspaceEntryIcon lock /></Show>
                 <span>{folderOf(row.note)}</span>
               </>}>{hit => <>
                 <Show when={hit().heading}><b><Marked text={hit().heading} terms={terms()} /></b></Show>
@@ -294,7 +296,7 @@ export default function WorkspaceSearch(props: {
           </>}</For>
           <Show when={closed() && terms().length}>
             <button type="button" class="note-search-row note-search-row-name note-search-unlock" onClick={() => void unlock()}>
-              <WorkspaceEntryIcon name="a.md.age" /><strong>{t('Unlock to search the text of encrypted notes')}</strong>
+              <WorkspaceEntryIcon lock /><strong>{t('Unlock to search the text of encrypted notes')}</strong>
             </button>
           </Show>
           {/* Below the offer to ask, which keeps its place once chosen. A question needs no word matches. */}

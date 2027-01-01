@@ -2812,7 +2812,7 @@ export default function App() {
               <div class="editor-document-main">
                 <Show when={path()}>
                   <header class="file-preview-toolbar">
-                    <Show when={isSealed(path() ?? '')}><button type="button" class="file-lock" title={t('Lock now')} aria-label={t('Lock now')} onClick={() => void lockVault()}><WorkspaceEntryIcon name="a.md.age" /></button></Show>
+                    <Show when={isSealed(path() ?? '')}><button type="button" class="file-lock" title={t('Lock now')} aria-label={t('Lock now')} onClick={() => void lockVault()}><WorkspaceEntryIcon lock /></button></Show>
                     <FileName name={plainName(nameOf(path() ?? ''))} back={fileBackAction(path())} edit={desktop && path() ? titleEdit(fileEntry(path()!)) : undefined} />
                     <div class="file-save-hint" role="status">{autoSaveMessage()}</div>
                     <Show when={desktop}>
