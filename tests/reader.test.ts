@@ -611,7 +611,7 @@ it('keeps the articles of each source apart, with more of them and while another
     afterUiEvent(() => node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     afterUiEvent(() => [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent === label)!.click())
   }
-  menuOf(host.querySelector('.reader-entry')!, '刷新')
+  menuOf(host.querySelector('.reader-entry')!, '刷新列表')
   await vi.waitFor(() => expect(feed.mock.calls.slice(calls).map(call => call[0]).sort()).toEqual(['https://a.example/feed', 'https://b.example/feed']))
   afterUiEvent(() => host.querySelector('.reader-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   afterUiEvent(() => [...document.querySelectorAll<HTMLElement>('.daily-menu button')].find(button => button.textContent === '全部标为已读')!.click())
@@ -772,22 +772,29 @@ it('reads a question of the hot list from its own page, laid out and with its to
   await new Promise(resolve => setTimeout(resolve, 900))
   expect(visit).not.toHaveBeenCalled()
   expect(host.querySelector('.reader-end[role=status]')).toBeNull()
-  // Refreshing by hand reads the open question again, too, and shows that it does.
+  // Refreshing the list leaves the open question alone. That has a button of its own.
   let arrive!: (value: Awaited<ReturnType<typeof readerSource.question>>) => void
   visit.mockReturnValueOnce(new Promise(resolve => { arrive = resolve }))
   feed.mockResolvedValue({ url: hot, title: '知乎热榜', site: null, posts: [question(4, now), question(1, now)] })
   const button = () => host.querySelector<HTMLButtonElement>('.reader-refresh')!
-  expect(button().title).toMatch(/^刷新 · .*更新$/)
+  expect(button().closest('.reader-list-head')!.textContent).toBe('全部最新')
+  expect(button().title).toMatch(/^刷新列表 · .*更新$/)
   afterUiEvent(() => button().click())
   expect(button().getAttribute('aria-busy')).toBe('true')
   expect(host.querySelector('.reader-outcome')!.textContent).toBe('正在更新…')
+  await vi.waitFor(() => expect(host.querySelector('.reader-outcome')!.textContent).toBe('新增 1 条'), 3000)
+  expect(button().getAttribute('aria-busy')).toBeNull()
+  expect(visit).not.toHaveBeenCalled()
+  const reload = () => [...host.querySelectorAll<HTMLButtonElement>('.reader-corner button')].find(node => node.textContent === '重新加载回答')!
+  afterUiEvent(() => reload().click())
   await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(1))
+  expect(reload().disabled).toBe(true)
+  expect(button().getAttribute('aria-busy')).toBeNull()
   // Neither is of use before the answers are there.
   expect([tool('用 GPT 总结')?.disabled, tool('存为笔记')?.disabled, tool('存为笔记')?.title]).toEqual([true, true, '回答加载完后可用'])
   arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
-  await vi.waitFor(() => expect(host.querySelector('.reader-outcome')!.textContent).toBe('新增 1 条'), 3000)
-  expect(button().getAttribute('aria-busy')).toBeNull()
+  await vi.waitFor(() => expect(reload().disabled).toBe(false))
   // What comes while the reader is further down waits above the list.
   const list = host.querySelector<HTMLElement>('.reader-posts')!
   const titles = () => [...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)

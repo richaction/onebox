@@ -61,8 +61,9 @@
 /* Three levels: whom to read, what they wrote, and the article. */
 .reader-reading { display: none; flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; container: reading / inline-size; }
 .reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: max(250px, min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px)); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
+.reader[data-view=stream] .reader-newer { top: 10px; }
 .reader[data-view=articles] .reader-posts > .daily-body { max-width: none; padding: 0 0 24px; }
-.reader[data-view=articles] .reader-posts :is(.daily-info, .reader-cleanup) { margin-inline: 16px; }
+.reader[data-view=articles] .reader-posts :is(.daily-info, .reader-cleanup, .daily-body > p) { margin-inline: 16px; }
 .reader[data-view=articles] .reader-reading { display: block; }
 .reader[data-view=articles] .reader-list { width: min(var(--reader-list, 208px), 100cqw - 590px); }
 .reader-divider { position: relative; z-index: 3; flex: none; width: 0; }
@@ -113,8 +114,9 @@
 .reader .reader-page > header button:hover { background: none; color: var(--ob-text); }
 /* In the top right corner, above the title, and ending where the text ends. */
 .reader-page { position: relative; display: flow-root; }
-.reader .reader-summarize { position: absolute; top: 10px; right: calc(clamp(20px, 5cqw, 44px) - 8px); color: var(--ob-text-secondary); }
-.reader .reader-summarize:hover:not(:disabled) { color: var(--ob-text); }
+.reader-corner { position: absolute; top: 10px; right: calc(clamp(20px, 5cqw, 44px) - 8px); display: flex; gap: 2px; }
+.reader .reader-corner .reader-tool { color: var(--ob-text-secondary); }
+.reader .reader-corner .reader-tool:hover:not(:disabled) { color: var(--ob-text); }
 .reader-summary { margin: 0 0 34px; padding: 18px 21px 20px; border: 1px solid light-dark(#eeebfa, #35313f); border-radius: 16px; background: linear-gradient(172deg, light-dark(#fdf9ff, #231f2a), light-dark(#fff, #1e1e20) 45%, light-dark(#f6fbff, #1c2228)); box-shadow: 0 1px 3px light-dark(rgb(60 40 120 / .07), transparent); font-size: 14px; line-height: 1.75; user-select: text; }
 .reader-summary h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 12px; font-size: 15px; font-weight: 600; line-height: 1.4; color: light-dark(#8b3fd9, #c79af5); }
 .reader-summary h2 span { background: linear-gradient(90deg, light-dark(#8b3fd9, #c79af5), light-dark(#2f6fe0, #8db8ff)); background-clip: text; -webkit-background-clip: text; color: transparent; }
@@ -260,6 +262,9 @@
 .reader-outcome { font-size: 12px; color: var(--ob-text-secondary); white-space: nowrap; }
 .reader .reader-refresh[aria-busy=true] { opacity: 1; }
 /* Over the top of the list, without moving what is being read. */
-.reader-newer { position: sticky; top: 10px; z-index: 3; display: flex; justify-content: center; height: 0; }
+/* What the list shows, and the way to look for more of it. */
+.reader-list-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 38px; padding: 0 8px 0 18px; border-bottom: 1px solid var(--ob-border); background: var(--ob-bg); }
+.reader-list-head strong { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.reader-newer { position: sticky; top: 48px; z-index: 3; display: flex; justify-content: center; height: 0; }
 .reader .reader-newer button { flex: none; width: auto; height: 30px; padding: 0 14px; border: 0; border-radius: 15px; background: var(--ob-accent); color: white; font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; box-shadow: var(--ob-shadow-menu); cursor: pointer; }
 .reader .reader-newer button:hover { filter: brightness(1.06); }

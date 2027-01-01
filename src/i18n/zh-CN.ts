@@ -720,6 +720,8 @@ export const zhCN = {
   'Key facts': '关键信息',
   '{0} upvotes': '{0} 赞同',
   'Answer {0}': '回答 {0}',
+  'Reload answers': '重新加载回答',
+  'Refresh the list': '刷新列表',
   'Available once the answers are here': '回答加载完后可用',
   'Original answer': '看原回答',
   'Summarized by GPT from {0} answers': 'GPT 综合 {0} 条回答',

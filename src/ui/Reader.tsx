@@ -203,7 +203,7 @@ let offered = false
 const awaited = (reader: Reader, post: ReaderPost) => isQuestion(post.url) && reader.fetching().has(post.id) ? t('Available once the answers are here') : undefined
 
 /** One article to read: as it was laid out by its author, and in the type of Onebox. */
-function Article(props: { reader: Reader; post: ReaderPost; summarize: () => void; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
+function Article(props: { reader: Reader; post: ReaderPost; summarize: () => void; reload: () => void; again?: { id: number; count: number }; source?: Source; show: (id: string) => void; open: (url: string) => void }) {
   const reader = untrack(() => props.reader)
   const post = () => props.post
   let page!: HTMLDivElement
@@ -316,8 +316,12 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
         <span title={moment.format(post().at)}><Glyph name="time" />{ago(post().at)}<Show when={post().text.length > 200}> · {t('{0} min read', readingTime(post().text))}</Show></span>
       </p></Show>
     </header>
+    <div class="reader-corner">
+    <Show when={question() && issue() !== 'login' && issue() !== 'verify'}>
+      <button type="button" class="reader-tool" aria-busy={reading() ? 'true' : undefined} disabled={reading()} onClick={() => props.reload()}><Glyph name="refresh" /><span>{t('Reload answers')}</span></button></Show>
     <Show when={!post().summary && !reader.summarizing().has(post().id) && (reader.needsSummary(post()) || post().text.length > 100 || (question() && (post().whole || reading())))}>
       <button type="button" class="reader-tool reader-summarize" disabled={!!awaited(reader, post())} title={awaited(reader, post())} onClick={() => props.summarize()}><Glyph name="spark" /><span>{t('Summarize with GPT')}</span></button></Show>
+    </div>
     <Show when={post().summary || reader.summarizing().has(post().id)}><section class="reader-summary" aria-label={t('AI summary')}>
       <h2><Glyph name="spark" /><span>{t('AI summary')}</span></h2>
       <Show when={post().summary} fallback={<div class="daily-expected" role="status" aria-label={t('Summarizing…')}><i /><i /></div>}>{summary => <>
@@ -563,7 +567,8 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     if (post) void reader.discard(post.id, false)
   }
   const postActions = (post: ReaderPost): ContextAction[] => [
-    { label: t('Refresh'), run: () => refresh(chosen(), post) },
+    ...(isQuestion(post.url) ? [{ label: t('Reload answers'), run: () => reread(post) }] : []),
+    { label: t('Refresh the list'), run: () => refresh(chosen()) },
     { label: t('Delete'), separator: true, run: () => discard(post) },
   ]
   /** For one source, or without a name for all of them. */
@@ -695,6 +700,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const open = (url: string) => props.open(url)
   const waiting = () => posts().filter(reader.needsSummary).length
   const review = () => { reader.cleanupSeen(); showSubscriptionReview(reader, props.open) }
+  const Outcome = () => <Show when={pulling() ? t('Updating…') : outcome()}>{text => <span class="reader-outcome" role="status">{text()}</span>}</Show>
   const Tools = (tools: { source: Source }) => {
     const source = () => tools.source
     const busy = () => reader.refreshing().has(source().id)
@@ -708,6 +714,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </p>
       </div>
       <div class="reader-tools">
+        <Outcome />
         <button type="button" disabled={busy()} onClick={() => void refresh(source().id)}>{busy() ? t('Updating…') : t('Refresh')}</button>
         <button type="button" aria-pressed={source().keep ? 'true' : 'false'} onClick={() => void reader.keep(source().id, !source().keep)}>{source().keep ? t('Undo keep') : t('Keep')}</button>
         <button type="button" onClick={() => void leave(source())}>{t('Unsubscribe')}</button>
@@ -719,17 +726,17 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   const [again, setAgain] = createSignal<{ id: number; count: number }>()
   let telling: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(telling))
-  const updating = () => !!pulling() || (!!article() && isQuestion(article()!.url) && reader.fetching().has(article()!.id))
-  /** Looks for new posts by hand, and says what came of it. An open question is read again as well. */
-  async function refresh(id?: string, post = untrack(article)) {
+  /** Reads the page of a question again, when the reader asks for just that. */
+  function reread(post: ReaderPost) {
+    if (untrack(opened) !== post.id) choose(post)
+    setAgain(last => ({ id: post.id, count: (last?.count ?? 0) + 1 }))
+  }
+  /** Looks for new posts by hand, and says what came of it. An open article stays as it is. */
+  async function refresh(id?: string) {
     if (untrack(pulling)) return
     clearTimeout(telling)
     setOutcome('')
     setPulling({ source: id })
-    if (post && isQuestion(post.url)) {
-      if (untrack(opened) !== post.id) choose(post)
-      setAgain(last => ({ id: post.id, count: (last?.count ?? 0) + 1 }))
-    }
     // Quicker than that, nobody would see that something was done.
     const [found] = await Promise.all([(id ? reader.refresh(id) : reader.refreshAll()).catch(() => undefined), new Promise(resolve => setTimeout(resolve, 500))])
     setPulling(undefined)
@@ -759,11 +766,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </span>
       }}</Show>
       <span class="reader-heading-tools">
-        <Show when={reader.sources().length && !adding()}>
-          <Show when={updating() ? t('Updating…') : outcome()}>{text => <span class="reader-outcome" role="status">{text()}</span>}</Show>
-          <button type="button" class="reader-tool reader-refresh" aria-label={t('Refresh')} aria-busy={updating() ? 'true' : undefined} disabled={!!pulling()} title={[t('Refresh'), checked() && t('updated {0}', ago(checked()!))].filter(Boolean).join(' · ')} onClick={() => void refresh(chosen())}>
-            <Glyph name="refresh" /></button>
-        </Show>
         <button type="button" class="reader-tool" onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
       </span>
     </header>
@@ -790,6 +792,11 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <Show when={menuAt()} keyed>{at => <ContextMenu at={at} class="daily-menu" label={at.post ? titleOf(at.post) : names().get(at.id)?.name ?? t('Latest from everyone')} actions={untrack(() => at.post ? postActions(at.post) : actions(at.id))}
         close={restore => { setMenuAt(undefined); if (restore) (at.post ? scroller.querySelector<HTMLElement>(`[data-post="${at.post.id}"]`) : accounts.querySelector<HTMLElement>(`[data-source="${CSS.escape(at.id)}"]`))?.focus() }} />}</Show>
       <div class="daily-scroll reader-posts" ref={scroller} onScroll={() => void extend()}>
+        <Show when={!stream() && !adding() && reader.sources().length}><header class="reader-list-head">
+          <strong>{current()?.name ?? t('Latest from everyone')}</strong><Outcome />
+          <button type="button" class="reader-tool reader-refresh" aria-label={t('Refresh the list')} aria-busy={pulling() ? 'true' : undefined} disabled={!!pulling()} title={[t('Refresh the list'), checked() && t('updated {0}', ago(checked()!))].filter(Boolean).join(' · ')} onClick={() => void refresh(chosen())}>
+            <Glyph name="refresh" /></button>
+        </header></Show>
         <Show when={newer()}>{count => <div class="reader-newer" role="status"><button type="button" onClick={showNewer}>{t('{0} new posts', number(count()))} ↑</button></div>}</Show>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>
@@ -822,7 +829,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div class="reader-divider reader-divider-articles"><PanelDivider label={t('Resize the list of articles')} onResizing={resizing('entries')} onResizeBy={resize('entries')} /></div>
       <div class="reader-reading" ref={pane}>
         <Show when={article()} fallback={<p class="reader-empty">{t('Choose an article to read')}</p>}>{post =>
-          <Article reader={reader} post={post()} summarize={() => { setNotice(''); void write([post()], false) }} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
+          <Article reader={reader} post={post()} summarize={() => { setNotice(''); void write([post()], false) }} reload={() => reread(post())} again={again()} source={names().get(post().source)} show={show} open={open} />}</Show>
       </div>
     </div>
   </section>
