@@ -4,7 +4,7 @@ import { recognize, suggestedFeeds, weekly, type NewPost } from '../core/reader'
 import { locale, t } from '../i18n'
 import type { FeedFound, FeedOffer, Reader } from '../io/reader'
 import { tauriFileSystem } from '../io/tauri'
-import { ago, Icon, number } from './readerParts'
+import { ago, Glyph, Icon, number } from './readerParts'
 import { SignInPrompt, signInSite } from './SiteLogin'
 
 const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
@@ -12,6 +12,7 @@ const groups: { title: string; feeds: readonly { title: string; url: string }[] 
   { title: t('News and markets'), feeds: suggestedFeeds.news }, { title: 'AI', feeds: suggestedFeeds.ai },
   { title: t('Technology'), feeds: suggestedFeeds.technology }, { title: t('Long reads'), feeds: suggestedFeeds.reading },
 ]
+const routes = `https://docs.rsshub.app/${locale.startsWith('zh') ? 'zh/' : ''}routes/`
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 /** Why an address could not be read, in the words of the reader. */
 const reason = (address: string, text: string) => text === 'x-author' ? t('Could not find out who wrote this. Paste the author\'s @name instead.')
@@ -60,13 +61,12 @@ function Tile(props: { post: NewPost; open: (url: string) => void }) {
   </a>
 }
 
-/** A feed to subscribe to. A `quiet` one only shows its posts when asked, the others once they are in sight. */
+/** A feed to subscribe to, with its latest posts once it is in sight. A `quiet` one, as in the suggestions, has just its name. */
 function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look: Look; stay: () => void; done: (id: string) => void; open: (url: string) => void }) {
   let card!: HTMLLIElement
   const offer = () => props.offer
   const [found, setFound] = createSignal<FeedFound>()
   const [state, setState] = createSignal<'' | 'loading' | 'failed'>('')
-  const [whole, setWhole] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
   const [issue, setIssue] = createSignal('')
   let gone = false
@@ -109,13 +109,12 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
     } catch (error) { if (!gone) setIssue(reason(untrack(address), message(error))) }
     finally { if (!gone) setAdding(false) }
   }
-  const preview = () => { setWhole(!untrack(whole)); void load() }
   const rate = () => { const count = offer().weekly ?? (found() && weekly(found()!.posts, Date.now())); return count ? Math.max(1, Math.round(count)) : undefined }
   const title = () => offer().title || found()?.title || address()
   const tiles = () => found()?.posts.slice(0, 4) ?? []
-  return <li class="reader-offer" ref={card} data-quiet={props.quiet ? '' : undefined}>
+  return <li class="reader-offer" ref={card} data-quiet={props.quiet ? '' : undefined} data-have={mine() ? '' : undefined}>
     <div class="reader-offer-head">
-      <Show when={!props.quiet}><Icon source={{ id: address(), url: address(), name: title(), icon: offer().icon || found()?.icon }} /></Show>
+      <Show when={!props.quiet}><Icon source={{ id: address(), url: address(), name: title(), icon: found()?.icon || offer().icon }} /></Show>
       <div>
         <strong>{title()}</strong><Show when={address().startsWith('rsshub:')}><small class="reader-hub">RSSHub</small></Show>
         <Show when={!props.quiet}><p>{address()}</p><Show when={offer().description}>{text => <p>{text()}</p>}</Show></Show>
@@ -124,16 +123,10 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
     </div>
     <Show when={!props.quiet}>
       <Show when={state() === 'loading'}><div class="reader-tiles" role="status" aria-label={t('Reading the latest posts…')}><i /><i /><i /><i /></div></Show>
-      <Show when={tiles().length && !whole()}><div class="reader-tiles"><For each={tiles()} keyed={post => post.key}>{post => <Tile post={post()} open={props.open} />}</For></div></Show>
+      <Show when={tiles().length}><div class="reader-tiles"><For each={tiles()} keyed={post => post.key}>{post => <Tile post={post()} open={props.open} />}</For></div></Show>
     </Show>
-    <Show when={props.quiet && whole() && state() === 'loading'}><p class="reader-loading" role="status"><i class="reader-spin" />{t('Reading the latest posts…')}</p></Show>
-    <Show when={whole() && found()}>{feed => <ol class="reader-latest">
-      <For each={feed().posts.slice(0, 10)} keyed={post => post.key}>{post => <li>
-        <a href={post().url} onClick={event => { event.preventDefault(); props.open(post().url) }}><strong>{heading(post())}</strong>
-          <Show when={post().title && words(post()).slice(0, 160)}>{text => <span>{text()}</span>}</Show></a><small>{ago(post().at)}</small></li>}</For>
-    </ol>}</Show>
-    <Show when={issue() && (!props.quiet || whole() || !adding())}><p class="reader-offer-issue" role="alert"><span>{issue()}</span>
-      <button type="button" onClick={() => void load()}>{t('Try again')}</button></p></Show>
+    <Show when={issue()}><p class="reader-offer-issue" role="alert"><span>{issue()}</span>
+      <button type="button" onClick={() => void (props.quiet ? subscribe() : load())}>{t('Try again')}</button></p></Show>
     <Show when={!props.quiet}><footer>
       <Show when={offer().subscribers}>{count => <span>{t('{0} subscribers', compact.format(count()))}</span>}</Show>
       <Show when={rate()}>{count => <span>{t('{0} posts a week', number(count()))}</span>}</Show>
@@ -143,9 +136,8 @@ function Offer(props: { offer: FeedOffer; quiet?: boolean; reader: Reader; look:
 
   function Buttons() {
     return <span class="reader-offer-buttons">
-      <button type="button" class="reader-tool" aria-expanded={whole() ? 'true' : 'false'} onClick={preview}>{whole() ? t('Collapse') : t('Preview')}</button>
       <Show when={mine()} fallback={<button type="button" class="ob-button ob-button-primary" disabled={adding()} onClick={() => void subscribe()}>{adding() ? t('Adding…') : t('Subscribe')}</button>}>
-        {row => <button type="button" class="ob-button" title={t('Subscribed')} onClick={() => props.done(row().id)}>{t('Read')}</button>}</Show>
+        {row => <button type="button" class="reader-tool reader-have" title={t('Read')} onClick={() => props.done(row().id)}><Glyph name="check" /><span>{t('Subscribed')}</span></button>}</Show>
     </span>
   }
 }
@@ -220,7 +212,7 @@ export default function AddFeed(props: { reader: Reader; stay: () => void; done:
       <h3>{t('Suggestions')}</h3>
       <For each={groups}>{group => <section class="reader-suggestions"><h4>{group.title}</h4>
         <ul><For each={group.feeds}>{feed => <Offer quiet offer={feed} {...shared} />}</For></ul></section>}</For>
-      <p class="reader-hubs"><a href="https://docs.rsshub.app/routes/popular" onClick={event => { event.preventDefault(); props.open('https://docs.rsshub.app/routes/popular') }}>{t('Find more on RSSHub')} ↗</a>
+      <p class="reader-hubs"><a href={routes} onClick={event => { event.preventDefault(); props.open(routes) }}>{t('Find more on RSSHub')} ↗</a>
         <button type="button" aria-expanded={server() ? 'true' : 'false'} onClick={() => setServer(!server())}>{t('My RSSHub server')}</button></p>
       <Show when={server()}><form class="reader-server" onSubmit={event => { event.preventDefault(); const address = hub.value.trim().replace(/\/+$/, ''); if (address && !/^https:\/\/[^\s/]+\.[^\s/]+(?:\/\S*)?$/.test(address)) { setIssue(t('Enter an address that begins with https://')); return } reader.setHub(address); setServer(false) }}>
         <input ref={hub} type="text" inputmode="url" spellcheck={false} autocomplete="off" value={reader.hub()} placeholder="https://rsshub.example.com" aria-label={t('My RSSHub server')} />

@@ -90,6 +90,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
   const visits = new Map<number, Promise<Comments>>()
+  const pictured = new Set<string>()
   // Zhihu wants to see a person first. Until then, no other question is tried.
   let refused = 0
   /** Reads the page of a question: the description as it is laid out, and the top answers. */
@@ -187,9 +188,12 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     try {
       const handle = id.startsWith('x:') ? id.slice(2) : undefined
       const known = untrack(rows).find(row => row.id === id)?.icon
+      // Sites change their icons, and one that could not be had may be there now. Once after every start is enough.
+      const anew = !pictured.has(id)
+      pictured.add(id)
       const timeline: Timeline | undefined = handle ? JSON.parse(await xSource.timeline(handle)) : undefined
-      const feed = timeline ? { posts: postsOf(timeline), icon: timeline.avatar } : await readerSource.feed(id, known == null, untrack(hub) || undefined)
-      return wanted(id) ? await readerStore.put(id, arrived(id, feed.posts, Date.now()), Date.now(), feed.icon) || 0 : 0
+      const feed = timeline ? { posts: postsOf(timeline), icon: timeline.avatar } : await readerSource.feed(id, known == null || anew, untrack(hub) || undefined)
+      return wanted(id) ? await readerStore.put(id, arrived(id, feed.posts, Date.now()), Date.now(), feed.icon || (known == null ? feed.icon : undefined)) || 0 : 0
     } catch {
       if (wanted(id)) await readerStore.failed(id, Date.now()).catch(() => {})
       return

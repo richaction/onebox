@@ -598,13 +598,41 @@ fn secure(url: &Url) -> Option<String> {
     (url.scheme() == "https" && url.as_str().len() <= 2000).then(|| url.into())
 }
 
-/// The icon a website names, or the one where it usually is.
-fn site_icon(site: &str) -> String {
-    let Ok((url, bytes)) = crate::web_page::download_feed(site) else { return String::new() };
-    let doc = Document::from(String::from_utf8_lossy(&bytes).as_ref());
-    let named = ["link[rel~='apple-touch-icon'][href]", "link[rel~='icon'][href]"].iter()
-        .find_map(|select| doc.select(select).iter().find_map(|link| secure(&url.join(&link.attr("href")?).ok()?)));
-    named.or_else(|| secure(&url.join("/favicon.ico").ok()?)).unwrap_or_default()
+/// Whether this is a picture. Some servers give a page with an error, or nothing, and say that all is well.
+fn picture(bytes: &[u8]) -> bool {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(600)]).to_lowercase();
+    bytes.len() > 60 && ([b"\x89PNG".as_slice(), b"\xff\xd8\xff", b"GIF8", b"\0\0\x01\0"].iter().any(|kind| bytes.starts_with(kind))
+        || (bytes.starts_with(b"RIFF") && bytes[8..].starts_with(b"WEBP")) || (start.contains("<svg") && !start.contains("<html")))
+}
+
+/// Where the icon of a site can be, the best first: what its feed names, what its page names, and where it usually is.
+fn icon_places(named: Option<&str>, site: Option<&Url>, page: &[String]) -> Vec<String> {
+    let mut places: Vec<String> = named.into_iter().map(str::to_owned).chain(page.iter().cloned()).collect();
+    if let Some((site, host)) = site.and_then(|site| Some((site, site.host_str()?))) {
+        places.extend(site.join("/favicon.ico").ok().and_then(|url| secure(&url)));
+        if !host.starts_with("www.") { places.push(format!("https://www.{host}/favicon.ico")) }
+        // For sites that turn programs away. Only their name is asked for.
+        places.push(format!("https://www.google.com/s2/favicons?domain={host}&sz=64"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    places.retain(|place| seen.insert(place.clone()));
+    places
+}
+
+/// The first of them that really is a picture, or nothing.
+fn site_icon(named: Option<&str>, site: Option<&str>) -> String {
+    let works = |place: &String| crate::web_page::download_feed(place).is_ok_and(|(_, bytes)| picture(&bytes));
+    if let Some(named) = named.map(str::to_owned).filter(works) { return named }
+    let mut site = site.and_then(|site| Url::parse(site).ok());
+    let mut page = Vec::new();
+    if let Some((url, bytes)) = site.as_ref().and_then(|site| crate::web_page::download_feed(site.as_str()).ok()) {
+        let doc = Document::from(String::from_utf8_lossy(&bytes).as_ref());
+        for select in ["link[rel~='apple-touch-icon'][href]", "link[rel~='icon'][href]"] {
+            page.extend(doc.select(select).iter().filter_map(|link| secure(&url.join(&link.attr("href")?).ok()?)).take(2));
+        }
+        site = Some(url);
+    }
+    icon_places(None, site.as_ref(), &page).into_iter().find(works).unwrap_or_default()
 }
 
 /// RSSHub makes feeds of sites that have none. Its own server turns readers away, so public ones run by others are
@@ -691,7 +719,7 @@ fn fetch(address: &str, hub: Option<&str>) -> std::result::Result<Feed, String> 
     Err("no-feed".into())
 }
 
-/// Reads a feed, or the one that a web page links to. `icon` asks for the icon of the site where the feed has none.
+/// Reads a feed, or the one that a web page links to. `icon` asks for its icon, which is empty when there is none.
 /// `hub` is the reader's own RSSHub server.
 #[tauri::command]
 pub async fn reader_feed(webview: Webview, url: String, icon: bool, hub: Option<String>) -> std::result::Result<Feed, String> {
@@ -700,7 +728,8 @@ pub async fn reader_feed(webview: Webview, url: String, icon: bool, hub: Option<
     }
     tauri::async_runtime::spawn_blocking(move || {
         let mut feed = fetch(&url, hub.as_deref())?;
-        if icon && feed.icon.is_none() { feed.icon = Some(feed.site.as_deref().map(site_icon).unwrap_or_default()) }
+        // One that was not looked at may be long gone.
+        feed.icon = icon.then(|| site_icon(feed.icon.as_deref(), feed.site.as_deref()));
         Ok(feed)
     }).await.map_err(|e| e.to_string())?
 }
@@ -1028,6 +1057,17 @@ mod tests {
     }
 
     #[test]
+    fn takes_only_pictures_for_icons() {
+        let long = |start: &[u8]| [start, &[b'x'; 80]].concat();
+        assert!(picture(&long(b"\x89PNG")) && picture(&long(b"\0\0\x01\0")) && picture(&long(b"<?xml version='1.0'?><svg>")) && picture(&long(b"RIFF1234WEBP")));
+        assert!(!picture(&long(b"<!DOCTYPE html><html><svg>")) && !picture(b"") && !picture(b"\x89PNG"));
+        let site = Url::parse("https://36kr.com/a").unwrap();
+        assert_eq!(icon_places(Some("https://a.org/i.png"), Some(&site), &["https://a.org/i.png".into()]),
+            ["https://a.org/i.png", "https://36kr.com/favicon.ico", "https://www.36kr.com/favicon.ico", "https://www.google.com/s2/favicons?domain=36kr.com&sz=64"]);
+        assert!(icon_places(None, None, &[]).is_empty());
+    }
+
+    #[test]
     fn a_server_that_does_not_answer_holds_nobody_up() {
         use std::time::{Duration, Instant};
         let job = |wait: u64, result: Option<&'static str>| move || { std::thread::sleep(Duration::from_millis(wait)); result };
@@ -1043,11 +1083,11 @@ mod tests {
     #[test]
     #[ignore]
     fn live_feeds() {
-        for url in ["https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml", "rsshub://cls/depth/1000", "rsshub://36kr/hot-list", "rsshub://wallstreetcn/hot", "https://sspai.com/feed", "https://www.ruanyifeng.com/blog/atom.xml", "https://www.latent.space/feed", "https://www.quantamagazine.org/feed/", "https://www.technologyreview.com/feed/", "https://aeon.co/feed.rss",
+        for url in ["http://www.36kr.com/feed", "rsshub://zhihu/hot", "https://linuxdorss.longpink.com/top.xml", "https://news.ycombinator.com/rss", "https://simonwillison.net/", "https://aihot.news/feed/daily.xml", "rsshub://cls/depth/1000", "rsshub://36kr/hot-list", "rsshub://wallstreetcn/hot", "https://sspai.com/feed", "https://www.ruanyifeng.com/blog/atom.xml", "https://www.latent.space/feed", "https://www.quantamagazine.org/feed/", "https://www.technologyreview.com/feed/", "https://aeon.co/feed.rss",
             "https://wechat2rss.xlab.app/feed/7131b577c61365cb47e81000738c10d872685908.xml", "https://wechat2rss.xlab.app/feed/ede30346413ea70dbef5d485ea5cbb95cca446e7.xml"] {
             match fetch(url, None) {
                 Ok(feed) => println!("{url}: {} | {} posts | {} chars | {:?} | icon {:?} | {:?}", feed.title, feed.posts.len(), feed.posts.first().map_or(0, |post| post.text.chars().count()), feed.url,
-                    feed.icon.or_else(|| feed.site.as_deref().map(site_icon)), feed.posts.first().map(|post| &post.data["author"])),
+                    site_icon(feed.icon.as_deref(), feed.site.as_deref()), feed.posts.first().map(|post| &post.data["author"])),
                 Err(error) => println!("{url}: {error}"),
             }
         }

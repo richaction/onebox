@@ -33,7 +33,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 
 ## Subscriptions
 
-1. Open **Subscriptions** and click **Add a subscription** beside the title. Search by name, or paste a website, an RSS, Atom or JSON Feed URL, an RSSHub route, or the link of an X profile or post. Results show the latest articles, and **Preview** shows more before you subscribe. Names you search for are sent to Feedly. Onebox searches the RSSHub directory locally. A short list of suggestions is on the same page. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
+1. Open **Subscriptions** and click **Add a subscription** beside the title. Search by name, or paste a website, an RSS, Atom or JSON Feed URL, an RSSHub route, or the link of an X profile or post. Results show the latest articles before you subscribe. Names you search for are sent to Feedly. Onebox searches the RSSHub directory locally. A short list of suggestions is on the same page. Onebox asks FxTwitter first for content from X. It neither reads nor changes whom you follow.
 2. Pick a feed on the left and an article in the middle to read it on the right. A red dot marks unread articles. Drag the dividers to resize columns or drag feeds to reorder them. Right-click a feed to refresh, rename or mark it as read. The button above the article list refreshes only that list.
 3. Click **Save as a note** and choose a filename. Onebox writes the article to `Inbox/YYYY-MM-DD/name.md` and places images in the same day's `assets/` folder. Only articles you save become searchable notes.
 
