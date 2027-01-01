@@ -854,109 +854,13 @@ it('adds the first and subsequent folders from empty sidebar space', async () =>
   expect(update).toHaveBeenCalledExactlyOnceWith(root, '/studio', false)
 })
 
-function openRootCheck(element: HTMLElement) {
-  afterUiEvent(() => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${root}"] > .workspace-row-action`)!.click())
-  afterUiEvent(() => sidebarAction(element, '附件检查…')!.click())
-}
-
-it('checks assets manually after saving and only trashes selected unused files', async () => {
-  const { write } = setup('第一版')
-  const other = '/notes-extra'
-  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, folders: [other], entries: [doc] })
-  const source = { document: doc.path, href: 'assets/shared.pdf' }
-  const unused = root + '/assets/free.pdf'
-  const initial = {
-    roots: [root, other], documents: 1, issues: [], assets: {
-      [unused]: { version: 'free', size: 4096, sources: [] },
-      [other + '/assets/other.pdf']: { version: 'other', size: 2048, sources: [] },
-      [root + '/assets/shared.pdf']: { version: 'shared', size: 10, sources: [source] },
-      [root + '/assets/gone.pdf']: { version: null, size: 0, sources: [{ ...source, href: 'assets/gone.pdf' }] },
-    },
-  }
-  const scan = vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValueOnce(initial)
-    .mockResolvedValue({ ...initial, assets: {} })
-  const trash = vi.spyOn(desktopWorkspace, 'trashUnused').mockResolvedValue({ removed: [unused], error: null })
-  const element = mount()
-  const editor = await openDocument(element)
-  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
-  editor.view.dispatch(editor.state.tr.insertText('新内容', 1))
-  expect(scan).not.toHaveBeenCalled()
-  openRootCheck(element)
-  // Broken links come first.
-  await vi.waitFor(() => expect(element.querySelector('.asset-check-row')?.textContent).toContain('gone.pdf'))
-  expect(write).toHaveBeenCalledBefore(scan)
-  expect(scan).toHaveBeenCalledTimes(1)
-  click('.asset-check-filters button:first-child')
-  expect(element.querySelectorAll('.asset-check-row')).toHaveLength(3)
-  expect(element.querySelectorAll('.asset-check-row input')).toHaveLength(1)
-  click('.asset-check footer input')
-  expect(trash).not.toHaveBeenCalled()
-  click('.asset-check footer .workspace-trash-confirm')
-  await vi.waitFor(() => expect(element.querySelector('.asset-check-notice')?.textContent).toContain('1 个附件'))
-  expect(trash).toHaveBeenCalledExactlyOnceWith([root, other], [{ path: unused, version: 'free' }])
-  expect(scan).toHaveBeenCalledTimes(2)
-  expect(element.querySelector('.asset-check-row')).toBeNull()
-})
-
-it('offers the check on every folder and scopes nested assets to the selected linked root', async () => {
+it('keeps manual attachment management out of the workspace menu', async () => {
   setup('第一版')
-  const folder = { path: root + '/assets', directory: true, name: 'assets', markdown: false }
-  const linked = '/notes-extra'
-  vi.mocked(desktopWorkspace.restoreRoot).mockResolvedValue({ root, folders: [linked], entries: [doc, folder] })
-  const unused = { version: '1', size: 10, sources: [] }
-  vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValue({
-    roots: [root, linked], documents: 1, issues: ['目录不可用：/notes-extra/offline'], assets: {
-      [folder.path + '/a.pdf']: unused,
-      [linked + '/assets/b.pdf']: unused,
-      [linked + '/other/assets/c.pdf']: unused,
-    },
-  })
   const element = mount()
-  const selector = '[data-workspace-entry="/notes/assets"]'
-  await vi.waitFor(() => expect(element.querySelector(selector)).toBeTruthy())
-  const rightClick = (path: string) => afterUiEvent(() => element.querySelector(`[data-workspace-entry="${path}"]`)!
-    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
-  rightClick(folder.path)
+  await openDocument(element)
+  afterUiEvent(() => element.querySelector<HTMLButtonElement>(`[data-workspace-entry="${root}"] > .workspace-row-action`)!.click())
   expect(sidebarAction(element, '新建文件…')).toBeTruthy()
-  expect(sidebarAction(element, '附件检查…')).toBeTruthy()
-  rightClick(linked)
-  afterUiEvent(() => sidebarAction(element, '附件检查…')!.click())
-  await vi.waitFor(() => expect(element.querySelectorAll('.asset-check-row')).toHaveLength(2))
-  expect(element.querySelector('.asset-check header span')?.textContent).toBe('notes-extra')
-  const list = element.querySelector('.asset-check-list')!.textContent
-  expect(list).toContain('b.pdf')
-  expect(list).toContain('c.pdf')
-  expect(list).not.toContain('a.pdf')
-  expect(element.querySelector('.asset-check-summary')?.textContent).toContain('扫描不完整')
-  expect(element.querySelectorAll('.asset-check input:enabled')).toHaveLength(0)
-  expect(element.querySelector('.asset-check .workspace-trash-confirm:disabled')).toBeTruthy()
-})
-
-it('relinks a missing asset in its source document while preserving the page fragment', async () => {
-  const { write } = setup('第一版')
-  const dialog = await import('@tauri-apps/plugin-dialog')
-  const { desktopAttachments } = await import('../src/io/tauri')
-  const href = 'assets/lost.pdf#page=3'
-  vi.mocked(desktopDocuments.open).mockResolvedValue({
-    id: 2, total: 1, readonly: false, version: '第一版',
-    blocks: [{ type: 'paragraph', content: [{ type: 'text', text: '报告', marks: [{ type: 'link', attrs: { href } }] }] }],
-  })
-  const scan = vi.spyOn(desktopWorkspace, 'checkAssets').mockResolvedValue({
-    roots: [root], documents: 1, issues: [], assets: {
-      [root + '/assets/lost.pdf']: { version: null, size: 0, sources: [{ document: doc.path, href }] },
-    },
-  })
-  vi.mocked(dialog.open).mockResolvedValue('/local/report.pdf')
-  vi.spyOn(desktopAttachments, 'import').mockResolvedValue({ name: 'report.pdf', href: 'assets/new.pdf', image: false })
-  const element = mount()
-  await vi.waitFor(() => expect(element.querySelector('.workspace-root-toggle')).toBeTruthy())
-  const click = (selector: string) => afterUiEvent(() => element.querySelector<HTMLElement>(selector)!.click())
-  openRootCheck(element)
-  await vi.waitFor(() => expect(element.querySelector('.asset-check-row details')?.textContent).toContain('重新关联'))
-  expect(element.querySelector('.asset-check-filters [aria-pressed=true]')?.textContent).toContain('失效引用')
-  click('.asset-check-row details button + button')
-  await vi.waitFor(() => expect(write).toHaveBeenCalledWith(doc.path, expect.stringContaining('assets/new.pdf#page=3'), '第一版'))
-  expect(scan).toHaveBeenCalledTimes(2)
+  expect(sidebarAction(element, '附件检查…')).toBeFalsy()
 })
 
 it('hides every way into Research while it is switched off', async () => {

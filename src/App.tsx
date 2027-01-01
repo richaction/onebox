@@ -67,7 +67,7 @@ import ViewerFrame from './ui/ViewerFrame'
 import PreviewLoading, { createLoadingHint } from './ui/PreviewLoading'
 import MarkdownExport from './ui/MarkdownExport'
 import FileName, { splitName, type TitleEdit } from './ui/FileName'
-import type { AssetCheckActions } from './ui/AssetCheckDialog'
+import { autoCleanAssets, scheduleAssetMaintenance } from './io/assetMaintenance'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
 import WorkspaceResizeHandle, { initialWorkspaceWidth, narrowestWorkspace, widestWorkspace } from './ui/WorkspaceResizeHandle'
@@ -1578,28 +1578,19 @@ export default function App() {
     if (!deleted) throw cause ?? new Error(t('Delete failed'))
   }
 
-  // A pending autosave may contain the only reference to an attachment.
-  const withSavedDocument = async <T,>(action: (editor: EditorHandle) => Promise<T>): Promise<T> => {
-    let value: T | undefined
-    let cause: unknown
-    const done = await runFileAction(async editor => {
-      try {
-        if (!await flush()) throw new Error(t('Resolve save errors or file conflicts first.'))
-        value = await action(editor)
-        return true
-      } catch (error) {
-        cause = error
-        return false
-      }
-    }, 'Attachment operation failed')
-    if (!done) throw cause ?? new Error(t('Wait for the file operation to finish and try again'))
-    return value!
-  }
+  const canCheckAssets = () => !!workspace() && !!handle && !disposed && !busy && !developmentPreparing
+    && !workspaceImporting() && !workspaceMoving() && !restoringWorkspace() && !openingTask
+    && !writer && !saveTimer && !conflictPath && !aiWorking().length
 
-  const assetCheck: AssetCheckActions = {
-    scan: () => withSavedDocument(() => desktopWorkspace.checkAssets()),
-    trash: (roots, items) => withSavedDocument(async () => {
-      const result = await desktopWorkspace.trashUnused(roots, items)
+  const maintainAssets = async () => {
+    // The background scan need not block editing. Lock only for the final
+    // save and recheck, since an unsaved note may contain the only reference.
+    if (!await desktopWorkspace.checkAssets() || !canCheckAssets() || !autoCleanAssets()) return
+    await runFileAction(async () => {
+      if (!await flush() || disposed || !autoCleanAssets()) return false
+      const result = await desktopWorkspace.trashUnused()
+      if (result.error) console.warn(result.error)
+      if (!result.removed.length) return true
       const removed = new Set(result.removed)
       if (removed.has(preview()?.path ?? '')) {
         setPreview(undefined)
@@ -1607,47 +1598,9 @@ export default function App() {
       }
       if (removed.has(pendingOpen()?.entry.path ?? '')) setPendingOpen(undefined)
       if (removed.has(workspaceReveal() ?? '')) setWorkspaceReveal(undefined)
-      return result
-    }),
-    source: ({ document, href }, replace) => withSavedDocument(async editor => {
-      if (!folderFor(document)) throw new Error(t('The document is no longer in the workspace'))
-      if (path() !== document && !await readDocument(editor, document)) throw new Error(t('Could not open the referencing document'))
-      setPreview(undefined)
-      setEmptyAfterDeletion(false)
-      setLinkHistory([])
-      revealLinkedFile(document)
-      flushSolid()
-      const view = editor.editor.view
-      const { state } = view
-      let match: Range | undefined
-      let image = false
-      state.doc.descendants((node, pos) => {
-        if (!node.isInline) return
-        const picture = node.type.name === 'image' && node.attrs.src === href
-        if (picture) image = true
-        if (!match && (picture || node.marks.some(mark => mark.type.name === 'link' && mark.attrs.href === href))) {
-          match = { from: pos, to: pos + node.nodeSize }
-        }
-      })
-      if (!match) throw new Error(t('Reference not found. Scan again.'))
-      if (!replace) {
-        view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, match.from, match.to)).scrollIntoView())
-        requestAnimationFrame(() => { if (!view.isDestroyed) view.focus() })
-        return true
-      }
-      if (readonly()) throw new Error(t('Cannot relink a read-only document'))
-      const chosen = await open({ title: t('Choose a replacement for all matching links in this document'), multiple: false, filters: image ? IMAGE_FILTERS : undefined })
-      if (typeof chosen !== 'string') return false
-      const file = await desktopAttachments.import(document, chosen, documentImageReferences(state.doc))
-      if (image && !file.image) throw new Error(t('Choose an image file'))
-      if (view.state.doc !== state.doc) throw new Error(t('Document changed. Scan again.'))
-      const suffix = href.match(/[?#].*$/u)?.[0] ?? ''
-      view.dispatch(rewriteAttachmentLinks(view.state, { [href]: file.href + suffix }))
-      editor.refreshImages()
-      if (!await flush()) throw new Error(t('Could not save after relinking. Check the document.'))
       refreshWorkspace()
       return true
-    }),
+    }, 'Attachment operation failed')
   }
 
   const openWorkspaceEntry = (entry: WorkspaceEntry) => {
@@ -2490,6 +2443,7 @@ export default function App() {
       })
     }
     // Opening Research or the daily news does not have to wait for its code then.
+    const stopMaintenance = scheduleAssetMaintenance(canCheckAssets, maintainAssets)
     const preload = desktop ? setTimeout(() => void loadResearch().catch(() => {}), 3000) : undefined
     const settingsMenu = mac ? listen('onebox-settings', openSettings).catch(() => undefined) : undefined
     window.addEventListener('keydown', onKeydown)
@@ -2538,6 +2492,7 @@ export default function App() {
       setFailure(t('Could not save'))
     })
     return () => {
+      stopMaintenance()
       clearTimeout(preload)
       void settingsMenu?.then(unlisten => unlisten?.())
       window.removeEventListener('keydown', onKeydown)
@@ -2721,7 +2676,7 @@ export default function App() {
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
       onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined}
       updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
-      assetCheck={assetCheck} onUpdateFolder={updateFolder}
+      onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}
       onCopy={mac ? copyWorkspaceEntriesToClipboard : undefined} onPaste={pasteWorkspaceEntry}

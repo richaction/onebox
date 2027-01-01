@@ -1,5 +1,6 @@
 import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
+import { autoCleanAssets, setAutoCleanAssets, setShowAssets, showAssets } from '../io/assetMaintenance'
 import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -109,6 +110,20 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
   translation.select.value = searchEngine()
   translation.select.onchange = () => localStorage.setItem(translationPreference, translation.select.value)
   panel.append(language.row, row, translation.row)
+  if (isTauri()) {
+    const visibility = selectSetting(t('Show assets folders'), t('Only affects the workspace sidebar.'), {
+      off: t('Off'), on: t('On'),
+    })
+    visibility.select.value = showAssets() ? 'on' : 'off'
+    visibility.select.onchange = () => setShowAssets(visibility.select.value === 'on')
+    const cleanup = selectSetting(t('Automatic attachment cleanup'),
+      t('Check weekly. Move unused Onebox imports to Trash after two checks at least 7 days apart.'), {
+        on: t('On'), off: t('Off'),
+      })
+    cleanup.select.value = autoCleanAssets() ? 'on' : 'off'
+    cleanup.select.onchange = () => setAutoCleanAssets(cleanup.select.value === 'on')
+    panel.append(visibility.row, cleanup.row)
+  }
 }
 
 function account(panel: HTMLElement) {

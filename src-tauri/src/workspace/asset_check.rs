@@ -1,6 +1,6 @@
 use super::{active_roots, workspace_path, workspace_preference};
 use crate::{
-    attachments::{document_name, normalize, relative_href, FILE_OPERATION},
+    attachments::{copy_with_hash, document_name, normalize, relative_href, ASSET_HASH_LEN, FILE_OPERATION},
     markdown,
 };
 use pulldown_cmark::{Event, Tag};
@@ -9,36 +9,36 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::AppHandle;
 
-#[derive(Serialize, Ord, PartialOrd, Eq, PartialEq)]
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
 struct Source {
     document: PathBuf,
     href: String,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Default)]
 struct Asset {
     // Missing files have no version. A zero-byte file is still a real file.
     version: Option<String>,
-    size: u64,
     sources: BTreeSet<Source>,
 }
 
-#[derive(Serialize, Default)]
-pub(crate) struct Report {
+#[derive(Default)]
+struct Report {
     roots: Vec<PathBuf>,
     assets: BTreeMap<PathBuf, Asset>,
     issues: Vec<String>,
-    documents: usize,
+    note_roots: BTreeSet<PathBuf>,
     // Directory stamps detect new or renamed notes while a cleanup scan is in flight.
-    #[serde(skip)]
+    mentioned: BTreeSet<String>,
     checked: Vec<(PathBuf, String)>,
 }
 
-#[derive(Deserialize)]
-pub(crate) struct Candidate {
+struct Candidate {
     path: PathBuf,
     version: String,
 }
@@ -94,7 +94,18 @@ fn destination(folder: &Path, href: &str) -> Option<PathBuf> {
 
 impl Report {
     fn references(&mut self, document: &Path, text: &str) {
-        self.documents += 1;
+        if let Some(root) = self.roots.iter().find(|root| document.starts_with(root)) {
+            self.note_roots.insert(root.clone());
+        }
+        // HTML, wiki links and front matter may refer to attachments outside CommonMark.
+        // Prefer keeping a duplicate over losing a reference in another Markdown dialect.
+        let decoded = percent_encoding::percent_decode_str(text).decode_utf8_lossy();
+        self.mentioned.extend(
+            decoded
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .filter(|part| part.len() == ASSET_HASH_LEN)
+                .map(str::to_ascii_lowercase),
+        );
         let folder = document.parent().unwrap();
         for event in markdown::relocation_parser(text) {
             let Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) = event
@@ -124,6 +135,11 @@ impl Report {
         }
     }
 
+    fn can_clean(&self, path: &Path) -> bool {
+        self.note_roots.iter().any(|root| path.starts_with(root) && path.parent() != Some(root))
+            && !import_id(path).is_some_and(|id| self.mentioned.contains(id))
+    }
+
     fn visit(&mut self, path: PathBuf, folders: &mut Vec<PathBuf>) -> io::Result<()> {
         let name = path
             .file_name()
@@ -148,7 +164,6 @@ impl Report {
             }
         } else if meta.is_file() && asset_path(&self.roots, &path) {
             let asset = self.assets.entry(path).or_default();
-            asset.size = meta.len();
             asset.version = Some(stamp(&meta)?);
         }
         Ok(())
@@ -200,12 +215,95 @@ fn scan(roots: Vec<PathBuf>) -> Report {
     report
 }
 
+const WEEK: u64 = 7 * 24 * 60 * 60;
+
+#[derive(Serialize, Deserialize, Default)]
+struct Observation {
+    roots: Vec<PathBuf>,
+    checked_at: u64,
+    unused: BTreeMap<PathBuf, String>,
+}
+
+struct Plan {
+    roots: Vec<PathBuf>,
+    items: Vec<Candidate>,
+}
+
+// Only the native scanner can propose files. The editor can consume a plan once,
+// after saving any pending Markdown edits.
+static PENDING: Mutex<Option<Plan>> = Mutex::new(None);
+
+fn import_id(path: &Path) -> Option<&str> {
+    if path.parent()?.file_name()? != "assets" || crate::vault::sealed(path) {
+        return None;
+    }
+    let id = path.file_stem()?.to_str()?;
+    (id.len() == ASSET_HASH_LEN && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(id)
+}
+
+fn weekly_check(settings: &Path, now: u64) -> Result<Option<Plan>, String> {
+    let roots = active_roots(settings)?;
+    if roots.is_empty() {
+        return Ok(None);
+    }
+    let history = settings.with_file_name("asset-observation.json");
+    let previous: Observation = match fs::read(&history) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Observation::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let same_workspace = roots == previous.roots && now >= previous.checked_at;
+    if same_workspace && now - previous.checked_at < WEEK {
+        return Ok(None);
+    }
+
+    let report = scan(roots.clone());
+    let mut next = Observation {
+        roots: roots.clone(),
+        checked_at: now,
+        unused: BTreeMap::new(),
+    };
+    let mut items = vec![];
+    // Incomplete checks break the observation chain. Never infer that every
+    // attachment is unused just because no documents are available.
+    if !report.note_roots.is_empty() && validate(&report, &[]).is_ok() {
+        for (path, asset) in &report.assets {
+            let (Some(id), Some(version)) = (import_id(path), &asset.version) else {
+                continue;
+            };
+            if !asset.sources.is_empty() || !report.can_clean(path) {
+                continue;
+            }
+            next.unused.insert(path.clone(), version.clone());
+            if same_workspace && previous.unused.get(path) == Some(version) {
+                // Only read the bytes of a mature candidate, off the UI thread.
+                let file = fs::File::open(path).map_err(|e| e.to_string())?;
+                if copy_with_hash(file, io::sink())?.starts_with(id) {
+                    items.push(Candidate { path: path.clone(), version: version.clone() });
+                }
+            }
+        }
+    }
+    if active_roots(settings)? != roots {
+        return Ok(None);
+    }
+    super::write_file(&history, &serde_json::to_string(&next).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    Ok((!items.is_empty()).then_some(Plan { roots, items }))
+}
+
 #[tauri::command]
-pub(crate) async fn check_workspace_assets(app: AppHandle) -> Result<Report, String> {
+pub(crate) async fn check_workspace_assets(app: AppHandle) -> Result<bool, String> {
     let settings = workspace_preference(&app)?;
-    tokio::task::spawn_blocking(move || Ok(scan(active_roots(&settings)?)))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|e| e.to_string())?;
+        let plan = weekly_check(&settings, now.as_secs())?;
+        let ready = plan.is_some();
+        *PENDING.lock().map_err(|e| e.to_string())? = plan;
+        Ok(ready)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn validate(report: &Report, items: &[Candidate]) -> Result<(), String> {
@@ -262,11 +360,11 @@ pub(crate) struct Cleanup {
 #[tauri::command]
 pub(crate) async fn trash_unused_assets(
     app: AppHandle,
-    roots: Vec<PathBuf>,
-    items: Vec<Candidate>,
 ) -> Result<Cleanup, String> {
     let settings = workspace_preference(&app)?;
     tokio::task::spawn_blocking(move || {
+        let Plan { roots, items } = PENDING.lock().map_err(|e| e.to_string())?
+            .take().ok_or("没有待清理的附件")?;
         let _guard = FILE_OPERATION.lock().map_err(|e| e.to_string())?;
         if roots != active_roots(&settings)? {
             return Err("工作区已变化，请重新扫描".into());
@@ -319,6 +417,9 @@ fn clean(
 ) -> Result<Cleanup, String> {
     // Validate the entire batch against a fresh scan before touching the first file.
     let report = scan(roots);
+    if items.iter().any(|item| !report.can_clean(&item.path)) {
+        return Err("工作区或附件引用已变化".into());
+    }
     validate(&report, &items)?;
     let mut result = Cleanup {
         removed: vec![],
@@ -332,17 +433,89 @@ fn clean(
         }
         result.removed.push(item.path);
     }
-    let emptied: BTreeSet<_> = result.removed.iter().filter_map(|path| emptied_assets(&report.roots, path)).collect();
-    for folder in emptied {
-        // The attachments are gone either way. A folder that stays does no harm.
-        let _ = trash(&folder);
-    }
+    // Only move individual verified files. A folder can contain subtitle edits
+    // or new files synced between the scan and the move.
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weekly_cleanup_only_trashes_unchanged_imports_after_two_complete_checks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let settings = base.join("workspace.json");
+        let root = base.join("notes");
+        let other = base.join("other");
+        let assets = root.join("assets");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir(&other).unwrap();
+        super::super::save_roots(&settings, &[root.clone(), other.clone()]).unwrap();
+        let add = |bytes: &[u8]| {
+            let hash = copy_with_hash(bytes, io::sink()).unwrap();
+            let path = assets.join(format!("{}.png", &hash[..ASSET_HASH_LEN]));
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let unused = add(b"unused");
+        let poster = add(b"poster");
+        let html = add(b"html");
+        let linked = add(b"linked");
+        let modified = add(b"modified");
+        fs::write(assets.join("manual.jpg"), "personal").unwrap();
+        fs::write(assets.join("123456789abc.jpg"), "not an import").unwrap();
+        fs::write(root.join("a.md"), format!(
+            "[![](assets/{})](assets/movie.mp4)\n<img src='assets/{}'>",
+            poster.file_name().unwrap().to_string_lossy(),
+            html.file_name().unwrap().to_string_lossy()
+        )).unwrap();
+        let note = other.join("b.md");
+        let check = |now| weekly_check(&settings, now).unwrap();
+        assert!(check(1).is_none());
+        fs::write(&modified, "replaced").unwrap();
+        fs::write(&note, format!("![[{}]]", linked.file_name().unwrap().to_string_lossy())).unwrap();
+        assert!(check(WEEK).is_none());
+        let plan = check(WEEK + 1).unwrap();
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].path, unused);
+        // The editor saved a new reference after the background scan.
+        fs::write(&note, format!("[live]({})", unused.display())).unwrap();
+        assert!(clean(plan.roots, plan.items, |_| panic!("new reference")).is_err());
+        assert!(unused.exists());
+    }
+
+    #[test]
+    fn incomplete_or_changed_workspaces_restart_the_waiting_period() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let settings = base.join("workspace.json");
+        let root = base.join("notes");
+        fs::create_dir_all(root.join("assets")).unwrap();
+        let file = root.join("assets/ba7816bf8f01.jpg");
+        fs::write(&file, "abc").unwrap();
+        let note = root.join("note.md");
+        fs::write(&note, "ok").unwrap();
+        super::super::save_roots(&settings, std::slice::from_ref(&root)).unwrap();
+        let check = |week| weekly_check(&settings, week * WEEK).unwrap();
+        assert!(check(1).is_none());
+        fs::write(&note, [0xff]).unwrap();
+        assert!(check(2).is_none());
+        fs::write(&note, "ok").unwrap();
+        assert!(check(3).is_none());
+        let other = base.join("other");
+        fs::create_dir(&other).unwrap();
+        super::super::save_roots(&settings, &[root, other]).unwrap();
+        assert!(check(4).is_none());
+        let plan = check(5).unwrap();
+        let bin = base.join("test-trash");
+        let result = clean(plan.roots, plan.items, |path| {
+            fs::rename(path, &bin).map_err(|e| e.to_string())
+        }).unwrap();
+        assert_eq!(result.removed, vec![file]);
+        assert_eq!(fs::read(bin).unwrap(), b"abc");
+    }
 
     #[test]
     fn checks_every_root_and_resolves_markdown_without_code_or_remote_links() {
@@ -383,7 +556,7 @@ mod tests {
         .unwrap();
         let result = scan(vec![notes.clone(), other]);
         assert!(result.issues.is_empty());
-        assert_eq!(result.documents, 2);
+        assert_eq!(result.note_roots.len(), 2);
         assert_eq!(result.assets.len(), 4);
         assert_eq!(result.assets[&image].sources.len(), 2);
         assert_eq!(result.assets[&assets.join("movie.mp4")].sources.len(), 1);
@@ -476,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_an_emptied_assets_folder_along_but_nothing_else() {
+    fn automatic_cleanup_preserves_caption_files_and_their_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         let assets = root.join("notes/assets");
@@ -494,15 +667,16 @@ mod tests {
         assert_eq!(emptied_assets(&roots, &last), None);
         fs::remove_file(&video).unwrap();
         assert_eq!(emptied_assets(&roots, &last), None);
+        make("notes/doc.md");
         let removed = Candidate { version: scan(roots.to_vec()).assets[&last].version.clone().unwrap(), path: last.clone() };
         let bin = tempfile::tempdir().unwrap();
         let result = clean(roots.to_vec(), vec![removed], |path| {
             fs::rename(path, bin.path().join(path.file_name().unwrap())).map_err(|e| e.to_string())
         }).unwrap();
         assert_eq!(result.removed, std::slice::from_ref(&last));
-        assert!(!assets.exists() && root.join("notes").exists());
-        // It goes to the Trash as a whole, captions included.
-        assert!(bin.path().join("assets").join(captions.file_name().unwrap()).exists());
+        assert!(assets.exists() && captions.exists());
+        // Explicit file deletion can still recognize a hollow folder.
+        assert_eq!(emptied_assets(&roots, &last), Some(assets.clone()));
 
         // Other folders, a hidden file of someone else's and a workspace called assets stay.
         fs::create_dir_all(root.join("notes/images")).unwrap();

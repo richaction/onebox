@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import WorkspaceSidebar, { type WorkspaceSelection } from '../src/ui/WorkspaceSidebar'
 import WorkspaceResizeHandle from '../src/ui/WorkspaceResizeHandle'
 import FileName from '../src/ui/FileName'
+import { setShowAssets } from '../src/io/assetMaintenance'
 import { desktopWorkspace } from '../src/io/tauri'
 import { noteOrder } from '../src/io/noteOrder'
 import { enableButtonClickTolerance } from '../src/core/buttonClickTolerance'
@@ -226,7 +227,7 @@ it('saves the document title after a click moves focus to another control', asyn
   }
 })
 
-it('puts assets folders after all siblings, even with an old saved order and newly added files', async () => {
+it('hides assets folders by default and restores them last without changing saved order', async () => {
   const root = '/asset-order'
   const reader = root + '/Reader'
   const entry = (parent: string, name: string, directory = false) => ({
@@ -249,12 +250,16 @@ it('puts assets folders after all siblings, even with an old saved order and new
   const names = (path: string) => [...host.querySelectorAll(`ul[data-workspace-folder="${path}"] > li > .workspace-row`)]
     .map(row => row.querySelector('.workspace-entry-name')?.textContent)
   try {
-    expect(names(root)).toEqual(['Reader', 'assets', 'last.md', 'Assets'])
+    expect(names(root)).toEqual(['Reader', 'assets', 'last.md'])
     afterUiEvent(() => host.querySelector<HTMLButtonElement>(`[data-workspace-entry="${reader}"] > button`)!.click())
-    await vi.waitFor(() => expect(names(reader)).toEqual(['b.md', 'notes', 'a.md', 'new.pdf', 'assets']))
+    await vi.waitFor(() => expect(names(reader)).toEqual(['b.md', 'notes', 'a.md', 'new.pdf']))
+    afterUiEvent(() => setShowAssets(true))
+    expect(names(root)).toEqual(['Reader', 'assets', 'last.md', 'Assets'])
+    expect(names(reader)).toEqual(['b.md', 'notes', 'a.md', 'new.pdf', 'assets'])
     expect(localStorage.getItem(key)).toBe(saved)
   } finally {
     dispose()
+    setShowAssets(false)
     host.remove()
     load.mockRestore()
     localStorage.removeItem(key)

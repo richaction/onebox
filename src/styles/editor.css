@@ -299,7 +299,7 @@ body {
 }
 
 .workspace-tree {
-  --workspace-row-height: 20px;
+  --workspace-row-height: 30px;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -388,9 +388,8 @@ body {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  padding: 0 3px 0 var(--workspace-icon-start);
+  padding: 5px 3px 5px var(--workspace-icon-start);
   font-size: 13px;
-  line-height: 18px;
   text-align: start;
 }
 
@@ -565,7 +564,7 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 5px 0 var(--workspace-icon-start);
+  padding: 2px 5px 2px var(--workspace-icon-start);
   font-size: 13px;
 }
 
@@ -573,8 +572,8 @@ body {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  height: var(--workspace-row-height);
-  padding: 0 3px;
+  height: 26px;
+  padding: 2px 3px;
   margin-inline-start: -3px;
   appearance: none;
   border: 0;

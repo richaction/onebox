@@ -90,27 +90,9 @@ export interface FileApplications {
   defaultIcon: string | null
 }
 
-export interface AssetSource {
-  document: string
-  href: string
-}
-
-export interface AssetReport {
-  roots: string[]
-  documents: number
-  issues: string[]
-  assets: Record<string, { version: string | null; size: number; sources: AssetSource[] }>
-}
-
-export interface AssetCandidate {
-  path: string
-  version: string
-}
-
 export const desktopWorkspace = {
-  checkAssets: () => invoke<AssetReport>('check_workspace_assets'),
-  trashUnused: (roots: string[], items: AssetCandidate[]) =>
-    invoke<{ removed: string[]; error: string | null }>('trash_unused_assets', { roots, items }),
+  checkAssets: () => invoke<boolean>('check_workspace_assets'),
+  trashUnused: () => invoke<{ removed: string[]; error: string | null }>('trash_unused_assets'),
   selectRoot: (path: string) => invoke<WorkspaceRoot>('select_workspace_root', { path }),
   restoreRoot: () => invoke<WorkspaceRoot | null>('restore_workspace_root'),
   updateFolder: (root: string, path: string, remove: boolean) =>

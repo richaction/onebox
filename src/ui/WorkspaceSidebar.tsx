@@ -4,7 +4,7 @@ import { noteOrder } from '../io/noteOrder'
 import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
-import AssetCheckDialog, { type AssetCheckActions } from './AssetCheckDialog'
+import { showAssets } from '../io/assetMaintenance'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import ContextMenu, { type ContextAction } from './ContextMenu'
 import { isClickFromRelease, reachesDragThreshold } from '../core/buttonClickTolerance'
@@ -112,7 +112,6 @@ export default function WorkspaceSidebar(props: {
   onLock?: () => void
   onRevealLocation: (path: string) => Promise<void>
   onCreate: (folder: string, name: string, directory: boolean, onCreated: (entry: WorkspaceEntry) => void) => Promise<void>
-  assetCheck?: AssetCheckActions
   onTrash: (entry: WorkspaceEntry) => Promise<void>
   onRename: (entry: WorkspaceEntry, stem: string) => Promise<string>
   displayName?: (entry: WorkspaceEntry) => string
@@ -214,7 +213,6 @@ export default function WorkspaceSidebar(props: {
   const [context, setContext] = createSignal<SidebarContext>()
   const [creation, setCreation] = createSignal<Creation>()
   const [renaming, setRenaming] = createSignal<string>()
-  const [assetFolder, setAssetFolder] = createSignal<string>()
   const [trashEntry, setTrashEntry] = createSignal<WorkspaceEntry>()
   const [renamingRoot, setRenamingRoot] = createSignal<WorkspaceEntry>()
   let tree!: HTMLElement
@@ -453,8 +451,8 @@ export default function WorkspaceSidebar(props: {
     const assets: WorkspaceEntry[] = []
     for (const entry of directories[folder]?.entries ?? []) {
       if (entry.name === '.DS_Store') continue
-      if (isAssetsFolder(entry)) assets.push(entry)
-      else entries.push(entry)
+      if (!isAssetsFolder(entry)) entries.push(entry)
+      else if (showAssets()) assets.push(entry)
     }
     const order = orders()[folder]
     if (Array.isArray(order)) {
@@ -895,12 +893,6 @@ export default function WorkspaceSidebar(props: {
         } },
       )
       if (clipboard() || props.onPasteSystem) actions.push({ label: t('Paste'), run: () => void paste(entry.path) })
-      if (props.assetCheck) {
-        actions.push({ label: t('Check assets…'), run: () => setAssetFolder(entry.path) })
-      }
-    } else if (available && entry.markdown && items.length === 1 && parent && props.assetCheck) {
-      // The same as on the folder that holds the document.
-      actions.push({ label: t('Check assets…'), run: () => setAssetFolder(parent) })
     }
     if (available && !entry.directory && entry.markdown && items.length === 1 && props.updates && !isSealed(entry.path)) {
       const updates = props.updates
@@ -1503,12 +1495,6 @@ export default function WorkspaceSidebar(props: {
       <Show when={context()} keyed>
         {(current) => <ContextMenu class="workspace-context-menu" at={current} actions={actionsFor(current)} close={closeContext}
           label={current.entry ? t('Actions for {0}', current.entry.name) : t('Workspace actions')} />}
-      </Show>
-      <Show when={assetFolder() && props.assetCheck}>
-        <AssetCheckDialog folder={assetFolder()!} actions={props.assetCheck!} owner={owner}
-          onClose={() => setAssetFolder(undefined)}
-          onOpen={entry => { selectOnly(entry.path); props.onOpen(entry) }}
-          onRemoved={paths => { paths.forEach(discardClipboard); refresh() }} />
       </Show>
       <Show when={trashEntry()} keyed>{(entry) => <TrashDialog entry={entry} />}</Show>
       <Show when={renamingRoot()} keyed>{(entry) => <RootRenameDialog entry={entry} />}</Show>
