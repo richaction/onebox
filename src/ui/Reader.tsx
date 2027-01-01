@@ -757,6 +757,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         </svg>
       </button>
       <strong>{t('Subscriptions')}</strong>
+      <button type="button" class="reader-tool reader-subscribe" aria-pressed={adding() ? 'true' : 'false'} onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button>
       <Show when={article()?.id} keyed>{id => {
         const post = () => article() ?? posts().find(row => row.id === id)!
         const wait = () => awaited(reader, post())
@@ -768,7 +769,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
     </header>
     <div class="reader-columns" style={{ '--reader-list': widths().list && `${widths().list}px`, '--reader-entries': (kept() ?? widths().entries) && `${kept() ?? widths().entries}px` }}>
       <nav class="reader-list" ref={sidebar} aria-label={t('Accounts')}>
-        <div class="reader-list-add"><button type="button" class="reader-tool" aria-pressed={adding() ? 'true' : 'false'} onClick={() => setAdding(true)}><Glyph name="plus" /><span>{t('Add a subscription')}</span></button></div>
         <div class="reader-accounts" ref={accounts}>
           <button type="button" class="reader-row" aria-current={!adding() && chosen() === undefined ? 'true' : undefined} onClick={() => show()}
             onContextMenu={event => { event.preventDefault(); setMenuAt({ id: '', x: event.clientX, y: event.clientY }) }}>

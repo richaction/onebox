@@ -9,11 +9,8 @@
 .reader :is(.reader-tools, .reader-summaries) button:disabled { opacity: .5; cursor: default; }
 .reader-tools button[aria-pressed=true] { font-weight: 600; }
 .reader-columns { position: relative; display: flex; flex: 1; min-height: 0; }
-.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 0 8px; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
-/* As high as the head of the list beside it. */
-.reader-list-add { display: flex; flex: none; align-items: center; box-sizing: border-box; height: 38px; margin-inline: -8px; padding-inline: 9px; border-bottom: 1px solid var(--ob-border); }
-.reader .reader-list-add [aria-pressed=true] { background: var(--ob-bg-active); }
-.reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 8px 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.reader-list { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: var(--reader-list, 264px); padding: 10px 8px 0; background: var(--ob-bg-sidebar); border-inline-end: 1px solid var(--ob-border); }
+.reader-accounts { flex: 1; min-height: 0; margin-inline: -8px; padding: 0 8px 12px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .reader-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 9px; border: 0; border-radius: 7px; background: none; color: var(--ob-text-secondary); font: inherit; text-align: start; cursor: pointer; }
 .reader-row { position: relative; -webkit-user-drag: none; }
 /* The row in hand follows the pointer, and the others make room. */
@@ -101,6 +98,8 @@
 
 /* The article is set like a note: the same type, measure and spacing, so that it looks the same once it is saved. */
 .reader-page { box-sizing: content-box; max-width: var(--md-content-width); margin: 0 auto; padding: 0 clamp(20px, 5cqw, 44px) 120px; }
+.reader .reader-subscribe { margin-inline-start: 8px; }
+.reader .reader-subscribe[aria-pressed=true] { background: var(--ob-bg-active); }
 .reader-article-tools { display: flex; align-items: center; gap: 2px; min-width: 0; margin-inline-start: auto; }
 .reader-issue { overflow: hidden; font-size: 12px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; color: var(--ob-text-secondary); }
 .reader-page > header { margin: 40px 0 30px; }
