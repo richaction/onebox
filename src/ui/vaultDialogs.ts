@@ -100,6 +100,20 @@ async function createVault() {
   return made
 }
 
+/** A verified public key is enough to encrypt new files. Existing ciphertext needs a plaintext comparison. */
+export async function prepareSeal({ existing }: NoteContents) {
+  const { exists, open, canSeal } = await vault.status()
+  if (open) return 'open'
+  if (canSeal && !existing) return 'locked'
+  const ready = !exists ? await createVault() : await ask({
+    title: t('Confirm encryption password'),
+    description: existing ? t('An encrypted copy already exists. Enter your password to check it before continuing.')
+      : t('Enter your existing password to verify the shared key on this device.'),
+    fields: [t('Password')], action: t('Confirm'), run: ([password]) => vault.unlock(password),
+  })
+  return ready ? 'open' : undefined
+}
+
 const askUnlock = (hint?: string) => ask({ title: t('Unlock encrypted notes'), fields: [t('Password')], action: t('Unlock'), hint: hint ?? t('Forgotten? Enter the recovery code instead, then set a new password in Settings.'),
   run: ([password]) => vault.unlock(password) })
 
@@ -123,6 +137,7 @@ export function confirmSeal(name: string, { images, shared, videos }: NoteConten
     const { dialog, body, footer } = createDialog({ className: 'vault-dialog', title: t('Encrypt “{0}”?', name), onClose: () => dialog.close() })
     const list = document.createElement('ul')
     for (const text of [
+      t('All encrypted notes share one password.'),
       images ? t('The text and {0} pictures are encrypted.', images) : t('The text is encrypted.'),
       shared && t('{0} of the pictures are used in other notes, too. A readable copy of them stays.', shared),
       videos && t('{0} videos are not encrypted.', videos),

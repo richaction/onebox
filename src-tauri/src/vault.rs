@@ -266,10 +266,27 @@ impl Places {
         found
     }
 
+    // Only trust a key after creating it here or verifying its private half. A synced
+    // workspace alone must never be able to select the recipient of a new note.
+    fn remember(&self, key: &KeyFile) {
+        let _ = write_bytes(&self.data.join("verified-recipient"), &Sha256::digest(key.text().as_bytes()));
+    }
+
+    fn verified_recipient(&self, keys: &[KeyFile]) -> Option<Recipient> {
+        let [key] = keys else { return None };
+        let fingerprint = fs::read(self.data.join("verified-recipient")).ok()?;
+        let text = key.text();
+        if fingerprint != Sha256::digest(text.as_bytes()).as_slice() { return None }
+        let recipient = key.id.parse().ok()?;
+        if fs::read_to_string(self.data.join(key.name())).ok()? != text { return None }
+        Some(recipient)
+    }
+
     fn keep(&self, key: &KeyFile) -> io::Result<()> {
         fs::create_dir_all(&self.data)?;
         // The own copy first. A folder on a disk that is not connected gets it later.
         write_bytes(&self.data.join(key.name()), key.text().as_bytes())?;
+        self.remember(key);
         for root in self.roots.iter().filter(|root| root.is_dir()) {
             write_bytes(&root.join(key.name()), key.text().as_bytes())?;
         }
@@ -325,16 +342,17 @@ fn unlock(places: &Places, secret: &str) -> Result<(), String> {
     let keys = places.keys();
     if keys.is_empty() { return Err("找不到密码箱钥匙。如果笔记刚同步过来，请等网盘同步完成".into()) }
     let code = recovery_code(secret);
-    let mut any = false;
+    let mut verified = None;
     for key in &keys {
         let found = unwrap_key(&key.password, secret).or_else(|| unwrap_key(&key.recovery, code.as_deref()?));
         if let Some(identity) = found.filter(|identity| identity.to_public().to_string() == key.id) {
             admit(identity);
-            any = true;
+            verified = Some(key);
         }
     }
-    if !any { return Err("密码不对".into()) }
+    let Some(key) = verified else { return Err("密码不对".into()) };
     places.spread();
+    places.remember(key);
     Ok(())
 }
 
@@ -426,6 +444,8 @@ pub(crate) struct Contents {
     /// Pictures that other notes use as well, so that they stay readable, too.
     shared: usize,
     videos: usize,
+    /// Reusing an existing encrypted file requires checking its plaintext first.
+    existing: bool,
 }
 
 fn inspect(document: &Path, roots: &[PathBuf]) -> Result<Contents, String> {
@@ -433,35 +453,53 @@ fn inspect(document: &Path, roots: &[PathBuf]) -> Result<Contents, String> {
     let files = targets(document, &text, roots);
     let images: BTreeSet<_> = files.iter().filter(|path| picture(path)).cloned().collect();
     let shared = used_elsewhere(document, &images, roots, false)?.len();
-    Ok(Contents { images: images.len(), shared, videos: files.iter().filter(|path| film(path)).count() })
+    let existing = with_seal(document).exists() || images.iter().any(|path| path.is_file() && with_seal(path).exists());
+    Ok(Contents { images: images.len(), shared, existing, videos: files.iter().filter(|path| film(path)).count() })
 }
 
 /// Writes a new file and reads it back, so that the only copy is never removed for one that cannot be read.
-fn write_new(path: &Path, bytes: &[u8], content: &[u8]) -> Result<(), String> {
+fn write_new(path: &Path, bytes: &[u8], content: Option<&[u8]>) -> Result<(), String> {
     if path.symlink_metadata().is_ok() {
         // Left from an attempt that was interrupted. It is the same or somebody else's.
-        if read(path).is_ok_and(|there| there == content) { return Ok(()) }
+        if let Some(content) = content {
+            if read(path).is_ok_and(|there| there == content) { return Ok(()) }
+        }
         return Err(format!("已经有同名文件：{}", path.display()));
     }
     write_bytes(path, bytes).map_err(|e| format!("无法写入 {}：{e}", path.display()))?;
-    if read(path).map_err(|e| e.to_string())? != content {
+    // A locked vault can verify the exact ciphertext written without accessing any private key.
+    let verified = match content {
+        Some(plain) => read(path).map(|saved| saved == plain),
+        None => fs::read(path).map(|saved| saved == bytes),
+    };
+    if !verified.map_err(|e| e.to_string())? {
         let _ = fs::remove_file(path);
         return Err(format!("写入后校验失败：{}", path.display()));
     }
     Ok(())
 }
 
-fn seal_note(document: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
+fn seal_note(document: &Path, places: &Places) -> Result<PathBuf, String> {
+    let roots = &places.roots;
     let text = fs::read_to_string(document).map_err(|e| e.to_string())?;
-    if state().open.is_empty() { return Err(LOCKED.into()) }
+    let current = {
+        let state = state();
+        state.recipient.clone().filter(|_| !state.open.is_empty())
+    };
+    let open = current.is_some();
+    let recipient = current.or_else(|| places.verified_recipient(&places.keys())).ok_or_else(|| LOCKED.to_string())?;
+    let encrypt = |path: &Path, content: &[u8]| {
+        let bytes = age::encrypt(&recipient, content).map_err(|e| e.to_string())?;
+        write_new(path, &bytes, open.then_some(content))
+    };
     let images: BTreeSet<_> = targets(document, &text, roots).into_iter().filter(|path| picture(path)).collect();
     let shared = used_elsewhere(document, &images, roots, false)?;
     for path in images.iter().filter(|path| path.is_file()) {
         let bytes = fs::read(path).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
-        write_new(&with_seal(path), &seal(&bytes).map_err(|e| e.to_string())?, &bytes)?;
+        encrypt(&with_seal(path), &bytes)?;
     }
     let target = with_seal(document);
-    write_new(&target, &seal(text.as_bytes()).map_err(|e| e.to_string())?, text.as_bytes())?;
+    encrypt(&target, text.as_bytes())?;
     // Everything is there twice now. The note goes first: without it nobody is led to the pictures.
     if fs::read_to_string(document).map_err(|e| e.to_string())? != text { return Err("文档已被其他程序修改，请重试".into()) }
     fs::remove_file(document).map_err(|e| e.to_string())?;
@@ -477,10 +515,10 @@ fn unseal_note(document: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let shared = used_elsewhere(document, &images, roots, true)?;
     for path in &images {
         let bytes = read(&with_seal(path)).map_err(|e| format!("无法读取 {}：{e}", path.display()))?;
-        write_new(path, &bytes, &bytes)?;
+        write_new(path, &bytes, Some(&bytes))?;
     }
     let target = plain(document);
-    write_new(&target, text.as_bytes(), text.as_bytes())?;
+    write_new(&target, text.as_bytes(), Some(text.as_bytes()))?;
     fs::remove_file(document).map_err(|e| e.to_string())?;
     for path in images.iter().filter(|path| !shared.contains(*path)) {
         fs::remove_file(with_seal(path)).map_err(|e| format!("无法删除 {}：{e}", path.display()))?;
@@ -546,11 +584,17 @@ async fn run<T: Send + 'static>(job: impl FnOnce() -> Result<T, String> + Send +
 }
 
 #[derive(Serialize)]
-pub(crate) struct Status { exists: bool, open: bool }
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Status { exists: bool, open: bool, can_seal: bool }
 
 #[tauri::command]
 pub(crate) async fn vault_status(app: AppHandle) -> Result<Status, String> {
-    run(move || Ok(Status { exists: !Places::of(&app)?.keys().is_empty(), open: !state().open.is_empty() })).await
+    run(move || {
+        let places = Places::of(&app)?;
+        let keys = places.keys();
+        let open = !state().open.is_empty();
+        Ok(Status { exists: !keys.is_empty(), open, can_seal: open || places.verified_recipient(&keys).is_some() })
+    }).await
 }
 
 #[tauri::command]
@@ -593,9 +637,9 @@ pub(crate) async fn vault_seal(app: AppHandle, path: String, seal: bool) -> Resu
         let _locked = crate::attachments::FILE_OPERATION.lock().map_err(|e| e.to_string())?;
         if sealed_note(&path) == seal { return Ok(path) }
         if !seal { return unseal_note(&path, &roots) }
-        let target = seal_note(&path, &roots)?;
-        // What Onebox itself kept of the text. The note is safe already, so a failure here does not undo it.
         let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let target = seal_note(&path, &Places { data: data.join("vault"), roots })?;
+        // What Onebox itself kept of the text. The note is safe already, so a failure here does not undo it.
         if let Err(error) = knowledge::forget(&app, &path) { eprintln!("search index: {error}") }
         if let Err(error) = crate::document_updates::forget(&data, &path) { eprintln!("update history: {error}") }
         Ok(target)
@@ -645,12 +689,12 @@ pub(crate) mod tests {
         file("assets/clip.mp4", b"clip");
         file("公开.md", "![二](assets/both.jpg) ![三](assets/else.png)".as_bytes());
         let roots = &home.places.roots;
-        assert_eq!(inspect(&note, roots).unwrap(), Contents { images: 2, shared: 1, videos: 1 });
+        assert_eq!(inspect(&note, roots).unwrap(), Contents { images: 2, shared: 1, videos: 1, existing: false });
         // Not without a password.
-        assert_eq!(seal_note(&note, roots), Err(LOCKED.into()));
+        assert_eq!(seal_note(&note, &home.places), Err(LOCKED.into()));
         assert!(create(&home.places, "short").is_err());
         create(&home.places, "correct horse").unwrap();
-        let sealed = seal_note(&note, roots).unwrap();
+        let sealed = seal_note(&note, &home.places).unwrap();
         assert_eq!(sealed, home.root.join("账号.md.age"));
         assert!(!note.exists() && !own.exists() && both.exists() && other.exists());
         assert!(!leaks(home._dir.path(), b"secret-word") && !leaks(home._dir.path(), b"own-picture"));
@@ -670,6 +714,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn encrypts_while_locked_after_restart_without_opening_other_notes() {
+        let home = home();
+        let places = &home.places;
+        create(places, "same password").unwrap();
+        let first = home.root.join("first.md.age");
+        write_text(&first, "first").unwrap();
+        *state() = State::default();
+        let second = home.root.join("second.md");
+        let picture = home.root.join("assets/second.png");
+        fs::write(&second, "![p](assets/second.png)").unwrap();
+        fs::write(&picture, b"second picture").unwrap();
+        let target = seal_note(&second, places).unwrap();
+        assert!(!second.exists() && !picture.exists());
+        assert!(state().open.is_empty());
+        for path in [&first, &target, &with_seal(&picture)] {
+            assert!(needs_password(&read(path).unwrap_err()));
+        }
+        unlock(places, "same password").unwrap();
+        assert_eq!(read_text(&first).unwrap(), "first");
+        assert_eq!(read_text(&target).unwrap(), "![p](assets/second.png)");
+        assert_eq!(read(&with_seal(&picture)).unwrap(), b"second picture");
+    }
+
+    #[test]
+    fn a_synced_key_needs_local_verification_and_existing_files_are_never_overwritten() {
+        let home = home();
+        let places = &home.places;
+        create(places, "same password").unwrap();
+        lock();
+        fs::remove_dir_all(&places.data).unwrap();
+        let note = home.root.join("new.md");
+        fs::write(&note, "original").unwrap();
+        assert_eq!(seal_note(&note, places), Err(LOCKED.into()));
+        assert_eq!(fs::read_to_string(&note).unwrap(), "original");
+        unlock(places, "same password").unwrap();
+        lock();
+        assert!(places.verified_recipient(&places.keys()).is_some());
+        let target = with_seal(&note);
+        fs::write(&target, "do not replace").unwrap();
+        assert!(inspect(&note, &places.roots).unwrap().existing);
+        assert!(seal_note(&note, places).unwrap_err().contains("已经有同名文件"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "do not replace");
+        assert_eq!(fs::read_to_string(&note).unwrap(), "original");
+        let key = places.keys().remove(0);
+        fs::write(places.data.join(key.name()), "damaged").unwrap();
+        assert!(places.verified_recipient(&places.keys()).is_none());
+    }
+
+    #[test]
     fn an_interrupted_attempt_can_be_made_again_but_never_overwrites() {
         let home = home();
         let note = home.root.join("a.md");
@@ -680,10 +773,10 @@ pub(crate) mod tests {
         fs::write(home.root.join("assets/p.png.age"), seal(b"picture").unwrap()).unwrap();
         let foreign = home.root.join("a.md.age");
         fs::write(&foreign, seal(b"another note").unwrap()).unwrap();
-        assert!(seal_note(&note, &home.places.roots).unwrap_err().contains("已经有同名文件"));
+        assert!(seal_note(&note, &home.places).unwrap_err().contains("已经有同名文件"));
         assert!(note.exists() && home.root.join("assets/p.png").exists());
         fs::remove_file(&foreign).unwrap();
-        seal_note(&note, &home.places.roots).unwrap();
+        seal_note(&note, &home.places).unwrap();
         assert!(!note.exists());
         // A damaged file says so instead of asking for the password again.
         let mut bytes = fs::read(&foreign).unwrap();
@@ -733,6 +826,7 @@ pub(crate) mod tests {
         lock();
         // Nor do they have to be open for it. The code does when the password is forgotten.
         change_password(&home.places, &code.to_lowercase(), true, "new password").unwrap();
+        assert!(home.places.verified_recipient(&home.places.keys()).is_some());
         assert!(state().open.is_empty() && unlock(&home.places, "next password").is_err());
         assert!(unlock(&home.places, "correct horse").is_err());
         unlock(&home.places, "new password").unwrap();
@@ -747,6 +841,7 @@ pub(crate) mod tests {
         write_text(&root.join("b.md.age"), "from there").unwrap();
         for entry in fs::read_dir(&root).unwrap().flatten() { fs::copy(entry.path(), home.root.join(entry.file_name())).unwrap(); }
         lock();
+        assert!(home.places.verified_recipient(&home.places.keys()).is_none());
         unlock(&home.places, "new password").unwrap();
         assert!(needs_password(&read_text(&home.root.join("b.md.age")).unwrap_err()));
         unlock(&home.places, "other password").unwrap();

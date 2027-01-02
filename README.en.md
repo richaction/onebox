@@ -67,7 +67,9 @@ Choose **Ask AI** to have AI suggest search terms for your question. Onebox sear
 
 ## Encrypted notes
 
-Right-click a note and choose **Encrypt**. Set a password and write down the recovery code when it appears. Onebox shows it only once. You can search unlocked notes locally. Ask AI excludes their contents. To lock right away, click the lock beside the title, or right-click the note and choose **Lock now**. This locks all encrypted notes together. They also lock after five minutes without activity, and when the screen locks or the computer sleeps.
+Right-click a note and choose **Encrypt**. Set a password and write down the recovery code when it appears. Onebox shows it only once. All notes share one password. Once this device has verified the key, you can encrypt new notes while the vault stays locked. If an encrypted copy already exists, Onebox asks for your password to check its contents.
+
+You can search unlocked notes locally. Ask AI excludes their contents. To lock right away, click the lock beside the title, or right-click the note and choose **Lock now**. This locks all encrypted notes together. They also lock after five minutes without activity, and when the screen locks or the computer sleeps.
 
 Check how many images will be encrypted before confirming. Filenames remain visible, videos stay unencrypted and other notes retain a readable copy of any shared images. Manage older copies in your cloud drive separately.
 

@@ -7,7 +7,7 @@ import { isNote, isSealed, plainName } from '../src/core/sealedNote'
 import { desktopDocuments, desktopWorkspace } from '../src/io/tauri'
 import { vaultLocked } from '../src/io/vault'
 import { splitName } from '../src/ui/FileName'
-import { changePassword } from '../src/ui/vaultDialogs'
+import { changePassword, prepareSeal } from '../src/ui/vaultDialogs'
 import { afterUiEvent } from './uiEvents'
 
 const native = vi.hoisted(() => ({ heard: new Map<string, () => void>(), call: vi.fn(async (_command: string, _args?: Record<string, unknown>): Promise<unknown> => null) }))
@@ -41,11 +41,11 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   const list = () => [...disk.keys()].map(path => entry(path.slice(root.length + 1)))
   const state = { exists: false, open: false, password: '' }
   native.call.mockImplementation(async (command, args) => {
-    if (command === 'vault_status') return { exists: state.exists, open: state.open }
+    if (command === 'vault_status') return { exists: state.exists, open: state.open, canSeal: state.exists }
     if (command === 'vault_create') { Object.assign(state, { exists: true, open: true, password: args!.password }); return 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF' }
     if (command === 'vault_unlock') { if (args!.password !== state.password) throw '密码不对'; state.open = true; return null }
     if (command === 'vault_lock') { state.open = false; return null }
-    if (command === 'vault_inspect') return { images: 3, shared: 1, videos: 0 }
+    if (command === 'vault_inspect') return { images: 3, shared: 1, videos: 0, existing: false }
     if (command === 'vault_seal') {
       const from = String(args!.path)
       const to = args!.seal ? from + '.age' : from.slice(0, -4)
@@ -163,6 +163,24 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   afterUiEvent(() => row('other.md').click())
   await vi.waitFor(() => expect(page().textContent).toContain('改过'))
   expect(host.querySelector('.editor-locked')).toBeNull()
+  // Sealing a second note uses only the verified public key, even when it is the active document.
+  const prompts = () => native.call.mock.calls.filter(([cmd]) => cmd === 'vault_unlock' || cmd === 'vault_create').length
+  const before = prompts()
+  const encryptOther = () => afterUiEvent(() => menu('other.md').find(item => item.textContent === '加密…')!.click())
+  encryptOther()
+  await answer('加密“other.md”？', [], '取消')
+  await vi.waitFor(() => expect(dialog()).toBeNull())
+  expect(disk.has(root + '/other.md')).toBe(true)
+  encryptOther()
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('所有加密笔记共用一个密码'))
+  expect(dialog()!.querySelector('input')).toBeNull()
+  await answer('加密“other.md”？', [], '加密')
+  await vi.waitFor(() => expect(host.querySelector('.editor-locked')?.textContent).toContain('“other.md”已锁定'))
+  expect(disk.get(root + '/other.md.age')).toContain('改过')
+  expect(page().textContent).toBe('')
+  expect(dialog()).toBeNull()
+  expect(state.open).toBe(false)
+  expect(prompts()).toBe(before)
   afterUiEvent(() => row('账号.md.age').click())
   await vi.waitFor(() => expect(host.querySelector('.editor-locked button')).toBeTruthy())
   afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())
@@ -171,6 +189,17 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   afterUiEvent(() => menu('账号.md.age').find(item => item.textContent === '取消加密')!.click())
   await vi.waitFor(() => expect(disk.has(root + '/账号.md')).toBe(true))
   await vi.waitFor(() => expect(host.querySelector('.ai-toggle')).toBeTruthy())
+})
+
+it('asks to confirm the existing password only when the key or an encrypted copy needs verification', async () => {
+  for (const existing of [true, false]) {
+    native.call.mockImplementation(async cmd => cmd === 'vault_status' ? { exists: true, open: false, canSeal: existing } : null)
+    const ready = prepareSeal({ images: 0, shared: 0, videos: 0, existing })
+    await vi.waitFor(() => expect(document.querySelector('dialog h2')?.textContent).toBe('确认加密密码'))
+    expect(document.querySelector('dialog')?.textContent).toContain(existing ? '同名加密文件' : '验证共用钥匙')
+    document.querySelector<HTMLButtonElement>('dialog .ob-dialog-close')!.click()
+    expect(await ready).toBeUndefined()
+  }
 })
 
 it('changes the password with the present one, or with the recovery code when that is forgotten', async () => {

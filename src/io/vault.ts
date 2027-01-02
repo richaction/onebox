@@ -2,12 +2,12 @@ import { isTauri } from '@tauri-apps/api/core'
 import { invoke } from './invoke'
 
 /** What a note to be encrypted holds besides its text. `shared` pictures belong to other notes, too. */
-export type NoteContents = { images: number; shared: number; videos: number }
+export type NoteContents = { images: number; shared: number; videos: number; existing: boolean }
 
 /** Encrypted notes. Only the native side has the key, and only while the vault is open. */
 export const vault = {
   enabled: isTauri,
-  status: () => invoke<{ exists: boolean; open: boolean }>('vault_status'),
+  status: () => invoke<{ exists: boolean; open: boolean; canSeal: boolean }>('vault_status'),
   /** Sets the first password. Resolves to the recovery code, which is shown once and kept nowhere. */
   create: (password: string) => invoke<string>('vault_create', { password }),
   /** Takes the password or the recovery code. */

@@ -56,7 +56,7 @@ import { showMediaDetails } from './ui/mediaDetails'
 import WorkspaceEntryIcon from './ui/WorkspaceEntryIcon'
 import { isNote, isSealed, plainName } from './core/sealedNote'
 import { needsUnlock, vault, vaultLocked } from './io/vault'
-import { confirmSeal, openVault as askVault } from './ui/vaultDialogs'
+import { confirmSeal, openVault as askVault, prepareSeal } from './ui/vaultDialogs'
 import { ChangedOnDisk, desktopAttachments, desktopDocuments, desktopWorkspace, workspaceFolderFor, tauriFileSystem, type Attachment, type PreviewEntry, type WorkspaceEntry, type WorkspaceRoot } from './io/tauri'
 import { captureAiReference, type AiReference } from './core/aiDocument'
 import AiSidebar, { type AiConversationHistory } from './ui/AiSidebar'
@@ -908,9 +908,15 @@ export default function App() {
   const sealNote = async (entry: WorkspaceEntry) => {
     const seal = !isSealed(entry.path)
     try {
-      if (!await openVault()) return
+      if (!seal && !await openVault()) return
       if (path() === entry.path && !await runFileAction(flush, 'Could not save')) return
-      if (seal && !await confirmSeal(entry.name, await vault.inspect(entry.path))) return
+      if (seal) {
+        const contents = await vault.inspect(entry.path)
+        const ready = await prepareSeal(contents)
+        if (!ready) return
+        setVaultOpen(ready === 'open')
+        if (!await confirmSeal(entry.name, contents)) return
+      }
     } catch (error) {
       setFailure(String(error instanceof Error ? error.message : error))
       return
@@ -927,7 +933,7 @@ export default function App() {
       relocateOpenPaths(entry.path, target, false, null)
       refreshWorkspace()
       setFailure(undefined)
-      if (active && await readDocument(editor, target)) setWorkspaceReveal(target)
+      if (active && await openDocument(editor, target)) setWorkspaceReveal(target)
       return true
     }, 'Attachment operation failed')
   }
