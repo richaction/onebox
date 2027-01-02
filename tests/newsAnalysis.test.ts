@@ -114,6 +114,20 @@ it('reads an opened question with the sign-in of the reader and says what is mis
   const read = vi.spyOn(topicPages, 'read').mockResolvedValue(page(many))
   expect((await readQuestion(question + '?a=1')).replies.map(reply => reply.votes)).toHaveLength(5)
   expect(read.mock.calls).toEqual([[question, true]])
+  // What the page opens with comes at once, and stays in front when better answers follow.
+  const first = vi.fn()
+  read.mockImplementationOnce(async (_url, _session, early) => {
+    early!(JSON.stringify({ status: 'ready', items: many.slice(0, 5), detail: { text: '说明', html: '<p>说明</p>' } }))
+    expect(first).toHaveBeenCalledTimes(1)
+    return page(many)
+  })
+  const all = await readQuestion(question, first)
+  const { detail, replies } = first.mock.calls[0][0]
+  expect(detail.text).toBe('说明')
+  expect(replies).toHaveLength(3)
+  expect(all.replies).toHaveLength(5)
+  expect(all.replies.slice(0, 3)).toEqual(replies)
+  expect(new Set(all.replies.map(reply => reply.url)).size).toBe(5)
   read.mockResolvedValue('{"status":"login"}')
   await expect(readQuestion(question)).rejects.toThrow('site-login:zhihu')
   read.mockResolvedValue('{"status":"blocked"}')

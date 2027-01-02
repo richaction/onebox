@@ -5,7 +5,7 @@ import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
-import { readQuestion } from './newsAnalysis'
+import { readQuestion, type Question } from './newsAnalysis'
 import { onRestore } from './newsBackup'
 import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
@@ -80,6 +80,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   /** Articles being read, and those that could not be. The latter are tried again after a restart or by hand. */
   const [fetching, setFetching] = createSignal<ReadonlySet<number>>(new Set())
   const visits = new Map<number, Promise<Comments>>()
+  /** The first answers of questions whose page is still being read. */
+  const [early, setEarly] = createSignal<ReadonlyMap<number, Comments>>(new Map())
   const pictured = new Set<string>()
   // Zhihu wants to see a person first. Until then, no other question is tried.
   let refused = 0
@@ -92,16 +94,25 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       flush()
       try {
         const needed = (error: unknown) => error instanceof Error && /^site-/.test(error.message)
+        const known = await readerStore.comments(id).catch(() => null)
+        // Answers that are here already are not replaced by fewer.
+        const first = known?.rows.length ? undefined : async ({ detail, replies }: Question) => {
+          if (disposed || !visits.has(id)) return
+          if (replies.length) setEarly(all => new Map([...all, [id, answersOf(replies, Date.now())]]))
+          flush()
+          if (!detail) return
+          await readerStore.full(id, detail.text, detail.html).catch(() => {})
+          changed()
+        }
         // A page that did not load gets a second chance, one that needs the reader does not.
-        const { detail, replies } = await readerSource.question(url).catch(error => { if (!needed(error)) return readerSource.question(url)
+        const { detail, replies } = await readerSource.question(url, first).catch(error => { if (!needed(error)) return readerSource.question(url, first)
           if (error.message === 'site-verify') refused = Date.now()
           throw error
         })
         refused = 0
         const answers = answersOf(replies, Date.now())
         // A page without answers does not take back those that were there.
-        const before = answers.rows.length ? null : await readerStore.comments(id).catch(() => null)
-        if (before?.rows.length) return before
+        if (!answers.rows.length && known?.rows.length) return known
         await readerStore.saveComments(id, answers).catch(() => {})
         if (detail) {
           await readerStore.full(id, detail.text, detail.html).catch(() => {})
@@ -110,7 +121,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
         return answers
       } finally {
         visits.delete(id)
-        if (!disposed) { setFetching(ids => without(ids, id)); flush() }
+        if (!disposed) { setFetching(ids => without(ids, id)); setEarly(all => new Map([...all].filter(([other]) => other !== id))); flush() }
       }
     })()
     visits.set(id, visit)
@@ -318,6 +329,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,
     fetching, closed,
+    /** The first answers to a question, while the others are still on their way. */
+    early: (id: number) => early().get(id),
     /** The text of a post with its structure, or nothing when only plain text is there. */
     html: (id: number) => readerStore.html(id).catch(() => ''),
     /** What others answered to a topic of a forum: at once what is stored, and what is new when that is some minutes old. */

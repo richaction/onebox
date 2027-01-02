@@ -133,7 +133,9 @@ function Row(props: { post: ReaderPost; source?: Source; chosen: boolean; choose
 function Answer(props: { comment: Comment; brief?: boolean; to?: string; open: (url: string) => void }) {
   let page!: HTMLDivElement
   const [broken, setBroken] = createSignal(false)
-  createEffect(() => props.comment.html, html => {
+  // A memo, so that an answer that is being read is not put there again when others follow.
+  const content = createMemo(() => props.comment.html)
+  createEffect(() => content(), html => {
     const made = articleBody(html, '', url => props.open(url))
     page.replaceChildren(made.body)
     void made.highlight()
@@ -197,23 +199,15 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     return () => { view?.removeEventListener('scroll', later); size?.disconnect(); cancelAnimationFrame(frame) }
   })
   const question = () => isQuestion(post().url)
-  /** The question whose page was read, or waited for long enough. */
-  const [settled, setSettled] = createSignal<number>()
-  /** The feed has a description without its layout, which is only shown when the page cannot be read. */
-  const pending = () => question() && !post().whole && settled() !== post().id
   /** What can be jumped to: the headings, and the answers. */
   function outline() {
     setHeads([...page.querySelectorAll<HTMLElement>('h2, h3'), ...page.closest('article')!.querySelectorAll<HTMLElement>('.reader-answers > ol > li')]
       .map(at => at.localName === 'li' ? { at, text: t('Answer {0}', [...at.parentElement!.children].indexOf(at) + 1), level: 2 } : { at, text: at.textContent!.trim(), level: Number(at.localName[1]) }).filter(head => head.text).slice(0, 30))
     measure()
   }
-  createEffect(() => ({ id: post().id, text: post().text, title: post().title, wait: pending(), flat: flatQuestion(post()) }), ({ id, text, title, wait, flat }) => {
+  createEffect(() => ({ id: post().id, text: post().text, title: post().title, flat: flatQuestion(post()) }), ({ id, text, title, flat }) => {
     let current = true
-    if (wait) {
-      page.replaceChildren()
-      outline()
-      return
-    }
+    // The feed has the description of a question without its layout. That is enough to begin with.
     void (flat ? Promise.resolve(flat) : reader.html(id)).then(html => {
       if (!current) return
       const made = html ? articleBody(html, title, url => props.open(url)) : undefined
@@ -237,6 +231,8 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     void reader.comments(untrack(post), found => { if (current) { setComments(found); setAsking(false) } }).catch(() => {}).finally(() => { if (current) setAsking(false) })
     return () => { current = false }
   })
+  // The first answers to a question are shown while the others are still on their way.
+  createEffect(() => reader.early(post().id), first => { if (first && !untrack(comments)?.rows.length) setComments(first) })
   createEffect(() => comments(), () => { if (untrack(question)) outline() })
   const [issue, setIssue] = createSignal<'' | 'login' | 'verify' | 'failed'>('')
   // Set once the reader has signed in, or passed the check, to read the question after all.
@@ -252,11 +248,8 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     let current = true
     const wanted = [again, untrack(cleared)].filter(request => request?.id === id && !met.has(request))
     for (const request of wanted) met.add(request!)
-    const settle = () => { if (current) setSettled(id) }
-    const enough = setTimeout(settle, 10000)
     const timer = setTimeout(() => {
-      reader.question(untrack(post), wanted.length > 0).then(found => { if (current && found) setComments(found); settle() }, error => {
-        settle()
+      reader.question(untrack(post), wanted.length > 0).then(found => { if (current && found) setComments(found) }, error => {
         if (!current) return
         const login = signInSite(error) === 'zhihu'
         setIssue(login ? 'login' : error instanceof Error && error.message === 'site-verify' ? 'verify' : 'failed')
@@ -265,7 +258,7 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
         void signIn('zhihu', { reason: t('Zhihu only shows answers after sign-in.') }).then(ok => { if (ok) clear(id) })
       })
     }, wanted.length ? 0 : 250)
-    return () => { current = false; clearTimeout(timer); clearTimeout(enough) }
+    return () => { current = false; clearTimeout(timer) }
   })
   return <article class="reader-page" data-post={post().id}>
     {/* What can be done with the article. It stays in reach while the text goes by. */}
@@ -297,7 +290,7 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
       </>}</Show>
     </section></Show>
     <div class="reader-prose" ref={page} />
-    <Show when={reading() || pending()}><div role="status"><p class="reader-loading"><i class="reader-spin" />{question() ? t('Loading the question and its answers…') : t('Reading the article…')}</p>
+    <Show when={reading() && !reader.early(post().id)}><div role="status"><p class="reader-loading"><i class="reader-spin" />{question() ? t('Loading the answers…') : t('Reading the article…')}</p>
       <div class="daily-expected" aria-hidden="true"><i /><i /><i /><i /></div></div></Show>
     <Show when={thin(post()) && reader.closed().has(post().id) && !reading()}><p class="reader-whole"><span role="status">{t('The article could not be read here.')}</span>
       <a href={post().url} onClick={link}>{t('Original')} ↗</a>
@@ -306,6 +299,7 @@ function Article(props: { reader: Reader; post: ReaderPost; summarize: () => voi
     <Show when={issue() === 'login'}><SignInPrompt site="zhihu" reason={t('Zhihu only shows answers after sign-in. Sign in once, and the top answers appear here.')} onDone={() => clear(post().id)} /></Show>
     <Show when={issue() === 'verify'}><SignInPrompt site="zhihu" verify={/\/question\/(\d+)/.exec(post().url)?.[1]} reason={t('Zhihu wants to check that you are a person. The answers appear here afterwards.')} action={t('Verify on Zhihu')} onDone={() => clear(post().id)} /></Show>
     <Show when={comments()?.rows.length ? comments() : undefined}>{found => <Answers comments={found()} question={question()} label={question() ? t('Top answers') : t('Comments')} open={props.open} />}</Show>
+    <Show when={reader.early(post().id)}><p role="status" class="reader-loading"><i class="reader-spin" />{t('Loading more answers…')}</p></Show>
     <Show when={asking()}><p class="reader-end" role="status">{t('Reading the comments…')}</p></Show>
   </article>
 }

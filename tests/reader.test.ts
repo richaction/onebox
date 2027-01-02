@@ -671,14 +671,13 @@ it('reads a question of the hot list from its own page, laid out and with its to
   choose(0)
   expect(visit).not.toHaveBeenCalled()
   const text = () => host.querySelector('.reader-page > .reader-prose')!
-  // The description of the feed has no layout. It does not flash up before the right one.
-  await new Promise(resolve => setTimeout(resolve, 50))
-  expect(text().textContent).toBe('')
-  expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载问题和回答…')
+  // The description of the feed is there at once, before anything is asked of Zhihu.
+  await vi.waitFor(() => expect(text().textContent).toBe('一 二'))
+  expect(visit).not.toHaveBeenCalled()
   const tool = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.reader-corner button')].find(button => button.textContent === label)
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2), 3000)
   await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
-  expect(visit.mock.calls).toEqual([['https://www.zhihu.com/question/1'], ['https://www.zhihu.com/question/1']])
+  expect(visit.mock.calls.map(([url]) => url)).toEqual(['https://www.zhihu.com/question/1', 'https://www.zhihu.com/question/1'])
   expect([...text().querySelectorAll('p')].map(line => line.textContent)).toEqual(['一', '二'])
   // The answers count, not who wrote them.
   // Short as the question is, its answers can be summarized.
@@ -760,6 +759,25 @@ it('reads a question of the hot list from its own page, laid out and with its to
   arrive({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
   await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
   await vi.waitFor(() => expect(reload().disabled).toBe(false))
+  // The first answers of another question are shown while the rest are on their way.
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-entry')).toHaveLength(4))
+  visit.mockReturnValueOnce(new Promise(resolve => { arrive = resolve }))
+  const at = [...host.querySelectorAll('.reader-entry strong')].findIndex(title => title.textContent === 'Question 4')
+  choose(at)
+  await vi.waitFor(() => expect(visit).toHaveBeenCalledTimes(2), 3000)
+  expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载回答…')
+  visit.mock.calls[1][1]!({ ...laidOut, replies: laidOut.replies.slice(0, 1) })
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(1))
+  await vi.waitFor(() => expect(text().querySelector('figure img')).toBeTruthy())
+  expect(host.querySelector('.reader-loading')!.textContent).toBe('正在加载更多回答…')
+  const kind = host.querySelector('.reader-answers .reader-prose b')
+  expect(tool('存为笔记')?.disabled).toBe(true)
+  arrive(laidOut)
+  await vi.waitFor(() => expect(host.querySelectorAll('.reader-answers > ol > li')).toHaveLength(2))
+  // What is being read is not put there again.
+  expect(host.querySelector('.reader-answers .reader-prose b')).toBe(kind)
+  await vi.waitFor(() => expect(host.querySelector('.reader-loading')).toBeNull())
+  expect(tool('存为笔记')?.disabled).toBe(false)
   // What comes while the reader is further down waits above the list.
   const list = host.querySelector<HTMLElement>('.reader-posts')!
   const titles = () => [...host.querySelectorAll('.reader-entry strong')].map(title => title.textContent)

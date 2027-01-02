@@ -29,8 +29,9 @@ function repeats(other: Set<string>, chosen: Set<string>) {
   return shared / (other.size + chosen.size - shared) >= .5 || shared / other.size >= .8
 }
 
-/** The best answers, at most `most`, the best first. A good new one gets the last place when none is among them. */
-export function bestAnswers<T extends Ranked>(answers: readonly T[], now: number, most = 5): T[] {
+/** The best answers, at most `most`, the best first. A good new one gets the last place when none is among them.
+ *  Those in `shown` are being read already: they stay where they are, and the others follow. */
+export function bestAnswers<T extends Ranked>(answers: readonly T[], now: number, most = 5, shown: readonly T[] = []): T[] {
   const age = (answer: Ranked) => { const at = Date.parse(answer.at ?? ''); return Number.isNaN(at) ? undefined : Math.max(0, now - at) }
   const pace = (answer: Ranked) => { const old = age(answer); return old === undefined ? undefined : Math.max(0, answer.votes) / Math.max(1, old / day) }
   // Ten times the votes are one step more, not ten.
@@ -44,9 +45,10 @@ export function bestAnswers<T extends Ranked>(answers: readonly T[], now: number
     return { answer, score: score * weight(answer), parts: shingles(answer.text) }
   }).sort((a, b) => b.score - a.score)
 
-  const chosen: typeof ranked = []
+  const chosen = shown.flatMap(answer => ranked.find(item => item.answer === answer) ?? [])
   for (const item of ranked) {
-    if (chosen.length === most) break
+    if (chosen.length >= most) break
+    if (chosen.includes(item)) continue
     // Below the first few, an answer hardly anyone agreed with is not worth the place.
     if (chosen.length >= 3 && item.answer.votes < 10) continue
     if (!chosen.some(other => repeats(item.parts, other.parts))) chosen.push(item)

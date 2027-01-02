@@ -530,7 +530,8 @@ mod platform {
 
     // Read a question in a view of its own. A visitor gets the first few answers in full. With the
     // reader's `session` there are more to choose the best from, on the same single page.
-    pub async fn topic(app: AppHandle, url: Url, session: bool) -> Result<Option<String>, String> {
+    // `early` gets what the page opened with, once, while more answers are still being collected.
+    pub async fn topic(app: AppHandle, url: Url, session: bool, early: impl FnOnce(String)) -> Result<Option<String>, String> {
         static READER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _lock = READER.lock().await;
         if session && !zhihu_session(&app).await? { return Ok(Some(r#"{"status":"login"}"#.into())) }
@@ -538,6 +539,7 @@ mod platform {
         let enough = if session { 10 } else { 20 };
         load_source(app.clone(), url, None, slot).await?;
         let mut best: Option<(usize, String)> = None;
+        let mut early = session.then_some(early);
         let (mut ended, mut refused) = (0, 0);
         let mut scroll = tokio::time::Instant::now() + reading_pause();
         let read = tokio::time::timeout(std::time::Duration::from_secs(25), async {
@@ -556,6 +558,10 @@ mod platform {
                     ended = 0;
                 }
                 if (!session && page["complete"] == true) || count >= enough || ended >= 4 { return Ok(None) }
+                // With fewer answers the page may still be putting itself together.
+                if count >= 3 {
+                    if let (Some(early), Some((_, raw))) = (early.take(), &best) { early(raw.clone()) }
+                }
                 // Looking at the page costs Zhihu nothing. Scrolling asks for more answers, so that goes at the pace of a reader.
                 if tokio::time::Instant::now() < scroll { continue }
                 let moved = evaluate(&app, slot, true, None).await?;
@@ -887,16 +893,19 @@ fn topic_url(href: &str) -> Result<Url, String> {
 }
 
 #[tauri::command]
-pub async fn zhihu_topic(app: AppHandle, url: String, session: Option<bool>) -> Result<Option<String>, String> {
+pub async fn zhihu_topic(app: AppHandle, url: String, session: Option<bool>, early: tauri::ipc::Channel<String>) -> Result<Option<String>, String> {
     let url = topic_url(&url)?;
     #[cfg(target_os = "macos")]
     {
-        let raw = platform::topic(app, url.clone(), session.unwrap_or(false)).await?;
+        let base = url.clone();
+        let raw = platform::topic(app, url.clone(), session.unwrap_or(false), move |raw| {
+            tauri::async_runtime::spawn_blocking(move || { let _ = early.send(crate::web_page::question(&raw, &base)); });
+        }).await?;
         // Pages of answers can be long.
         tauri::async_runtime::spawn_blocking(move || raw.map(|raw| crate::web_page::question(&raw, &url))).await.map_err(|e| e.to_string())
     }
     #[cfg(not(target_os = "macos"))]
-    { let _ = (app, url, session); Ok(None) }
+    { let _ = (app, url, session, early); Ok(None) }
 }
 
 #[tauri::command]

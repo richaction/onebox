@@ -1,3 +1,4 @@
+import { Channel } from '@tauri-apps/api/core'
 import { createSignal, flush, onCleanup } from 'solid-js'
 import { allStories, digestKey, headlineKey, featured, newsSlot, type Analysis, type Edition, type Reply, type Story } from '../core/dailyNews'
 import { bestAnswers } from '../core/answerRanking'
@@ -7,13 +8,20 @@ import { sources, type Source } from './siteSearch'
 type Status = 'idle' | 'working' | 'blocked' | 'failed'
 
 const maximumReplies = 5
+/** How many are shown from those a page opens with. The rest are chosen once there is more to choose from. */
+const earlyReplies = 3
 // Far longer than most answers. The rest is one click away on Zhihu.
 const replyLength = 4000
 const version = 4
 
 // The daily news reads Zhihu without an account, as any visitor sees it. Keep well below what a person would open.
 export const pace = { pause: 15000, opened: 3000 }
-export const topicPages = { read: (url: string, session = false) => invoke<string | null>('zhihu_topic', { url, session }) }
+/** `early` gets what the page opened with, while more answers are still being collected. Only with a `session`. */
+export const topicPages = { read: (url: string, session = false, early?: (raw: string) => void) => {
+  const channel = new Channel<string>()
+  channel.onmessage = raw => early?.(raw)
+  return invoke<string | null>('zhihu_topic', { url, session, early: channel })
+} }
 
 // Kept across restarts and reloads, which would otherwise each begin with a visit of their own.
 const visitKey = 'onebox.daily-news.zhihu-visit'
@@ -24,12 +32,15 @@ let caution = 1
 const pause = () => pace.pause * caution
 
 type Page = { items: (Source & { html?: string; avatar?: string })[]; detail?: { html: string; text: string } }
-async function visitPage(url: string, signal: AbortSignal, gap = pause(), session = false): Promise<Page> {
+async function visitPage(url: string, signal: AbortSignal, gap = pause(), session = false, early?: (page: Page) => void): Promise<Page> {
   const wait = Math.min(gap, lastVisit() + gap - Date.now())
   if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait))
   signal.throwIfAborted()
   visited()
-  const raw = await topicPages.read(url, session).finally(visited)
+  const raw = await (early ? topicPages.read(url, session, raw => {
+    const page = JSON.parse(raw)
+    if (page?.status === 'ready' && Array.isArray(page.items)) early(page)
+  }) : topicPages.read(url, session)).finally(visited)
   const page = raw ? JSON.parse(raw) : undefined
   if (page?.status === 'empty') return { items: [], detail: page.detail }
   if (session && page?.status === 'login') throw new Error('site-login:zhihu')
@@ -76,20 +87,31 @@ function replyOf(item: Source): Reply {
   return { author: byline(item).author, text: text.length > replyLength ? text.slice(0, replyLength) + '…' : text, url: item.href, ...(votes && { votes }) }
 }
 
+export type Question = { detail?: Page['detail']; replies: Reply[] }
 /**
  * One question the reader opened, read with their own sign-in: its description as it is laid out, and its best answers.
  * Zhihu turns visitors away, and would show them three answers at most. Fails with `site-login:zhihu` or `site-verify`
  * when the reader has to do something first. Visits stay a few seconds apart, so that Zhihu has no reason to ask.
+ * `early` gets the description and the first answers as soon as the page is there. They come first in the result, too.
  */
-export async function readQuestion(url: string): Promise<{ detail?: Page['detail']; replies: Reply[] }> {
-  const { items, detail } = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, pace.opened, true)
+export async function readQuestion(url: string, early?: (question: Question) => void): Promise<Question> {
+  let shown: string[] = []
+  const page = await visitPage(url.split(/[?#]/)[0], new AbortController().signal, pace.opened, true, early && (page => {
+    const first = repliesOf(page, earlyReplies)
+    shown = first.map(reply => reply.url)
+    early({ detail: page.detail, replies: first })
+  }))
+  return { detail: page.detail, replies: repliesOf(page, maximumReplies, shown) }
+}
+function repliesOf({ items }: Page, most: number, shown: readonly string[] = []): Reply[] {
   const laidOut = new Map(items.map(item => [item.href, item]))
   const answers = sources('zhihu', items).filter(item => item.excerpt.length >= 4)
     .map(item => ({ item, text: item.excerpt, votes: item.metrics?.votes ?? 0, at: item.publishedAt, pictures: Math.max(item.media?.length ?? 0, (laidOut.get(item.href)?.html?.match(/<figure/g) ?? []).length) }))
-  return { detail, replies: bestAnswers(answers, Date.now(), maximumReplies).map(({ item }) => replyOf(item)).map(reply => {
+  const kept = shown.flatMap(url => answers.find(answer => answer.item.href === url) ?? [])
+  return bestAnswers(answers, Date.now(), most, kept).map(({ item }) => replyOf(item)).map(reply => {
     const { html, avatar, publishedAt } = laidOut.get(reply.url) ?? {}
     return { ...reply, ...(html && { html }), ...(avatar && /^https:\/\/[\w-]+\.zhimg\.com\//.test(avatar) && { avatar }), ...(publishedAt && !Number.isNaN(Date.parse(publishedAt)) && { at: publishedAt }) }
-  }) }
+  })
 }
 
 export function createNewsAnalysis(latest: () => Edition | undefined, save: (edition: Edition) => void) {

@@ -21,6 +21,13 @@ it('weighs votes, the order of Zhihu and the age together', () => {
   expect(bestAnswers([], now)).toEqual([])
 })
 
+it('leaves the answers that are shown already in front', () => {
+  const list = [answer('a', 10, 50), answer('b', 900, 50), answer('c', 5000, 50)]
+  expect(names(bestAnswers(list, now, 5, [list[0]]))).toBe('acb')
+  // The others still have to say something else.
+  expect(names(bestAnswers([...list, answer('d', 9000, 50, { text: text('a') })], now, 5, [list[0]]))).toBe('acb')
+})
+
 it('lowers very short answers, but not those that show pictures', () => {
   const short = answer('a', 3000, 50, { text: '谢邀，不会。' })
   expect(names(bestAnswers([short, answer('b', 800, 50)], now))).toBe('ba')
