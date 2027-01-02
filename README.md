@@ -22,14 +22,12 @@
 
 在苹果菜单 →「关于本机」查看芯片或处理器。Onebox 需要 macOS 12 或更高版本。
 
-| 你的 Mac | 下载 Onebox 0.1.6 |
+| 你的 Mac | 下载 Onebox 0.1.7 |
 | --- | --- |
-| Apple 芯片（M 系列） | [Apple 芯片版 DMG · 42.92 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-arm64.dmg) |
-| Intel 处理器 | [Intel 版 DMG · 44.72 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-x86_64.dmg) |
+| Apple 芯片（M 系列） | [Apple 芯片版 DMG · 42.97 MB](https://github.com/richaction/onebox/releases/download/v0.1.7/Onebox-0.1.7-macOS-arm64.dmg) |
+| Intel 处理器 | [Intel 版 DMG · 44.44 MB](https://github.com/richaction/onebox/releases/download/v0.1.7/Onebox-0.1.7-macOS-x86_64.dmg) |
 
 打开 DMG，把 Onebox 拖进「应用程序」。两个版本的应用均已通过 Developer ID 签名和 Apple 公证。首次启动后，将笔记文件夹拖进左侧工作区即可。[更新记录与校验值](https://github.com/richaction/onebox/releases/latest)
-
-> 本页介绍仓库中的当前开发版。在线更新、自动备份、列表 AI 摘要、手动锁定加密笔记、AI 中断续写和新的知乎阅读方式等更新晚于 0.1.6，目前需要[从源码运行](#从源码运行)，之后随新版本发布。
 
 ## 订阅阅读
 

@@ -22,14 +22,12 @@ Notes are plain `.md` or `.markdown` files on disk. Images and videos use relati
 
 Check the chip or processor in Apple menu → About This Mac. Onebox requires macOS 12 or later.
 
-| Your Mac | Download Onebox 0.1.6 |
+| Your Mac | Download Onebox 0.1.7 |
 | --- | --- |
-| Apple silicon (M series) | [Apple silicon DMG · 42.92 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-arm64.dmg) |
-| Intel processor | [Intel DMG · 44.72 MB](https://github.com/richaction/onebox/releases/download/v0.1.6/Onebox-0.1.6-macOS-x86_64.dmg) |
+| Apple silicon (M series) | [Apple silicon DMG · 42.97 MB](https://github.com/richaction/onebox/releases/download/v0.1.7/Onebox-0.1.7-macOS-arm64.dmg) |
+| Intel processor | [Intel DMG · 44.44 MB](https://github.com/richaction/onebox/releases/download/v0.1.7/Onebox-0.1.7-macOS-x86_64.dmg) |
 
 Open the DMG and drag Onebox into Applications. Both apps are Developer ID signed and notarized by Apple. Open Onebox and drag your notes folder into the sidebar. [Release notes and checksums](https://github.com/richaction/onebox/releases/latest)
-
-> This page describes the current development version. In-app updates, automatic backups, AI summaries in the file list, manual locking, resuming interrupted AI writing and the new Zhihu reader are newer than 0.1.6. For now, [build from source](#build-from-source) to use them. They will ship with a later release.
 
 ## Subscriptions
 
