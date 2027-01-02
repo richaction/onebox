@@ -11,5 +11,7 @@
 .file-preview-toolbar .file-lock:hover { background: var(--ob-bg-hover); color: var(--ob-text); }
 .note-search-unlock { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
 
+.vault-dialog .vault-help { display: flex; align-items: baseline; gap: 12px; }
+.vault-dialog .vault-help .vault-other { flex: none; }
 .vault-dialog .vault-other { align-self: start; padding: 2px 0; border: 0; background: none; color: var(--ob-accent); font: inherit; font-size: 13px; cursor: pointer; }
 .vault-dialog .vault-other:hover { text-decoration: underline; text-underline-offset: 2px; }

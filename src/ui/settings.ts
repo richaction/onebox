@@ -251,7 +251,7 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
     const { last, error } = readerSync.state()
     status.textContent = [
       backups.length ? t('This computer: last backed up {0}.', moment(backups[0].at)) : t('This computer: the first backup follows shortly.'),
-      error ? t('Not synced: {0}', error) : !last ? t('Choose a folder of your cloud drive to have a copy there, too, and to keep several computers the same.')
+      error ? t('Not synced: {0}', error) : !last ? t('Choose a folder synced across your computers to store an extra backup and merge changes.')
         : last.paused ? t('Syncing is stopped ({0}). Nothing was deleted.', last.folder)
         : t('Synced through {0}.', last.folder) + ' ' + (last.others.length ? t('Other computers: {0}.', last.others.map(({ name, at }) => `${name} (${moment(at)})`).join(', '))
           : t('No other computer yet. Choose the same folder there.')),
@@ -308,23 +308,20 @@ function backupRow(panel: HTMLElement, reload?: ApplyLanguage) {
 function vaultRow(panel: HTMLElement) {
   const { row, detail } = setting(t('Encrypted notes'), t('Right-click a note and choose Encrypt. No AI can read it, and it opens on every computer with the same password.'))
   detail.setAttribute('role', 'status')
-  const change = dialogButton(t('Change password'), async () => {
+  const edit = async (recover = false) => {
     const { changePassword } = await import('./vaultDialogs')
-    if (await changePassword()) detail.textContent = t('The password was changed.')
-  })
+    if (panel.isConnected && await changePassword(recover)) detail.textContent = t('The password was changed.')
+  }
+  const change = dialogButton(t('Change password'), () => void edit())
   change.hidden = true
   void vault.status().then(({ exists }) => { change.hidden = !exists }).catch(() => {})
   row.append(change)
   panel.append(row)
-}
-
-function data(panel: HTMLElement, reload?: ApplyLanguage) {
-  backupRow(panel, reload)
-  vaultRow(panel)
+  return edit
 }
 
 /** `leave` saves everything before Onebox is started anew, and fails while something has to be finished. */
-export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promise<void>) {
+export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promise<void>, target?: 'recover-password') {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
     const { dialog, header, body, footer } = createDialog({
@@ -358,6 +355,7 @@ export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promis
       body.append(panel)
       return panel
     })
+    let editPassword: ReturnType<typeof vaultRow> | undefined
     let closeAccount: (() => void) | undefined
     let closeGeneral: (() => void) | undefined
     let unmount: (() => void) | undefined
@@ -372,7 +370,10 @@ export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promis
         switch (key) {
           case 'general': closeGeneral = general(panel, applyLanguage, leave); break
           case 'account': closeAccount = account(panel); break
-          case 'data': data(panel, applyLanguage); break
+          case 'data':
+            backupRow(panel, applyLanguage)
+            editPassword = vaultRow(panel)
+            break
           case 'plugins': unmount = mountPlugins(panel); break
         }
       })
@@ -396,10 +397,11 @@ export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promis
       resolve()
     }
     dialog.oncancel = event => { event.preventDefault(); close() }
-    show(appUpdate.state().found ? 'general' : 'plugins')
+    show(target === 'recover-password' ? 'data' : appUpdate.state().found ? 'general' : 'plugins')
     header.tabIndex = -1
     header.autofocus = true
     document.body.append(dialog)
     dialog.showModal()
+    if (target === 'recover-password') void editPassword?.(true)
   })
 }

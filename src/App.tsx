@@ -839,7 +839,7 @@ export default function App() {
   /** Whether encrypted notes can be read at the moment, and so can be locked. */
   const [vaultOpen, setVaultOpen] = createSignal(false)
   const openVault = async (again = false) => {
-    const open = await askVault(again)
+    const open = await askVault(again, recoverPassword)
     if (open) setVaultOpen(true)
     return open
   }
@@ -912,7 +912,7 @@ export default function App() {
       if (path() === entry.path && !await runFileAction(flush, 'Could not save')) return
       if (seal) {
         const contents = await vault.inspect(entry.path)
-        const ready = await prepareSeal(contents)
+        const ready = await prepareSeal(contents, recoverPassword)
         if (!ready) return
         setVaultOpen(ready === 'open')
         if (!await confirmSeal(entry.name, contents)) return
@@ -2347,9 +2347,15 @@ export default function App() {
   }
 
   const [newVersion, setNewVersion] = createSignal<string>()
-  const openSettings = () => {
+  const openSettings = () => showSettings()
+  const recoverPassword = () => {
+    setNoteSearch(undefined)
+    flushSolid()
+    showSettings('recover-password')
+  }
+  const showSettings = (target?: 'recover-password') => {
     if (!document.querySelector('dialog[open]')) {
-      void import('./ui/settings').then(m => m.openSettings(applyLanguage, leaveForUpdate))
+      void import('./ui/settings').then(m => m.openSettings(applyLanguage, leaveForUpdate, target))
     }
   }
 

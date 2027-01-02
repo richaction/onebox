@@ -41,6 +41,12 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   const list = () => [...disk.keys()].map(path => entry(path.slice(root.length + 1)))
   const state = { exists: false, open: false, password: '' }
   native.call.mockImplementation(async (command, args) => {
+    if (command === 'local_backups') return []
+    if (command === 'vault_change_password') {
+      if (!args!.recovery || args!.secret !== 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF') throw '恢复码不对'
+      state.password = String(args!.password)
+      return null
+    }
     if (command === 'vault_status') return { exists: state.exists, open: state.open, canSeal: state.exists }
     if (command === 'vault_create') { Object.assign(state, { exists: true, open: true, password: args!.password }); return 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF' }
     if (command === 'vault_unlock') { if (args!.password !== state.password) throw '密码不对'; state.open = true; return null }
@@ -96,6 +102,7 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   await answer('设一个密码', ['correct horse', 'correct horse'], '设置密码')
   await answer('AAAA-BBBB', [], '我已抄好')
   await vi.waitFor(() => expect(dialog()?.textContent).toContain('加密“账号.md”？'))
+  expect(dialog()!.textContent).not.toContain('网盘')
   expect(dialog()!.textContent).toContain('正文和 3 张图片会加密')
   expect(dialog()!.textContent).toContain('1 张图片别的笔记也在用')
   await answer('加密', [], '加密')
@@ -184,7 +191,24 @@ it('encrypts a note from its menu, keeps every AI away from it, and puts it away
   afterUiEvent(() => row('账号.md.age').click())
   await vi.waitFor(() => expect(host.querySelector('.editor-locked button')).toBeTruthy())
   afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())
-  await answer('解锁加密笔记', ['correct horse'], '解锁')
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('忘记密码？'))
+  const oldInput = dialog()!.querySelector('input')!
+  oldInput.value = 'discard this'
+  dialog()!.querySelector<HTMLButtonElement>('.vault-help button')!.click()
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('修改密码'))
+  expect(oldInput.value).toBe('')
+  expect(document.querySelector('#settings-data')?.getAttribute('aria-selected')).toBe('true')
+  expect([...dialog()!.querySelectorAll('input')].map(input => input.placeholder)).toEqual(['恢复码', '新密码', '再输入一次新密码'])
+  expect(document.activeElement).toBe(dialog()!.querySelector('input'))
+  await answer('修改密码', ['bad code', 'new horse', 'new horse'], '修改密码')
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('恢复码不对'))
+  await answer('修改密码', ['AAAA-BBBB-CCCC-DDDD-EEEE-FFFF', 'new horse', 'new horse'], '修改密码')
+  await vi.waitFor(() => expect(document.querySelector('#settings-data-panel')?.textContent).toContain('密码已修改'))
+  expect(state.open).toBe(false)
+  expect(page().textContent).toBe('')
+  document.querySelector<HTMLButtonElement>('.settings-window .ob-dialog-close')!.click()
+  afterUiEvent(() => host.querySelector<HTMLButtonElement>('.editor-locked button')!.click())
+  await answer('解锁加密笔记', ['new horse'], '解锁')
   await vi.waitFor(() => expect(page().textContent).toContain('新增'))
   afterUiEvent(() => menu('账号.md.age').find(item => item.textContent === '取消加密')!.click())
   await vi.waitFor(() => expect(disk.has(root + '/账号.md')).toBe(true))

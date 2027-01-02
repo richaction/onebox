@@ -69,13 +69,15 @@ Right-click a note and choose **Encrypt**. Set a password and write down the rec
 
 You can search unlocked notes locally. Ask AI excludes their contents. To lock right away, click the lock beside the title, or right-click the note and choose **Lock now**. This locks all encrypted notes together. They also lock after five minutes without activity, and when the screen locks or the computer sleeps.
 
-Check how many images will be encrypted before confirming. Filenames remain visible, videos stay unencrypted and other notes retain a readable copy of any shared images. Manage older copies in your cloud drive separately.
+Check how many images will be encrypted before confirming. Filenames remain visible, videos stay unencrypted and other notes retain a readable copy of any shared images.
+
+If you forget your password, select **Forgot password?** to open **Settings → Data**. Enter the recovery code and your new password twice, then unlock your notes with the new password.
 
 ## Backup and sync
 
 Onebox automatically backs up everything except your documents: subscriptions, read status, X account records, settings, and any search results and reports saved earlier. It keeps a daily backup on your Mac.
 
-To keep several Macs in sync, open **Settings → Data → Backup and sync** on each one and choose the same folder in your cloud drive. Onebox merges changes from all computers and keeps another backup in that folder. It asks before you stop syncing. Stopping deletes nothing, and you can resume at any time.
+To keep several Macs in sync, open **Settings → Data → Backup and sync** on each one and choose a folder already synced across those computers. Onebox merges changes from all computers and keeps another backup in that folder. It asks before you stop syncing. Stopping deletes nothing, and you can resume at any time.
 
 **Back up your Markdown files and attachments separately.** Automatic backups exclude those files, AI chats, passwords and website sign-ins. Onebox can rebuild the local search index from your folders.
 
