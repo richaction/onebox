@@ -274,7 +274,6 @@ pub enum Request {
     /// An empty name gives a source its own one back.
     Rename { source: String, name: String },
     Keep { source: String, keep: bool },
-    Score { source: String, score: Value },
 }
 
 #[derive(Deserialize)]
@@ -316,19 +315,18 @@ fn put(db: &mut Connection, source: &str, posts: &[Post], at: i64) -> Result<usi
 
 fn sources(db: &Connection) -> Result<Vec<Value>> {
     db.prepare(
-        "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,s.score,
+        "SELECT s.id,s.url,s.title,s.site,s.added,s.checked,s.failed,s.opened,s.visits,s.keep,
             count(p.id), coalesce(sum(p.read=0),0), max(p.at), s.icon, s.position, s.alias
          FROM reader_sources s LEFT JOIN reader_posts p ON p.source=s.id AND p.gone=0 GROUP BY s.id",
     )?
     .query_map([], |r| {
-        let score = r.get::<_, Option<String>>(10)?.map(decode).transpose()?;
         Ok(json!({
             "id": r.get::<_, String>(0)?, "url": r.get::<_, Option<String>>(1)?, "title": r.get::<_, Option<String>>(2)?,
             "site": r.get::<_, Option<String>>(3)?, "added": r.get::<_, i64>(4)?, "checked": r.get::<_, i64>(5)?,
             "failed": r.get::<_, i64>(6)?, "opened": r.get::<_, Option<i64>>(7)?, "visits": r.get::<_, i64>(8)?,
-            "keep": r.get::<_, bool>(9)?, "score": score, "total": r.get::<_, i64>(11)?, "unread": r.get::<_, i64>(12)?,
-            "latest": r.get::<_, Option<i64>>(13)?, "icon": r.get::<_, Option<String>>(14)?,
-            "position": r.get::<_, Option<i64>>(15)?, "alias": r.get::<_, Option<String>>(16)?,
+            "keep": r.get::<_, bool>(9)?, "total": r.get::<_, i64>(10)?, "unread": r.get::<_, i64>(11)?,
+            "latest": r.get::<_, Option<i64>>(12)?, "icon": r.get::<_, Option<String>>(13)?,
+            "position": r.get::<_, Option<i64>>(14)?, "alias": r.get::<_, Option<String>>(15)?,
         }))
     })?
     .collect()
@@ -488,9 +486,6 @@ pub(crate) fn execute(db: &mut Connection, request: Request) -> Result<Value> {
             tx.execute("UPDATE reader_sources SET keep=? WHERE id=?", params![keep, source])?;
             change(&tx, &source, "keep", if keep { "1" } else { "0" })?;
             tx.commit()?;
-        }
-        Request::Score { source, score } => {
-            db.execute("UPDATE reader_sources SET score=? WHERE id=?", params![score.to_string(), source])?;
         }
     }
     Ok(Value::Null)
@@ -946,7 +941,8 @@ mod tests {
             send(&mut db, json!({"action":"visit","source":"x:a","at":at})).unwrap();
         }
         send(&mut db, json!({"action":"keep","source":"x:a","keep":true})).unwrap();
-        send(&mut db, json!({"action":"score","source":"x:a","score":{"score":70}})).unwrap();
+        // Older databases may contain scores. Even an unreadable one must not block subscriptions.
+        db.execute("UPDATE reader_sources SET score='legacy' WHERE id='x:a'", []).unwrap();
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"A","at":9})).unwrap(), true);
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"https://a.org/feed","title":"B","at":9})).unwrap(), false);
         assert_eq!(send(&mut db, json!({"action":"subscribe","url":"rsshub://cls/depth/1000","title":"C","at":9})).unwrap(), true);
@@ -958,7 +954,8 @@ mod tests {
         let open = send(&mut db, json!({"action":"open"})).unwrap();
         let row = open["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap();
         assert_eq!((&row["visits"], &row["opened"], &row["failed"], &row["total"], &row["latest"]), (&json!(2), &json!(8), &json!(0), &json!(KEPT), &json!(KEPT + 19)));
-        assert_eq!((&row["keep"], &row["score"]["score"]), (&json!(true), &json!(70)));
+        assert_eq!(row["keep"], true);
+        assert!(row.get("score").is_none());
         let named = |db: &mut Connection| send(db, json!({"action":"open"})).unwrap()["sources"].as_array().unwrap().iter().find(|row| row["id"] == "x:a").unwrap()["alias"].clone();
         send(&mut db, json!({"action":"rename","source":"x:a","name":" My name "})).unwrap();
         assert_eq!((named(&mut db), feeds(&db).unwrap()[0]["title"].clone()), (json!("My name"), json!("My name")));

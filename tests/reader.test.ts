@@ -2,7 +2,7 @@ import { createComponent } from 'solid-js'
 import { siteSearch } from '../src/io/siteSearch'
 import { render } from '@solidjs/web'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, weekly, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
+import { flatQuestion, arrange, dueSources, isTopic, moved, withComments, opening, recognize, weekly, feedUrl, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import { ai, type AiEvent } from '../src/io/ai'
 import { automaticAi, createAiSession, setAutomaticAi } from '../src/io/aiSession'
@@ -32,7 +32,7 @@ it('keeps whole posts with their thread, and reads addresses as people paste the
   expect(feedUrl('好文章 https://blog.example/one 推荐')).toBe('https://blog.example/one')
 })
 
-it('knows which feed posts lack their article, and shows GPT fair excerpts of feeds', () => {
+it('knows which feed posts lack their article', () => {
   const text = 'x'.repeat(300)
   const post = (id: number, text: string, more: Partial<Post> = {}): Post => ({ id, source: blog, key: '' + id, url: 'https://blog.example/' + id, title: 'T', text, at: now - hour, data: {}, read: false, ...more })
   const of = (text: string, more = {}) => thin(post(1, text, { source: blog, ...more }))
@@ -44,15 +44,6 @@ it('knows which feed posts lack their article, and shows GPT fair excerpts of fe
   expect([of(''), of('short'), of(text + ' Read more »'), of(text + '…')]).toEqual([true, true, true, true])
   expect([of(text), of('', { whole: true }), of('short', { source: 'x:a' }), of('A short post.', { rich: true })]).toEqual([false, false, false, false])
   expect(of('Beginning… Read more', { rich: true })).toBe(true)
-  const long = 'a'.repeat(5000) + 'm'.repeat(5000) + 'z'.repeat(5000)
-  expect(excerpt(long, 400)).toMatch(/^a{200} \[…\] m{100} \[…\] z{100}$/)
-  expect(excerpt('whole  text', 400)).toBe('whole text')
-  const posts = [1, 2, 3, 4, 5, 40].map(days => post(days, text, { source: blog, at: now - days * day }))
-  expect(sampleOf(posts, now - 30 * day).map(row => row.id)).toEqual([1, 3, 5])
-  expect(sampleOf(posts.slice(0, 1), now - 30 * day)).toHaveLength(1)
-  expect(sampleOf([], 0)).toEqual([])
-  const many = feedInput(Array.from({ length: 8 }, () => ({ name: 'n', titles: ['t'], sample: [1, 2, 3].map(id => post(id, long)) })))
-  expect(JSON.stringify(many).length).toBeLessThan(30000)
 })
 
 it('recognizes what is pasted', () => {
@@ -85,22 +76,11 @@ it('finds the author in what X shares', () => {
   for (const text of ['dotey', 'https://x.com/home', 'https://x.com/i/bookmarks', 'https://blog.example/@me', 'https://notx.com/dotey', 'https://x.com.evil.example/dotey', 'https://x.com/a.b']) expect(xAuthor(text), text).toBeUndefined()
 })
 
-it('advises by score and by whether the reader opens a subscription at all', () => {
-  const old = { added: now - 40 * day, total: 20, unread: 20 }
-  const score = (value: number) => ({ score: { handle: '', at: now, state: 'scored' as const, score: value, posts: 9, quality: value } })
-  const advice = (rows: SourceRow[]) => Object.fromEntries(sourcesOf(rows, now).map(source => [source.name, source.advice]))
-  // New subscriptions are judged by their score alone.
-  expect(advice([row('x:good', score(80)), row('x:weak', score(50)), row(blog, { title: 'Blog', ...score(70) })])).toEqual({ good: 'keep', weak: 'consider', Blog: 'keep' })
-  expect(advice([row('x:good', { ...old, ...score(80) }), row('x:weak', { ...old, ...score(50) }), row('x:loved', { ...old, ...score(20), keep: true }), row(blog, { ...old, title: 'Blog', ...score(70), opened: now - day })]))
-    .toEqual({ good: 'consider', weak: 'remove', loved: 'keep', Blog: 'keep' })
-})
-
 it('looks at everyone in turn, and less often at what keeps failing', () => {
-  const sources = sourcesOf([row('x:a', { checked: now - 7 * hour }), row('x:b', { checked: now - hour }), row('x:c', { checked: now - 7 * hour, failed: 3 }), row(blog, { checked: now - 2 * hour }), row('x:new', { checked: 0 })], now)
+  const sources = sourcesOf([row('x:a', { checked: now - 7 * hour }), row('x:b', { checked: now - hour }), row('x:c', { checked: now - 7 * hour, failed: 3 }), row(blog, { checked: now - 2 * hour }), row('x:new', { checked: 0 })])
   expect(dueSources(sources, now, 9).map(source => source.name)).toEqual(['new', 'a', 'blog.example'])
   expect(dueSources(sources, now, 1)).toHaveLength(1)
-  const score = (value: number) => ({ score: { handle: '', at: 1, state: 'scored' as const, score: value } })
-  const rows = sourcesOf([row('x:a', { unread: 0, latest: 9 }), row('x:b', { unread: 2, latest: 5, ...score(30) }), row('x:c', { unread: 1, latest: 7, ...score(90) })], now)
+  const rows = sourcesOf([row('x:a', { unread: 0, latest: 9 }), row('x:b', { unread: 2, latest: 5 }), row('x:c', { unread: 1, latest: 7 })])
   // The latest updated first, until the reader makes an order. A new one then comes last.
   expect(arrange(rows).map(source => source.handle)).toEqual(['a', 'c', 'b'])
   expect(moved(rows, 'x:b', 'x:a')).toEqual(['x:b', 'x:a', 'x:c'])
@@ -163,14 +143,12 @@ function fakeStore() {
     },
     remove: async (ids: string[]) => { for (const id of ids) { rows.delete(id); posts.splice(0, posts.length, ...posts.filter(post => post.source !== id)) } },
     keep: async (id: string, keep: boolean) => { source(id).keep = keep },
-    score: async (id: string, score: SourceRow['score']) => { source(id).score = score },
   }
   for (const [name, run] of Object.entries(fake)) vi.spyOn(readerStore, name as 'read').mockImplementation(run as never)
   return { rows, posts }
 }
 
 const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
-const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
 function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
   const listeners = new Set<(event: AiEvent) => void>()
   const emit = (event: AiEvent) => { for (const receive of listeners) receive(event) }
@@ -181,11 +159,9 @@ function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
   let threads = 0
   vi.spyOn(ai, 'newThread').mockImplementation(async () => 't' + ++threads)
   vi.spyOn(ai, 'closeThread').mockResolvedValue(undefined as never)
-  const start = vi.spyOn(ai, 'start').mockImplementation(async (thread, input, _model, _effort, options) => {
+  const start = vi.spyOn(ai, 'start').mockImplementation(async (thread, input) => {
     const asked = JSON.parse(input)
-    const output = options?.purpose === 'feeds' ? { accounts: asked.feeds.map((item: { id: number }) => ({ id: item.id, quality: 80, reason: '一手经验' })) }
-      : options?.purpose === 'accounts' ? { accounts: asked.accounts.map((item: { id: number; handle: string }) => ({ id: item.id, quality: quality[item.handle] ?? 50, reason: '理由' })) }
-      : { posts: asked.posts.map((item: { id: number; author: string }) => ({ id: item.id, summary: '摘要' + item.author, points: [] })) }
+    const output = { posts: asked.posts.map((item: { id: number; author: string }) => ({ id: item.id, summary: '摘要' + item.author, points: [] })) }
     queueMicrotask(() => {
       emit({ method: 'item/completed', params: { threadId: thread, turnId: 'u', item: { id: 'i', type: 'agentMessage', text: JSON.stringify(output) } } } as never)
       emit({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'u', status: 'completed' } } } as never)
@@ -194,7 +170,7 @@ function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
   })
   const timeline = vi.spyOn(xSource, 'timeline').mockImplementation(async handle => {
     if (handle === 'private') throw new Error('X account unavailable')
-    return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: Date.now() - 60 * day }] : handle === 'weak' ? [0, 1, 2].map(() => ({ likes: 0, text: 'gm' })) : Array.from({ length: 6 }, (_, i) => ({ at: Date.now() - (i + 1) * day + 2 * hour, likes: 90 }))))
+    return JSON.stringify(line(handle, handle === 'quiet' ? [{ at: Date.now() - 60 * day }] : Array.from({ length: 6 }, (_, i) => ({ at: Date.now() - (i + 1) * day + 2 * hour, likes: 90 }))))
   })
   const feed = vi.spyOn(readerSource, 'feed').mockImplementation(async () => ({ url: blog, title: '某博客', site: 'https://blog.example/',
     posts: [{ key: 'one', url: 'https://blog.example/one', title: '第一篇', text: '正文', html: '<p><strong>正文</strong> <a href="https://a.example/">链接</a></p>', at: now - hour, data: {} }] }))
@@ -223,9 +199,7 @@ function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
     afterUiEvent(() => button!.click())
   }
   const account = (name: string) => afterUiEvent(() => [...host.querySelectorAll<HTMLElement>('.reader-row')].find(node => node.textContent!.includes(name))!.click())
-  const dialog = () => document.querySelector<HTMLDialogElement>('dialog.follow-review')!
-  const item = (name: string) => [...dialog().querySelectorAll('.follow-list li')].find(node => node.textContent!.includes(name))!
-  return { host, open, save, noteFolder, openNote, start, timeline, feed, article, author, press, account, dialog, item, store, reader: () => reader, notify: (event: AiEvent) => emit(event) }
+  return { host, open, save, noteFolder, openNote, start, timeline, feed, article, author, press, account, store, reader: () => reader }
 }
 
 it('subscribes to an X account by its address, and reads its posts from the public service', async () => {
@@ -304,6 +278,11 @@ it('subscribes by address or handle, and unsubscribes with the posts and without
   await vi.waitFor(() => expect(reader().sources().map(source => [source.id, source.name, source.page])).toEqual([[blog, '某博客', 'https://blog.example/'], ['x:strong', 'Name Strong', 'https://x.com/Strong']]))
   expect(timeline).toHaveBeenCalledWith('Strong')
   await vi.waitFor(() => expect(host.querySelector('.reader-account h2')?.textContent).toContain('@Strong'))
+  press('保留', host.querySelector('.reader-tools')!)
+  await vi.waitFor(() => expect(store.rows.get('x:strong')?.keep).toBe(true))
+  await vi.waitFor(() => expect(host.querySelector('.reader-tools')?.textContent).toContain('取消保留'))
+  press('取消保留', host.querySelector('.reader-tools')!)
+  await vi.waitFor(() => expect(store.rows.get('x:strong')?.keep).toBe(false))
   press('取消订阅', host.querySelector('.reader-tools')!)
   expect(document.querySelector('dialog.reader-ask')!.textContent).toContain('取消订阅「Name Strong」？')
   sure()
@@ -395,99 +374,35 @@ it('works without ChatGPT', async () => {
   expect(start).not.toHaveBeenCalled()
 })
 
-it('keeps feeds and manual summaries available with automatic AI off, then scores when enabled', async () => {
+it('refreshes X and RSS subscriptions after a week without asking AI to rate them', async () => {
   expect(automaticAi()).toBe(true)
+  const { reader, host, start, timeline, feed, article, account } = mount()
+  await reader().subscribe('@strong')
+  await reader().subscribe(blog)
+  timeline.mockClear()
+  feed.mockClear()
+  vi.mocked(Date.now).mockReturnValue(now + 8 * day)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(reader().sources().map(row => row.checked)).toEqual([now + 8 * day, now + 8 * day]))
+  expect(timeline).toHaveBeenCalled()
+  expect(feed).toHaveBeenCalled()
+  expect(ai.account).not.toHaveBeenCalled()
+  expect(ai.models).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+  expect(article).not.toHaveBeenCalled()
+  account('Name strong')
+  await vi.waitFor(() => expect(host.querySelector('article.x-post')).toBeTruthy())
+  expect(host.querySelector('.x-score, .reader-cleanup')).toBeNull()
+  expect(host.textContent).not.toContain('未评分')
+})
+
+it('keeps manual summaries available with automatic AI off', async () => {
   setAutomaticAi(false)
   const { reader, store, start } = mount()
   await reader().subscribe('@strong')
   await vi.waitFor(() => expect(store.posts).toHaveLength(6))
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(ai.account).not.toHaveBeenCalled()
-  expect(start).not.toHaveBeenCalled()
   await reader().summarize(store.posts.slice(0, 1))
   expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['digest'])
-  afterUiEvent(() => setAutomaticAi(true))
-  await vi.waitFor(() => expect(reader().sources()[0].score).toBeTruthy())
-  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['digest', 'accounts'])
-})
-
-it('sleeps after a signed-out check and wakes on ChatGPT login without waiting another hour', async () => {
-  const { reader, start, notify } = mount(false)
-  await reader().subscribe('@strong')
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await vi.waitFor(() => expect(reader().gpt()).toBe('signedOut'))
-  vi.mocked(Date.now).mockReturnValue(now + 4 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(ai.account).toHaveBeenCalledTimes(1)
-  expect(ai.models).not.toHaveBeenCalled()
-  expect(start).not.toHaveBeenCalled()
-  vi.mocked(ai.account).mockResolvedValue({ email: 'user@example.org', plan: 'plus' })
-  notify({ method: 'account/login/completed', params: { loginId: 'test', success: true } })
-  await vi.waitFor(() => expect(reader().sources()[0].score).toBeTruthy())
-})
-
-it('cancels a running score on logout and ignores a late result', async () => {
-  const { reader, start, notify } = mount()
-  await reader().subscribe('@strong')
-  const stopped = vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
-  start.mockResolvedValueOnce('busy')
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
-  vi.mocked(ai.account).mockResolvedValue(null)
-  notify({ method: 'account/updated' })
-  await vi.waitFor(() => expect(stopped).toHaveBeenCalledWith('t1', 'busy'))
-  expect(reader().gpt()).toBe('signedOut')
-  expect(reader().sources()[0].score).toBeUndefined()
-})
-
-it('discards a score when automatic AI is switched off while loading the model', async () => {
-  const { reader, start } = mount()
-  await reader().subscribe('@strong')
-  const model = Promise.withResolvers<Awaited<ReturnType<typeof ai.models>>>()
-  vi.mocked(ai.models).mockReturnValueOnce(model.promise)
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await vi.waitFor(() => expect(ai.models).toHaveBeenCalled())
-  afterUiEvent(() => setAutomaticAi(false))
-  model.resolve([{ model: 'm', isDefault: true }])
-  await new Promise(resolve => setTimeout(resolve, 20))
-  expect(ai.newThread).not.toHaveBeenCalled()
-  expect(start).not.toHaveBeenCalled()
-  expect(reader().sources()[0].score).toBeUndefined()
-})
-
-it('scores subscriptions every week from what is stored, and reminds once a week to clean up', async () => {
-  const { host, reader, press, dialog, item, store, timeline } = mount()
-  await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))
-  for (const address of ['@strong', '@weak', '@quiet', 'blog.example']) await reader().subscribe(address)
-  const reads = timeline.mock.calls.length
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await vi.waitFor(() => expect(reader().sources().every(source => source.score)).toBe(true))
-  expect(timeline.mock.calls.every(call => call[1] === undefined)).toBe(true)
-  expect(timeline.mock.calls.length).toBe(reads)
-  expect(reader().sources().find(source => source.handle === 'weak')?.score).toMatchObject({ quality: 5, reason: '理由' })
-  await vi.waitFor(() => expect(host.querySelector('.reader-cleanup')?.textContent).toContain('有 2 个账号'))
-  // The reminder is the only way there. Looking counts as reminded.
-  press('去清理', host.querySelector('.reader-cleanup')!)
-  expect(host.querySelector('.reader-cleanup')).toBeNull()
-  expect(reader().cleanupDue()).toBe(0)
-  const names = () => [...dialog().querySelectorAll('.follow-list a strong')].map(node => node.textContent)
-  expect(names()).toEqual(['Name quiet', 'Name weak'])
-  expect(dialog().querySelectorAll('input:checked')).toHaveLength(0)
-  afterUiEvent(() => item('Name weak').querySelector('input')!.click())
-  press('退订 1 个', dialog())
-  expect(dialog().querySelector('.follow-confirm')?.textContent).toMatch(/Name weak.*你在 X 上的关注不变/u)
-  expect(reader().sources()).toHaveLength(4)
-  afterUiEvent(() => dialog().querySelector<HTMLElement>('.follow-leave')!.click())
-  await vi.waitFor(() => expect(reader().sources().map(source => source.name)).toEqual(['Name strong', 'Name quiet', '某博客']))
-  expect(store.posts.some(post => post.source === 'x:weak')).toBe(false)
-  dialog().close()
 })
 
 it('tells of new articles until the subscriptions are opened', async () => {
@@ -516,34 +431,8 @@ it('tells of new articles until the subscriptions are opened', async () => {
   expect(reader().news()).toBe(false)
 })
 
-it('scores all feeds with one request, by their articles and not by likes', async () => {
-  const { reader, start, feed, article, store } = mount()
-  await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))
-  feed.mockImplementation(async url => {
-    const name = new URL(url).hostname.split('.')[0]
-    return { url: `https://${name}.example/feed`, title: name, site: null, posts: [{ key: 'k', url: `https://${name}.example/a`, title: '标题 ' + name, text: '', at: now - hour, data: {} }] }
-  })
-  for (const name of ['one', 'two', 'closed']) await reader().subscribe(name + '.example')
-  // Scored by the former rules, not a week ago.
-  store.rows.get('https://one.example/feed')!.score = { handle: '', at: now, state: 'scored', score: 11 }
-  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
-  window.dispatchEvent(new Event('focus'))
-  await vi.waitFor(() => expect(reader().sources().every(source => source.score?.rules === 1)).toBe(true))
-  const asked = start.mock.calls.filter(call => call[4]?.purpose === 'feeds')
-  expect(asked).toHaveLength(1)
-  const input = JSON.parse(asked[0][1]).feeds
-  expect(input).toHaveLength(3)
-  expect(input[0].articles[0]).toContain('The whole article.')
-  expect(input[2]).toMatchObject({ titles: ['标题 closed'], articles: ['标题 closed'] })
-  expect(article).toHaveBeenCalledTimes(3)
-  // 70 % of 80, and five of twenty for one article a month.
-  expect(reader().sources()[0].score).toMatchObject({ score: 71, quality: 80, reason: '一手经验' })
-  expect(start.mock.calls.every(call => call[4]?.purpose === 'feeds')).toBe(true)
-})
-
 it('lists articles, and reads one with its structure where it is chosen', async () => {
   const { host, reader, start, feed, article, press, store, open } = mount()
-  await vi.waitFor(() => expect(reader().gpt()).not.toBe('offline'))
   feed.mockResolvedValueOnce({ url: blog, title: 'HN', site: null, posts: ['a', 'b', 'closed'].map((key, i) => ({ key, url: 'https://a.example/' + key, title: 'Story ' + key, text: '', at: now - i * hour, data: { comments: 'https://hn.example/' + key } })) })
   await reader().subscribe('blog.example')
   const entries = () => [...host.querySelectorAll<HTMLElement>('.reader-entry')]

@@ -14,7 +14,6 @@ import { ago, Glyph, Icon, number } from './readerParts'
 import { pictureShape, sawPicture } from './pictureShape'
 import { Rich } from './RichText'
 import { signIn, SignInPrompt, signInSite } from './SiteLogin'
-import { showSubscriptionReview } from './SubscriptionReview'
 import './dailyNews.css'
 import './reader.css'
 
@@ -29,7 +28,6 @@ const saved = (key: string) => { try { return localStorage.getItem(key) } catch 
 const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* Session only. */ } }
 const moment = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const titleOf = (post: ReaderPost) => post.title.replace(/:[a-z][\w+-]*:/g, '').trim() || opening(post, 90)
-const level = (score?: number) => score === undefined ? '' : score >= 60 ? 'high' : score < 40 ? 'low' : ''
 
 /** One post as it was published, with a summary above it when there is one. */
 type Notes = {
@@ -524,7 +522,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
   createEffect(() => reader.changes(), () => { void load(untrack(chosen), Math.max(page, untrack(posts).length), false) })
   const open = (url: string) => props.open(url)
   const waiting = () => posts().filter(reader.needsSummary).length
-  const review = () => { reader.cleanupSeen(); showSubscriptionReview(reader, props.open) }
   const Outcome = () => <Show when={pulling() ? t('Updating…') : outcome()}>{text => <span class="reader-outcome" role="status">{text()}</span>}</Show>
   const Tools = (tools: { source: Source }) => {
     const source = () => tools.source
@@ -533,10 +530,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
       <div>
         <h2><a href={source().page} onClick={event => { event.preventDefault(); open(source().page) }}>{source().name}</a>
           <Show when={source().handle}><small>@{source().handle}</small></Show></h2>
-        <p>
-          <b class="x-score" data-level={level(source().score?.score)}>{source().score?.score ?? '–'}</b>{' '}
-          {source().score?.reason || t('Not scored')}
-        </p>
       </div>
       <div class="reader-tools">
         <Outcome />
@@ -594,7 +587,7 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
           <div class="reader-order" ref={ordering}><For each={listed()} keyed={row => row.id}>{row => (
             <button type="button" class="reader-row" data-source={row().id} data-key={row().id} onKeyDown={event => nudge(event, row().id)}
               onContextMenu={event => { event.preventDefault(); setMenuAt({ id: row().id, x: event.clientX, y: event.clientY }) }}
-              title={[row().name, row().score?.score, row().score?.reason].filter(Boolean).join(' · ') + '\n' + t('Drag to reorder')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
+              title={row().name + '\n' + t('Drag to reorder')} aria-current={!adding() && chosen() === row().id ? 'true' : undefined} data-unread={row().unread ? '' : undefined} onClick={() => show(row().id)}>
               <Icon source={row()} />
               <span><strong>{row().name}</strong></span>
               <Show when={pulling() && (!pulling()!.source || pulling()!.source === row().id) && reader.refreshing().has(row().id)} fallback={<Show when={row().unread}><em>{number(row().unread)}</em></Show>}><i class="reader-spin" role="status" aria-label={t('Updating…')} /></Show>
@@ -615,11 +608,6 @@ export default function ReaderPanel(props: Notes & { reader: Reader; back: () =>
         <Show when={newer()}>{count => <div class="reader-newer" role="status"><button type="button" onClick={showNewer}>{t('{0} new posts', number(count()))} ↑</button></div>}</Show>
         <div class="daily-body">
           <Show when={reader.failed()}><p role="alert" class="daily-info">{t('Could not read the saved posts.')}</p></Show>
-          <Show when={reader.cleanupDue()}>{count => <div class="reader-cleanup" role="status">
-            <span>{t('{0} accounts brought you little: a low score, long silent, or never opened. Have a look?', count())}</span>
-            <button type="button" class="ob-button ob-button-primary" onClick={review}>{t('Clean up')}</button>
-            <button type="button" class="ob-button" onClick={() => reader.cleanupSeen()}>{t('Remind me next week')}</button>
-          </div>}</Show>
           <Show when={!adding() && (reader.sources().length || loading())} fallback={<AddFeed reader={reader} open={props.open} stay={() => setAdding(true)} done={id => { setAdding(false); if (id) show(id) }} />}>
             <Show when={stream()} fallback={<>
               <Show when={notice()}><p role="status" class="daily-info">{notice()}</p></Show>

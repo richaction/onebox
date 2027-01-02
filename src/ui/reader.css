@@ -31,7 +31,6 @@
 .reader-account > :first-child { flex: 1; min-width: 220px; }
 .reader-account h2 { margin: 0; font-size: 20px; line-height: 1.4; }
 .reader-account h2 small { margin-inline-start: 8px; font-size: 13px; font-weight: 400; color: var(--ob-text-secondary); }
-.daily-body .reader-account p { margin: 3px 0 0; font-size: 13px; line-height: 1.6; color: var(--ob-text-secondary); }
 .reader-tools { display: flex; flex-wrap: wrap; gap: 2px; }
 .reader-summaries { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 30px; font-size: 13px; color: var(--ob-text-secondary); }
 .reader-summaries label { display: inline-flex; align-items: center; gap: 6px; }
@@ -39,10 +38,8 @@
 .reader-new { display: inline-block; width: 7px; height: 7px; margin-inline-end: 7px; border-radius: 50%; background: light-dark(#e53737, #ff625d); }
 .reader .reader-author { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
 .reader-author:hover { text-decoration: underline; }
-.reader-cleanup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 18px; padding: 12px 14px; border-radius: 9px; background: var(--ob-bg-sidebar); font-size: 13px; line-height: 1.6; }
-.reader :is(.reader-cleanup, .reader-add) .ob-button { padding: 6px 12px; border: 1px solid var(--ob-border); border-radius: 7px; background: var(--ob-bg); font-size: 13px; }
-.reader :is(.reader-cleanup, .reader-add) .ob-button-primary { border-color: transparent; background: var(--ob-text); color: var(--ob-bg); }
-.reader-cleanup span { flex: 1; min-width: 220px; }
+.reader .reader-add .ob-button { padding: 6px 12px; border: 1px solid var(--ob-border); border-radius: 7px; background: var(--ob-bg); font-size: 13px; }
+.reader .reader-add .ob-button-primary { border-color: transparent; background: var(--ob-text); color: var(--ob-bg); }
 .reader-add h2 { margin: 0 0 12px; font-size: 20px; }
 .reader-add h3 { margin: 26px 0 6px; font-size: 14px; }
 .reader-add form { display: flex; gap: 8px; }
@@ -85,7 +82,7 @@
 .reader[data-view=articles] .reader-posts { flex: none; box-sizing: border-box; width: max(250px, min(var(--reader-entries, var(--entries, 324px)), 100cqw - var(--reader-list, 208px) - 340px)); border-inline-end: 1px solid var(--ob-border); scrollbar-width: thin; }
 .reader[data-view=stream] .reader-newer { top: 10px; }
 .reader[data-view=articles] .reader-posts > .daily-body { max-width: none; padding: 0 0 24px; }
-.reader[data-view=articles] .reader-posts :is(.daily-info, .reader-cleanup, .daily-body > p) { margin-inline: 16px; }
+.reader[data-view=articles] .reader-posts :is(.daily-info, .daily-body > p) { margin-inline: 16px; }
 .reader[data-view=articles] .reader-reading { display: block; }
 .reader[data-view=articles] .reader-list { width: min(var(--reader-list, 208px), 100cqw - 590px); }
 .reader-divider { position: relative; z-index: 3; flex: none; width: 0; }

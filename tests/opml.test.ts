@@ -6,7 +6,7 @@ const row = (id: string, url: string, more: Partial<SourceRow> = {}): SourceRow 
 
 it('takes a list to another computer in its order and with its names', () => {
   const text = toOpml(sourcesOf([row('x:dotey', 'https://x.com/dotey', { title: '宝玉', position: 1 }),
-    row('rsshub://cls/depth/1000', 'rsshub://cls/depth/1000', { title: '财联社 - 头条', alias: '财联社 <"&">', site: 'https://www.cls.cn/a?b=1&c=2', position: 0 })], 1), new Date(0))
+    row('rsshub://cls/depth/1000', 'rsshub://cls/depth/1000', { title: '财联社 - 头条', alias: '财联社 <"&">', site: 'https://www.cls.cn/a?b=1&c=2', position: 0 })]), new Date(0))
   expect(fromOpml(text)).toEqual([{ url: 'rsshub://cls/depth/1000', title: '财联社 <"&">', site: 'https://www.cls.cn/a?b=1&c=2' }, { url: 'https://x.com/dotey', title: '宝玉' }])
 })
 

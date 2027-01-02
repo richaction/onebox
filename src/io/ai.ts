@@ -34,7 +34,7 @@ export type AiEvent =
   | { method: 'item/completed'; params: { threadId: string; turnId: string; item: AssistantItem } }
   | { method: 'item/step'; params: { threadId: string; turnId: string; step: AiStep | { id: string; delta: string } } }
 
-export type Purpose = 'layout' | 'subtitles' | 'translation' | 'queries' | 'match' | 'posts' | 'digest' | 'senses' | 'accounts' | 'feeds' | 'updates' | 'discover' | 'extract' | 'research' | 'review' | 'notesummaries' | 'notequeries' | 'noteanswer'
+export type Purpose = 'layout' | 'subtitles' | 'translation' | 'queries' | 'match' | 'posts' | 'digest' | 'senses' | 'accounts' | 'updates' | 'discover' | 'extract' | 'research' | 'review' | 'notesummaries' | 'notequeries' | 'noteanswer'
 
 export const ai = {
   account: () => invoke<AiAccount | null>('ai_account'),

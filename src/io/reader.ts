@@ -1,10 +1,8 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { createEffect, createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
-import { answersOf, arrived, cleanup, cleanupEvery, isQuestion, isTopic, withComments, dueSources, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
+import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
+import { answersOf, arrived, isQuestion, isTopic, withComments, dueSources, feedUrl, needsSummary, postsOf, readSummaries, sourcesOf, summaryInput, thin, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
-import { feedRules, scoreFeed, scoreWeek, type WeekScore } from '../core/xFollowing'
-import { judgeInput, readJudgements } from '../core/xReview'
 import type { createAiSession } from './aiSession'
 import { invoke } from './invoke'
 import { readQuestion } from './newsAnalysis'
@@ -13,7 +11,6 @@ import { readerSync } from './readerSync'
 import { preferredModel, structuredTurn } from './structuredTurn'
 import { xSource } from './xBrief'
 
-const cleanupKey = 'onebox.reader.cleanup'
 /** Set while there are posts that came after the subscriptions were last open. */
 const arrivedKey = 'onebox.reader.arrived'
 /** The reader's own RSSHub server. */
@@ -22,11 +19,7 @@ const parallel = 4
 /** Sources looked at per minute. */
 const perTick = 16
 const fresh = 15 * 60000
-/** Blogs write less often than people post. */
-const feedSpan = 30 * 86400000
 const batch = 12
-/** Feeds scored with one request, so that each gets enough text. The others follow an hour later. */
-const feedsAtOnce = 8
 
 export type Feed = { url: string; title: string; site?: string | null; icon?: string | null; posts: NewPost[] }
 /** A feed somebody could mean by a name. `subscribers` and `weekly` are what Feedly counts. */
@@ -62,7 +55,6 @@ export const readerStore = {
   order: (sources: string[]) => send({ action: 'order', sources }),
   remove: (sources: string[]) => send({ action: 'remove', sources }),
   keep: (source: string, keep: boolean) => send({ action: 'keep', source, keep }),
-  score: (source: string, score: WeekScore) => send({ action: 'score', source, score }),
 }
 
 const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
@@ -70,15 +62,13 @@ const store = (key: string, value: string) => { try { localStorage.setItem(key, 
 
 export type Reader = ReturnType<typeof createReader>
 
-/** Fetches the subscriptions a few at a time, whether or not the reader is open. GPT is only asked for summaries on request, and once a week for the scores. */
+/** Fetches the subscriptions a few at a time, whether or not the reader is open. AI summaries run only on request. */
 export function createReader(session: ReturnType<typeof createAiSession>) {
   const [rows, setRows] = createSignal<SourceRow[]>([])
   const [failed, setFailed] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal<ReadonlySet<string>>(new Set())
   const [summarizing, setSummarizing] = createSignal<ReadonlySet<number>>(new Set())
   const [hub, setHub] = createSignal(stored(hubKey) ?? '')
-  const [asked, setAsked] = createSignal(Number(stored(cleanupKey)) || 0)
-  const [now, setNow] = createSignal(Date.now())
   const [news, setNews] = createSignal(stored(arrivedKey) === '1')
   let shown = false
   function announce(on: boolean) {
@@ -130,7 +120,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   let ready = false
   let running = false
   let disposed = false
-  const sources = createMemo(() => sourcesOf(rows(), now()))
+  const sources = createMemo(() => sourcesOf(rows()))
 
   /** An order on its way to the store. What is read meanwhile must not bring the one before it back. */
   let placing: string[] | undefined
@@ -151,7 +141,6 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       setRows(placing ? inPlace(saved.sources, placing) : saved.sources)
       ready = true
       setFailed(false)
-      setNow(Date.now())
     } catch { setFailed(true) }
     flush()
     return ready
@@ -241,49 +230,6 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     return done
   }
 
-  /** Scores the subscriptions once a week from their stored posts. Many share one request: accounts by the past week, feeds by a month, because they publish less often. */
-  async function scoreSources(signal: AbortSignal) {
-    const at = Date.now()
-    const due = untrack(sources).filter(row => row.checked && row.total && (at - (row.score?.at ?? 0) >= cleanupEvery || (!row.handle && row.score?.rules !== feedRules)))
-    if (!due.length || !await session.check() || signal.aborted) return
-    const stored = (row: { id: string }) => readerStore.posts({ source: row.id, unread: false, limit: 60 })
-    const accounts = await Promise.all(due.filter(row => row.handle).slice(0, 40).map(async row => ({ row, timeline: timelineOf(row, await stored(row)) })))
-    const feeds = await Promise.all(due.filter(row => !row.handle).slice(0, feedsAtOnce).map(async row => {
-      const posts = await stored(row)
-      const sample = await complete(sampleOf(posts, at - feedSpan))
-      return { row, posts: posts.map(post => sample.find(read => read.id === post.id) ?? post), sample }
-    }))
-    if (signal.aborted) return
-    // Public posts only. Neither who subscribes to them nor what was read is sent.
-    try {
-      const asked = judgeInput(accounts.map(item => item.timeline), at, cleanupEvery / 86400000, Math.max(150, Math.min(280, Math.floor(24000 / (3 * Math.max(1, accounts.length))))))
-      const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ handle, followers, posts }, i) => ({ id: i + 1, handle: '@' + handle, followers, posts })) }),
-        await preferredModel(), AbortSignal.any([signal, AbortSignal.timeout(240000)])), asked) : new Map()
-      for (const { row, timeline } of accounts) {
-        if (signal.aborted) return
-        const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()))
-        await readerStore.score(row.id, score)
-      }
-      if (signal.aborted) return
-      const shown = feeds.filter(feed => feed.sample.length)
-      const rated = shown.length ? readJudgements(await structuredTurn('feeds', JSON.stringify({ feeds: feedInput(shown.map(({ row, posts, sample }) => ({ name: row.title || row.name, titles: posts.map(post => post.title), sample }))) }),
-        await preferredModel(), AbortSignal.any([signal, AbortSignal.timeout(240000)])), shown.map(({ row }) => ({ handle: row.id }))) : new Map()
-      for (const { row, posts } of feeds) {
-        if (signal.aborted) return
-        await readerStore.score(row.id, scoreFeed(timelineOf(row, posts), at, feedSpan, rated.get(row.id.toLowerCase())))
-      }
-    } catch (error) { if (!signal.aborted) session.report(error) }
-    if (!signal.aborted) await reload()
-  }
-  let scoredAt = 0
-  let scoring: AbortController | undefined
-  createEffect(session.automatic, enabled => {
-    if (!enabled) {
-      scoredAt = 0
-      scoring?.abort()
-    } else if (ready) void tick()
-  })
-
   async function tick() {
     if (running || disposed || !readerStore.enabled()) return
     running = true
@@ -291,16 +237,9 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       if (!ready && !await reload()) return
       await synced()
       if (disposed) return
-      setNow(Date.now())
       flush()
       const due = dueSources(untrack(sources), Date.now(), perTick)
       if (due.length) await lookAt(due.map(row => row.id))
-      if (disposed) return
-      if (session.automatic() && Date.now() - scoredAt >= 3600000) {
-        scoredAt = Date.now()
-        scoring = new AbortController()
-        try { await scoreSources(scoring.signal) } finally { scoring = undefined }
-      }
     } finally { running = false }
   }
 
@@ -341,7 +280,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       window.removeEventListener('focus', run)
     }
   })
-  onCleanup(() => { disposed = true; scoring?.abort() })
+  onCleanup(() => { disposed = true })
 
   /** An X account, the author of a post or article on X, or the feed behind an address, with the latest posts. */
   async function lookUp(address: string): Promise<FeedFound> {
@@ -364,9 +303,8 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
     return { ...feed, id: feed.url }
   }
 
-  const weak = createMemo(() => cleanup(sources()))
   return {
-    sources, changes, failed, refreshing, summarizing, gpt: session.state,
+    sources, changes, failed, refreshing, summarizing,
     hub, setHub: (address: string) => { setHub(address); store(hubKey, address) },
     unread: () => sources().reduce((sum, row) => sum + row.unread, 0),
     /** Whether something came since the subscriptions were last open. */
@@ -376,9 +314,6 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       shown = open
       if (open) announce(false)
     },
-    /** Accounts to clean up, once a week. */
-    cleanupDue: () => now() - asked() >= cleanupEvery ? weak().length : 0,
-    cleanupSeen: () => { const at = Date.now(); setAsked(at); store(cleanupKey, String(at)) },
     posts: readerStore.posts,
     /** Whether a summary would help and can be had. */
     needsSummary: (post: Post) => needsSummary(post) && !(thin(post) && closed().has(post.id)), summarize,

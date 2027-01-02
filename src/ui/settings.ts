@@ -150,7 +150,7 @@ function account(panel: HTMLElement) {
   const note = document.createElement('p')
   note.textContent = t('Sign in to use AI writing, note Q&A and summaries. Editing, local search and subscriptions work without ChatGPT.')
   const automatic = selectSetting(t('Automatic AI tasks'),
-    t('While signed in, update note summaries in summary view when idle and score subscriptions weekly. Manual AI tools remain available when off.'),
+    t('While signed in, update note summaries when idle in summary view. Manual AI tools remain available when off.'),
     { on: t('On'), off: t('Off') })
   automatic.select.value = automaticAi() ? 'on' : 'off'
   automatic.select.onchange = () => setAutomaticAi(automatic.select.value === 'on')

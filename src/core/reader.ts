@@ -2,15 +2,11 @@
 import type { Reply } from './dailyNews'
 import { newsProviders } from './providers'
 import { chinese, clean, type Timeline, type XMedia } from './xBrief'
-import { advise, type Advice, type WeekScore } from './xFollowing'
 
 const day = 86400000
 const hour = 3600000
 /** How long an X account and a feed wait for their next look. */
 const turn = { x: 6 * hour, feed: hour }
-/** Someone who has not opened an account for so long does not read it. */
-const neglected = 30 * day
-export const cleanupEvery = 7 * day
 
 export type PostData = { media?: XMedia[]; quote?: { handle?: string; text: string }; likes?: number; reposts?: number
   /** Where the post is discussed, when the feed gives nothing else. */
@@ -28,14 +24,14 @@ export type Post = NewPost & { id: number; source: string; read: boolean; summar
   note?: string | null }
 /** What is stored about a source. X accounts are named `x:<handle>`, feeds by their address. */
 export type SourceRow = { id: string; url: string; title?: string | null; site?: string | null; added: number; checked: number; failed: number
-  opened?: number | null; visits: number; keep: boolean; score?: WeekScore | null; total: number; unread: number; latest?: number | null
+  opened?: number | null; visits: number; keep: boolean; total: number; unread: number; latest?: number | null
   /** The address of a picture, or empty when there is none. */
   icon?: string | null
   /** Where the reader put it by hand. */
   position?: number | null
   /** What the reader calls it. */
   alias?: string | null }
-export type Source = SourceRow & { name: string; handle?: string; page: string; advice: Advice; ignored: boolean }
+export type Source = SourceRow & { name: string; handle?: string; page: string }
 
 export const xId = (handle: string) => 'x:' + handle.toLowerCase()
 /** Names in the first place of an X address that are pages of X, not people. */
@@ -96,15 +92,10 @@ export function postsOf({ handle, posts }: Timeline): NewPost[] {
   })
 }
 
-/** The subscriptions, with a suggestion for each. */
-export function sourcesOf(rows: readonly SourceRow[], now: number): Source[] {
+export function sourcesOf(rows: readonly SourceRow[]): Source[] {
   return rows.map(row => {
     const handle = row.id.startsWith('x:') ? row.url.split('/')[3] : undefined
-    const ignored = row.total > 9 && now - row.added > neglected && now - (row.opened ?? 0) > neglected
-    let advice = advise({ keep: row.keep }, row.score ?? undefined, now)
-    // Good posts that nobody opens are worth a question, and weak ones an answer.
-    if (ignored && !row.keep) advice = advice === 'keep' ? 'consider' : advice === 'remove' || (row.score?.score ?? 100) < 60 ? 'remove' : advice
-    return { ...row, ...(handle && { handle }), name: row.alias || row.title || handle || new URL(row.url).hostname, page: row.site || row.url, advice, ignored }
+    return { ...row, ...(handle && { handle }), name: row.alias || row.title || handle || new URL(row.url).hostname, page: row.site || row.url }
   })
 }
 
@@ -112,8 +103,6 @@ export function sourcesOf(rows: readonly SourceRow[], now: number): Source[] {
 export function dueSources(sources: readonly Source[], now: number, most: number) {
   const wait = (row: Source) => {
     const base = row.handle ? turn.x : turn.feed
-    // The weekly score knows who has gone silent for good.
-    if (row.handle && row.score?.state === 'quiet' && row.score.latest && now - row.score.latest > 45 * day) return 4 * day
     return Math.min(4 * day, base * 2 ** Math.min(6, row.failed))
   }
   return sources.filter(row => now - row.checked >= wait(row)).sort((a, b) => a.checked - b.checked).slice(0, most)
@@ -133,13 +122,6 @@ export function moved(sources: readonly Source[], id: string, before?: string) {
   ids.splice(at < 0 ? ids.length : at, 0, id)
   return ids
 }
-
-/** What was stored of a source, in the shape the scores are made from. */
-export const timelineOf = (row: Source, posts: readonly Post[]): Timeline => ({ handle: row.handle ?? row.id, name: row.name,
-  posts: posts.map(post => ({ id: post.key, at: post.at, text: [post.title, post.text].filter(Boolean).join('. '), likes: post.data.likes, reposts: post.data.reposts, quote: post.data.quote })) })
-
-/** The accounts to ask about in the regular clean-up. */
-export const cleanup = (sources: readonly Source[]) => sources.filter(row => row.advice === 'remove')
 
 /** The line WeChat puts above an article: 原创 name 2026-12-26 11:30 place. */
 export const byline = /^(?:原创\s+)?\S.{0,30}?\s\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?:\s+\p{Script=Han}{2,4}(?=\s|$))?\s*/u
@@ -196,27 +178,6 @@ const goesOn = /(?:^|\n|…)[「【[(（\s]*(?:请|前往|点击|点此|继续)*
 /** Whether a feed gave only a title or the beginning, and the article itself has more. */
 export const thin = (post: Post) => !post.whole && !post.source.startsWith('x:') && !isQuestion(post.url)
   && ((post.text.length < 200 && !post.rich) || (post.text.length < 1500 && (cutOff.test(post.text) || goesOn.test(post.text))))
-
-/** Up to three articles from the beginning, middle and end of the time looked at. */
-export function sampleOf(posts: readonly Post[], since: number) {
-  const recent = posts.filter(post => post.at > since).sort((a, b) => b.at - a.at)
-  return [...new Set([0, Math.floor((recent.length - 1) / 2), recent.length - 1])].flatMap(i => recent[i] ?? [])
-}
-/** A long text by its beginning, middle and end. */
-export function excerpt(text: string, most: number) {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  if (flat.length <= most) return flat
-  const part = Math.floor(most / 4)
-  const middle = Math.floor((flat.length - part) / 2)
-  return [flat.slice(0, most - 2 * part), flat.slice(middle, middle + part), flat.slice(-part)].join(' […] ')
-}
-const feedBudget = 24000
-/** What GPT sees of the feeds: their titles, and excerpts long enough to judge an article by. */
-export function feedInput(feeds: readonly { name: string; titles: readonly string[]; sample: readonly Post[] }[]) {
-  const each = Math.min(1500, Math.floor(feedBudget / Math.max(1, feeds.length * 3)))
-  return feeds.map(({ name, titles, sample }, i) => ({ id: i + 1, name, titles: titles.filter(Boolean).slice(0, 10).map(title => title.slice(0, 100)),
-    articles: sample.map(post => excerpt([post.title, post.text].filter(Boolean).join('. '), each)) }))
-}
 
 /** Whether a summary says more than the post itself at a glance. */
 export const needsSummary = (post: Post) => !post.summary && (thin(post) || post.text.length > 280 || (post.text.length > 60 && !chinese(post.text)))

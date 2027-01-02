@@ -41,7 +41,7 @@ Open the DMG and drag Onebox into Applications. Both apps are Developer ID signe
 
 ![Searching for feeds by name. Each result shows its latest articles, subscribers and posts per week](docs/screenshots/feed-search-en.jpg)
 
-A red dot appears on **Subscriptions** in the title bar when articles have arrived since you last opened it. It clears once you open Subscriptions. **Summarize with AI** at the top right of an article calls AI only when you click it. The summary appears below the title.
+A red dot appears on **Subscriptions** in the title bar when articles have arrived since you last opened it. It clears once you open Subscriptions. Refreshing subscriptions does not call AI. **Summarize with AI** at the top right of an article calls AI only when you click it. The summary appears below the title.
 
 **Zhihu Hot.** Add it as a subscription, then open a question to read up to five top answers in their authors' own words and layout.
 
@@ -214,7 +214,7 @@ In the sidebar, choose **Add folder or drag it here**. Each folder appears as a 
 2. Open a Markdown file and click **✨ AI** at the right of the title bar. In the model menu next to the prompt, choose **Sign in with ChatGPT** and finish signing in through your browser.
 3. Choose a model available to your account and a reasoning level supported by the model. Hover over the usage indicator to see the limits and reset time reported by Codex.
 
-**Settings → Account → Automatic AI tasks** is on by default. While you’re signed in to ChatGPT, Onebox updates note summaries when idle in summary view and scores subscriptions weekly. Signing out or turning the setting off stops background AI tasks. Cached summaries and local excerpts stay available. You can still use AI manually while signed in.
+**Settings → Account → Automatic AI tasks** is on by default. While you’re signed in to ChatGPT, Onebox updates note summaries when idle in summary view. Signing out or turning the setting off stops background AI tasks. Cached summaries and local excerpts stay available. You can still use AI manually while signed in.
 
 AI uses the system proxy settings by default. When you submit a request, Onebox sends your prompt and attached references to Codex. Local editing, file management, and standard previews are available without AI sign-in.
 
