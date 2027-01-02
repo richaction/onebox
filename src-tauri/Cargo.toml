@@ -76,6 +76,12 @@ debug = false
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Keep vault password checks responsive in development with the same work factor as release.
+[profile.dev.package.scrypt]
+opt-level = 3
+[profile.dev.package.salsa20]
+opt-level = 3
+
 # Keep local recognition runtimes external and omit native symbols from shipped binaries.
 [profile.release]
 strip = "symbols"

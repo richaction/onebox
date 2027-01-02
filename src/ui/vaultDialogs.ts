@@ -6,7 +6,7 @@ import './vault.css'
 const shortest = 8
 
 /** Fields for passwords, sent with Return or the button. `run` keeps the dialog open by throwing. */
-function ask(options: { title: string; description?: string; fields: string[]; action: string; check?: (values: string[]) => string | undefined; run: (values: string[], other: boolean) => Promise<unknown>; hint?: string
+function ask(options: { title: string; description?: string; fields: string[]; action: string; pending: string; check?: (values: string[]) => string | undefined; run: (values: string[], other: boolean) => Promise<unknown>; hint?: string
   /** Something else that the first field can take, and the words to change between the two. */
   other?: { offer: string; field: string; back: string } }) {
   return new Promise<boolean>(resolve => {
@@ -53,7 +53,10 @@ function ask(options: { title: string; description?: string; fields: string[]; a
       if (problem) { status.textContent = problem; return }
       busy = true
       for (const element of [...inputs, change, submit, cancel]) element.disabled = true
-      status.textContent = t('One moment…')
+      const spinner = document.createElement('span')
+      spinner.className = 'preview-spinner'
+      spinner.setAttribute('aria-hidden', 'true')
+      status.replaceChildren(spinner, options.pending)
       try {
         await options.run(values, other)
         done = true
@@ -95,7 +98,7 @@ function showRecoveryCode(code: string) {
 async function createVault() {
   let code = ''
   const made = await ask({ title: t('Set a password for encrypted notes'), description: t('One password opens all of them, on every computer. Nobody can open them without it, not even Onebox.'),
-    fields: [t('Password'), t('Password again')], action: t('Set password'), check: pair, run: async ([password]) => { code = await vault.create(password) } })
+    fields: [t('Password'), t('Password again')], action: t('Set password'), pending: t('Setting password…'), check: pair, run: async ([password]) => { code = await vault.create(password) } })
   if (made) await showRecoveryCode(code)
   return made
 }
@@ -109,12 +112,12 @@ export async function prepareSeal({ existing }: NoteContents) {
     title: t('Confirm encryption password'),
     description: existing ? t('An encrypted copy already exists. Enter your password to check it before continuing.')
       : t('Enter your existing password to verify the shared key on this device.'),
-    fields: [t('Password')], action: t('Confirm'), run: ([password]) => vault.unlock(password),
+    fields: [t('Password')], action: t('Confirm'), pending: t('Verifying password…'), run: ([password]) => vault.unlock(password),
   })
   return ready ? 'open' : undefined
 }
 
-const askUnlock = (hint?: string) => ask({ title: t('Unlock encrypted notes'), fields: [t('Password')], action: t('Unlock'), hint: hint ?? t('Forgotten? Enter the recovery code instead, then set a new password in Settings.'),
+const askUnlock = (hint?: string) => ask({ title: t('Unlock encrypted notes'), fields: [t('Password')], action: t('Unlock'), pending: t('Verifying password…'), hint: hint ?? t('Forgotten? Enter the recovery code instead, then set a new password in Settings.'),
   run: ([password]) => vault.unlock(password) })
 
 let opening: Promise<boolean> | undefined
@@ -126,7 +129,7 @@ export const openVault = (again = false) => opening ??= (async () => {
   return askUnlock(again ? t('This note was encrypted with another password.') : undefined)
 })().finally(() => { opening = undefined })
 
-export const changePassword = () => ask({ title: t('Change password'), fields: [t('Present password'), t('New password'), t('New password again')], action: t('Change password'),
+export const changePassword = () => ask({ title: t('Change password'), fields: [t('Present password'), t('New password'), t('New password again')], action: t('Change password'), pending: t('Changing password…'),
   other: { offer: t('Forgotten? Use the recovery code'), field: t('Recovery code'), back: t('Use the present password') },
   check: ([, ...both]) => pair(both), run: ([secret, password], recovery) => vault.changePassword(secret, recovery, password) })
 

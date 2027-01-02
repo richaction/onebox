@@ -2,6 +2,7 @@
 .vault-dialog form { display: grid; gap: 10px; }
 .vault-dialog input { box-sizing: border-box; width: 100%; padding: 8px 10px; border: 1px solid var(--ob-border); border-radius: 8px; background: var(--ob-bg); color: var(--ob-text); font: inherit; font-size: 14px; }
 .vault-dialog form p { min-height: 1.6em; margin: 0; font-size: 12px; line-height: 1.6; color: var(--ob-text-secondary); }
+.vault-dialog .preview-spinner { display: inline-block; vertical-align: middle; margin-inline-end: 6px; }
 .vault-dialog ul { display: grid; gap: 6px; margin: 0; padding-inline-start: 18px; font-size: 13px; line-height: 1.6; }
 .vault-dialog output { padding: 14px; border-radius: 8px; background: var(--ob-bg-sidebar); font: 600 15px/1.6 ui-monospace, monospace; text-align: center; user-select: text; -webkit-user-select: text; }
 .editor-locked { display: grid; gap: 14px; justify-items: center; }
