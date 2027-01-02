@@ -29,7 +29,7 @@ Check the chip or processor in Apple menu → About This Mac. Onebox requires ma
 
 Open the DMG and drag Onebox into Applications. Both apps are Developer ID signed and notarized by Apple. Open Onebox and drag your notes folder into the sidebar. [Release notes and checksums](https://github.com/richaction/onebox/releases/latest)
 
-> This page describes the current development version. Automatic backups, AI summaries in the file list, manual locking, resuming interrupted AI writing and the new Zhihu reader are newer than 0.1.6. For now, [build from source](#build-from-source) to use them. They will ship with a later release.
+> This page describes the current development version. In-app updates, automatic backups, AI summaries in the file list, manual locking, resuming interrupted AI writing and the new Zhihu reader are newer than 0.1.6. For now, [build from source](#build-from-source) to use them. They will ship with a later release.
 
 ## Subscriptions
 
@@ -84,6 +84,10 @@ To keep several Macs in sync, open **Settings → Data → Backup and sync** on 
 ### Interface language
 
 Onebox follows your system language by default. Chinese locales use Simplified Chinese. All other locales use English. To override the default, open **Settings → General → Language**, choose **English** or **Simplified Chinese**, then click **Apply now**. Onebox saves the current document and reloads the interface. If you skip this step, the language changes on the next launch. Choose **Follow system** to restore automatic selection.
+
+### In-app updates
+
+On macOS, Onebox checks once a day for a new version by reading public release information on GitHub. A red dot on the settings button tells you about one. Nothing is downloaded or installed until you click **Update and restart** in **Settings → General**. Onebox saves the current note first. You can turn off automatic checks. [Design and release notes, in Chinese](docs/%E5%9C%A8%E7%BA%BF%E6%9B%B4%E6%96%B0%E8%AE%BE%E8%AE%A1.md)
 
 ### Markdown editing
 

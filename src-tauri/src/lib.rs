@@ -1,5 +1,6 @@
 mod ai;
 mod ai_network;
+mod app_update;
 mod attachments;
 mod browser;
 #[cfg(target_os = "macos")]
@@ -185,6 +186,7 @@ pub fn run() {
             }
         })
         .manage(ai::Ai::default())
+        .manage(app_update::Loaded::default())
         .manage(attachments::MediaJobs::default())
         .manage(staging::Staging::default())
         .setup(|app| {
@@ -195,7 +197,12 @@ pub fn run() {
         })
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            app_update::update_status,
+            app_update::update_find,
+            app_update::update_load,
+            app_update::update_install,
             title_bar_button_center,
             place_window,
             window_drag::arm_window_drag,

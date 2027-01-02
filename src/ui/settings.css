@@ -85,3 +85,8 @@
 .settings-confirm p { margin: 0; font-size: 13px; line-height: 1.65; color: var(--ob-text-secondary); }
 .settings-confirm .settings-danger-sure { border-color: transparent; background: #d93036; color: #fff; }
 .settings-confirm .settings-danger-sure:hover { background: #c4262c; }
+
+.settings-update > div:first-child { flex: 1 1 260px; }
+.settings-update progress { display: block; width: 100%; height: 4px; margin-top: 10px; accent-color: var(--ob-accent); }
+.settings-update progress[hidden], .settings-update-notes[hidden] { display: none; }
+.settings-update-notes { max-height: 180px; margin-top: 10px; overflow-y: auto; font-size: 13px; line-height: 1.7; white-space: pre-line; color: var(--ob-text); user-select: text; }

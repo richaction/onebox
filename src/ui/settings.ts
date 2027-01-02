@@ -4,11 +4,13 @@ import { autoCleanAssets, setAutoCleanAssets, setShowAssets, showAssets } from '
 import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
+import { appUpdate } from '../io/appUpdate'
 import { newsBackup } from '../io/newsBackup'
 import { readerSync } from '../io/readerSync'
 import { vault } from '../io/vault'
 import { createDialog, dialogButton, icon } from './dialogKit'
 import { mountPlugins, pluginOperationInProgress } from './subtitlePlugins'
+import { updateRow } from './updateRow'
 import './settings.css'
 
 const allSections = [
@@ -47,7 +49,16 @@ function selectSetting(label: string, description: string, options: Record<strin
 
 type ApplyLanguage = () => Promise<void>
 
-function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
+function general(panel: HTMLElement, applyLanguage?: ApplyLanguage, leave?: () => Promise<void>) {
+  let end: (() => void) | undefined
+  if (isTauri()) {
+    const version = updateRow(appUpdate, leave && (async () => {
+      if (pluginOperationInProgress()) throw new Error(t('Wait for the plugin operation in Settings to finish'))
+      await leave()
+    }))
+    end = version.end
+    panel.append(version.row)
+  }
   const hint = t('Choose the language for the Onebox interface.')
   const language = selectSetting(t('Language'), hint, { system: t('Follow system'), ...languages })
   const picker = language.select
@@ -122,8 +133,12 @@ function general(panel: HTMLElement, applyLanguage?: ApplyLanguage) {
       })
     cleanup.select.value = autoCleanAssets() ? 'on' : 'off'
     cleanup.select.onchange = () => setAutoCleanAssets(cleanup.select.value === 'on')
-    panel.append(visibility.row, cleanup.row)
+    const updates = selectSetting(t('Look for updates'), t('Once a day. Only the version is asked for. Nothing is installed without you.'), { on: t('On'), off: t('Off') })
+    updates.select.value = appUpdate.automatic() ? 'on' : 'off'
+    updates.select.onchange = () => appUpdate.setAutomatic(updates.select.value === 'on')
+    panel.append(visibility.row, cleanup.row, updates.row)
   }
+  return end
 }
 
 function account(panel: HTMLElement) {
@@ -302,7 +317,8 @@ function data(panel: HTMLElement, reload?: ApplyLanguage) {
   vaultRow(panel)
 }
 
-export function openSettings(applyLanguage?: ApplyLanguage) {
+/** `leave` saves everything before Onebox is started anew, and fails while something has to be finished. */
+export function openSettings(applyLanguage?: ApplyLanguage, leave?: () => Promise<void>) {
   if (document.querySelector('dialog[open]')) return
   return new Promise<void>(resolve => {
     const { dialog, header, body, footer } = createDialog({
@@ -337,6 +353,7 @@ export function openSettings(applyLanguage?: ApplyLanguage) {
       return panel
     })
     let closeAccount: (() => void) | undefined
+    let closeGeneral: (() => void) | undefined
     let unmount: (() => void) | undefined
     function show(id: typeof sections[number]['id']) {
       sections.forEach(({ id: key }, index) => {
@@ -347,7 +364,7 @@ export function openSettings(applyLanguage?: ApplyLanguage) {
         panel.hidden = !selected
         if (!selected || panel.childElementCount > 1) return
         switch (key) {
-          case 'general': general(panel, applyLanguage); break
+          case 'general': closeGeneral = general(panel, applyLanguage, leave); break
           case 'account': closeAccount = account(panel); break
           case 'data': data(panel, applyLanguage); break
           case 'plugins': unmount = mountPlugins(panel); break
@@ -366,13 +383,14 @@ export function openSettings(applyLanguage?: ApplyLanguage) {
     function close() {
       if (dialog.inert) return
       closeAccount?.()
+      closeGeneral?.()
       unmount?.()
       dialog.close()
       dialog.remove()
       resolve()
     }
     dialog.oncancel = event => { event.preventDefault(); close() }
-    show('plugins')
+    show(appUpdate.state().found ? 'general' : 'plugins')
     header.tabIndex = -1
     header.autofocus = true
     document.body.append(dialog)

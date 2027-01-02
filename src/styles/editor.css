@@ -763,6 +763,7 @@ body {
 }
 
 .plugin-settings-button {
+  position: relative;
   display: grid;
   place-items: center;
   color: inherit;
@@ -773,6 +774,7 @@ body {
   border-radius: 5px;
   cursor: pointer;
 }
+.plugin-settings-button .news-unread { position: absolute; top: 2px; right: 2px; }
 .plugin-settings-button:hover { background: var(--ob-bg-hover); color: var(--ob-text); }
 
 .statusbar span:first-child {

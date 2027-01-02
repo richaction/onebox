@@ -45,7 +45,7 @@ import type { EditorHandle } from './core/editor'
 import { endOfDocument, insertAttachmentBlocks } from './core/blockCommands'
 import { closeEmptyContinuation, documentWithoutEmptyContinuation, releaseDocumentFocus } from './core/editorCaret'
 import { developmentServerReady } from './core/developmentReload'
-import { reloadForLanguage, takeLanguageSession, type EditorPosition } from './core/languageReload'
+import { leaveForRestart, reloadForLanguage, takeLanguageSession, type EditorPosition } from './core/languageReload'
 import { developmentSession, type DevelopmentSnapshot } from './core/developmentSession'
 import { connectDevelopment, sendDevelopment } from './core/developmentBridge'
 import { EditorState, Selection, TextSelection } from '@tiptap/pm/state'
@@ -70,6 +70,7 @@ import FileName, { splitName, type TitleEdit } from './ui/FileName'
 import { autoCleanAssets, scheduleAssetMaintenance } from './io/assetMaintenance'
 import WorkspaceSidebar, { type WorkspaceSelection } from './ui/WorkspaceSidebar'
 import WorkspaceSelectionPreview from './ui/WorkspaceSelectionPreview'
+import { appUpdate } from './io/appUpdate'
 import WorkspaceResizeHandle, { initialWorkspaceWidth, narrowestWorkspace, widestWorkspace } from './ui/WorkspaceResizeHandle'
 import PanelDivider from './ui/PanelDivider'
 
@@ -2305,10 +2306,8 @@ export default function App() {
     }
   }
 
-  const applyLanguage = async () => {
-    if (import.meta.env.DEV && !await developmentServerReady()) {
-      throw new Error(t('The development server is offline. Reconnect and try again.'))
-    }
+  /** Fails while something is going on that a new start would break off. */
+  const settled = async () => {
     const { videoExportInProgress } = await import('./core/videoExport')
     if (videoExportInProgress()) throw new Error(t('Wait for the current file operation to finish'))
     if (researchBusy() || document.querySelector('.ai-send-stop, .video-job[data-state="busy"]')) {
@@ -2318,15 +2317,32 @@ export default function App() {
       throw new Error(t('Wait for the current file operation to finish'))
     }
     if (!await saveTitle()) throw new Error(t('Could not save the file name. The window is still open.'))
+  }
+  const applyLanguage = async () => {
+    if (import.meta.env.DEV && !await developmentServerReady()) {
+      throw new Error(t('The development server is offline. Reconnect and try again.'))
+    }
+    await settled()
     await reloadForLanguage(
       () => runFileAction(flush, 'Could not save'),
       () => ({ ...editorPosition(), preview: preview() }),
     )
   }
+  /** Saves everything before a new version is started, which opens the same note again. */
+  const leaveForUpdate = async () => {
+    if (aiWorking().length) throw new Error(t('Finish the current AI task or media import before reloading.'))
+    await settled()
+    const file = path()
+    await leaveForRestart(
+      () => runFileAction(flush, 'Could not save'),
+      () => ({ ...editorPosition(), path: file && folderFor(file) ? file : null }),
+    )
+  }
 
+  const [newVersion, setNewVersion] = createSignal<string>()
   const openSettings = () => {
     if (!document.querySelector('dialog[open]')) {
-      void import('./ui/settings').then(m => m.openSettings(applyLanguage))
+      void import('./ui/settings').then(m => m.openSettings(applyLanguage, leaveForUpdate))
     }
   }
 
@@ -2458,6 +2474,8 @@ export default function App() {
     const preload = desktop ? setTimeout(() => void loadResearch().catch(() => {}), 3000) : undefined
     const settingsMenu = mac ? listen('onebox-settings', openSettings).catch(() => undefined) : undefined
     window.addEventListener('keydown', onKeydown)
+    const stopUpdates = appUpdate.start()
+    const stopUpdateNews = appUpdate.listen(state => setNewVersion(state.found?.version))
     const onWindowFocus = () => {
       if (!loading()) handle?.refreshImages()
       scheduleDiskCheck(0)
@@ -2504,6 +2522,8 @@ export default function App() {
     })
     return () => {
       stopMaintenance()
+      stopUpdates()
+      stopUpdateNews()
       clearTimeout(preload)
       void settingsMenu?.then(unlisten => unlisten?.())
       window.removeEventListener('keydown', onKeydown)
@@ -2934,7 +2954,8 @@ export default function App() {
           <span class="document-word-count" title={t('Counts individual Chinese characters and English words')}>{wordCount().read().toLocaleString(locale)} {t('words')}</span>
         </Show>
         <Show when={desktop}>
-          <button type="button" class="plugin-settings-button" aria-label={t('Settings')} title={t('Settings')} onClick={openSettings}>
+          <button type="button" class="plugin-settings-button" aria-label={newVersion() ? t('Settings. Version {0} is available.', newVersion()!) : t('Settings')} title={newVersion() ? t('Version {0} is available.', newVersion()!) : t('Settings')} onClick={openSettings}>
+            <Show when={newVersion()}><span class="news-unread" /></Show>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3.4"/>
               <path d="M9.8 2h4.4l.7 2.5 2.1 1.2 2.5-.6 2.2 3.8-1.8 1.9v2.4l1.8 1.9-2.2 3.8-2.5-.6-2.1 1.2-.7 2.5H9.8l-.7-2.5L7 18.3l-2.5.6-2.2-3.8 1.8-1.9v-2.4L2.3 8.9l2.2-3.8 2.5.6 2.1-1.2Z"/>
