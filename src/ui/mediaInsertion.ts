@@ -430,17 +430,6 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
           }
           preview.clear()
           const reason = document.createElement('span')
-          const site = signInSite(detail)
-          if (site) {
-            reason.textContent = signInReason(site)
-            const access = document.createElement('button')
-            access.type = 'button'
-            access.className = 'video-cover-retry'
-            access.textContent = signInLabel(site)
-            access.onclick = () => void signIn(site).then(ok => { if (ok && active()) recognize(0) })
-            hint.replaceChildren(reason, access)
-            return
-          }
           const codes = [...new Set(detail.match(/HTTP \d{3}/gu))]
           // Say what to do when there is more to it than a failed request.
           reason.textContent = detail && !codes.length && detail.length < 80 ? detail : [message, ...codes].join(' · ')
@@ -488,21 +477,8 @@ export function mediaInsertion(kind: MediaKind, editor: Editor, documentPath: ()
       timer = setTimeout(async () => {
         if (id !== probe || current !== job || input.disabled) return
         if (!post) { void preview.load(link); return }
-        let access: Site | undefined
-        const info = await desktopAttachments.xPostPhotos(link).catch(error => { access = signInSite(error); return null })
+        const info = await desktopAttachments.xPostPhotos(link).catch(() => null)
         if (id !== probe || current !== job || input.disabled) return
-        if (access) {
-          const site = access
-          const reason = document.createElement('span')
-          reason.textContent = signInReason(site)
-          const open = document.createElement('button')
-          open.type = 'button'
-          open.className = 'video-cover-retry'
-          open.textContent = signInLabel(site)
-          open.onclick = () => void signIn(site).then(ok => { if (ok && id === probe && current === job) recognize(0) })
-          hint.replaceChildren(reason, open)
-          return
-        }
         confirm.disabled = false
         hint.textContent = defaultHint
         if (info?.thumbnail) {

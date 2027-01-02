@@ -215,7 +215,7 @@ export default function SourceSearch(props: {
       const successful = submittedSites.filter(site => !snapshot.issues.some(issue => issue.site === site))
       if (successful.length) void fillMissing(successful, snapshot.rows)
     }
-    if (snapshot.issues.some(issue => issue.kind === 'login')) props.onActivity?.('login')
+    if (snapshot.issues.some(issue => issue.kind === 'login' && issue.site === 'zhihu')) props.onActivity?.('login')
     else if (snapshot.issues.length || count !== snapshot.rows.length) props.onActivity?.('failed')
     else props.onActivity?.(count ? 'ready' : 'summary')
   }
@@ -591,7 +591,7 @@ export default function SourceSearch(props: {
     session.retry(site)
   }
   const signIn = async (site: SearchItem['site']) => {
-    if (site === 'official') return
+    if (site !== 'zhihu') return
     const current = session
     if (await connect(site, submitted) && !disposed && session === current) retry(site)
   }
@@ -1003,10 +1003,10 @@ export default function SourceSearch(props: {
                 issue.kind === 'account' ? t('Sign in with ChatGPT in the AI sidebar first') : t('Could not read results.')}</span>
               <button onClick={() => retry(issue.site)}>{t('Retry')}</button>
             </>}>
-              <Show when={!items().length && issue.site === 'x'}>
+              <Show when={issue.site === 'x'} fallback={<button onClick={() => void signIn(issue.site)}>{t('Sign in on {0}', label(issue.site))}</button>}>
                 <small>{t('X may restrict accounts for automated access. You can paste a public post link without signing in.')}</small>
+                <button onClick={() => retry(issue.site)}>{t('Retry')}</button>
               </Show>
-              <button onClick={() => void signIn(issue.site)}>{t('Sign in on {0}', label(issue.site))}</button>
             </Show>
           </div>
         }</For>
@@ -1112,13 +1112,13 @@ export default function SourceSearch(props: {
                 <Show when={!reading() && item.truncated}>
                   <Show when={!localOnly()} fallback={<button onClick={() => void read(active())}>{t('Load full text online')}</button>}>
                     <div class="source-read-issue" role="status">
-                      <Show when={readFailures.get(item) === 'login'} fallback={<>
+                      <Show when={item.site === 'zhihu' && readFailures.get(item) === 'login'} fallback={<>
                         {readFailures.get(item) === 'paid' ? t('Zhihu requires a subscription or purchase to read more.')
                           : readFailures.get(item) === 'timeout' ? t('Full text timed out. Showing the preview.') : t('Full text unavailable. Showing the preview.')}
                         <button onClick={() => void read(active())}>{t('Retry')}</button>
                       </>}>
                         <button onClick={async () => {
-                          if (item.site !== 'official' && await connect(item.site, submitted) && !disposed && item === detail()) void read(active())
+                          if (item.site === 'zhihu' && await connect(item.site, submitted) && !disposed && item === detail()) void read(active())
                         }}>{t('Sign in on {0}', label(item.site))}</button>
                       </Show>
                       <button onClick={() => setOriginal(item.href)}>{t('Original source')}</button>

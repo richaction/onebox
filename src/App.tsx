@@ -123,7 +123,8 @@ export default function App() {
   const desktop = isTauri()
   const news = desktop && dailyNews.enabled ? createDailyNews() : undefined
   const xBriefs = news ? createXBriefs(news.session) : undefined
-  const reader = desktop ? createReader(news?.session ?? createAiSession()) : undefined
+  const aiSession = desktop ? news?.session ?? createAiSession() : undefined
+  const reader = aiSession ? createReader(aiSession) : undefined
   const newsUnread = () => news?.unread() || xBriefs?.unread()
   const mac = desktop && /Mac OS X/u.test(navigator.userAgent)
   const canCopyImage = desktop || (typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write)
@@ -2706,7 +2707,7 @@ export default function App() {
       selectionReset={selectionReset()} onSelectionReady={setWorkspaceSelection}
       onOpen={openWorkspaceEntry} onOpenFile={openFile} onOpenWorkspace={() => void openWorkspace()}
       onSearch={desktop ? openNoteSearch : undefined} onNewNote={desktop ? () => void newQuickNote() : undefined} onSeal={desktop ? entry => void sealNote(entry) : undefined} onLock={vaultOpen() ? () => void lockVault() : undefined} gallery={shownAsGallery}
-      canSummarize={workspaceIdle} updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
+      aiSession={aiSession} canSummarize={workspaceIdle} updates={updates} aiWorking={file => aiWorking().includes(file) || updates.checking(file)}
       onUpdateFolder={updateFolder}
       onRevealLocation={revealFile}
       onCreate={createWorkspaceEntry} onMove={moveWorkspaceEntry} onTrash={trashWorkspaceEntry} onRename={renameEntry} onRenameRoot={renameRoot}

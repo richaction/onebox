@@ -6,7 +6,6 @@ import type { FeedFound, FeedOffer, Reader } from '../io/reader'
 import { tauriFileSystem } from '../io/tauri'
 import { heading, showFeedPreview } from './FeedPreview'
 import { ago, Glyph, Icon, number } from './readerParts'
-import { SignInPrompt, signInSite } from './SiteLogin'
 
 const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
 const groups: { title: string; feeds: readonly { title: string; url: string }[] }[] = [
@@ -158,7 +157,6 @@ export default function AddFeed(props: { reader: Reader; stay: () => void; done:
   const [offers, setOffers] = createSignal<FeedOffer[]>()
   const [busy, setBusy] = createSignal(false)
   const [issue, setIssue] = createSignal('')
-  const [login, setLogin] = createSignal('')
   const [typed, setTyped] = createSignal('')
   const [server, setServer] = createSignal(false)
   const kind = createMemo(() => recognize(typed()))
@@ -171,7 +169,6 @@ export default function AddFeed(props: { reader: Reader; stay: () => void; done:
     setBusy(false)
     setOffers(undefined)
     setIssue('')
-    setLogin('')
   }
   async function search(text: string) {
     const query = text.trim()
@@ -188,7 +185,6 @@ export default function AddFeed(props: { reader: Reader; stay: () => void; done:
           return
         } catch (error) {
           if (now !== turn) return
-          if (signInSite(message(error))) { setLogin(query); return }
           // A name can look like an address, as `node.js` does.
           const names = address.kind === 'web' && !/:\/\/|\//.test(query) ? await reader.search(query).catch(() => []) : []
           if (now !== turn) return
@@ -209,12 +205,11 @@ export default function AddFeed(props: { reader: Reader; stay: () => void; done:
     <h2>{t('Add a subscription')}</h2>
     <form onSubmit={event => { event.preventDefault(); void search(field.value) }}>
       <input ref={field} type="text" spellcheck={false} autocomplete="off" autocapitalize="off" placeholder={t('A name, an address, @account or rsshub://…')} aria-label={t('Name or address')}
-        onInput={event => { setTyped(event.currentTarget.value); setIssue(''); setLogin(''); if (!event.currentTarget.value) clear() }} />
+        onInput={event => { setTyped(event.currentTarget.value); setIssue(''); if (!event.currentTarget.value) clear() }} />
       <button type="submit" class="ob-button ob-button-primary" disabled={busy()}>{busy() ? t('Looking it up…') : t('Search')}</button>
       <button type="button" class="ob-button" onClick={() => props.done()}>{t('Close')}</button>
     </form>
     <Show when={kind()} fallback={<p class="reader-kind">{t('Names are looked up at Feedly and in the list of RSSHub.')}</p>}>{found => <p class="reader-kind"><b data-kind={found().kind}>{kinds[found().kind]}</b> {found().name}</p>}</Show>
-    <Show when={login()}><SignInPrompt site="x" reason={t('X shows the author of this address only after signing in.')} onDone={() => void search(login())} /></Show>
     <Show when={issue()}><p role="alert" class="daily-info">{issue()}</p></Show>
     <Show when={offers()} fallback={<Show when={!busy()}>
       <h3>{t('Suggestions')}</h3>

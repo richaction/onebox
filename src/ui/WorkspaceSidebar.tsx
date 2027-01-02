@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show, createStore, reconcile, untrack } from 'solid-js'
 import { NameField, onInlineNameBlur } from './FileName'
 import { showAssets } from '../io/assetMaintenance'
+import { automaticAi, type AiSession } from '../io/aiSession'
 import { watchNoteSummaries, type NoteDescription } from '../io/noteSummaries'
 import WorkspaceEntryIcon from './WorkspaceEntryIcon'
 import GalleryStrip from './GalleryStrip'
@@ -104,6 +105,7 @@ export default function WorkspaceSidebar(props: {
   gallery?: (entry: WorkspaceEntry) => boolean
   /** Whether the AI is at work on a note, also while another one is open. */
   aiWorking?: (path: string) => boolean
+  aiSession?: AiSession
   canSummarize?: () => boolean
   onOpenFile: (folder?: string) => Promise<string | undefined>
   onUpdateFolder?: (removePath?: string) => Promise<void>
@@ -521,11 +523,11 @@ export default function WorkspaceSidebar(props: {
   // Selecting a different file can recreate the expanded-folder set. Keep an
   // in-flight summary batch when the actual list and revision haven't changed.
   createEffect(() => props.visible && !props.restoring && summaryPaths().size
-    ? JSON.stringify([props.revision, summaryRevision(), [...summaryPaths()]]) : '', key => {
+    ? JSON.stringify([props.revision, summaryRevision(), props.aiSession?.automatic() ?? automaticAi(), [...summaryPaths()]]) : '', key => {
     if (!key) return
     const paths = [...untrack(summaryPaths)]
     return watchNoteSummaries(paths, owner, () => !moving() && !pasting() && (props.canSummarize?.() ?? true),
-      setDescriptions, { previous: untrack(descriptions), updating: setUpdatingSummaries })
+      setDescriptions, { session: props.aiSession, previous: untrack(descriptions), updating: setUpdatingSummaries })
   })
   const summaryTitle = (path: string) => {
     const row = descriptions().get(path)

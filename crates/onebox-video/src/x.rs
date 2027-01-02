@@ -58,43 +58,6 @@ pub(super) fn post<'a>(
 /// Posts may carry more than four media items now; links number them from 1.
 pub(super) const MAX_MEDIA: usize = 20;
 
-// A post read in the reader's own session. The preview, the picker and the
-// download that follow use it instead of opening the page again.
-struct Supplied {
-    id: String,
-    created: Instant,
-    post: Value,
-}
-
-static SUPPLIED: Mutex<Option<Supplied>> = Mutex::new(None);
-
-fn supplied(id: &str) -> Option<Value> {
-    let slot = SUPPLIED.lock().ok()?;
-    let entry = slot.as_ref()?;
-    (entry.id == id && entry.created.elapsed() < Duration::from_secs(300)).then(|| entry.post.clone())
-}
-
-pub(super) fn supply(id: &str, post: Value) -> Result<(), String> {
-    if post["id_str"].as_str() != Some(id) {
-        return Err("无法读取这条公开 X 帖子".into());
-    }
-    if let Ok(mut slot) = SUPPLIED.lock() {
-        *slot = Some(Supplied { id: id.to_owned(), created: Instant::now(), post });
-    }
-    Ok(())
-}
-
-pub(super) fn is_supplied(id: &str) -> bool {
-    supplied(id).is_some()
-}
-
-/// Media addresses expire, so a failed use must not be repeated from memory.
-pub(super) fn forget(id: &str) {
-    if let Ok(mut slot) = SUPPLIED.lock() {
-        if slot.as_ref().is_some_and(|entry| entry.id == id) { *slot = None }
-    }
-}
-
 pub(super) fn lookup(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
     let post = fxtwitter::fetch_post(id, file, task)
         .and_then(|value| fxtwitter::normalize(&value, id).ok_or_else(|| "无法读取这条公开 X 帖子".into()));
@@ -113,10 +76,25 @@ pub(super) fn resolve<T>(
     if task.cancelled() {
         return Err("已取消".into());
     }
-    if let Some(post) = supplied(id) {
-        return extract(&post);
+    let public = lookup(id, file, task).and_then(|post| extract(&post));
+    with_fallback(id, task, public, extract)
+}
+
+// Never cache a session result. A simultaneous public preview must stay public.
+fn with_fallback<T>(
+    id: &str,
+    task: &dyn Task,
+    public: Result<T, String>,
+    extract: impl Fn(&Value) -> Result<T, String>,
+) -> Result<T, String> {
+    if task.cancelled() { return Err("已取消".into()) }
+    let Err(error) = public else { return public };
+    let fallback = task.x_fallback(id)?;
+    if task.cancelled() { return Err("已取消".into()) }
+    match fallback {
+        Some(post) if post["id_str"].as_str() == Some(id) => extract(&post),
+        _ => Err(error),
     }
-    extract(&lookup(id, file, task)?)
 }
 
 fn cdn_url(value: &Value, host: &str) -> Option<Url> {
@@ -358,19 +336,31 @@ mod tests {
         let post = |id: &str, url: &str| json!({"id_str": id, "text": "作品 https://t.co/a", "mediaDetails": [
             {"type": "video", "media_url_https": "https://pbs.twimg.com/cover.jpg",
                 "video_info": {"variants": [{"content_type": "video/mp4", "bitrate": 9, "url": url}]}}]});
-        let mut file = tempfile::tempfile().unwrap();
-        assert!(supply("978", post("977", "https://video.twimg.com/a.mp4")).is_err());
-        supply("977", post("977", "https://video.twimg.com/a.mp4")).unwrap();
-        let source = resolve("977", &mut file, &Probe(false), |post| video(post, Some(1))).unwrap();
+        struct Download(Value);
+        impl Task for Download {
+            fn cancelled(&self) -> bool { false }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+            fn x_fallback(&self, _: &str) -> Result<Option<Value>, String> { Ok(Some(self.0.clone())) }
+        }
+        let download = Download(post("977", "https://video.twimg.com/a.mp4"));
+        let resolve = |id: &str, task: &dyn Task| with_fallback(id, task, Err("public miss".into()), |post| video(post, Some(1)));
+        let source = resolve("977", &download).unwrap();
         assert_eq!((source.media.path(), source.title.as_str()), ("/a.mp4", "作品"));
-        assert!(supplied("978").is_none());
-        supply("977", post("977", "https://other.invalid/a.mp4")).unwrap();
-        assert!(resolve("977", &mut file, &Probe(false), |post| video(post, None)).is_err());
-        assert!(resolve("977", &mut file, &Probe(true), |post| video(post, None)).is_err());
-        forget("978");
-        assert!(is_supplied("977"));
-        forget("977");
-        assert!(!is_supplied("977"));
+        assert!(resolve("978", &download).is_err());
+        assert!(resolve("977", &Download(post("977", "https://other.invalid/a.mp4"))).is_err());
+        assert!(matches!(resolve("977", &Probe(false)), Err(e) if e == "public miss"));
+    }
+
+    #[test]
+    fn a_public_hit_or_cancellation_never_consults_the_session() {
+        struct Guard(bool);
+        impl Task for Guard {
+            fn cancelled(&self) -> bool { self.0 }
+            fn progress(&self, _: u64, _: Option<u64>) {}
+            fn x_fallback(&self, _: &str) -> Result<Option<Value>, String> { panic!("unexpected session read") }
+        }
+        assert_eq!(with_fallback("1", &Guard(false), Ok(42), |_| unreachable!()), Ok(42));
+        assert_eq!(with_fallback("1", &Guard(true), Err::<(), _>("miss".into()), |_| unreachable!()), Err("已取消".into()));
     }
 
     #[test]

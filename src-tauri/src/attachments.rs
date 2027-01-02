@@ -1248,6 +1248,8 @@ pub(crate) struct DownloadProgress {
 }
 
 struct DownloadTask {
+    app: AppHandle,
+    link: String,
     network: std::sync::OnceLock<crate::ai_network::Network>,
     cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     updates: tauri::ipc::Channel<DownloadProgress>,
@@ -1280,6 +1282,9 @@ impl DownloadTask {
 }
 
 impl onebox_video::Task for DownloadTask {
+    fn x_fallback(&self, id: &str) -> Result<Option<serde_json::Value>, String> {
+        download_x_fallback(&self.app, &self.link, id, false, &self.cancelled)
+    }
     fn parts(&self) -> Option<&Path> {
         self.parts.as_deref()
     }
@@ -1430,14 +1435,14 @@ pub(crate) async fn download_video(
     id: String,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<VideoAttachment, String> {
-    let session = app.clone();
     download_media(
         app,
+        text,
         document,
         id,
         updates,
         move |document, scratch, task| {
-            let media = with_x_session(&session, &text, task, || onebox_video::download_sized(&text, side, scratch, task))?;
+            let media = onebox_video::download_sized(&task.link, side, scratch, task)?;
             let joined = match &media.audio {
                 Some(audio) => {
                     let path = scratch.join("joined.mp4");
@@ -1487,16 +1492,16 @@ pub(crate) async fn download_images(
     references: ImageReferences,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<Vec<Attachment>, String> {
-    let scoped_app = app.clone();
     download_media(
         app,
+        text,
         document,
         id,
         updates,
         move |document, scratch, task| {
-            let images = with_x_session(&scoped_app, &text, task, || onebox_video::images::download(&text, scratch, task))?;
+            let images = onebox_video::images::download(&task.link, scratch, task)?;
             let base = task.destination(document)?;
-            let mut budget = ImageBudget::load(&scoped_app, &base, references);
+            let mut budget = ImageBudget::load(&task.app, &base, references);
             let staged = images
                 .into_iter()
                 .map(|image| stage_attachment(&base, image.file, &image.name, Some(&mut budget)))
@@ -1522,133 +1527,47 @@ impl onebox_video::Task for MediaProbe {
 }
 
 #[tauri::command]
-pub(crate) async fn public_x_post(app: AppHandle, link: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn public_x_post(link: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
         let task = MediaProbe::default();
-        with_x_session(&app, &link, &task, || onebox_video::public_x_post(&link, &task))
+        onebox_video::public_x_post(&link, &task)
     })
         .await.map_err(|e| e.to_string())?
 }
 
-/// Who wrote a post on X. FxTwitter is asked first. Only with `session`, and only if FxTwitter
-/// does not know, the post is opened in the reader's own session.
+/// Subscriptions can look up public posts only.
 #[tauri::command]
-pub(crate) async fn x_author(app: AppHandle, id: String, article: bool, session: bool) -> Result<String, String> {
-    // The number becomes part of an address.
+pub(crate) async fn x_author(id: String) -> Result<String, String> {
     let number: u64 = id.parse().map_err(|_| "x-author")?;
-    if article {
-        return crate::browser::x_article_author(&app, number).await;
-    }
     tokio::task::spawn_blocking(move || {
-        let id = number.to_string();
-        let post = if session {
-            let public = { let id = id.clone(); move |lookup: &Lookup| onebox_video::x_lookup(&id, lookup) };
-            find_x(&app, &format!("https://x.com/i/status/{id}"), &id, false, &MediaProbe::default(), public, Ok)?
-        } else {
-            onebox_video::x_lookup(&id, &MediaProbe::default())?
-        };
+        let post = onebox_video::x_lookup(&number.to_string(), &MediaProbe::default())?;
         post["user"]["screen_name"].as_str().filter(|name| *name != "i" && !name.is_empty()).map(str::to_owned).ok_or_else(|| "x-author".into())
     })
         .await.map_err(|e| e.to_string())?
 }
 
-struct Lookup {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    probe: MediaProbe,
-}
-
-impl onebox_video::Task for Lookup {
-    fn x_proxy(&self) -> Option<(&str, &str)> {
-        self.probe.x_proxy()
-    }
-    fn cancelled(&self) -> bool {
-        self.stop.load(std::sync::atomic::Ordering::Relaxed)
-    }
-    fn progress(&self, _: u64, _: Option<u64>) {}
-}
-
-/// A public post answers in a fraction of this. One that X hides from signed-out
-/// visitors, such as a sensitive one, takes FxTwitter several seconds to refuse.
-const PUBLIC_HEAD_START: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Ask FxTwitter first. If it has no quick answer, also open that one post in the
-/// reader's own session, and take whichever finds it.
-fn find_x<T: Send + 'static>(app: &AppHandle, link: &str, id: &str, article: bool, task: &dyn onebox_video::Task,
-    public: impl FnOnce(&Lookup) -> Result<T, String> + Send + 'static,
-    session: impl FnOnce(serde_json::Value) -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    use std::sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Arc};
-    use std::time::{Duration, Instant};
-    let stop = Arc::new(AtomicBool::new(false));
-    let missed = Arc::new(AtomicBool::new(false));
-    let (send, results) = mpsc::channel();
-    {
-        let (send, missed) = (send.clone(), missed.clone());
-        let lookup = Lookup { stop: stop.clone(), probe: MediaProbe::default() };
-        std::thread::spawn(move || {
-            let result = public(&lookup);
-            missed.store(result.is_err(), Relaxed);
-            let _ = send.send((false, result.map(Some)));
-        });
-    }
-    {
-        let (app, page, stop) = (app.clone(), onebox_video::x_post_page(link, id), stop.clone());
-        tauri::async_runtime::spawn(async move {
-            let started = Instant::now();
-            while started.elapsed() < PUBLIC_HEAD_START && !missed.load(Relaxed) && !stop.load(Relaxed) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            if !stop.load(Relaxed) {
-                let post = crate::browser::x_post(&app, &page, article, &stop).await;
-                let _ = send.send((true, post.and_then(|post| post.map(session).transpose())));
-            }
-        });
-    }
-    let (mut public_error, mut session_error) = (None, None);
-    let mut patience = None;
-    let found = loop {
-        if task.cancelled() { break Err("已取消".into()) }
-        match results.recv_timeout(Duration::from_millis(50)) {
-            Ok((_, Ok(Some(found)))) => break Ok(found),
-            Ok((false, result)) => public_error = result.err(),
-            Ok((true, result)) => {
-                session_error = result.err();
-                // FxTwitter may still know a post that this account cannot open.
-                patience = Some(Instant::now() + Duration::from_secs(4));
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) if patience.is_none_or(|end| Instant::now() < end) => {}
-            Err(_) => break Err(session_error.or(public_error).unwrap_or_else(|| "无法读取这条公开 X 帖子".into())),
-        }
-    };
-    stop.store(true, Relaxed);
-    found
-}
-
-/// Runs an operation on a link, reading the post first when it is one on X.
-pub(crate) fn with_x_session<T>(app: &AppHandle, link: &str, task: &dyn onebox_video::Task,
-    run: impl Fn() -> Result<T, String>) -> Result<T, String> {
-    let Some(id) = onebox_video::x_post_id(link) else { return run() };
-    if !onebox_video::x_post_supplied(&id) {
-        let public = { let id = id.clone(); move |lookup: &Lookup| onebox_video::x_lookup(&id, lookup) };
-        onebox_video::supply_x_post(&id, find_x(app, link, &id, false, task, public, Ok)?)?;
-    }
-    // Reading the post again does not help when its media server cannot be reached.
-    run().inspect_err(|error| if !onebox_video::unreachable(error) { onebox_video::forget_x_post(&id) })
+// Called on a download worker only after FxTwitter failed to supply the requested content.
+pub(crate) fn download_x_fallback(
+    app: &AppHandle, link: &str, id: &str, article: bool, cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Option<serde_json::Value>, String> {
+    let page = onebox_video::x_post_page(link, id);
+    tokio::runtime::Handle::current().block_on(crate::browser::x_post(app, &page, article, cancelled))
 }
 
 #[tauri::command]
-pub(crate) async fn x_playback(app: AppHandle, link: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn x_playback(link: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
         let task = MediaProbe::default();
-        with_x_session(&app, &link, &task, || onebox_video::x_playback(&link, &task))
+        onebox_video::x_playback(&link, &task)
     })
         .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub(crate) async fn video_cover(app: AppHandle, text: String) -> Result<Option<String>, String> {
+pub(crate) async fn video_cover(text: String) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
         let task = MediaProbe::default();
-        with_x_session(&app, &text, &task, || onebox_video::video_cover(&text, &task))
+        onebox_video::video_cover(&text, &task)
     })
         .await
         .map_err(|e| e.to_string())?
@@ -1664,11 +1583,11 @@ pub(crate) async fn video_choices(text: String) -> Result<serde_json::Value, Str
 
 /// Counts the photos of an X post so the picker can offer "this one" or "all of them".
 #[tauri::command]
-pub(crate) async fn x_post_photos(app: AppHandle, text: String) -> Result<Option<serde_json::Value>, String> {
+pub(crate) async fn x_post_photos(text: String) -> Result<Option<serde_json::Value>, String> {
     tokio::task::spawn_blocking(move || {
         let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
         let task = MediaProbe::default();
-        let info = with_x_session(&app, &text, &task, || onebox_video::images::post_photo_count(&text, scratch.path(), &task))?;
+        let info = onebox_video::images::post_photo_count(&text, scratch.path(), &task)?;
         Ok(info.map(|p| serde_json::json!({"total": p.total, "selected": p.selected, "thumbnail": p.thumbnail, "initialIndex": p.initial_index})))
     })
     .await
@@ -1686,24 +1605,25 @@ pub(crate) async fn download_x_article(
     references: ImageReferences,
     updates: tauri::ipc::Channel<DownloadProgress>,
 ) -> Result<serde_json::Value, String> {
-    let scoped_app = app.clone();
     download_media(
         app,
+        text,
         document,
         id,
         updates,
         move |document, scratch, task| {
-            let id = onebox_video::article::post_id(&text)?;
-            let (public, session) = (text.clone(), text.clone());
-            let source = find_x(&scoped_app, &text, &id, true, task,
-                move |lookup| onebox_video::article::public_source(&public, lookup),
-                move |post| onebox_video::article::session_source(&session, &post),
-            ).map_err(|error| if error.trim_start_matches("X ") == "未返回文章正文" {
+            let text = &task.link;
+            let id = onebox_video::article::post_id(text)?;
+            let source = onebox_video::article::public_source(text, task).or_else(|error| {
+                if task.cancelled.load(std::sync::atomic::Ordering::Relaxed) { return Err("已取消".into()) }
+                let post = download_x_fallback(&task.app, text, &id, true, &task.cancelled)?.ok_or(error)?;
+                onebox_video::article::session_source(text, &post)
+            }).map_err(|error| if error.trim_start_matches("X ") == "未返回文章正文" {
                 "未能读取公开 X 文章或长帖，请检查链接或插入原始链接".into()
             } else { error })?;
-            let mut article = onebox_video::article::download(&text, source, scratch, task)?;
+            let mut article = onebox_video::article::download(text, source, scratch, task)?;
             let base = task.destination(document)?;
-            let mut budget = ImageBudget::load(&scoped_app, &base, references);
+            let mut budget = ImageBudget::load(&task.app, &base, references);
             let staged = std::mem::take(&mut article.images)
                 .into_iter()
                 .map(|image| stage_attachment(&base, image.file, &image.name, Some(&mut budget)))
@@ -1721,6 +1641,7 @@ pub(crate) async fn download_x_article(
 
 async fn download_media<T: Send + 'static>(
     app: AppHandle,
+    link: String,
     document: String,
     id: String,
     updates: tauri::ipc::Channel<DownloadProgress>,
@@ -1738,8 +1659,11 @@ async fn download_media<T: Send + 'static>(
         active.insert(id.clone(), cancelled.clone());
     }
     let parts = unfinished(&app);
+    let worker = app.clone();
     let result = tokio::task::spawn_blocking(move || {
         let task = DownloadTask {
+            app: worker,
+            link,
             parts,
             cancelled,
             updates,

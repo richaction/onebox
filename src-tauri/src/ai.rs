@@ -339,6 +339,9 @@ async fn with_client(
 
 #[tauri::command]
 pub async fn ai_account(app: AppHandle) -> Reply {
+    // The isolated Codex home is created at first use. Checking a fresh installation
+    // for scheduled work should not start an app server just to find no account.
+    if !codex_home(&app)?.exists() { return Ok(Value::Null) }
     with_client(app, Client::account).await
 }
 
@@ -506,6 +509,8 @@ pub async fn ai_start_turn(
         return Err("请选择该模型支持的速度。".into());
     }
     with_client(app, move |client| {
+        // A chat can outlive its login, including between thread/start and turn/start.
+        if client.account()?.is_null() { return Err("请先使用 ChatGPT 登录。".into()); }
         let result = client.call("turn/start", json!({
             "threadId": thread_id, "environments": [], "model": model, "effort": effort,
             // Only this turn: a model's tier id (e.g. "priority") is Fast; null keeps the thread's standard speed.

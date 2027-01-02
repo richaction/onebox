@@ -2,6 +2,7 @@ import { isPrivate, privacyRules } from '../core/aiPrivacy'
 import { isNote, isSealed } from '../core/sealedNote'
 import { locale } from '../i18n'
 import { ai } from './ai'
+import { automaticAi, type AiSession } from './aiSession'
 import { knowledge, type NotePreview } from './knowledge'
 import { preferredModel, structuredTurn } from './structuredTurn'
 
@@ -15,6 +16,7 @@ export function watchNoteSummaries(
   paths: string[], owner: (path: string) => string | undefined, ready: () => boolean,
   show: (rows: Map<string, NoteDescription>) => void,
   options: {
+    session?: AiSession
     previous?: Map<string, NoteDescription>
     updating?: (paths: Set<string>) => void
   } = {},
@@ -25,6 +27,7 @@ export function watchNoteSummaries(
   }
   const controller = new AbortController()
   const { signal } = controller
+  const enabled = () => !signal.aborted && (options.session?.automatic() ?? automaticAi())
   const pending: NotePreview[] = []
   const deferred = new Set<string>()
   const nextDay = () => new Date(Date.now()).setHours(24, 0, 0, 0)
@@ -63,11 +66,12 @@ export function watchNoteSummaries(
     show(new Map(descriptions))
   }
   const schedule = (delay: number) => {
-    if (signal.aborted || (!pending.length && !deferred.size)) return
+    if (!enabled() || (!pending.length && !deferred.size)) return
     const wait = pending.length ? delay : Math.max(delay, midnight - Date.now())
     timer = setTimeout(() => void generate(), wait)
   }
   const generate = async () => {
+    if (!enabled()) return
     const remaining = idle - (Date.now() - lastInput)
     if (remaining > 0) return schedule(remaining)
     if (!ready()) return schedule(idle)
@@ -79,10 +83,10 @@ export function watchNoteSummaries(
         midnight = nextDay()
         if (signal.aborted || !pending.length) return schedule(idle)
       }
-      if (!await ai.account()) return schedule(retry)
-      if (signal.aborted) return
+      if (!await (options.session ? options.session.check() : ai.account())) return schedule(retry)
+      if (!enabled()) return
       const model = await preferredModel('notesummaries')
-      if (signal.aborted) return
+      if (!enabled()) return
       if (!ready() || Date.now() - lastInput < idle) return schedule(idle)
       const count = Math.min(pending.length, 4)
       const batch = pending.slice(0, count).filter(row => allowed(row.path))
@@ -93,7 +97,7 @@ export function watchNoteSummaries(
         options.updating?.(new Set(batch.map(row => row.path)))
         const result = await structuredTurn<Result>('notesummaries', JSON.stringify({ language: locale, notes }),
           model, AbortSignal.any([signal, AbortSignal.timeout(90_000)]))
-        if (signal.aborted) return
+        if (!enabled()) return
         const updates = batch.flatMap(({ path, version }, id) => {
           const item = result.items.find(entry => entry.id === id)
           const text = Array.from(item?.summary?.trim() ?? '').slice(0, locale === 'zh-CN' ? 50 : 180).join('')
@@ -112,7 +116,8 @@ export function watchNoteSummaries(
       }
       pending.splice(0, count)
       schedule(delay)
-    } catch {
+    } catch (error) {
+      if (!signal.aborted) options.session?.report(error)
       // Stay on the local excerpt while signed out, offline or rate limited.
       schedule(retry)
     } finally {

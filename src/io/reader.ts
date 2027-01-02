@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, flush, onCleanup, onSettled, untrack } from 'solid-js'
 import { answersOf, arrived, cleanup, cleanupEvery, isQuestion, isTopic, withComments, dueSources, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, timelineOf, xAuthor, xId, type NewPost, type Post, type SourceRow, type Summary, type Comments } from '../core/reader'
 import { fromOpml, toOpml } from '../core/opml'
 import type { Timeline } from '../core/xBrief'
@@ -242,10 +242,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   }
 
   /** Scores the subscriptions once a week from their stored posts. Many share one request: accounts by the past week, feeds by a month, because they publish less often. */
-  async function scoreSources() {
+  async function scoreSources(signal: AbortSignal) {
     const at = Date.now()
     const due = untrack(sources).filter(row => row.checked && row.total && (at - (row.score?.at ?? 0) >= cleanupEvery || (!row.handle && row.score?.rules !== feedRules)))
-    if (!due.length || !await session.check() || disposed) return
+    if (!due.length || !await session.check() || signal.aborted) return
     const stored = (row: { id: string }) => readerStore.posts({ source: row.id, unread: false, limit: 60 })
     const accounts = await Promise.all(due.filter(row => row.handle).slice(0, 40).map(async row => ({ row, timeline: timelineOf(row, await stored(row)) })))
     const feeds = await Promise.all(due.filter(row => !row.handle).slice(0, feedsAtOnce).map(async row => {
@@ -253,24 +253,36 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const sample = await complete(sampleOf(posts, at - feedSpan))
       return { row, posts: posts.map(post => sample.find(read => read.id === post.id) ?? post), sample }
     }))
-    if (disposed) return
+    if (signal.aborted) return
     // Public posts only. Neither who subscribes to them nor what was read is sent.
     try {
       const asked = judgeInput(accounts.map(item => item.timeline), at, cleanupEvery / 86400000, Math.max(150, Math.min(280, Math.floor(24000 / (3 * Math.max(1, accounts.length))))))
       const judged = asked.length ? readJudgements(await structuredTurn('accounts', JSON.stringify({ accounts: asked.map(({ handle, followers, posts }, i) => ({ id: i + 1, handle: '@' + handle, followers, posts })) }),
-        await preferredModel(), AbortSignal.timeout(240000)), asked) : new Map()
+        await preferredModel(), AbortSignal.any([signal, AbortSignal.timeout(240000)])), asked) : new Map()
       for (const { row, timeline } of accounts) {
+        if (signal.aborted) return
         const { best: _, ...score } = scoreWeek(timeline, at, judged.get(timeline.handle.toLowerCase()))
         await readerStore.score(row.id, score)
       }
+      if (signal.aborted) return
       const shown = feeds.filter(feed => feed.sample.length)
       const rated = shown.length ? readJudgements(await structuredTurn('feeds', JSON.stringify({ feeds: feedInput(shown.map(({ row, posts, sample }) => ({ name: row.title || row.name, titles: posts.map(post => post.title), sample }))) }),
-        await preferredModel(), AbortSignal.timeout(240000)), shown.map(({ row }) => ({ handle: row.id }))) : new Map()
-      for (const { row, posts } of feeds) await readerStore.score(row.id, scoreFeed(timelineOf(row, posts), at, feedSpan, rated.get(row.id.toLowerCase())))
-    } catch (error) { session.report(error) }
-    await reload()
+        await preferredModel(), AbortSignal.any([signal, AbortSignal.timeout(240000)])), shown.map(({ row }) => ({ handle: row.id }))) : new Map()
+      for (const { row, posts } of feeds) {
+        if (signal.aborted) return
+        await readerStore.score(row.id, scoreFeed(timelineOf(row, posts), at, feedSpan, rated.get(row.id.toLowerCase())))
+      }
+    } catch (error) { if (!signal.aborted) session.report(error) }
+    if (!signal.aborted) await reload()
   }
   let scoredAt = 0
+  let scoring: AbortController | undefined
+  createEffect(session.automatic, enabled => {
+    if (!enabled) {
+      scoredAt = 0
+      scoring?.abort()
+    } else if (ready) void tick()
+  })
 
   async function tick() {
     if (running || disposed || !readerStore.enabled()) return
@@ -284,9 +296,10 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       const due = dueSources(untrack(sources), Date.now(), perTick)
       if (due.length) await lookAt(due.map(row => row.id))
       if (disposed) return
-      if (Date.now() - scoredAt >= 3600000) {
+      if (session.automatic() && Date.now() - scoredAt >= 3600000) {
         scoredAt = Date.now()
-        await scoreSources()
+        scoring = new AbortController()
+        try { await scoreSources(scoring.signal) } finally { scoring = undefined }
       }
     } finally { running = false }
   }
@@ -295,7 +308,7 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
   async function summarize(posts: readonly Post[]) {
     const open = posts.filter(post => !post.summary && !untrack(summarizing).has(post.id)).slice(0, batch)
     if (!open.length) return
-    if (!await session.check()) return 'signedOut' as const
+    if (!await session.check()) return session.state() === 'signedOut' || session.state() === 'expired' ? 'signedOut' as const : 'failed' as const
     const ids = new Set(open.map(post => post.id))
     setSummarizing(old => new Set([...old, ...ids]))
     flush()
@@ -328,14 +341,18 @@ export function createReader(session: ReturnType<typeof createAiSession>) {
       window.removeEventListener('focus', run)
     }
   })
-  onCleanup(() => { disposed = true })
+  onCleanup(() => { disposed = true; scoring?.abort() })
 
   /** An X account, the author of a post or article on X, or the feed behind an address, with the latest posts. */
   async function lookUp(address: string): Promise<FeedFound> {
     const author = xAuthor(address)
     let handle = author?.handle
     // The name in the address can be an old one, so the post itself is asked. It is good enough when nobody knows the post.
-    if (author?.post) handle = await xSource.author({ ...author.post, session: !handle }).catch(error => { if (handle) return handle; throw error })
+    if (author?.post) {
+      // /i/article carries an article ID, not a public status ID.
+      if (!author.post.article) handle = await xSource.author(author.post.id).catch(() => handle)
+      if (!handle) throw new Error('x-author')
+    }
     if (handle) {
       // Posts come from FxTwitter, without an account.
       const timeline: Timeline = JSON.parse(await xSource.timeline(handle))

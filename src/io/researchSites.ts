@@ -130,7 +130,7 @@ export async function collectSite(site: Site, queries: string[], excluded: Set<s
       const result = raw && JSON.parse(raw)
       if (result?.status === 'login') {
         const paused = Date.now()
-        if (prompted || !await connect(site, query, signal)) { coverage.issue = 'login'; return }
+        if (site === 'x' || prompted || !await connect(site, query, signal)) { coverage.issue = 'login'; return }
         prompted = true
         signal.throwIfAborted()
         deadline += Date.now() - paused

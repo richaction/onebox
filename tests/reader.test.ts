@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flatQuestion, arrange, dueSources, excerpt, isTopic, moved, withComments, opening, recognize, weekly, feedInput, feedUrl, needsSummary, postsOf, readSummaries, sampleOf, sourcesOf, summaryInput, thin, xAuthor, type NewPost, type Post, type SourceRow } from '../src/core/reader'
 import type { Timeline } from '../src/core/xBrief'
 import { ai, type AiEvent } from '../src/io/ai'
-import { createAiSession } from '../src/io/aiSession'
+import { automaticAi, createAiSession, setAutomaticAi } from '../src/io/aiSession'
 import { createReader, readerSource, readerStore, type Reader } from '../src/io/reader'
 import { xSource } from '../src/io/xBrief'
 import ReaderPanel from '../src/ui/Reader'
@@ -21,7 +21,7 @@ const blog = 'https://blog.example/feed'
 
 let dispose: (() => void) | undefined
 beforeEach(() => { vi.spyOn(Date, 'now').mockReturnValue(now) })
-afterEach(() => { vi.unstubAllGlobals(); dispose?.(); dispose = undefined; vi.restoreAllMocks(); localStorage.clear(); document.body.replaceChildren() })
+afterEach(() => { vi.unstubAllGlobals(); dispose?.(); dispose = undefined; vi.restoreAllMocks(); setAutomaticAi(true); localStorage.clear(); document.body.replaceChildren() })
 
 it('keeps whole posts with their thread, and reads addresses as people paste them', () => {
   const text = '很长的原文。'.repeat(400)
@@ -172,9 +172,10 @@ function fakeStore() {
 const sure = () => afterUiEvent(() => document.querySelector<HTMLElement>('dialog.reader-ask .reader-leave')!.click())
 const quality: Record<string, number> = { '@strong': 95, '@weak': 5 }
 function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
-  let emit!: (event: AiEvent) => void
+  const listeners = new Set<(event: AiEvent) => void>()
+  const emit = (event: AiEvent) => { for (const receive of listeners) receive(event) }
   const store = fakeStore()
-  vi.spyOn(ai, 'events').mockImplementation(async handler => { emit = handler; return () => {} })
+  vi.spyOn(ai, 'events').mockImplementation(async handler => { listeners.add(handler); return () => { listeners.delete(handler) } })
   vi.spyOn(ai, 'account').mockResolvedValue((signedIn ? { email: 'user@example.org', plan: 'plus' } : null) as never)
   vi.spyOn(ai, 'models').mockResolvedValue([{ model: 'm', isDefault: true }] as never)
   let threads = 0
@@ -201,10 +202,9 @@ function mount(signedIn = true, widen?: (by: number) => Promise<void>) {
     if (url.includes('closed')) throw 'no text'
     return { text: 'The whole article. '.repeat(30), html: '<h2>Part</h2><p>' + 'The whole article. '.repeat(30) + '</p>' }
   })
-  const author = vi.spyOn(xSource, 'author').mockImplementation(async ({ id, session }) => {
+  const author = vi.spyOn(xSource, 'author').mockImplementation(async id => {
     if (id === '7') return 'Renamed'
     if (id === '8') return 'strong'
-    if (id === '9' && session) throw 'site-login:x'
     throw 'missing'
   })
   const host = document.body.appendChild(document.createElement('div'))
@@ -364,23 +364,24 @@ it('subscribes to the author of an article', async () => {
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   // The post knows the present name. Where nobody knows the post, the name in its address has to do.
   expect(await reader().subscribe('https://x.com/oldname/status/7')).toMatchObject({ id: 'x:renamed', added: true })
-  expect(author).toHaveBeenLastCalledWith({ id: '7', article: false, session: false })
+  expect(author).toHaveBeenLastCalledWith('7')
   expect(await reader().subscribe('https://x.com/quiet/article/1')).toMatchObject({ id: 'x:quiet', added: true })
   expect(await reader().subscribe('https://x.com/i/status/8')).toMatchObject({ id: 'x:strong', added: true })
-  expect(author).toHaveBeenLastCalledWith({ id: '8', article: false, session: true })
+  expect(author).toHaveBeenLastCalledWith('8')
   expect(await reader().subscribe('https://x.com/strong/status/8')).toMatchObject({ id: 'x:strong', added: false })
   expect(feed).not.toHaveBeenCalled()
   expect(reader().sources()).toHaveLength(3)
 })
 
-it('asks for a sign-in when only that can tell the author', async () => {
+it('asks for a handle instead of opening a private X session for subscriptions', async () => {
   const { host, author } = mount()
   await vi.waitFor(() => expect(host.querySelector('.reader-add form')).toBeTruthy())
   const form = host.querySelector<HTMLFormElement>('.reader-add form')!
   form.querySelector('input')!.value = 'https://x.com/i/article/9'
   afterUiEvent(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-  await vi.waitFor(() => expect(host.querySelector('.reader-add .sign-in-prompt')).toBeTruthy())
-  expect(author).toHaveBeenCalledWith({ id: '9', article: true, session: true })
+  await vi.waitFor(() => expect(host.querySelector('.reader-add [role="alert"]')?.textContent).toContain('@'))
+  expect(host.querySelector('.reader-add .sign-in-prompt')).toBeNull()
+  expect(author).not.toHaveBeenCalled()
 })
 
 it('works without ChatGPT', async () => {
@@ -392,6 +393,72 @@ it('works without ChatGPT', async () => {
   press('用 AI 总结')
   await vi.waitFor(() => expect(host.textContent).toContain('ChatGPT 登录'))
   expect(start).not.toHaveBeenCalled()
+})
+
+it('keeps feeds and manual summaries available with automatic AI off, then scores when enabled', async () => {
+  expect(automaticAi()).toBe(true)
+  setAutomaticAi(false)
+  const { reader, store, start } = mount()
+  await reader().subscribe('@strong')
+  await vi.waitFor(() => expect(store.posts).toHaveLength(6))
+  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
+  window.dispatchEvent(new Event('focus'))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(ai.account).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+  await reader().summarize(store.posts.slice(0, 1))
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['digest'])
+  afterUiEvent(() => setAutomaticAi(true))
+  await vi.waitFor(() => expect(reader().sources()[0].score).toBeTruthy())
+  expect(start.mock.calls.map(call => call[4]?.purpose)).toEqual(['digest', 'accounts'])
+})
+
+it('sleeps after a signed-out check and wakes on ChatGPT login without waiting another hour', async () => {
+  const { reader, start, notify } = mount(false)
+  await reader().subscribe('@strong')
+  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(reader().gpt()).toBe('signedOut'))
+  vi.mocked(Date.now).mockReturnValue(now + 4 * hour)
+  window.dispatchEvent(new Event('focus'))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(ai.account).toHaveBeenCalledTimes(1)
+  expect(ai.models).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+  vi.mocked(ai.account).mockResolvedValue({ email: 'user@example.org', plan: 'plus' })
+  notify({ method: 'account/login/completed', params: { loginId: 'test', success: true } })
+  await vi.waitFor(() => expect(reader().sources()[0].score).toBeTruthy())
+})
+
+it('cancels a running score on logout and ignores a late result', async () => {
+  const { reader, start, notify } = mount()
+  await reader().subscribe('@strong')
+  const stopped = vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
+  start.mockResolvedValueOnce('busy')
+  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce())
+  vi.mocked(ai.account).mockResolvedValue(null)
+  notify({ method: 'account/updated' })
+  await vi.waitFor(() => expect(stopped).toHaveBeenCalledWith('t1', 'busy'))
+  expect(reader().gpt()).toBe('signedOut')
+  expect(reader().sources()[0].score).toBeUndefined()
+})
+
+it('discards a score when automatic AI is switched off while loading the model', async () => {
+  const { reader, start } = mount()
+  await reader().subscribe('@strong')
+  const model = Promise.withResolvers<Awaited<ReturnType<typeof ai.models>>>()
+  vi.mocked(ai.models).mockReturnValueOnce(model.promise)
+  vi.mocked(Date.now).mockReturnValue(now + 2 * hour)
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(ai.models).toHaveBeenCalled())
+  afterUiEvent(() => setAutomaticAi(false))
+  model.resolve([{ model: 'm', isDefault: true }])
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(ai.newThread).not.toHaveBeenCalled()
+  expect(start).not.toHaveBeenCalled()
+  expect(reader().sources()[0].score).toBeUndefined()
 })
 
 it('scores subscriptions every week from what is stored, and reminds once a week to clean up', async () => {

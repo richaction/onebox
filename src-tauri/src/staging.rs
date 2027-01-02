@@ -40,12 +40,17 @@ pub(crate) enum StageEvent {
     Failed { index: usize, error: String },
 }
 
-struct StageTask {
+struct StageTask<'a> {
+    source: Option<(&'a AppHandle, &'a str)>,
     cancelled: Arc<AtomicBool>,
     network: OnceLock<crate::ai_network::Network>,
 }
 
-impl onebox_video::Task for StageTask {
+impl onebox_video::Task for StageTask<'_> {
+    fn x_fallback(&self, id: &str) -> Result<Option<serde_json::Value>, String> {
+        let Some((app, link)) = self.source else { return Ok(None) };
+        crate::attachments::download_x_fallback(app, link, id, false, &self.cancelled)
+    }
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
@@ -155,9 +160,15 @@ pub(crate) async fn stage_images(
         app.asset_protocol_scope()
             .allow_directory(dir.path(), true)
             .map_err(|e| e.to_string())?;
-        let task = StageTask { cancelled, network: OnceLock::new() };
+        // Only the explicit multi-photo picker downloads the entire post. A single
+        // temporary preview must never open the user's X session.
+        let task = StageTask {
+            source: all.then_some((&app, text.as_str())),
+            cancelled,
+            network: OnceLock::new(),
+        };
         let scope = if all { onebox_video::images::Scope::All } else { onebox_video::images::Scope::Linked };
-        let urls = crate::attachments::with_x_session(&app, &text, &task, || onebox_video::images::sources(&text, dir.path(), &task, scope))?;
+        let urls = onebox_video::images::sources(&text, dir.path(), &task, scope)?;
         let count = urls.len();
         lock(&app).insert(job.clone(), Stage { dir, files: vec![None; count], urls });
         let _ = updates.send(StageEvent::Total { count });
@@ -185,7 +196,7 @@ pub(crate) async fn retry_staged(app: AppHandle, id: String, index: usize) -> Re
     let worker = app.clone();
     let job = id.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let task = StageTask { cancelled, network: OnceLock::new() };
+        let task = StageTask { source: None, cancelled, network: OnceLock::new() };
         download_one(&worker, &job, index, &task).ok_or_else(|| "挑选已结束".to_owned())
     })
     .await

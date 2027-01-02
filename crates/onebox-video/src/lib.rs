@@ -36,6 +36,10 @@ pub struct Media {
 }
 
 pub trait Task {
+    /// Only explicit downloads may consult the user's X session after a public miss.
+    fn x_fallback(&self, _id: &str) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
     fn cancelled(&self) -> bool;
     fn x_proxy(&self) -> Option<(&str, &str)> {
         None
@@ -494,12 +498,6 @@ pub fn x_playback(link: &str, task: &dyn Task) -> Result<Value, String> {
     x::resolve(id, &mut file, task, |post| x::playback(post, index))
 }
 
-/// The post behind an X link. Other links have none.
-pub fn x_post_id(link: &str) -> Option<String> {
-    let url = share_url(link).ok()?;
-    ["video", "photo"].iter().find_map(|kind| x::post(&url, kind).ok().flatten()).map(|(id, _)| id.to_owned())
-}
-
 /// The post's own page. A short `/i/status` address costs another redirect.
 pub fn x_post_page(link: &str, id: &str) -> String {
     let handle = share_url(link).ok()
@@ -512,19 +510,6 @@ pub fn x_post_page(link: &str, id: &str) -> String {
 /// Look a post up once, without an account.
 pub fn x_lookup(id: &str, task: &dyn Task) -> Result<Value, String> {
     x::lookup(id, &mut tempfile::tempfile().map_err(|e| e.to_string())?, task)
-}
-
-pub fn x_post_supplied(id: &str) -> bool {
-    x::is_supplied(id)
-}
-
-pub fn forget_x_post(id: &str) {
-    x::forget(id)
-}
-
-/// Hand over a post for the operations that follow. Media outside X's own hosts is still refused.
-pub fn supply_x_post(id: &str, post: Value) -> Result<(), String> {
-    x::supply(id, post)
 }
 
 /// Look up the poster from public metadata only. Never open a player or fetch a direct video URL.

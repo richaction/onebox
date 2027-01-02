@@ -1,5 +1,6 @@
 import { languages, locale, preference, readPreference, resolveLocale, savePreference, t } from '../i18n'
 import { ai } from '../io/ai'
+import { automaticAi, setAutomaticAi } from '../io/aiSession'
 import { autoCleanAssets, setAutoCleanAssets, setShowAssets, showAssets } from '../io/assetMaintenance'
 import { searchEngine, translationPreference } from '../io/translation'
 import { isTauri } from '@tauri-apps/api/core'
@@ -147,8 +148,13 @@ function account(panel: HTMLElement) {
   const action = dialogButton(t('Sign in with ChatGPT'))
   row.append(action)
   const note = document.createElement('p')
-  note.textContent = t('ChatGPT enables AI writing, search terms, summaries and translation. You can use Onebox without signing in.')
-  panel.append(note)
+  note.textContent = t('Sign in to use AI writing, note Q&A and summaries. Editing, local search and subscriptions work without ChatGPT.')
+  const automatic = selectSetting(t('Automatic AI tasks'),
+    t('While signed in, update note summaries in summary view when idle and score subscriptions weekly. Manual AI tools remain available when off.'),
+    { on: t('On'), off: t('Off') })
+  automatic.select.value = automaticAi() ? 'on' : 'off'
+  automatic.select.onchange = () => setAutomaticAi(automatic.select.value === 'on')
+  panel.append(note, automatic.row)
   let disposed = false
   let version = 0
   let loginId: string | undefined

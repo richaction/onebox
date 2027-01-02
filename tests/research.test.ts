@@ -242,52 +242,40 @@ it('visits actual official channels, then takes 50 X posts and 50 individual ans
   expect(result.sources.some(source => source.url === x + '51')).toBe(false)
 })
 
-it('resumes X after sign-in, keeps real totals when sparse and continues when a site is skipped', async () => {
+it('keeps X public when the search requires login and continues with Zhihu', async () => {
   fixture()
-  const sequence: string[] = []
-  const connect = vi.fn(async (site: string) => {
-    sequence.push('show:' + site)
-    await new Promise(resolve => setTimeout(resolve, 10))
-    sequence.push('close:' + site)
-    return site === 'x'
-  })
+  const connect = vi.fn(async (_site: string) => true)
   vi.mocked(siteSearch.poll)
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"connected"}')
     .mockResolvedValueOnce('{"status":"login"}')
     .mockResolvedValueOnce('{"status":"login"}')
-    .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://x.com/user/status/123","excerpt":"short…","truncated":true}]}')
+    .mockResolvedValueOnce('{"status":"ready","items":[{"href":"https://www.zhihu.com/question/1/answer/2","excerpt":"short…","truncated":true}]}')
   vi.spyOn(siteSearch, 'detail').mockResolvedValue({ excerpt: 'short but useful' })
   const result = await research({ ...options, connect }, new AbortController().signal, () => {})
-  expect(sequence).toEqual(['show:x', 'close:x', 'show:zhihu', 'close:zhihu'])
-  expect(result.coverage).toMatchObject([{ site: 'x', count: 1, partial: 0 }, { site: 'zhihu', count: 0, issue: 'login' }])
-  expect(result.gaps.join(' ')).toContain('知乎')
+  expect(connect.mock.calls.map(call => call[0])).toEqual(['zhihu'])
+  expect(result.coverage).toMatchObject([{ site: 'x', count: 0, issue: 'login' }, { site: 'zhihu', count: 1, partial: 0 }])
+  expect(result.gaps.join(' ')).toContain('X')
 })
 
-it('checks both sessions before discovery and never searches or prompts again for a skipped site', async () => {
-  const { start } = fixture()
+it('skips X when unavailable to visitors and never prompts for X sign-in', async () => {
+  fixture()
   vi.mocked(siteSearch.poll).mockImplementation(async site =>
-    site === 'login' ? null : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
-  const { host, ask, click } = mount()
+    site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
+  const { host, ask } = mount()
   ask('build cache')
-  await vi.waitFor(() => expect(host.querySelector('.source-login[open]')?.textContent).toContain('x.com'))
-  expect(vi.mocked(siteSearch.check).mock.calls).toEqual([['x'], ['zhihu']])
-  expect(start).not.toHaveBeenCalled()
-  expect(siteSearch.start).toHaveBeenCalledOnce()
-  expect(siteSearch.start).toHaveBeenCalledWith('x', '', expect.any(Object))
-  expect(host.querySelector('.source-login button')?.textContent).toBe('跳过此平台')
-  click('.source-login button')
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
+  expect(vi.mocked(siteSearch.check).mock.calls).toEqual([['x'], ['zhihu']])
   expect(host.querySelector('.source-login')).toBeNull()
-  expect(siteSearch.start).toHaveBeenCalledTimes(2)
-  expect(siteSearch.start).toHaveBeenLastCalledWith('zhihu', '构建缓存', undefined)
+  expect(siteSearch.start).toHaveBeenCalledOnce()
+  expect(siteSearch.start).toHaveBeenCalledWith('zhihu', '构建缓存', undefined)
   expect(host.querySelector('.research-meta')?.textContent).toContain('X 0')
 })
 
 it('keeps the research running when a login prompt is left open beyond 15 minutes', async () => {
   fixture()
   vi.mocked(siteSearch.poll).mockImplementation(async site =>
-    site === 'login' ? new Promise<string>(() => {}) : site === 'x' ? '{"status":"login"}' : '{"status":"empty"}')
+    site === 'login' ? new Promise<string>(() => {}) : site === 'zhihu' ? '{"status":"login"}' : '{"status":"empty"}')
   const { host, ask, click } = mount()
   vi.useFakeTimers()
   try {
@@ -330,7 +318,7 @@ it('continues to Zhihu and reviews the evidence even if X stops responding', asy
   }
 })
 
-it('guides sign-in one site at a time before running the first discovery turn', async () => {
+it('offers only Zhihu sign-in before running the first discovery turn', async () => {
   const { start } = fixture()
   vi.mocked(siteSearch.poll)
     .mockResolvedValueOnce('{"status":"login"}')
@@ -342,16 +330,16 @@ it('guides sign-in one site at a time before running the first discovery turn', 
   await vi.waitFor(() => expect(host.querySelector('.research-answer')?.textContent).toContain(answer.text))
   const calls = vi.mocked(siteSearch.start).mock
   expect(calls.calls.map(([site, query]) => [site, query])).toEqual([
-    ['x', ''], ['zhihu', ''], ['x', 'build cache'], ['zhihu', '构建缓存'],
+    ['zhihu', ''], ['zhihu', '构建缓存'],
   ])
-  expect(calls.invocationCallOrder[1]).toBeLessThan(start.mock.invocationCallOrder[0])
+  expect(calls.invocationCallOrder[0]).toBeLessThan(start.mock.invocationCallOrder[0])
   expect(host.querySelector('.source-login')).toBeNull()
 })
 
 it('bounds inconclusive sign-in checks and prompts only if the actual search needs sign-in', async () => {
   fixture()
   vi.mocked(siteSearch.check).mockImplementation(() => new Promise<void>(() => {}))
-  vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"login"}')
+  vi.mocked(siteSearch.poll).mockResolvedValueOnce('{"status":"empty"}').mockResolvedValueOnce('{"status":"login"}')
   const connect = vi.fn(async () => true)
   vi.useFakeTimers()
   try {
@@ -360,7 +348,7 @@ it('bounds inconclusive sign-in checks and prompts only if the actual search nee
     expect(connect).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(100)
     expect(connect).toHaveBeenCalledOnce()
-    expect(connect).toHaveBeenCalledWith('x', 'build cache', expect.any(AbortSignal))
+    expect(connect).toHaveBeenCalledWith('zhihu', '构建缓存', expect.any(AbortSignal))
     expect((await pending).paragraphs).toEqual([answer])
   } finally {
     vi.useRealTimers()
@@ -371,7 +359,7 @@ it('resumes the remaining research budget after sign-in and reports the timed-ou
   const { start } = fixture()
   vi.mocked(siteSearch.check).mockImplementation(async () => new Promise<void>(resolve => setTimeout(resolve, 4000)))
   vi.mocked(siteSearch.poll).mockImplementation(async site =>
-    site === 'login' ? new Promise<string>(() => {}) : site === 'x' ? '{"status":"login"}' : '{"status":"connected"}')
+    site === 'login' ? new Promise<string>(() => {}) : site === 'zhihu' ? '{"status":"login"}' : '{"status":"connected"}')
   start.mockResolvedValueOnce('slow-discovery')
   vi.spyOn(ai, 'stop').mockResolvedValue(undefined)
   const { host, ask, click } = mount()

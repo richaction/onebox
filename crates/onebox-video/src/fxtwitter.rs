@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::fs::File;
 use url::Url;
 
-/// One request only. A miss is slow, and the caller also has the reader's session to turn to.
+/// A single public request. Only a download task can opt into a session fallback.
 pub(super) fn fetch_post(id: &str, file: &mut File, task: &dyn Task) -> Result<Value, String> {
     let url = Url::parse(&format!("https://api.fxtwitter.com/2/status/{id}")).unwrap();
     fetch(url, None, file, MAX_PAGE, task, false)?;

@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { ai } from '../src/io/ai'
+import { automaticAi, setAutomaticAi } from '../src/io/aiSession'
+import { openSettings } from '../src/ui/settings'
+import { afterUiEvent } from './uiEvents'
 import { knowledge, type NotePreview } from '../src/io/knowledge'
 import { watchNoteSummaries, type NoteDescription } from '../src/io/noteSummaries'
 import * as turns from '../src/io/structuredTurn'
@@ -174,4 +177,34 @@ it('aborts a running turn and ignores its late response when leaving summary mod
     expect(previews).toHaveBeenCalledTimes(1)
     expect(show).toHaveBeenCalledTimes(1)
   } finally { stop() }
+})
+
+it('remembers the account setting and continues to show excerpts without touching AI', async () => {
+  vi.useFakeTimers()
+  const account = vi.spyOn(ai, 'account').mockResolvedValue(null)
+  const select = () => document.querySelector<HTMLSelectElement>('#settings-account-panel select')!
+  const close = () => document.querySelector<HTMLButtonElement>('.ob-dialog-close')?.click()
+  const show = vi.fn()
+  let stop: (() => void) | undefined
+  try {
+    void openSettings()
+    document.querySelector<HTMLButtonElement>('#settings-account')!.click()
+    expect(select().value).toBe('on')
+    select().value = 'off'
+    afterUiEvent(() => select().dispatchEvent(new Event('change')))
+    expect(automaticAi()).toBe(false)
+    expect(localStorage.getItem('onebox.ai.automatic')).toBe('false')
+    close()
+    account.mockClear()
+    vi.spyOn(knowledge, 'previews').mockResolvedValue([{ path: '/n/a.md', version: '1', text: 'My excerpt', summary: null }])
+    stop = watchNoteSummaries(['/n/a.md'], () => '/n', () => true, show)
+    await vi.advanceTimersByTimeAsync(3600000)
+    expect(show.mock.calls[0][0].get('/n/a.md')).toEqual({ text: 'My excerpt', generated: false })
+    expect(account).not.toHaveBeenCalled()
+  } finally {
+    stop?.()
+    close()
+    afterUiEvent(() => setAutomaticAi(true))
+    localStorage.removeItem('onebox.ai.automatic')
+  }
 })

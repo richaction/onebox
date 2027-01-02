@@ -21,7 +21,7 @@ type Snapshot = { slots: number[]; recent: XBrief[]; accounts: Account[]; record
 export const xSource = {
   timeline: (handle: string, days?: number) => invoke<string>('x_timeline', { handle, days }),
   /** Who wrote a post, from FxTwitter. `session` allows the reader's own X session where FxTwitter does not know. */
-  author: (post: { id: string; article: boolean; session: boolean }) => invoke<string>('x_author', post),
+  author: (id: string) => invoke<string>('x_author', { id }),
 }
 export const xStore = {
   enabled: isTauri,

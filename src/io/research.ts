@@ -145,11 +145,12 @@ async function runResearch(request: Request, signal: AbortSignal, status: (messa
   const { question, earlier } = request
   const skipped = new Set<Site>()
   if (request.connect) {
-    status(t('Checking X and Zhihu sign-in…'))
+    status(t('Checking X and Zhihu availability…'))
     const required = await Promise.all(SITES.map(site => needsSignIn(site, signal)))
     for (const [index, site] of SITES.entries()) {
       signal.throwIfAborted()
       if (!required[index]) continue
+      if (site === 'x') { skipped.add(site); continue }
       status(t('Waiting for {0} sign-in…', siteName(site)))
       if (!await request.connect(site, '', signal)) skipped.add(site)
     }

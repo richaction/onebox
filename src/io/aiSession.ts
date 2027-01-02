@@ -1,6 +1,14 @@
 import { createSignal, onCleanup, onSettled, untrack } from 'solid-js'
 import { ai } from './ai'
 
+const preference = 'onebox.ai.automatic'
+const [enabled, setEnabled] = createSignal(localStorage.getItem(preference) !== 'false')
+export const automaticAi = enabled
+export function setAutomaticAi(value: boolean) {
+  localStorage.setItem(preference, String(value))
+  setEnabled(value)
+}
+
 type State = 'unknown' | 'ready' | 'signedOut' | 'expired' | 'limited' | 'offline'
 export type AiSession = ReturnType<typeof createAiSession>
 
@@ -79,6 +87,8 @@ export function createAiSession() {
   onCleanup(() => { disposed = true; off?.() })
   return {
     state, check, report,
+    // Unknown still needs a first account check. Signed-out jobs sleep until an account event.
+    automatic: () => automaticAi() && state() !== 'signedOut' && state() !== 'expired',
     onReady(fn: () => void) { resumed.add(fn); onCleanup(() => resumed.delete(fn)) },
     onPause(fn: () => void) { paused.add(fn); onCleanup(() => paused.delete(fn)) },
   }
